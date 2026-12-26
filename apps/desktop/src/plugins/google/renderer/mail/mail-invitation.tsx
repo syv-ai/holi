@@ -150,7 +150,6 @@ function InvitationDetails(scope: Parameters<typeof useMailInvitation>[0]) {
 
   return (
     <section aria-label="Calendar invitation" className="flex min-w-0 flex-col gap-3 pt-4">
-      {}
       {reading && cards.length === 0 && shared.events.length === 0 && (
         <div role="status" aria-label="Loading calendar invitation" className="flex flex-col gap-2">
           <Skeleton className="h-5 w-1/2" />

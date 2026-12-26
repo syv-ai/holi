@@ -322,7 +322,7 @@ it.each(['pty', 'fenced'] as const)(
       )
       expect(f.events).not.toContainEqual(expect.objectContaining({ name: 'pty-exit' }))
       expect(f.publications).not.toContainEqual(expect.objectContaining({ name: 'turn-end' }))
-      expect(await f.call(f.A, 'agent.history')).toEqual([])
+      expect(await f.call(f.A, 'agent.history')).toEqual({ sessions: [], gap: null })
       expect(a.release.hit).toBe(false)
       if (kind === 'fenced') {
         await access(a.cwd)

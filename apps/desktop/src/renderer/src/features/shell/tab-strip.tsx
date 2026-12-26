@@ -347,7 +347,6 @@ export function TabStrip({
       onSelect={(id) => act((w) => selectEntry(w, id))}
       row={switcherRow}
     >
-      {}
       <div
         data-slot="site-header"
         className="group/strip flex h-full min-w-0 flex-1 items-center gap-2 px-2"
@@ -434,7 +433,6 @@ export function TabStrip({
                 return (
                   <ContextMenu key={id} onOpenChange={captureMenu}>
                     <ContextMenuTrigger asChild>
-                      {}
                       <TabsEntry
                         size={
                           sticky
@@ -508,7 +506,6 @@ export function TabStrip({
                               }}
                               variant={sticky ? 'sticky' : 'tab'}
                             >
-                              {}
                               <span className="relative flex min-w-0 flex-1 items-center gap-2">
                                 {shortcutModifierHeld && shortcutNumber !== null ? (
                                   <Kbd aria-hidden="true" variant="tab-shortcut">
@@ -575,7 +572,6 @@ export function TabStrip({
                             {sticky ? ', sticky' : ''}
                           </TooltipContent>
                         </Tooltip>
-                        {}
                         {!sticky ? (
                           <span
                             className={cn(

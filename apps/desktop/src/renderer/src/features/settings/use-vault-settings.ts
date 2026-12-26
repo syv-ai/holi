@@ -1,6 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useCallback, useContext, useEffect } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import {
   VAULT_SETTING_DESCRIPTORS,
   resolveAppSettings,

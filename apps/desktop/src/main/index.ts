@@ -71,7 +71,7 @@ import { frameSchemes, schemeEntries, serveScheme } from './plugin-host/schemes'
 import {
   changedBy,
   describeUpdate,
-  pendingShipped,
+  shippedStatus,
   updateConflictPrompt,
   updateShipped,
   type UpdateReport,
@@ -97,7 +97,7 @@ import { createSubscriptions } from './vault/subscriptions'
 import { createManagedCommitProvenance } from './managed-commit-provenance'
 import { prepareManagedClone } from './vault/prepare-clone'
 import { createRuntimeGate } from './vault/runtime-gate'
-import { drainShutdown, settleVaultForQuit } from './shutdown'
+import { drainShutdown, settleVaultsForQuit } from './shutdown'
 import { createQuitCoordinator } from './quit-coordination'
 import { createMdxAdmission } from './mdx-admission'
 import { createMdxExecutionHost } from './mdx-execution'
@@ -512,6 +512,8 @@ async function main(): Promise<void> {
     route: (path, route, remote) => bridge.route(path, route, remote),
     privateRoute: (path, handler, signal) => bridge.privateRoute(path, handler, signal),
     binDir: (remote) => vaultCli.forRemote(remote),
+    unaskedBinDir: (remote) => vaultCli.forRemote(remote, false),
+    acceptOnce: (remote, command) => bridge.acceptOnce(remote, command),
     githubToken: () => session.token(),
     frameOrigin: acquireFrameOrigin,
     call: async (remote, name, params, beforeInvoke, finalization) =>
@@ -952,12 +954,17 @@ async function main(): Promise<void> {
     skillsStatus: async (remote) => {
       const root = await rootFor(remote)
       if (root === null) throw new CapabilityError('UNAVAILABLE', 'No vault is open.')
-      const [pending, state, settings] = await Promise.all([
-        pendingShipped(root, await plugins.contributions(root)),
+      const [{ pending, linked }, state, settings] = await Promise.all([
+        shippedStatus(root, await plugins.contributions(root)),
         readSeedState(root),
         readVaultSettings(root),
       ])
-      return { pending, release: state.release ?? null, autoUpdate: settings.autoUpdateSkills }
+      return {
+        pending,
+        linked,
+        release: state.release ?? null,
+        autoUpdate: settings.autoUpdateSkills,
+      }
     },
     updateSkills: async (remote) => {
       const root = await rootFor(remote)
@@ -1362,11 +1369,11 @@ async function main(): Promise<void> {
             stopPlugins: () => plugins.stopAll(),
             closeTerminals: () => terminals.closeAll(),
             disposeUpdater: () => updater.dispose(),
-            settleVault: async () => {
-              for (const { remote } of await registry.list()) {
-                await settleVaultForQuit(host.get(remote))
-              }
-            },
+            settleVault: () =>
+              settleVaultsForQuit({
+                list: () => registry.list(),
+                get: (remote) => host.get(remote),
+              }),
             closeVaults: () => host.closeAll(),
             closeBridge: async () => {
               await vaultCli.dispose()

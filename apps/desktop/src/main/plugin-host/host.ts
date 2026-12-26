@@ -9,6 +9,7 @@ import {
 } from '@holi/shared'
 import type { BrowserWindow } from 'electron'
 import type { AppDoor, AppDoorOpener } from '../capabilities/dispatch'
+import type { AnsweredCommand } from '../bridge/answers'
 import type { CapabilityRegistry } from '../capabilities/registry'
 import type {
   AppCtx,
@@ -39,7 +40,7 @@ import { captureRendererDocument } from '../mdx-document-lifetime'
 
 /** @public */
 export type OpenVault = LiveVault &
-  Pick<ActiveVault, 'pause' | 'resume' | 'commitNow' | 'drainSync'> & {
+  Pick<ActiveVault, 'pause' | 'resume' | 'commitNow' | 'drainSync' | 'syncUnderHold'> & {
     repo: Pick<ActiveVault['repo'], 'head'>
   }
 
@@ -58,6 +59,8 @@ export interface PluginHostDeps {
   route(path: string, route: BridgeRoute, remote: string): () => void
   privateRoute?(path: string, handler: PrivateRouteHandler, signal: AbortSignal): PrivateRouteLease
   binDir(remote: string): string | Promise<string>
+  unaskedBinDir(remote: string): Promise<string>
+  acceptOnce?(remote: string, command: AnsweredCommand): string
   githubToken(): string | null
   issueSubscriptionDisplayOwner?(input: {
     remote: string
@@ -586,6 +589,16 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         return lease
       },
       binDir: () => resolvedBinDir,
+      unaskedBinDir: () => deps.unaskedBinDir(remote),
+      acceptOnce: (command) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        if (deps.acceptOnce === undefined) throw new Error('answers cannot be recorded')
+        return deps.acceptOnce(remote, command)
+      },
+      toolGates: () =>
+        deps.plugins.flatMap((p) =>
+          state.started.some((s) => s.id === p.info.id) ? (p.toolGates ?? []) : [],
+        ),
       githubToken: deps.githubToken,
       frameOrigin: (origin) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
@@ -607,6 +620,13 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           release()
           throw error
         }
+      },
+      syncUnderHold: async (hold, signal) => {
+        const alone = (): boolean => {
+          const reasons = state.holds?.reasons
+          return valid() && !signal.aborted && reasons?.size === 1 && reasons.has(hold)
+        }
+        return alone() ? vault.syncUnderHold(alone, signal) : null
       },
       commitNow: async () => {
         if (!valid() && !draining() && !finalizing())

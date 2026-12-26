@@ -36,7 +36,7 @@ import {
   UserIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { FileType, getFileType } from '@/components/ui/file-type'
 import { Button } from '@/components/ui/button'
@@ -573,7 +573,6 @@ export function CommandMenu({
             </CommandGroup>
           ) : null}
 
-          {}
           {textQuery.length >= 2 && (textState?.status !== 'ready' || inText.length > 0) ? (
             <CommandGroup heading="In text">
               {textState === null || textState.status === 'loading' ? (
@@ -608,7 +607,6 @@ export function CommandMenu({
             <ActionGroup key={group} heading={group} actions={rows} onSelect={choose} />
           ))}
 
-          {}
           {canAsk && commandsOnly === null && query.trim() !== '' ? (
             <CommandGroup heading="Ask">
               <CommandItem value="ask" onSelect={() => choose(ask)}>
@@ -623,9 +621,7 @@ export function CommandMenu({
           ) : null}
         </CommandList>
 
-        {}
         <div className="type-caption flex items-center gap-4 border-t px-3 py-2">
-          {}
           <Hint keys={['↵']}>{vimEnabled ? 'Open (insert mode)' : 'Open'}</Hint>
           <Hint keys={hotkeyLabels('⌘↵', isMac())}>Open beside</Hint>
           <Hint keys={['>']}>Actions only</Hint>

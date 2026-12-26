@@ -10,7 +10,7 @@ import {
   vaultRelPath,
   type MemoryEntry,
 } from '@holi/shared'
-import { absPathFor, listFiles, writeAtomic } from '../vault-files'
+import { absPathFor, isLinked, listFiles, writeAtomic } from '../vault-files'
 import { readVaultSettings } from '../settings'
 import type { StagedChanges } from './staged'
 import type { TransformResult } from './relink'
@@ -75,6 +75,7 @@ export async function writeMemoryIndex(
 
   const next = renderMemoryIndex(entries)
   const rel = vaultRelPath(MEMORY_INDEX)
+  if (await isLinked(root, rel)) return { changed: false, count: entries.length }
   const current = await readFile(absPathFor(root, rel), 'utf8').catch(() => null)
 
   if (current === next) return { changed: false, count: entries.length }

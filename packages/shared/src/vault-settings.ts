@@ -139,7 +139,10 @@ export interface ResolvedAppSettings {
 
   warnings: string[]
   localFault?: LocalSettingsFault
+  defaultAgentFault?: DefaultAgentFault
 }
+
+type SettingsReport = 'warnings' | 'localFault' | 'defaultAgentFault'
 
 export interface ResolvedVaultSettings extends ResolvedAppSettings {
   appSettingsLayers?: {
@@ -154,9 +157,13 @@ export interface ResolvedVaultSettings extends ResolvedAppSettings {
   pluginValues: PluginValues
 }
 
+export const UNREADABLE_SETTINGS = Object.freeze({ unreadable: true as const })
+
+type SettingsText = string | null | typeof UNREADABLE_SETTINGS
+
 export interface VaultSettingsTexts {
-  app: string | null
-  appLocal: string | null
+  app: SettingsText
+  appLocal: SettingsText
   plugins: string | null
   pluginsLocal: string | null
 }
@@ -177,10 +184,10 @@ export function resolveVaultSettings(
 }
 
 function resolveAppSettingsLayers(
-  committedJson: string | null,
-  localJson: string | null,
+  committedJson: SettingsText,
+  localJson: SettingsText,
 ): NonNullable<ResolvedVaultSettings['appSettingsLayers']> {
-  const files = [parseFile(committedJson).data, parseFile(localJson).data] as const
+  const files = [parseAppFile(committedJson).data, parseAppFile(localJson).data] as const
   const answers: [Record<string, unknown>, Record<string, unknown>] = [{}, {}]
   const sources: Record<string, SettingTarget | 'default'> = {}
 
@@ -266,7 +273,8 @@ export function isSettingsTextReadable(text: string): boolean {
   return parseFile(text).readable
 }
 
-function parseFile(text: string | null): ParsedFile {
+function parseFile(text: SettingsText): ParsedFile {
+  if (typeof text === 'object' && text !== null) return { data: {}, readable: false }
   if (text === null || text.trim() === '') return { data: {}, readable: true }
   try {
     const document = parseDocument(text)
@@ -285,6 +293,12 @@ function parseFile(text: string | null): ParsedFile {
   }
 }
 
+function parseAppFile(text: SettingsText): ParsedFile {
+  const { data, readable } = parseFile(text)
+  const { agentProvider, ...rest } = data
+  return { data: agentProvider === null ? rest : data, readable }
+}
+
 export function localFaultMessage(fault: LocalSettingsFault): string {
   return fault === 'unreadable'
     ? `Holi cannot read ${SETTINGS_LOCAL_FILE}, so it does not know whether your new files start local. Correct the file by hand, or delete it, which resets every setting you overrode on this machine.`
@@ -297,6 +311,36 @@ function localFaultOf(local: ParsedFile): LocalSettingsFault | undefined {
   return value === undefined || typeof value === 'boolean' ? undefined : 'newFilesStartLocal'
 }
 
+export interface DefaultAgentFault {
+  file: typeof SETTINGS_FILE | typeof SETTINGS_LOCAL_FILE
+  reason: 'unreadable' | 'invalid'
+}
+
+export function defaultAgentFaultMessage({ file, reason }: DefaultAgentFault): string {
+  if (reason === 'invalid') {
+    return `agentProvider in ${file} is not an agent’s id, so Holi does not know which agent is your default: choose one in Settings, General, Agents, or correct the file.`
+  }
+  return file === SETTINGS_LOCAL_FILE
+    ? `Holi cannot read ${file}, so it does not know which agent is your default: correct the file by hand, or delete it, which resets every setting you overrode on this machine.`
+    : `Holi cannot read ${file}, so it does not know which agent is the default in this vault: correct the file by hand, or choose your own default in Settings, General, Agents.`
+}
+
+function defaultAgentFaultOf(
+  committed: ParsedFile,
+  local: ParsedFile,
+): DefaultAgentFault | undefined {
+  for (const [file, { data, readable }] of [
+    [SETTINGS_LOCAL_FILE, local],
+    [SETTINGS_FILE, committed],
+  ] as const) {
+    if (!readable) return { file, reason: 'unreadable' }
+    if (Object.hasOwn(data, 'agentProvider')) {
+      return isAgentId(data.agentProvider) ? undefined : { file, reason: 'invalid' }
+    }
+  }
+  return undefined
+}
+
 function pick(files: Record<string, unknown>[], key: string): unknown {
   let value: unknown
   for (const file of files) {
@@ -306,11 +350,12 @@ function pick(files: Record<string, unknown>[], key: string): unknown {
 }
 
 export function resolveAppSettings(
-  committedJson: string | null,
-  localJson: string | null,
+  committedJson: SettingsText,
+  localJson: SettingsText,
 ): ResolvedAppSettings {
-  const local = parseFile(localJson)
-  const files = [parseFile(committedJson).data, local.data]
+  const local = parseAppFile(localJson)
+  const committed = parseAppFile(committedJson)
+  const files = [committed.data, local.data]
   const warnings: string[] = []
   const out: Record<string, unknown> = {}
 
@@ -345,10 +390,12 @@ export function resolveAppSettings(
   }
 
   const fault = localFaultOf(local)
+  const agentFault = defaultAgentFaultOf(committed, local)
   return {
-    ...(out as Omit<ResolvedAppSettings, 'warnings' | 'localFault'>),
+    ...(out as Omit<ResolvedAppSettings, SettingsReport>),
     warnings,
     ...(fault === undefined ? {} : { localFault: fault }),
+    ...(agentFault === undefined ? {} : { defaultAgentFault: agentFault }),
   }
 }
 
@@ -770,18 +817,17 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
   },
 ]
 
-export const VAULT_SETTING_DEFAULTS: Omit<ResolvedVaultSettings, 'warnings' | 'localFault'> =
-  Object.freeze({
-    ...Object.fromEntries(VAULT_SETTINGS.map((s) => [s.key, s.default])),
+export const VAULT_SETTING_DEFAULTS: Omit<ResolvedVaultSettings, SettingsReport> = Object.freeze({
+  ...Object.fromEntries(VAULT_SETTINGS.map((s) => [s.key, s.default])),
 
-    plugins: Object.freeze({ vault: Object.freeze({}), localOff: Object.freeze([]) }),
+  plugins: Object.freeze({ vault: Object.freeze({}), localOff: Object.freeze([]) }),
 
-    pluginValues: Object.freeze({}),
-  }) as unknown as Omit<ResolvedVaultSettings, 'warnings' | 'localFault'>
+  pluginValues: Object.freeze({}),
+}) as unknown as Omit<ResolvedVaultSettings, SettingsReport>
 
 type _SchemaCoversSettings =
-  Exclude<keyof ResolvedAppSettings, 'warnings' | 'localFault'> extends VaultSettingKey
-    ? VaultSettingKey extends Exclude<keyof ResolvedAppSettings, 'warnings' | 'localFault'>
+  Exclude<keyof ResolvedAppSettings, SettingsReport> extends VaultSettingKey
+    ? VaultSettingKey extends Exclude<keyof ResolvedAppSettings, SettingsReport>
       ? true
       : ['schema declares a key ResolvedAppSettings does not have']
     : ['ResolvedAppSettings has a key no schema entry declares']

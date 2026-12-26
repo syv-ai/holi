@@ -1,0 +1,132 @@
+import { isAbsolute, resolve } from 'node:path'
+
+const configSlugs = {
+  alpha: 'holi-production-alpha-1741b2e0',
+  beta: 'holi-production-beta-169a8e9c',
+}
+
+const nativeInputs = [
+  { action: 'terminal-readiness', bytes: [27, 91, 63, 48, 117] },
+  { action: 'terminal-readiness', bytes: [27, 91, 63, 49, 59, 50, 99] },
+  {
+    action: 'terminal-readiness',
+    bytes: [
+      27, 80, 62, 124, 104, 111, 108, 105, 45, 102, 105, 120, 116, 117, 114, 101, 40, 49, 41, 27,
+      92,
+    ],
+  },
+  { action: 'select-native-workspace-consent', bytes: [27, 91, 66] },
+  { action: 'confirm-native-workspace-consent', bytes: [13] },
+  { action: 'select-native-api-key-consent', bytes: [27, 91, 65] },
+  { action: 'confirm-native-api-key-consent', bytes: [13] },
+]
+
+function validOwnedPtyReceipt(ownership, pausedPid) {
+  if (ownership?.drained !== true || ownership.started === false || ownership.failure) return false
+  const pids = [ownership.supervisorPid, ownership.anchorPid, ownership.nativePid]
+  if (
+    !pids.every((pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff) ||
+    new Set([...pids, pausedPid]).size !== 4
+  )
+    return false
+  const { code, signal } = ownership.nativeExit ?? {}
+  return code === null
+    ? Number.isInteger(signal) && signal > 0 && signal <= 64
+    : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
+}
+
+function hasNativeConsentEvidence(item) {
+  if (
+    item.consent?.selected !== 'Yes, I trust this folder' ||
+    item.consent?.confirmed !== true ||
+    item.consent?.apiKeyApproved !== true ||
+    item.consent?.apiKeyPromptObserved !== true ||
+    item.consent?.progressedBeyondApiKeyConsent !== true ||
+    !Array.isArray(item.decisions) ||
+    item.decisions.length !== 1 ||
+    item.decisions[0]?.kind !== 'native-api-key-consent' ||
+    item.decisions[0]?.approved !== true ||
+    !Array.isArray(item.inputs) ||
+    item.inputs.length !== nativeInputs.length
+  )
+    return false
+  let previousOffset = 0
+  for (let index = 0; index < nativeInputs.length; index += 1) {
+    const input = item.inputs[index]
+    const expected = nativeInputs[index]
+    if (
+      input?.action !== expected.action ||
+      input.delivery !== 'delivered' ||
+      !Array.isArray(input.bytes) ||
+      input.bytes.length !== expected.bytes.length ||
+      input.bytes.some((byte, byteIndex) => byte !== expected.bytes[byteIndex]) ||
+      !Number.isSafeInteger(input.outputOffset) ||
+      input.outputOffset <= 0 ||
+      input.outputOffset > 262144 ||
+      input.outputOffset < previousOffset ||
+      (index === 3 && input.outputOffset === item.inputs[0].outputOffset) ||
+      (index > 3 && input.outputOffset === previousOffset)
+    )
+      return false
+    previousOffset = input.outputOffset
+  }
+  return true
+}
+
+export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) {
+  if (
+    setup?.error ||
+    setup?.status !== 0 ||
+    typeof setup.stdout !== 'string' ||
+    setup.stdout.length > 32768
+  )
+    throw new Error(
+      `Claude native consent setup failed: ${setup?.error ?? setup?.status}: ${setup?.stderr ?? ''}`,
+    )
+  const lines = setup.stdout.trim().split(/\r?\n/u)
+  if (lines.length !== 1) throw new Error('Claude native consent setup returned an invalid receipt')
+  let consent
+  try {
+    consent = JSON.parse(lines[0])
+  } catch {
+    throw new Error('Claude native consent setup returned an invalid receipt')
+  }
+  if (
+    !Number.isInteger(pausedPid) ||
+    pausedPid <= 1 ||
+    pausedPid > 0x7fffffff ||
+    setup.policy !== pausedPid ||
+    typeof request.userData !== 'string' ||
+    !isAbsolute(request.userData) ||
+    !Number.isInteger(request.port) ||
+    request.port < 1 ||
+    request.port > 65535 ||
+    consent?.endpoint !== `http://127.0.0.1:${request.port}` ||
+    consent.outcome !== 'complete' ||
+    consent.consentTraffic !== 'none' ||
+    consent.consentRequestCount !== 0 ||
+    !Array.isArray(consent.receipts) ||
+    consent.receipts.length !== 2 ||
+    ['alpha', 'beta'].some((label) => {
+      const vault = request[label]
+      const matches = consent.receipts.filter((item) => item?.label === label)
+      if (matches.length !== 1) return true
+      const [item] = matches
+      return (
+        vault.remote !== `holi-production/${label}` ||
+        item.remote !== vault.remote ||
+        item.configDir !== resolve(request.userData, 'agent-config', configSlugs[label]) ||
+        item.clone !== resolve(vault.clone) ||
+        !validOwnedPtyReceipt(item.ownership, pausedPid) ||
+        !hasNativeConsentEvidence(item)
+      )
+    })
+  )
+    throw new Error('Claude native consent setup receipt was not valid')
+  return {
+    outcome: consent.outcome,
+    consentTraffic: consent.consentTraffic,
+    consentRequestCount: consent.consentRequestCount,
+    receipts: consent.receipts,
+  }
+}

@@ -33,7 +33,6 @@ function HoliLogo({ className }: { className?: string }) {
       )}
       aria-hidden="true"
     >
-      {}
       <BrandMark variant="monogram" className="h-4" />
     </div>
   )
@@ -51,7 +50,6 @@ function VaultAvatar({ vault, className }: { vault: VaultEntry; className?: stri
   const initials = getVaultInitials(vault.name)
   return (
     <Avatar size="sm" shape="square" className={className}>
-      {}
       <AvatarImage src={`https://github.com/${vault.remote.split('/')[0]}.png?size=48`} alt="" />
       <AvatarFallback className="bg-primary text-primary-foreground text-sm">
         {initials}
@@ -88,10 +86,8 @@ export function VaultSwitcher({ onAddVault }: { onAddVault: () => void }) {
 
   return (
     <SidebarMenu>
-      {}
       <SidebarMenuItem>
         <DropdownMenu>
-          {}
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton aria-label="Switch vault" size="lg">
               <SidebarLogo />

@@ -1,7 +1,7 @@
 import { atom, type createStore } from 'jotai'
 import { advanceNavigationEpochAtom, navigationEpochAtom } from './navigation'
 import { atomWithStorage } from 'jotai/utils'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import {
   GITKEEP,
   type VaultEntry,

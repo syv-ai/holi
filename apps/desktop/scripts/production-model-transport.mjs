@@ -238,7 +238,13 @@ function streamingResponse(response, fixture, responseId) {
   return responseId
 }
 
-export async function prepareProductionModelTransport({ port, completion, completionFixture }) {
+export async function prepareProductionModelTransport({
+  port,
+  completion: requestedCompletion,
+  completionFixture,
+  signal,
+}) {
+  const completion = structuredClone(requestedCompletion)
   if (completion !== undefined && completionFixture !== undefined)
     throw new TypeError('completion and completionFixture are mutually exclusive')
   if (
@@ -272,7 +278,7 @@ export async function prepareProductionModelTransport({ port, completion, comple
   let reservedCount = 0
   let validationOutcome = 'pending'
   let admitted = 0
-  let closed = false
+  let closing
   let requestLogOverflow = false
   const requests = []
   const sockets = new Set()
@@ -302,7 +308,7 @@ export async function prepareProductionModelTransport({ port, completion, comple
       } else if (fixture || resumeEnabled) chunks.push(chunk)
     })
     request.on('end', () => {
-      if (closed || response.destroyed) return
+      if (closing || response.destroyed) return
       if (!oversized) entry.completion = 'complete'
       let body
       try {
@@ -680,10 +686,13 @@ export async function prepareProductionModelTransport({ port, completion, comple
     socket.once('close', () => sockets.delete(socket))
   })
   try {
+    signal?.throwIfAborted()
     await new Promise((resolve, reject) =>
       server.listen(port, '127.0.0.1', resolve).once('error', reject),
     )
+    signal?.throwIfAborted()
   } catch (error) {
+    if (server.listening) await new Promise((resolve) => server.close(resolve))
     throw error
   }
   server.unref()
@@ -705,7 +714,7 @@ export async function prepareProductionModelTransport({ port, completion, comple
       return held.length
     },
     releaseNextCompletion() {
-      if (closed || held.length === 0) return Promise.reject(new Error('No pending completion'))
+      if (closing || held.length === 0) return Promise.reject(new Error('No pending completion'))
       const pending = held.shift()
       if (pending.active === false || pending.response.destroyed)
         return Promise.reject(new Error('No pending completion'))
@@ -714,19 +723,18 @@ export async function prepareProductionModelTransport({ port, completion, comple
       else streamingResponse(pending.response, fixture, pending.entry.responseId)
       return Promise.resolve()
     },
-    async close() {
-      if (closed) return
-      closed = true
+    close() {
+      if (closing) return closing
+      closing = new Promise((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      )
       for (const pending of held.splice(0)) {
         pending.active = false
         pending.entry.generation = 'cancelled'
         pending.response.destroy()
       }
-      const completion = new Promise((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      )
       for (const socket of sockets) socket.destroy()
-      await completion
+      return closing
     },
   }
 }

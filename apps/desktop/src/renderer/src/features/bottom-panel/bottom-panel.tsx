@@ -18,7 +18,7 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import {
   Select,
@@ -168,7 +168,6 @@ export function BottomPanel({ onRetryOutput }: { onRetryOutput: () => void }) {
         panel.maximized ? 'flex-1' : 'h-(--panel-height)',
       )}
     >
-      {}
       {panel.maximized ? (
         <div className="bg-border h-px shrink-0" />
       ) : (

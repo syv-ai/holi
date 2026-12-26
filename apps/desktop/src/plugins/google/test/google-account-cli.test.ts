@@ -182,6 +182,7 @@ function rig() {
     return owned.data
   }
   const capabilities = googleCapabilities({
+    sendQuestion: async () => {},
     accounts: manager,
     dataFor: async (remote) => {
       const binding = await bindingFor(remote)

@@ -1,7 +1,8 @@
 import { constants } from 'node:fs'
 import { access, mkdir, realpath, rename, rm, stat, symlink } from 'node:fs/promises'
-import { delimiter, join, relative, sep } from 'node:path'
+import { delimiter, dirname, join, relative, sep } from 'node:path'
 import { PLUGIN_COMMANDS_DIR } from '@holi/shared'
+import { changeStateFolder } from '../../../main/plugin-api'
 
 export interface PluginCommands {
   id: string
@@ -79,6 +80,7 @@ export function linkCommands(
         lastLinked.set(root, result)
         return result
       } catch (err) {
+        await rm(join(root, PLUGIN_COMMANDS_DIR), { recursive: true, force: true }).catch(() => {})
         lastLinked.set(root, {
           linked: [],
           refused: [],
@@ -100,6 +102,24 @@ async function rebuild(
   root: string,
   plugins: readonly PluginCommands[],
   searchPath: string,
+): Promise<LinkedCommands> {
+  const folder = dirname(PLUGIN_COMMANDS_DIR)
+  let result: LinkedCommands = {
+    linked: [],
+    refused: [],
+    error: `${folder} is a link, or is in a linked folder`,
+  }
+  await changeStateFolder(root, folder, async (refuseLinks) => {
+    result = await fill(root, plugins, searchPath, refuseLinks)
+  })
+  return result
+}
+
+async function fill(
+  root: string,
+  plugins: readonly PluginCommands[],
+  searchPath: string,
+  refuseLinks: () => Promise<void>,
 ): Promise<LinkedCommands> {
   const dir = join(root, PLUGIN_COMMANDS_DIR)
   const staging = `${dir}.next`
@@ -129,6 +149,7 @@ async function rebuild(
       owner.set(name, plugin.id)
     }
   }
+  await refuseLinks()
   await rm(dir, { recursive: true, force: true })
   await rename(staging, dir)
   return { linked: [...owner.keys()].sort(), refused }

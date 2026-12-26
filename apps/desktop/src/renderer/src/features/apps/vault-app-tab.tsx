@@ -49,7 +49,6 @@ export function VaultAppTab({
             onClick={() => openTab({ kind: 'doc', path: `${path}/index.html` }, { beside: true })}
           >
             <CodeIcon data-icon="inline-start" aria-hidden="true" />
-            {}
             <span className="hidden @lg/view-header:inline">Edit source</span>
           </Button>
           {Actions !== undefined ? <Actions id={path} /> : null}

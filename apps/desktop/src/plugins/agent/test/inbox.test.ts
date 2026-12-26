@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { jsonFileStore, VAULT_NOT_OPEN, type CapabilityContext } from '../../../main/plugin-api'
+import { stateFileStore, VAULT_NOT_OPEN, type CapabilityContext } from '../../../main/plugin-api'
 import type { SessionSummary } from '../main/claude/listing'
 import { inboxCapabilities } from '../main/inbox/capabilities'
 import { createInbox } from '../main/inbox/inbox'
@@ -153,9 +153,13 @@ describe('needs-you', () => {
     expect(step.entered.map((s) => s.id)).toEqual(['b'])
   })
 
-  function watcher(told: string[] = [], raise: (id: string) => Promise<void> = async () => {}) {
+  function watcher(
+    told: string[] | Promise<string[]> = [],
+    raise: (id: string) => Promise<void> = async () => {},
+  ) {
     let listener: (s: SessionSummary[]) => void = () => {}
     const raised: string[] = []
+    const logged: string[] = []
     const state = { focused: true }
     const stop = watchNeedsYou({
       sessions: {
@@ -171,8 +175,9 @@ describe('needs-you', () => {
         raised.push(n.session!)
         await raise(n.session!)
       },
+      log: (line) => logged.push(line),
     })
-    return { list: (s: SessionSummary[]) => listener(s), raised, state, stop }
+    return { list: (s: SessionSummary[]) => listener(s), raised, logged, state, stop }
   }
 
   it('stays quiet about a session Holi shows while its window has focus', async () => {
@@ -203,19 +208,18 @@ describe('needs-you', () => {
     expect(w.raised).toEqual(['admitted'])
   })
 
-  it('reports an admitted notification write failure from stop', async () => {
-    const failure = new Error('inbox write failed')
-    const w = watcher([], async () => {
-      throw failure
+  it('logs that the inbox could not be read or written, and stops', async () => {
+    const w = watcher(Promise.reject(new Error('inbox read failed')), async () => {
+      throw new Error('inbox write failed')
     })
     w.state.focused = false
     w.list([session('failed', 'needs-you')])
     await vi.waitFor(() => expect(w.raised).toEqual(['failed']))
-    await expect(w.stop()).rejects.toMatchObject({
-      message: 'Could not finish needs-you notifications.',
-      errors: [failure],
-    })
-    await expect(w.stop()).rejects.toMatchObject({ errors: [failure] })
+    await expect(w.stop()).resolves.toBeUndefined()
+    expect(w.logged).toEqual([
+      expect.stringContaining('inbox read failed'),
+      expect.stringContaining('inbox write failed'),
+    ])
   })
 
   it('does not tell again, after a restart, about a session the inbox already holds', async () => {
@@ -260,9 +264,16 @@ describe('holi agent notify', () => {
     }
   }
 
+  it('keeps the session target on a notice without a document path', async () => {
+    const notice = { title: 'T', line: 'L', session: '0a1b2c3d' }
+    expect((await notify(notice, true)).raised).toEqual([notice])
+    const other = { ...notice, session: 'ffff0000' }
+    expect((await notify(other, true)).raised).toEqual([other])
+  })
+
   it('accepts every generated Holi session id and keeps the target through persistence and click', async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-inbox-'))
-    const store = jsonFileStore(join(root, INBOX_FILE), parseInbox)
+    const store = stateFileStore(root, INBOX_FILE, parseInbox)
     const clicked: InboxEntry[] = []
     const callbacks: Array<(() => void) | undefined> = []
     let clock = T0
@@ -305,7 +316,7 @@ describe('holi agent notify', () => {
       expect(
         (
           await createInbox({
-            store: jsonFileStore(join(root, INBOX_FILE), parseInbox),
+            store: stateFileStore(root, INBOX_FILE, parseInbox),
             notify: () => false,
             changed: () => {},
           }).view()

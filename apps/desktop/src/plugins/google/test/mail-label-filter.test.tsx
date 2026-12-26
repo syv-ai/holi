@@ -12,7 +12,7 @@ const { labelled, search, counts } = vi.hoisted(() => ({
 }))
 vi.mock('@/plugin-api', async () => {
   const { atom } = await import('jotai')
-  return { activeRemoteRevisionValueAtom: atom(0) }
+  return { activeRemoteRevisionValueAtom: atom(0), toast: { dismiss: () => {} } }
 })
 vi.mock('../renderer/account', async () => {
   const { atom } = await import('jotai')

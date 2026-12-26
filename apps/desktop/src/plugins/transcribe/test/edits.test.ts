@@ -44,7 +44,7 @@ async function rig(opts: Parameters<typeof engineRig>[0] = {}) {
       speechKey: {} as never,
       services: {
         read: async () => ({ url: null, model: null }),
-        update: async (change) => change({ url: null, model: null }),
+        choose: async () => {},
       },
       serviceChanged: () => {},
       remote: 'syv/vault',

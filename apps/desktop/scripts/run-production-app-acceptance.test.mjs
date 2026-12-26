@@ -4,11 +4,270 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { runProductionAppAcceptance } from './run-production-app-acceptance.mjs'
+import { validateProductionClaudeSetupReceipt } from './production-claude-setup-receipt.mjs'
 
 const roots = []
+
+const requestedConsentVaults = {
+  alpha: { remote: 'holi-production/alpha', clone: '/owned/alpha' },
+  beta: { remote: 'holi-production/beta', clone: '/owned/beta' },
+}
+
+const consentRequest = { ...requestedConsentVaults, userData: '/owned/profile', port: 42143 }
+const pausedPid = 4201
+
+function setupReceipt(overrides = {}) {
+  const receipts = Object.entries(requestedConsentVaults).map(([label, vault]) => ({
+    label,
+    ...vault,
+    configDir: join(
+      consentRequest.userData,
+      'agent-config',
+      label === 'alpha' ? 'holi-production-alpha-1741b2e0' : 'holi-production-beta-169a8e9c',
+    ),
+    ownership: {
+      supervisorPid: label === 'alpha' ? 5101 : 5201,
+      anchorPid: label === 'alpha' ? 5102 : 5202,
+      nativePid: label === 'alpha' ? 5103 : 5203,
+      nativeExit: { code: 0, signal: null },
+      drained: true,
+    },
+    consent: {
+      selected: 'Yes, I trust this folder',
+      confirmed: true,
+      apiKeyApproved: true,
+      apiKeyPromptObserved: true,
+      progressedBeyondApiKeyConsent: true,
+    },
+    decisions: [{ kind: 'native-api-key-consent', approved: true }],
+    inputs: [
+      {
+        action: 'terminal-readiness',
+        bytes: [27, 91, 63, 48, 117],
+        outputOffset: 100,
+        delivery: 'delivered',
+      },
+      {
+        action: 'terminal-readiness',
+        bytes: [27, 91, 63, 49, 59, 50, 99],
+        outputOffset: 100,
+        delivery: 'delivered',
+      },
+      {
+        action: 'terminal-readiness',
+        bytes: [
+          27, 80, 62, 124, 104, 111, 108, 105, 45, 102, 105, 120, 116, 117, 114, 101, 40, 49, 41,
+          27, 92,
+        ],
+        outputOffset: 100,
+        delivery: 'delivered',
+      },
+      {
+        action: 'select-native-workspace-consent',
+        bytes: [27, 91, 66],
+        outputOffset: 200,
+        delivery: 'delivered',
+      },
+      {
+        action: 'confirm-native-workspace-consent',
+        bytes: [13],
+        outputOffset: 300,
+        delivery: 'delivered',
+      },
+      {
+        action: 'select-native-api-key-consent',
+        bytes: [27, 91, 65],
+        outputOffset: 400,
+        delivery: 'delivered',
+      },
+      {
+        action: 'confirm-native-api-key-consent',
+        bytes: [13],
+        outputOffset: 500,
+        delivery: 'delivered',
+      },
+    ],
+  }))
+  return {
+    policy: pausedPid,
+    status: 0,
+    stdout: JSON.stringify({
+      endpoint: 'http://127.0.0.1:42143',
+      outcome: 'complete',
+      consentTraffic: 'none',
+      consentRequestCount: 0,
+      receipts,
+      ...overrides,
+    }),
+  }
+}
 afterEach(async () =>
   Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))),
 )
+
+test('validates exactly the requested Claude consent receipts', () => {
+  const setup = setupReceipt()
+  const receipt = JSON.parse(setup.stdout)
+  receipt.receipts[1].inputs[2].outputOffset = 200
+  setup.stdout = JSON.stringify(receipt)
+  const { endpoint, ...expected } = JSON.parse(setup.stdout)
+  assert.deepEqual(validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid), expected)
+})
+
+test('rejects Claude consent outside the paused production process', () => {
+  for (const policy of [undefined, 4202, '4201'])
+    assert.throws(
+      () =>
+        validateProductionClaudeSetupReceipt(
+          { ...setupReceipt(), policy },
+          consentRequest,
+          pausedPid,
+        ),
+      /receipt was not valid/,
+    )
+})
+
+test('rejects missing, contradictory, replayed and reordered Claude consent evidence', () => {
+  const malformed = [
+    (receipt) => delete receipt.receipts[0].consent.apiKeyPromptObserved,
+    (receipt) => (receipt.receipts[0].consent.progressedBeyondApiKeyConsent = false),
+    (receipt) => (receipt.receipts[1].inputs[1].outputOffset = 99),
+    (receipt) => (receipt.receipts[1].inputs[2].outputOffset = 201),
+    (receipt) => (receipt.receipts[1].inputs[0].outputOffset = 0),
+    (receipt) => (receipt.receipts[1].inputs[3].outputOffset = 100),
+    (receipt) => (receipt.receipts[1].inputs[6].outputOffset = 262145),
+    (receipt) => delete receipt.receipts[0].inputs,
+    (receipt) => receipt.receipts[0].inputs.pop(),
+    (receipt) => receipt.receipts[0].inputs.reverse(),
+    (receipt) => (receipt.receipts[0].inputs[5] = receipt.receipts[0].inputs[3]),
+    (receipt) =>
+      receipt.receipts[1].decisions.unshift({ kind: 'native-api-key-consent', approved: false }),
+    (receipt) => (receipt.receipts[0].inputs[4].bytes = [13, 10]),
+    (receipt) => (receipt.receipts[0].inputs[5].outputOffset = 300),
+    (receipt) => (receipt.receipts[0].inputs[3].delivery = 'delivered-again'),
+    (receipt) => (receipt.receipts[0].inputs[3].action = 'arbitrary-input'),
+    (receipt) =>
+      receipt.receipts[0].decisions.push({ kind: 'native-api-key-consent', approved: true }),
+  ]
+  for (const mutate of malformed) {
+    const setup = setupReceipt()
+    const parsed = JSON.parse(setup.stdout)
+    mutate(parsed)
+    setup.stdout = JSON.stringify(parsed)
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+      /receipt was not valid/,
+    )
+  }
+})
+
+test('rejects Claude consent without complete owned-PTY drainage evidence', () => {
+  const malformed = [
+    (ownership) => (ownership.started = false),
+    (ownership) => (ownership.failure = 'not launched'),
+    (ownership) => delete ownership.supervisorPid,
+    (ownership) => (ownership.supervisorPid = pausedPid),
+    (ownership) => (ownership.anchorPid = ownership.supervisorPid),
+    (ownership) => (ownership.nativePid = ownership.anchorPid),
+    (ownership) => (ownership.nativePid = pausedPid),
+    (ownership) => (ownership.supervisorPid = 1),
+    (ownership) => (ownership.anchorPid = 0x80000000),
+    (ownership) => (ownership.nativeExit = { code: null, signal: null }),
+    (ownership) => (ownership.nativeExit = { code: 0, signal: 9 }),
+    (ownership) => (ownership.nativeExit = { code: null, signal: 65 }),
+    (ownership) => (ownership.nativeExit = { code: -1, signal: null }),
+    (ownership) => (ownership.nativeExit = { code: 256, signal: null }),
+    (ownership) => (ownership.drained = false),
+  ]
+  for (const mutate of malformed) {
+    const setup = setupReceipt()
+    const parsed = JSON.parse(setup.stdout)
+    mutate(parsed.receipts[0].ownership)
+    setup.stdout = JSON.stringify(parsed)
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+      /receipt was not valid/,
+    )
+  }
+})
+
+test('accepts coherent exit-code and signal owned-PTY consent exits', () => {
+  const setup = setupReceipt()
+  const receipt = JSON.parse(setup.stdout)
+  receipt.receipts[0].ownership.nativeExit = { code: 7, signal: null }
+  receipt.receipts[1].ownership.nativeExit = { code: null, signal: 15 }
+  setup.stdout = JSON.stringify(receipt)
+  assert.equal(
+    validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid).outcome,
+    'complete',
+  )
+})
+
+test('rejects stale, mislabelled and non-boolean Claude consent evidence', () => {
+  const malformed = [
+    (receipt) => delete receipt.endpoint,
+    (receipt) => (receipt.endpoint = 'http://127.0.0.1:42144'),
+    (receipt) => (receipt.endpoint = 'http://localhost:42143'),
+    (receipt) => (receipt.consentTraffic = 'observed'),
+    (receipt) => (receipt.consentRequestCount = 1),
+    (receipt) => receipt.receipts.pop(),
+    (receipt) => (receipt.receipts[0].remote = 'holi-production/other'),
+    (receipt) => (receipt.receipts[1].clone = '/owned/other'),
+    (receipt) => (receipt.receipts[0].label = 'beta'),
+    (receipt) => delete receipt.receipts[1].configDir,
+    (receipt) => (receipt.receipts[0].configDir = receipt.receipts[1].configDir),
+    (receipt) => {
+      const [alpha, beta] = receipt.receipts
+      ;[alpha.configDir, beta.configDir] = [beta.configDir, alpha.configDir]
+    },
+    (receipt) =>
+      (receipt.receipts[1].configDir = receipt.receipts[1].configDir.replace('/owned', '/foreign')),
+    (receipt) => (receipt.receipts[0].ownership.drained = 1),
+    (receipt) => (receipt.receipts[0].consent.confirmed = 'yes'),
+    (receipt) => (receipt.receipts[0].consent.apiKeyApproved = 1),
+    (receipt) => (receipt.receipts[0].decisions[0].approved = 'true'),
+  ]
+  for (const mutate of malformed) {
+    const setup = setupReceipt()
+    const parsed = JSON.parse(setup.stdout)
+    mutate(parsed)
+    setup.stdout = JSON.stringify(parsed)
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+      /receipt was not valid/,
+    )
+  }
+})
+
+test('preserves Claude setup process, size and single-line checks', () => {
+  assert.throws(
+    () =>
+      validateProductionClaudeSetupReceipt(
+        { ...setupReceipt(), status: 1 },
+        consentRequest,
+        pausedPid,
+      ),
+    /setup failed/,
+  )
+  assert.throws(
+    () =>
+      validateProductionClaudeSetupReceipt(
+        { ...setupReceipt(), stdout: 'x'.repeat(32769) },
+        consentRequest,
+        pausedPid,
+      ),
+    /setup failed/,
+  )
+  assert.throws(
+    () =>
+      validateProductionClaudeSetupReceipt(
+        { ...setupReceipt(), stdout: `${setupReceipt().stdout}\n${setupReceipt().stdout}` },
+        consentRequest,
+        pausedPid,
+      ),
+    /invalid receipt/,
+  )
+})
 
 async function temporaryRoot() {
   const root = await mkdtemp(join(tmpdir(), 'holi-production-acceptance-test-'))
@@ -112,16 +371,29 @@ test(
   },
 )
 
-test('rejects ended Codex banners for job notifications before filesystem changes', async () => {
-  await assert.rejects(
-    runProductionAppAcceptance({
-      evidence: '/tmp/not-created',
-      scenario: 'codex-job-banner',
-      bannerTarget: 'ended-codex',
-    }),
-    /requires codex-banner scenario/,
-  )
+test('Inbox checks cannot stand in for physical Pi banners', async () => {
+  const evidence = join(await temporaryRoot(), 'evidence')
+  for (const bannerTarget of ['resume-pi', 'unavailable-pi']) {
+    await assert.rejects(
+      runProductionAppAcceptance({ evidence, scenario: 'pi-inbox-resume', bannerTarget }),
+      /requires pi-banner scenario/,
+    )
+  }
+  await assert.rejects(access(evidence), { code: 'ENOENT' })
 })
+
+for (const bannerTarget of ['ended-codex', 'resume-codex', 'unavailable-codex']) {
+  test(`rejects ${bannerTarget} for job notifications before filesystem changes`, async () => {
+    await assert.rejects(
+      runProductionAppAcceptance({
+        evidence: '/tmp/not-created',
+        scenario: 'codex-job-banner',
+        bannerTarget,
+      }),
+      /requires codex-banner scenario/,
+    )
+  })
+}
 
 test(
   'recognizes Codex banner cancellation as a Linux-contained native scenario',

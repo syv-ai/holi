@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { RUN_ASK_RULES } from '@holi/shared'
 import {
   createClaudeCli,
   parseBackgrounded,
@@ -584,6 +585,44 @@ describe('claude-cli', () => {
       ],
       ['--bg', '--allowedTools=Edit', '--name', 'Scheduled run', '--', 'Check mail.'],
     ])
+  })
+
+  it('starts an asking run in the mode that asks, with the paths it asks about', async () => {
+    const calls: string[][] = []
+    const cli = createClaudeCli({
+      resolveBin: () => '/c',
+      run: async (_bin, args) => {
+        calls.push(args)
+        return 'backgrounded · 1234abcd · x\n'
+      },
+      log: () => {},
+    })
+    await cli.startBg(target, { prompt: 'go', allow: ['Edit(inbox/**)'], permissions: 'asking' })
+    const args = calls[0]!
+    const options = args.slice(0, args.indexOf('--'))
+    expect(options[options.indexOf('--permission-mode') + 1]).toBe('default')
+    expect(JSON.parse(options[options.indexOf('--settings') + 1]!)).toEqual({
+      permissions: { ask: RUN_ASK_RULES },
+    })
+  })
+
+  it('starts a guarded run with the paths it asks about, in the mode it would have anyway', async () => {
+    const calls: string[][] = []
+    const cli = createClaudeCli({
+      resolveBin: () => '/c',
+      run: async (_bin, args) => {
+        calls.push(args)
+        return 'backgrounded · 1234abcd · x\n'
+      },
+      log: () => {},
+    })
+    await cli.startBg(target, { prompt: 'go', permissions: 'guarded' })
+    const args = calls[0]!
+    const options = args.slice(0, args.indexOf('--'))
+    expect(JSON.parse(options[options.indexOf('--settings') + 1]!)).toEqual({
+      permissions: { ask: RUN_ASK_RULES },
+    })
+    expect(options).not.toContain('--permission-mode')
   })
 
   it('passes an MCP config as one `=` argument, before the name ends the options', async () => {

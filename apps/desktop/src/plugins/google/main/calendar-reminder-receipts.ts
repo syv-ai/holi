@@ -47,7 +47,7 @@ export function createCalendarReminderReceipts(userData: string): CalendarRemind
   const store = jsonFileStore<ReceiptFile>(
     join(userData, 'google-calendar-reminder-receipts.json'),
     parse,
-    { mode: 0o600 },
+    { mode: 0o600, guard: false },
   )
   return {
     async claim(identity, expiresAt, now) {

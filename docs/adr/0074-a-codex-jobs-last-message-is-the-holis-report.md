@@ -166,9 +166,9 @@ agent lists a job before the call that starts it answers, which a test in the ag
 
 A message a job finished while Holi was closing can be lost. The run then says so.
 
-A job whose turn completed, but whose bookkeeping in the vault (the commit and the turn record) took
-more than the five seconds the agent allows it, is a failed job. Its message is not shown, and the
-run gives the agent's reason.
+[ADR 0076](0076-how-its-program-ended-decides-a-jobs-outcome.md) supersedes the original five-second
+bookkeeping limit on the job's outcome. A late or failed turn record no longer costs a completed
+job its message.
 
 The message is written by an agent that read documents Holi does not vouch for. It is shown as
 text in the Holi's page and nothing acts on it.

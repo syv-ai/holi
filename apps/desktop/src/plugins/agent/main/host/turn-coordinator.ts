@@ -2,7 +2,7 @@ import type { PluginCtx } from '../../../../main/plugin-api'
 import type { TurnLog, TurnRecord } from './turn-log'
 
 export type TurnVault = Pick<PluginCtx, 'root' | 'pauseSync' | 'commitNow' | 'head'> &
-  Partial<Pick<PluginCtx, 'captureFinalization'>> & {
+  Partial<Pick<PluginCtx, 'captureFinalization' | 'syncUnderHold'>> & {
     claimManagedTurn?(id: string, turn: ManagedTurn): boolean
   }
 
@@ -64,6 +64,9 @@ export interface TurnCoordinatorDeps {
   drainCapMs?: number
   snapshot?: (vaultRoot: string) => Promise<string | null>
   turnSafetyMs?: number
+  waitGraceMs?: number
+  syncEveryMs?: number
+  readSessions?: () => Promise<void>
   idleConfirmMs?: number
   now?: () => number
   onChange?: () => void
@@ -75,7 +78,9 @@ export interface TurnCoordinator {
   begin(sessionId: string): void
   end(sessionId: string): Promise<string | null>
   noteIdle(sessionId: string): void
-  noteBusy(sessionId: string): void
+  noteBusy(sessionId: string, atWork: boolean): void
+  noteWaiting(sessionId: string): void
+  noteAsked(sessionId: string): void
   forget(sessionId: string): void
   protectPtyTurn(sessionId: string): (() => void) | undefined
   drain(): Promise<void>
@@ -103,13 +108,24 @@ interface Turn {
     reject(error: unknown): void
   }
   overlapped: boolean
-  safety: ReturnType<typeof setTimeout> | null
+  pausedSince: number
+  seenAt: number
+  waitingSince: number | null
+  askedAt: number
+  incoming: TurnRecord['incoming']
   idleSince: number | null
+}
+
+interface RoundMember {
+  turn: Turn
+  baseRead: Promise<unknown>
 }
 
 export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinator {
   const log = deps.log ?? ((msg: string) => console.log(`[turn] ${msg}`))
   const turnSafetyMs = deps.turnSafetyMs ?? 600_000
+  const waitGraceMs = deps.waitGraceMs ?? 30_000
+  const syncEveryMs = deps.syncEveryMs ?? 60_000
   const idleConfirmMs = deps.idleConfirmMs ?? 1_000
   const drainCapMs = deps.drainCapMs ?? 5_000
   const now = deps.now ?? (() => Date.now())
@@ -123,6 +139,13 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
   const unrecorded = new Set<Turn>()
   const snapshots = new Set<Promise<string | null | undefined>>()
   let closed = false
+  let check: ReturnType<typeof setTimeout> | null = null
+  let checking = false
+  let lastCheck = -Infinity
+  let round: { stop: AbortController; done: Promise<void>; members: RoundMember[] } | null = null
+  let abandoned = false
+  let abandonRound: () => void = () => {}
+  const roundAbandoned = new Promise<void>((resolve) => (abandonRound = resolve))
   function track<T>(promise: Promise<T>, owners: readonly Turn[]): Promise<T> {
     pending.set(promise, owners)
     void promise.then(
@@ -172,6 +195,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     if (continues !== undefined) await continues.basePending
     const head = continues !== undefined && !besideUnrecorded ? continues.base : await vault.head()
     turn.base = continues === undefined ? head : continues.base
+    turn.incoming = continues?.incoming
     turn.overlapped ||= continues?.overlapped ?? false
     if (
       !besideUnrecorded ||
@@ -189,10 +213,14 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     end: string | null,
     at: string,
   ): Promise<TurnRecord | null> {
-    if (turn.base === null || end === null || deps.turnLogFor === undefined) return null
+    if (abandoned || turn.base === null || end === null || deps.turnLogFor === undefined)
+      return null
     const { peer } = turn
     if (peer !== undefined) {
-      await Promise.allSettled([peer.basePending])
+      await Promise.allSettled([
+        round?.members.find((member) => member.turn === peer)?.baseRead ?? peer.basePending,
+      ])
+      if (abandoned) return null
       if (peer.overlapped || peer.base !== end) turn.overlapped = true
     }
     const record: TurnRecord = {
@@ -201,6 +229,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       at,
       sessionId: turn.sessionId,
       overlapped: turn.overlapped,
+      ...(turn.incoming === undefined ? {} : { incoming: turn.incoming }),
     }
     const turnLog = deps.turnLogFor(vault.root)
     const next = writing.then(() => {
@@ -230,7 +259,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
   async function recordNow(vault: TurnVault, turn: Turn): Promise<TurnRecord | null> {
     await turn.basePending
-    if (deps.turnLogFor === undefined || turn.base === null) return null
+    if (abandoned || deps.turnLogFor === undefined || turn.base === null) return null
     turn.history?.signal?.throwIfAborted()
     const snapshot = await takeSnapshot(vault.root)
     if (closed) return null
@@ -264,7 +293,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     const empty = { commit: null, end: null }
     const hasRecordableTurn = () =>
       batch.some((turn) => turn.base !== null && !turn.history?.signal?.aborted)
-    if (deps.turnLogFor === undefined || !hasRecordableTurn())
+    if (abandoned || deps.turnLogFor === undefined || !hasRecordableTurn())
       return { ...empty, at: new Date().toISOString() }
 
     const { commit, end } = await batch[0]!.finalize(async () => {
@@ -283,11 +312,10 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     return { commit, end, at: new Date().toISOString() }
   }
 
-  function leave(sessionId: string, record: boolean): Promise<string | null> {
+  function leave(sessionId: string, record: boolean, ended = record): Promise<string | null> {
     let settled: Promise<string | null> = Promise.resolve(null)
     const turn = turns.get(sessionId)
     if (turn === undefined) return settled
-    if (turn.safety !== null) clearTimeout(turn.safety)
     turns.delete(sessionId)
 
     const vault = turn.vault
@@ -303,17 +331,112 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     }
 
     if (turns.size === 0) {
-      release?.()
+      const resume = release
       release = null
+      round?.stop.abort()
+      if (resume !== null && round !== null) void round.done.then(resume)
+      else resume?.()
       const batch = settling
       settling = []
       if (batch.length > 0 && vault !== null) {
         settled = track(settleBatch(vault, batch), batch).catch(() => null)
       }
     }
+    planCheck()
     deps.onChange?.()
-    if (record && !turn.managed) deps.onTurnEnd?.(sessionId)
+    if (ended && !turn.managed) deps.onTurnEnd?.(sessionId)
     return settled
+  }
+
+  const mayYield = (turn: Turn): boolean => !turn.managed && turn.ptyDraining !== true
+
+  const dueAt = (turn: Turn): number =>
+    Math.min(
+      turn.pausedSince + turnSafetyMs,
+      turn.waitingSince === null
+        ? Infinity
+        : Math.max(turn.waitingSince, turn.askedAt) + waitGraceMs,
+    )
+
+  function planCheck(): void {
+    if (check !== null) clearTimeout(check)
+    check = null
+    if (closed || checking) return
+    const due = Math.min(...[...turns.values()].filter(mayYield).map(dueAt))
+    if (due === Infinity) return
+    check = setTimeout(
+      () => void checkOpenTurns(),
+      Math.max(0, Math.max(due, lastCheck + syncEveryMs) - now()),
+    )
+  }
+
+  async function checkOpenTurns(): Promise<void> {
+    checking = true
+    const startedAt = now()
+    try {
+      await deps.readSessions?.()
+      if (closed) return
+      for (const turn of [...turns.values()]) {
+        if (!mayYield(turn) || now() < turn.seenAt + turnSafetyMs) continue
+        log(`session ${turn.sessionId} released by the ${turnSafetyMs}ms safety cap`)
+        void leave(turn.sessionId, true)
+      }
+      const open = [...turns.values()]
+      const ready = (turn: Turn): boolean =>
+        mayYield(turn) && turn.seenAt >= startedAt && dueAt(turn) <= now()
+      if (open.length > 0 && open.every(ready)) await syncRound(open)
+    } finally {
+      checking = false
+      lastCheck = now()
+      planCheck()
+    }
+  }
+
+  async function syncRound(open: readonly Turn[]): Promise<void> {
+    const vault = open[0]!.vault
+    const hold = release
+    if (vault?.syncUnderHold === undefined || hold === null) return
+    const sync = vault.syncUnderHold
+    const members = open.map((turn): RoundMember => ({ turn, baseRead: turn.basePending }))
+    const basesRead = () => Promise.allSettled(members.map((member) => member.baseRead))
+    const stop = new AbortController()
+    const limit = setTimeout(() => stop.abort(), turnSafetyMs)
+    const done = (async () => {
+      await basesRead()
+      const came = await sync(hold, stop.signal)
+      if (came === null) return
+      await basesRead()
+      await splitTurns(
+        vault,
+        members.map((member) => member.turn),
+        came,
+      )
+    })()
+      .catch((err: unknown) => log(`sync round failed: ${String(err)}`))
+      .finally(() => {
+        clearTimeout(limit)
+        round = null
+      })
+    round = { stop, done, members }
+    for (const turn of open) turn.basePending = Promise.race([done, roundAbandoned])
+    await done
+  }
+
+  async function splitTurns(
+    vault: TurnVault,
+    open: readonly Turn[],
+    { from, to }: { from: string; to: string },
+  ): Promise<void> {
+    const at = new Date(now()).toISOString()
+    const parts: Turn[] = []
+    for (const turn of open) {
+      if (turn.base === null || turn.base === to) continue
+      const changed = turn.base !== from
+      if (changed) parts.push({ ...turn })
+      turn.incoming = { base: changed ? from : (turn.incoming?.base ?? from), end: to, at }
+      turn.base = to
+    }
+    await Promise.all(parts.map((part) => writeRecord(vault, part, from, at)))
   }
 
   function managedTurn(turn: Turn): ManagedTurn {
@@ -373,7 +496,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     return handle
   }
 
-  return {
+  const api: TurnCoordinator = {
     begin(sessionId) {
       if (closed) return
       if (turns.has(sessionId)) return
@@ -392,7 +515,11 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         basePending: Promise.resolve(),
         managed: false,
         overlapped: !wasEmpty,
-        safety: null,
+        pausedSince: now(),
+        seenAt: now(),
+        waitingSince: null,
+        askedAt: -Infinity,
+        incoming: undefined,
         idleSince: null,
       }
       if (vault !== null && deps.turnLogFor !== undefined) {
@@ -410,8 +537,13 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         const others = [...unrecorded].filter((t) => t.sessionId !== sessionId)
         for (const other of others) other.peer ??= turn
         for (const earlier of unrecorded) if (!earlier.recording) unrecorded.delete(earlier)
+        const baseRead = turn.finalize(() => readBase(vault, turn, continues, others.length > 0))
+        if (!continues || !round?.members.some((member) => member.turn === continues))
+          round?.members.push({ turn, baseRead })
         turn.basePending = track(
-          turn.finalize(() => readBase(vault, turn, continues, others.length > 0)),
+          round === null
+            ? baseRead
+            : Promise.race([Promise.all([baseRead, round.done]), roundAbandoned]).then(() => {}),
           [turn],
         )
       }
@@ -421,12 +553,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         })
       turns.set(sessionId, turn)
       turn.managed = vault?.claimManagedTurn?.(sessionId, managedTurn(turn)) ?? false
-      if (!turn.managed) {
-        turn.safety = setTimeout(() => {
-          log(`session ${sessionId} released by the ${turnSafetyMs}ms safety cap`)
-          void leave(sessionId, true)
-        }, turnSafetyMs)
-      }
+      planCheck()
       deps.onChange?.()
     },
 
@@ -435,9 +562,33 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       return turn?.managed || turn?.ptyDraining ? Promise.resolve(null) : leave(sessionId, true)
     },
 
-    noteBusy(sessionId) {
+    noteBusy(sessionId, atWork) {
       const turn = turns.get(sessionId)
-      if (turn !== undefined) turn.idleSince = null
+      if (turn === undefined) return
+      turn.idleSince = null
+      if (turn.waitingSince !== null) round?.stop.abort()
+      turn.waitingSince = null
+      if (atWork) turn.seenAt = now()
+      planCheck()
+    },
+
+    noteWaiting(sessionId) {
+      api.begin(sessionId)
+      const turn = turns.get(sessionId)
+      if (turn === undefined) return
+      turn.idleSince = null
+      const at = now()
+      turn.waitingSince ??= at
+      turn.pausedSince = at
+      turn.seenAt = at
+      planCheck()
+    },
+
+    noteAsked(sessionId) {
+      const turn = turns.get(sessionId)
+      if (turn === undefined) return
+      turn.askedAt = now()
+      planCheck()
     },
 
     noteIdle(sessionId) {
@@ -455,15 +606,15 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
     forget(sessionId) {
       const turn = turns.get(sessionId)
-      if (!turn?.managed && !turn?.ptyDraining) void leave(sessionId, false)
+      if (turn !== undefined && mayYield(turn))
+        void leave(sessionId, turn.incoming !== undefined || round !== null, false)
     },
 
     protectPtyTurn(sessionId) {
       const turn = turns.get(sessionId)
       if (!turn || turn.managed || turn.ptyDraining) return
       turn.ptyDraining = true
-      if (turn.safety !== null) clearTimeout(turn.safety)
-      turn.safety = null
+      planCheck()
       return () => {
         if (turns.get(sessionId) === turn) void leave(sessionId, false)
       }
@@ -472,12 +623,17 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     async drain() {
       closed = true
       for (const turn of unrecorded) turn.recording?.abort()
+      if (check !== null) clearTimeout(check)
       let timer: ReturnType<typeof setTimeout> | undefined
-      const capped = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error('Agent turn history did not drain before teardown timed out.')),
-          drainCapMs,
-        )
+      const capped = new Promise<void>((resolve, reject) => {
+        timer = setTimeout(() => {
+          if (round === null)
+            return reject(new Error('Agent turn history did not drain before teardown timed out.'))
+          log('left while a sync round was finishing; the turns in it get no record')
+          abandoned = true
+          abandonRound()
+          resolve()
+        }, drainCapMs)
       })
       try {
         await Promise.race([
@@ -503,4 +659,5 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       return new Set(turns.keys())
     },
   }
+  return api
 }

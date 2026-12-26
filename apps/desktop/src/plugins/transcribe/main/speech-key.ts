@@ -69,7 +69,7 @@ type SpeechKeySource = 'app' | 'vault'
 export interface SpeechKeyStatus {
   set: boolean
   source: SpeechKeySource | null
-  service: SpeechService
+  service: SpeechService | null
   ready: boolean
   elsewhere: boolean
 }
@@ -86,7 +86,7 @@ export interface SpeechKey {
 export interface SpeechKeyDeps {
   store: SpeechKeyStore
   vaultEnv(): Promise<Record<string, string>>
-  service(): Promise<SpeechService>
+  service(): Promise<SpeechService | null>
   fetch: Fetch
   changed(): void
 }
@@ -103,10 +103,22 @@ export function createSpeechKey(deps: SpeechKeyDeps): SpeechKey {
     return fromVault === '' ? null : { key: fromVault, source: 'vault' }
   }
 
+  async function chosen(): Promise<SpeechService> {
+    const service = await deps.service()
+    if (service === null) throw new CapabilityError('CONFLICT', 'choose a speech service first')
+    return service
+  }
+
   return {
-    resolve: async (service) => (await current(service ?? (await deps.service())))?.key ?? null,
+    async resolve(asked) {
+      const service = asked ?? (await deps.service())
+      return service === null ? null : ((await current(service))?.key ?? null)
+    },
     async status() {
       const service = await deps.service()
+      if (service === null) {
+        return { set: false, source: null, service, ready: false, elsewhere: false }
+      }
       const [now, own] = await Promise.all([current(service), deps.store.read()])
       return {
         set: now !== null,
@@ -117,13 +129,13 @@ export function createSpeechKey(deps: SpeechKeyDeps): SpeechKey {
       }
     },
     async set(key) {
-      await deps.store.write({ key, service: (await deps.service()).url })
+      await deps.store.write({ key, service: (await chosen()).url })
       deps.changed()
     },
     async rebind() {
       const own = await deps.store.read()
       if (own === null) return false
-      await deps.store.write({ key: own.key, service: (await deps.service()).url })
+      await deps.store.write({ key: own.key, service: (await chosen()).url })
       deps.changed()
       return true
     },
@@ -132,7 +144,7 @@ export function createSpeechKey(deps: SpeechKeyDeps): SpeechKey {
       deps.changed()
     },
     async test() {
-      const service = await deps.service()
+      const service = await chosen()
       const now = await current(service)
       if (now === null && isSyv(service)) {
         throw new CapabilityError('CONFLICT', 'no speech key is set')

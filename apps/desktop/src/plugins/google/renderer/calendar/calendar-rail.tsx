@@ -97,7 +97,6 @@ export function CalendarRail({
 
   return (
     <aside className={className}>
-      {}
       {withHeader ? (
         <div className="flex h-14 shrink-0 items-center border-b px-3">
           <CalendarRailHeader
@@ -107,10 +106,7 @@ export function CalendarRail({
           />
         </div>
       ) : null}
-      {}
-      {}
       <div className="@container/month shrink-0 overflow-x-auto px-1 pt-2 pb-1 @[15rem]/month:px-3">
-        {}
         <Calendar
           mode="single"
           required
@@ -133,7 +129,6 @@ export function CalendarRail({
               return (
                 <CalendarDayButton day={day} modifiers={modifiers} {...props}>
                   {children}
-                  {}
                   <span
                     aria-hidden="true"
                     className={cn(
@@ -152,11 +147,9 @@ export function CalendarRail({
 
       <Separator />
 
-      {}
       <ScrollArea className="min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]>div]:block!">
         <div className="flex flex-col gap-4 px-3 pt-3 pb-3">
           <section className="flex flex-col gap-0.5">
-            {}
             <Item size="xs" variant="outline" className="bg-accent mb-1">
               <ItemContent>
                 <ItemTitle>{shortDay(date)}</ItemTitle>

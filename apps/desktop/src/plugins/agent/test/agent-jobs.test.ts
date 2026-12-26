@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ownedProcessDrain } from '../../../main/plugin-api'
+import { JOB_ENV, ownedProcessDrain } from '../../../main/plugin-api'
 import { vaultSandbox } from '@holi/shared'
 import type { CapabilityContext } from '../../../main/capabilities/registry'
 import { markPosixNonAdmission } from '../../../main/posix-ownership-journal'
@@ -574,8 +574,13 @@ describe('the Codex job command', () => {
         CODEX_HOME: person,
         HOLI_BIN: '/inherited/holi',
         HOLI_AGENT_SESSION: 'inherited',
+        [JOB_ENV]: 'ffff0000',
       },
-      env: () => ({ HOLI_BIN: '/preset/holi', HOLI_AGENT_SESSION: 'preset' }),
+      env: () => ({
+        HOLI_BIN: '/preset/holi',
+        HOLI_AGENT_SESSION: 'preset',
+        [JOB_ENV]: 'eeee0000',
+      }),
     }) as JobsProvider
     const cmd = codex.capabilities.jobs.command({
       cwd: '/scratch/j1',
@@ -586,6 +591,7 @@ describe('the Codex job command', () => {
     expect(cmd?.env.PATH?.split(':')).not.toContain('/holi/bin')
     expect(cmd?.env.HOLI_BIN).toBeUndefined()
     expect(cmd?.env.HOLI_AGENT_SESSION).toBeUndefined()
+    expect(cmd?.env[JOB_ENV]).toBeUndefined()
     expect(cmd?.env.CODEX_HOME).toBe(join(state, 'codex-home'))
     const config = await readFile(join(state, 'codex-home/config.toml'), 'utf8')
     expect(config).not.toContain('mcp_servers')
@@ -2080,7 +2086,7 @@ describe('agent.scoped', () => {
     capabilities: { jobs: {} },
   } as unknown as AgentProvider
 
-  function table(providers: AgentProvider[]) {
+  function table(providers: AgentProvider[], fallback: 'claude' | 'codex' = 'claude') {
     const launch = vi.fn(async () => ({ ok: true as const, sessionId: 'abcd1234' }))
     const fence = vi.fn(async () => ({
       ok: true as const,
@@ -2097,7 +2103,7 @@ describe('agent.scoped', () => {
       terminals: {} as never,
       liveRemote: () => 'syv/vault',
       commitNow: async () => null,
-      defaultProvider: async () => 'claude',
+      defaultProvider: async () => fallback,
     })
     const ctx = { remote: 'syv/vault', root: '/v' } as unknown as CapabilityContext
     const entry = caps['agent.scoped']
@@ -2116,6 +2122,7 @@ describe('agent.scoped', () => {
     expect(await run({ ...ASK, model: 'claude-sonnet-5-5', provider: 'claude' })).toEqual({
       ok: true,
       sessionId: 'abcd1234',
+      provider: 'claude',
     })
     expect(fence).not.toHaveBeenCalled()
     expect(launch).toHaveBeenCalledWith({
@@ -2124,6 +2131,7 @@ describe('agent.scoped', () => {
       model: 'claude-sonnet-5-5',
       appendSystemPrompt: 'Make the app.',
       allow: scopeRules(ASK.scope),
+      permissions: 'guarded',
     })
   })
 
@@ -2143,6 +2151,13 @@ describe('agent.scoped', () => {
       }),
       expect.any(Function),
     )
+  })
+
+  it('runs on the default agent main reads when none is named, and answers which', async () => {
+    const { run, launch, fence } = table([claude, codex], 'codex')
+    expect(await run(ASK)).toMatchObject({ ok: true, provider: 'codex' })
+    expect(fence).toHaveBeenCalledOnce()
+    expect(launch).not.toHaveBeenCalled()
   })
 
   it('refuses an agent that cannot be fenced, never running another', async () => {

@@ -634,4 +634,383 @@ describe('mobile shell model', () => {
     retry.shell.cancel()
     await retrying
   })
+
+  it('retains sync ownership until cancellation settles', async () => {
+    const completion = deferred<never>()
+    const openVault = vi.fn(async (selection: { remote: string; branch: string }) => selection)
+    const coordinator = {
+      hasPendingDrafts: () => false,
+      workingCopyStatus: async () => ({ changes: [], merge: null }),
+      sync: (_metadata: unknown, options: { signal: AbortSignal }) => {
+        options.signal.addEventListener('abort', () => {})
+        return completion.promise
+      },
+    }
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      openVault,
+      syncFor: () =>
+        coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
+    })
+    await shell.restore()
+    expect(shell.getState().syncStatus).toBe('unknown')
+    const syncing = shell.syncVault()
+    expect(shell.getState().syncRunning).toBe(true)
+    shell.cancelSync()
+    expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+    expect(openVault).not.toHaveBeenCalled()
+    completion.reject(new AcquisitionCancelled())
+    await syncing
+    expect(shell.getState()).toMatchObject({ syncRunning: false, syncStatus: 'cancelled' })
+    shell.dispose()
+  })
+
+  it('observes pending local work and syncs only after an explicit settings action', async () => {
+    let pending = true
+    let syncCalls = 0
+    const coordinator = {
+      hasPendingDrafts: () => pending,
+      workingCopyStatus: async () => ({ changes: [], merge: null }),
+      sync: async () => {
+        syncCalls++
+        pending = false
+        return { pending: false }
+      },
+    }
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      syncFor: () =>
+        coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
+    })
+    await shell.restore()
+    await vi.waitFor(() => expect(shell.getState().syncStatus).toBe('pending'))
+    expect(syncCalls).toBe(0)
+    shell.showSettings()
+    await vi.waitFor(() => expect(shell.getState().syncStatus).toBe('pending'))
+    await shell.syncVault()
+    expect(syncCalls).toBe(1)
+    expect(shell.getState().syncStatus).toBe('complete')
+    shell.dispose()
+  })
+
+  function conflictShell() {
+    const inspection = {
+      id: 'merge-1',
+      remote: 'owner/repo',
+      branch: 'main',
+      nativeId: 'native-1',
+      headOID: 'a'.repeat(40),
+      incomingOID: 'b'.repeat(40),
+      baseOID: 'c'.repeat(40),
+      conflicts: [
+        {
+          base: { path: 'prior/note.md', oid: 'd'.repeat(40), mode: 0o100644 },
+          ours: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 },
+          theirs: null,
+        },
+      ],
+      oursEntries: {},
+      theirsEntries: {},
+      cleanEntries: {},
+      acknowledged: false,
+      acknowledgmentId: null,
+      acknowledgedEntries: null,
+    }
+    const inspectMerge = vi.fn(async () => inspection)
+    const readMergeSide =
+      vi.fn<() => Promise<import('../app/working-copy').RetainedMergeSideRead>>()
+    const coordinator = {
+      hasPendingDrafts: () => false,
+      workingCopyStatus: async (): Promise<{ changes: []; merge: { id: string } | null }> => ({
+        changes: [],
+        merge: null,
+      }),
+      inspectMerge,
+      readMergeSide,
+      abortMerge: vi.fn(async () => {}),
+      sync: vi.fn(async () => ({ pending: false })),
+    }
+    const model = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      syncFor: () =>
+        coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
+    })
+    return { ...model, inspection, inspectMerge, readMergeSide, coordinator }
+  }
+
+  const absent = { present: false, bytes: null, mode: null, oid: null } as const
+  const content = (...bytes: number[]) =>
+    ({ present: true, bytes: new Uint8Array(bytes), mode: 0o100644, oid: 'e'.repeat(40) }) as const
+
+  it('returns the exact coordinator review and requires its current object for acknowledgment', async () => {
+    const { shell, coordinator } = conflictShell()
+    const review = Object.freeze({ mergeId: 'merge-1', entries: {}, omissions: ['note.md'] })
+    const reviewMerge = vi.fn(async () => review)
+    const acknowledgeReviewedMerge = vi.fn(async () => ({
+      acknowledgmentId: 'ack-1',
+      mergeId: 'merge-1',
+      resultTreeOID: 'f'.repeat(40),
+    }))
+    Object.assign(coordinator, { reviewMerge, acknowledgeReviewedMerge })
+    await shell.restore()
+    const inspection = await shell.inspectRetainedMerge()
+    const returned = await shell.reviewRetainedMerge(inspection!)
+    expect(returned).toBe(review)
+    expect(returned?.omissions).toEqual(['note.md'])
+    expect(await shell.acknowledgeRetainedMerge({ ...review })).toBe(false)
+    expect(acknowledgeReviewedMerge).not.toHaveBeenCalled()
+    expect(await shell.acknowledgeRetainedMerge(review!)).toBe(true)
+    expect(await shell.acknowledgeRetainedMerge(review!)).toBe(false)
+    expect(acknowledgeReviewedMerge).toHaveBeenCalledOnce()
+    expect(acknowledgeReviewedMerge).toHaveBeenCalledWith(review)
+  })
+
+  it('drains recovery before allowing another action and requires fresh review after refusal', async () => {
+    const { shell, coordinator } = conflictShell()
+    const capture = deferred<void>()
+    const consent = deferred<void>()
+    const reviewMerge = async () => {
+      await capture.promise
+      return { mergeId: 'merge-1', entries: {}, omissions: [] }
+    }
+    const acknowledgeReviewedMerge = vi
+      .fn()
+      .mockReturnValueOnce(consent.promise)
+      .mockResolvedValue({ acknowledgmentId: 'ack-2' })
+    Object.assign(coordinator, { reviewMerge, acknowledgeReviewedMerge })
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    expect(await shell.reviewRetainedMerge({ ...inspected })).toBeNull()
+    inspected.id = 'another-merge'
+    expect(await shell.reviewRetainedMerge(inspected)).toBeNull()
+    inspected.id = 'merge-1'
+    const reviewing = shell.reviewRetainedMerge(inspected)
+    const checkBusy = async () => {
+      expect(await shell.abortRetainedMerge(inspected)).toBe(false)
+      expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+      await shell.syncVault()
+      expect(coordinator.sync).not.toHaveBeenCalled()
+    }
+    await checkBusy()
+    capture.resolve()
+    const review = (await reviewing)!
+    const acknowledging = shell.acknowledgeRetainedMerge(review)
+    await checkBusy()
+    consent.reject(new Error('result changed'))
+    await expect(acknowledging).rejects.toThrow()
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+    const retry = await shell.reviewRetainedMerge(inspected)
+    expect(await shell.acknowledgeRetainedMerge(retry!)).toBe(true)
+  })
+
+  it('retires retained consent after a new review, sync, A-B-A switch, and disposal', async () => {
+    const { shell, coordinator } = conflictShell()
+    const reviewMerge = vi.fn(async () => ({ mergeId: 'merge-1', entries: {}, omissions: [] }))
+    const acknowledgeReviewedMerge = vi.fn(async () => ({
+      acknowledgmentId: 'ack-1',
+      mergeId: 'merge-1',
+      resultTreeOID: 'f'.repeat(40),
+    }))
+    Object.assign(coordinator, { reviewMerge, acknowledgeReviewedMerge })
+    await shell.restore()
+    let inspection = await shell.inspectRetainedMerge()
+    const refreshed = await shell.reviewRetainedMerge(inspection!)
+    await shell.reviewRetainedMerge(inspection!)
+    expect(await shell.acknowledgeRetainedMerge(refreshed!)).toBe(false)
+
+    inspection = await shell.inspectRetainedMerge()
+    const beforeSync = await shell.reviewRetainedMerge(inspection!)
+    await shell.syncVault()
+    expect(await shell.acknowledgeRetainedMerge(beforeSync!)).toBe(false)
+
+    inspection = await shell.inspectRetainedMerge()
+    const beforeSwitch = await shell.reviewRetainedMerge(inspection!)
+    await shell.openVault({ remote: 'other/repo', branch: 'main' })
+    await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    expect(await shell.acknowledgeRetainedMerge(beforeSwitch!)).toBe(false)
+
+    inspection = await shell.inspectRetainedMerge()
+    const beforeDispose = await shell.reviewRetainedMerge(inspection!)
+    shell.dispose()
+    expect(await shell.acknowledgeRetainedMerge(beforeDispose!)).toBe(false)
+    expect(acknowledgeReviewedMerge).not.toHaveBeenCalled()
+  })
+
+  it('clears the conflict locally and ignores late side reads after abort', async () => {
+    const { shell, coordinator, readMergeSide } = conflictShell()
+    coordinator.workingCopyStatus = async () => ({ changes: [], merge: { id: 'merge-1' } })
+    await shell.restore()
+    const inspected = await shell.inspectRetainedMerge()
+    expect(shell.getState().syncStatus).toBe('conflict')
+    const pending = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(pending.promise)
+    const side = shell.readRetainedMergeSide('note.md', 'theirs')
+    await shell.abortRetainedMerge(inspected!)
+    pending.resolve(absent)
+    expect(await side).toBeNull()
+    expect(coordinator.abortMerge).toHaveBeenCalledWith('merge-1')
+    expect(shell.getState()).toMatchObject({ retainedMerge: undefined, syncStatus: 'unknown' })
+  })
+
+  it('retains recoverable evidence when a confirmed abort is refused', async () => {
+    const { shell, coordinator } = conflictShell()
+    await shell.restore()
+    const inspected = await shell.inspectRetainedMerge()
+    vi.mocked(coordinator.abortMerge).mockRejectedValueOnce(new Error('safe refusal'))
+    await expect(shell.abortRetainedMerge(inspected!)).rejects.toThrow()
+    expect(shell.getState().retainedMerge?.id).toBe('merge-1')
+  })
+
+  it('rejects stale abort confirmations after refresh, A-B-A activation, and disposal', async () => {
+    const { shell, coordinator } = conflictShell()
+    await shell.restore()
+    const refreshed = await shell.inspectRetainedMerge()
+    await shell.inspectRetainedMerge()
+    await shell.abortRetainedMerge(refreshed!)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+
+    const switched = await shell.inspectRetainedMerge()
+    await shell.openVault({ remote: 'other/repo', branch: 'main' })
+    await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    await shell.abortRetainedMerge(switched!)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+
+    const disposedConfirmation = await shell.inspectRetainedMerge()
+    shell.dispose()
+    await shell.abortRetainedMerge(disposedConfirmation!)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+  })
+
+  it('drains an abort before allowing duplicate aborts or selection changes', async () => {
+    const { shell, coordinator } = conflictShell()
+    await shell.restore()
+    const inspected = await shell.inspectRetainedMerge()
+    const completion = deferred<void>()
+    vi.mocked(coordinator.abortMerge).mockReturnValueOnce(completion.promise)
+    const first = shell.abortRetainedMerge(inspected!)
+    const duplicate = shell.abortRetainedMerge(inspected!)
+    await shell.syncVault()
+    expect(coordinator.sync).not.toHaveBeenCalled()
+    expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+    expect(coordinator.abortMerge).toHaveBeenCalledOnce()
+    completion.resolve()
+    await Promise.all([first, duplicate])
+  })
+
+  it('settles inspection across settings observation and rejects a different branch', async () => {
+    const { shell, inspection, inspectMerge } = conflictShell()
+    await shell.restore()
+    const pending = shell.inspectRetainedMerge()
+    shell.showSettings()
+    expect(await pending).toEqual(inspection)
+    inspectMerge.mockResolvedValueOnce({ ...inspection, branch: 'other' })
+    expect(await shell.inspectRetainedMerge()).toBeNull()
+    expect(shell.getState()).toMatchObject({
+      retainedMergeLoading: false,
+      retainedMerge: undefined,
+      retainedMergeError: expect.any(String),
+    })
+  })
+
+  it('isolates conflict paths and binary evidence from consumers', async () => {
+    const { shell, publish, readMergeSide } = conflictShell()
+    await shell.restore()
+    const result = await shell.inspectRetainedMerge()
+    result!.id = 'changed'
+    publish.mock.lastCall?.[0].retainedMerge.conflicts.splice(0)
+    expect(shell.getState().retainedMerge?.id).toBe('merge-1')
+    readMergeSide.mockResolvedValueOnce(content(0, 255))
+    const side = await shell.readRetainedMergeSide('note.md', 'ours')
+    side!.bytes!.fill(1)
+    shell.getState().retainedMergeSide!.value.bytes!.fill(2)
+    expect(shell.getState().retainedMergeSide?.value).toEqual(content(0, 255))
+  })
+
+  it('shows only the latest side, clearing bytes on failure and errors on retry', async () => {
+    const { shell, readMergeSide } = conflictShell()
+    await shell.restore()
+    await shell.inspectRetainedMerge()
+    readMergeSide
+      .mockResolvedValueOnce(content())
+      .mockResolvedValueOnce(absent)
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce(content())
+    const pending = shell.readRetainedMergeSide('note.md', 'ours')
+    const latest = shell.readRetainedMergeSide('note.md', 'theirs')
+    expect(await pending).toBeNull()
+    expect(await latest).toEqual(absent)
+    await shell.readRetainedMergeSide('prior/note.md', 'base')
+    expect(shell.getState()).toMatchObject({
+      retainedMergeSide: undefined,
+      retainedMergeError: expect.any(String),
+    })
+    await shell.readRetainedMergeSide('note.md', 'ours')
+    expect(shell.getState()).toMatchObject({
+      retainedMergeSide: { value: content() },
+      retainedMergeError: undefined,
+    })
+  })
+
+  it('discards late inspection failures and side reads after A-B-A activation', async () => {
+    const { shell, inspection, inspectMerge, readMergeSide } = conflictShell()
+    await shell.restore()
+    const back = async () => {
+      await shell.openVault({ remote: 'other/repo', branch: 'main' })
+      await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    }
+    const pending = deferred<typeof inspection>()
+    inspectMerge.mockReturnValueOnce(pending.promise)
+    const first = shell.inspectRetainedMerge()
+    await back()
+    pending.reject(new Error())
+    expect(await first).toBeNull()
+    expect(shell.getState().retainedMergeError).toBeUndefined()
+    expect(await shell.inspectRetainedMerge()).toEqual(inspection)
+    const side = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(side.promise)
+    const read = shell.readRetainedMergeSide('note.md', 'theirs')
+    await back()
+    side.resolve(absent)
+    expect(await read).toBeNull()
+    expect(shell.getState().retainedMergeSide).toBeUndefined()
+  })
+
+  it('retires reads on replacement inspection, sync and disposal', async () => {
+    const { shell, inspection, inspectMerge, readMergeSide } = conflictShell()
+    await shell.restore()
+    await shell.inspectRetainedMerge()
+    readMergeSide.mockResolvedValueOnce(absent)
+    const read = shell.readRetainedMergeSide('note.md', 'theirs')
+    inspectMerge.mockResolvedValueOnce({ ...inspection, id: 'replacement' })
+    await shell.inspectRetainedMerge()
+    expect(await read).toBeNull()
+    expect(shell.getState().retainedMerge?.id).toBe('replacement')
+    const pending = shell.inspectRetainedMerge()
+    await shell.syncVault()
+    expect(await pending).toBeNull()
+    const detached = shell.inspectRetainedMerge()
+    shell.dispose()
+    expect(await detached).toBeNull()
+  })
+
+  it('lets Back leave settings during sync and respects a confirmed push after late cancellation', async () => {
+    const completion = deferred<{ pending: boolean }>()
+    const coordinator = {
+      hasPendingDrafts: () => false,
+      workingCopyStatus: async () => ({ changes: [], merge: null }),
+      sync: () => completion.promise,
+    }
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      syncFor: () =>
+        coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
+    })
+    await shell.restore()
+    shell.showSettings()
+    const running = shell.syncVault()
+    shell.closeSecondary()
+    expect(shell.getState()).toMatchObject({ screen: 'notes', syncRunning: true })
+    shell.showSettings()
+    shell.cancelSync()
+    completion.resolve({ pending: false })
+    await running
+    expect(shell.getState()).toMatchObject({ syncRunning: false, syncStatus: 'complete' })
+    shell.dispose()
+  })
 })

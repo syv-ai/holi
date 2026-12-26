@@ -89,7 +89,6 @@ export function TurnReview(): React.JSX.Element | null {
       )}
     >
       <span className="flex w-full min-w-0 items-baseline justify-between gap-2 py-1">
-        {}
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span className="shrink-0 truncate text-foreground">{basename(file.path)}</span>
           {folder(file.path) !== '' && (
@@ -152,7 +151,6 @@ export function TurnReview(): React.JSX.Element | null {
             </p>
           )}
           <div className="border-t border-divider p-2">
-            {}
             <Button
               ref={keepRef}
               variant="secondary"

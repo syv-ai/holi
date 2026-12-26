@@ -133,7 +133,10 @@ describe.skipIf(process.platform === 'win32')('shell integration', () => {
       const { home, shim } = await rigHome()
       await writeFile(join(home, '.zshenv'), 'echo MINE_ENV\n')
       await writeFile(join(home, '.zprofile'), 'echo MINE_PROFILE\n')
-      await writeFile(join(home, '.zshrc'), "echo MINE_RC\nPROMPT='mine> '\n")
+      await writeFile(
+        join(home, '.zshrc'),
+        'echo MINE_RC\nPROMPT=\'mine> \'\nPATH="$PATH:/their/node"\n',
+      )
       await writeFile(join(home, '.zlogin'), 'echo MINE_LOGIN\n')
       const run = exec(
         '/usr/bin/perl',
@@ -148,14 +151,17 @@ describe.skipIf(process.platform === 'win32')('shell integration', () => {
         {
           cwd: home,
           env: {
-            PATH: process.env.PATH ?? '/usr/bin:/bin',
+            PATH: `${process.env.PATH ?? '/usr/bin:/bin'}:/holi bin/node`,
+            HOLI_LAST_ON_PATH: '/holi bin/node',
             HOME: home,
             HOLI_USER_ZDOTDIR: home,
             ZDOTDIR: join(shim, 'zsh'),
           },
         },
       )
-      run.child.stdin!.end('cd "a b/é"\necho "Z=${ZDOTDIR-unset} H=$HISTFILE"\nexit\n')
+      run.child.stdin!.end(
+        'cd "a b/é"\necho "Z=${ZDOTDIR-unset} H=$HISTFILE"\necho "P=$PATH L=${HOLI_LAST_ON_PATH-unset}"\nexit\n',
+      )
       const { stdout, stderr } = await run
       const out = stdout + stderr
       expect(out).toMatch(/MINE_ENV[\s\S]*MINE_PROFILE[\s\S]*MINE_RC[\s\S]*MINE_LOGIN/)
@@ -164,6 +170,7 @@ describe.skipIf(process.platform === 'win32')('shell integration', () => {
       expect(reported).toContain(home)
       expect(reported).toContain(join(home, 'a b', 'é'))
       expect(out).toContain(`Z=unset H=${home}/.zsh_history`)
+      expect(out).toMatch(/P=(?!.*holi bin.*holi bin).*:\/their\/node:\/holi bin\/node L=unset/)
     },
   )
 
@@ -173,17 +180,23 @@ describe.skipIf(process.platform === 'win32')('shell integration', () => {
       const { home, shim } = await rigHome()
       await writeFile(
         join(home, '.bash_profile'),
-        'echo MINE_PROFILE\nPROMPT_COMMAND="echo pc;  "\n',
+        'echo MINE_PROFILE\nPROMPT_COMMAND="echo pc;  "\nPATH="$PATH:/their/node"\n',
       )
       const run = exec('/bin/bash', ['--init-file', join(shim, 'bash-init.sh'), '-i'], {
         cwd: home,
-        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, LANG: 'en_US.UTF-8' },
+        env: {
+          PATH: `${process.env.PATH ?? '/usr/bin:/bin'}:/holi bin/node`,
+          HOLI_LAST_ON_PATH: '/holi bin/node',
+          HOME: home,
+          LANG: 'en_US.UTF-8',
+        },
       })
-      run.child.stdin!.end('cd "a b/é"\nexit\n')
+      run.child.stdin!.end('cd "a b/é"\necho "P=$PATH L=${HOLI_LAST_ON_PATH-unset}"\nexit\n')
       const { stdout, stderr } = await run
       const out = stdout + stderr
       expect(out).toContain('MINE_PROFILE')
       expect(out).toContain('pc')
+      expect(out).toMatch(/P=(?!.*holi bin.*holi bin).*:\/their\/node:\/holi bin\/node L=unset/)
       const reported = [...out.matchAll(/\x1b\]7;([^\x07]*)\x07/g)].map((m) => parseOsc7(m[1]!))
       expect(reported).toContain(join(home, 'a b', 'é'))
     },

@@ -25,6 +25,7 @@ export class VaultRegistry {
   constructor(file: string) {
     this.#store = jsonFileStore(file, (raw) => (Array.isArray(raw) ? raw.filter(isEntry) : []), {
       cache: true,
+      guard: { holds: 'list' },
     })
   }
 

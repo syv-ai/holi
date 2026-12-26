@@ -78,9 +78,10 @@ function capability(name: string, params: Record<string, unknown>): unknown {
     case 'google.contacts':
     case 'agent.sessions':
     case 'agent.terminals':
-    case 'agent.history':
     case 'agent.providers':
       return []
+    case 'agent.history':
+      return { sessions: [], gap: null }
     case 'agent.inbox':
       return { entries: [], unread: 0 }
     case 'skills.status':

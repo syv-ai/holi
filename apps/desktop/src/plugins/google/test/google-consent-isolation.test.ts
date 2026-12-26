@@ -81,6 +81,7 @@ async function rig(options: { delayClientRead?: boolean } = {}) {
   registry.register(
     GOOGLE_NAMESPACES,
     googleCapabilities({
+      sendQuestion: async () => {},
       accounts,
       dataFor: async () => null,
       settings: {

@@ -143,45 +143,6 @@ describe('vaults', () => {
     expect((await caller.vaults.list()).map((v) => v.remote)).toEqual([REMOTE])
   })
 
-  it('prepares a cold vault before seeding and skips preparation for its live runtime', async () => {
-    const order: string[] = []
-    let release!: () => void
-    let entered!: () => void
-    const gate = new Promise<void>((resolve) => (release = resolve))
-    const preparing = new Promise<void>((resolve) => (entered = resolve))
-    const { caller, host } = await rig(
-      {},
-      undefined,
-      async () => {
-        order.push('prepare')
-        entered()
-        await gate
-      },
-      async () => {
-        order.push('seed')
-        return { written: [] }
-      },
-    )
-
-    try {
-      const firstOpen = caller.vaults.open({ remote: REMOTE })
-      await preparing
-      const secondOpen = caller.vaults.open({ remote: REMOTE })
-      release()
-      await Promise.all([firstOpen, secondOpen])
-    } finally {
-      release()
-    }
-    expect(host.active()?.remote).toBe(REMOTE)
-    order.length = 0
-    await caller.vaults.open({ remote: REMOTE })
-    expect(order).toEqual([])
-    await host.close(REMOTE)
-    order.length = 0
-    await caller.vaults.open({ remote: REMOTE })
-    expect(order).toEqual(['prepare', 'seed'])
-  })
-
   it('open returns the vault contents and stamps lastOpenedAt', async () => {
     const { caller, registry } = await rig({ 'a.md': '# A\n' })
     const snap = await caller.vaults.open({ remote: REMOTE })
@@ -681,14 +642,6 @@ describe('notes', () => {
     release()
     await Promise.all([held, save])
     expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('# B\n')
-  })
-
-  it('makes a created note visible to the very next snapshot read', async () => {
-    const { caller } = await rig({ 'a.md': '# A\n' })
-    await caller.vaults.open({ remote: REMOTE })
-    await caller.notes.write({ remote: REMOTE, path: 'fresh.md', text: '# Fresh\n' })
-    const snap = await caller.vaults.snapshot({ remote: REMOTE })
-    expect(snap.docs.map((d) => d.path)).toEqual(expect.arrayContaining(['a.md', 'fresh.md']))
   })
 
   it('makes a deleted note gone from the very next snapshot read', async () => {

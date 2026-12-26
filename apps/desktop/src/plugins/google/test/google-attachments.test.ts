@@ -59,6 +59,7 @@ function rig() {
   registry.register(
     GOOGLE_NAMESPACES,
     googleCapabilities({
+      sendQuestion: async () => {},
       accounts: {
         sessionFor: async () => ({ accountSub: 'attachment-account' }),
         bindingFor: async () => ({

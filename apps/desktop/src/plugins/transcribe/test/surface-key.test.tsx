@@ -12,6 +12,7 @@ import {
   shownMeetingIdAtom,
   speechKeyAtom,
 } from '../renderer/state'
+import type { MeetingBlock, SpeechService } from '../shared/meeting'
 import { meeting, profile } from './meeting-fixture'
 
 const SYV = { url: null, model: null }
@@ -38,6 +39,8 @@ let status: SpeechKeyStatus = {
   elsewhere: false,
 }
 
+let blocked: MeetingBlock | undefined
+
 beforeEach(() => {
   status = { set: false, source: null, service: SYV, ready: false, elsewhere: false }
   run.mockReset()
@@ -46,7 +49,7 @@ beforeEach(() => {
       case 'meeting.key.status':
         return status
       case 'meeting.service.set': {
-        const { url, model } = JSON.parse(paramsJson ?? '{}') as SpeechKeyStatus['service']
+        const { url, model } = JSON.parse(paramsJson ?? '{}') as SpeechService
         const service = { url, model }
         status = { ...status, service, ready: status.set || service.url !== null }
         return status
@@ -58,15 +61,16 @@ beforeEach(() => {
         status = { set: false, source: null, service: SYV, ready: false, elsewhere: false }
         return { ok: true }
       case 'meeting.get':
-        return meeting
+        return { ...meeting, blocked }
       default:
         return { ok: true }
     }
   })
 })
 
-function show(opts: { key: SpeechKeyStatus; blocked?: 'no-key' | 'bad-key' }) {
+function show(opts: { key: SpeechKeyStatus; blocked?: MeetingBlock }) {
   status = opts.key
+  blocked = opts.blocked
   const store = createStore()
   store.set(activeRemoteAtom, 'syv/vault')
   store.set(profilesAtom, [profile])
@@ -199,6 +203,23 @@ test('a meeting waiting for a key shows its own fix instead of the notice', () =
   expect(
     within(fixes[0]!).getByText('Transcription is waiting for a speech key'),
   ).toBeInTheDocument()
+}, 15_000)
+
+test('a meeting whose speech service cannot be read has the person choose one', async () => {
+  show({
+    key: { set: false, source: null, service: null, ready: false, elsewhere: false },
+    blocked: 'no-service',
+  })
+  const alert = screen.getByRole('alert', { name: 'Speech service' })
+  await userEvent.click(within(alert).getByRole('button', { name: 'Choose…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Speech service' })
+  expect(within(dialog).getByRole('radio', { name: 'syv.ai' })).not.toBeChecked()
+  expect(within(dialog).getByRole('radio', { name: 'Another service' })).not.toBeChecked()
+  expect(within(dialog).queryByLabelText(/key/i)).toBeNull()
+
+  await userEvent.click(within(dialog).getByRole('radio', { name: 'syv.ai' }))
+  await waitFor(() => expect(calls('meeting.service.set')).toEqual([{ ...SYV, moveKey: false }]))
+  expect(await within(dialog).findByLabelText('syv.ai speech key')).toBeInTheDocument()
 }, 15_000)
 
 test('the header’s control says where the key comes from, and removes this Mac’s', async () => {

@@ -217,7 +217,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
   const zone = deps.zone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone)
   const log = deps.log ?? ((message: string) => console.warn(`[google scheduled send] ${message}`))
   const file = join(deps.userData, 'google-scheduled-sends.json')
-  const store = jsonFileStore<ScheduleFile>(file, parse, { mode: 0o600 })
+  const store = jsonFileStore<ScheduleFile>(file, parse, { mode: 0o600, guard: false })
   const recoveryKey = resolve(file)
   const listeners = new Set<(remote: string) => void>()
   const heldListeners = new Set<(remote: string) => void>()

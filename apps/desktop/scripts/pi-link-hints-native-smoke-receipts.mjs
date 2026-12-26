@@ -24,6 +24,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const owner = stagesForReceipt[0]?.owner
     const native = stagesForReceipt[0]?.native
     const launch = stagesForReceipt[0]?.launch
+    const modelIndex = Array.isArray(launch?.argv) ? launch.argv.indexOf('--model') : -1
     const validNative = (identity) =>
       Number.isSafeInteger(identity?.pid) &&
       identity.pid > 1 &&
@@ -65,8 +66,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       Number.isSafeInteger(stage.launch?.contextIndex) &&
       stage.launch.contextIndex >= 0 &&
       Array.isArray(stage.launch?.argv) &&
-      stage.launch.argv.length > 0 &&
-      stage.launch.argv.every((arg) => typeof arg === 'string') &&
+      stage.launch.argv.every((arg) => typeof arg === 'string' && !arg.startsWith('--model=')) &&
       stage.launchCount === stagesForReceipt[0]?.launchCount
     const sameIdentity = (stage) =>
       sameJson(stage.owner, owner) &&
@@ -84,6 +84,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
         ? interruptedWrites.slice(prefix.length)
         : null
     const prompt = `Recovery ${receipt?.path}-${receipt?.theme}`
+    const recoveryDelta = Array.isArray(recoveryWrites)
+      ? recoveryWrites.slice(interruptedWrites?.length)
+      : []
     const escape = receipt?.escape
     const modifiers = escape?.modifiers
     const recognizedText = (strings, expectedText) => {
@@ -102,9 +105,12 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !validNative(native) ||
       !Number.isSafeInteger(launch?.pid) ||
       launch.pid !== native.pid ||
-      !Array.isArray(launch?.argv) ||
+      modelIndex < 0 ||
+      launch.argv[modelIndex + 1] !== 'openai/fixture-model' ||
+      launch.argv.lastIndexOf('--model') !== modelIndex ||
       !Number.isSafeInteger(launch?.contextIndex) ||
       !Number.isSafeInteger(stagesForReceipt[0]?.launchCount) ||
+      stagesForReceipt[0].launchCount < 1 ||
       !validStage(stagesForReceipt[0], 1, 1, false, false) ||
       !validStage(stagesForReceipt[1], 1, 1, true, false) ||
       !validStage(stagesForReceipt[2], 2, 2, true, true) ||
@@ -116,9 +122,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !validWrites(recoveryWrites) ||
       recoveryWrites.length < interruptedWrites.length ||
       !interruptedWrites.every((write, index) => sameJson(write, recoveryWrites[index])) ||
-      recoveryWrites
-        .slice(interruptedWrites.length)
-        .some((write) => write.id !== owner.terminalId) ||
+      recoveryDelta.some((write) => write.id !== owner.terminalId) ||
+      recoveryDelta.map((write) => write.data).join('') !== prompt + '\r' ||
       escape?.key !== 'Escape' ||
       escape.code !== 'Escape' ||
       escape.trusted !== true ||

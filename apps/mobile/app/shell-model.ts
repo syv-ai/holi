@@ -3,9 +3,20 @@ type ShellSignal = ReturnType<typeof createCancellation>['signal']
 import type { createGitHubCredentials } from './github-credentials'
 import type { VaultSelection } from './vault-selection-registry'
 import type { GitHubRepository } from './github-repositories'
-import { isAcquisitionCancelled } from './working-copy'
+import {
+  isAcquisitionCancelled,
+  type RetainedMergeInspection,
+  type RetainedMergeSide,
+  type RetainedMergeSideRead,
+  type MergeResultEntries,
+} from './working-copy'
 
 type Credentials = ReturnType<typeof createGitHubCredentials>
+type RetainedMergeReview = {
+  mergeId: string
+  entries: MergeResultEntries
+  omissions: readonly string[]
+}
 export type ShellState = {
   credentialAvailable: boolean
   credentialError?: string
@@ -28,6 +39,20 @@ export type ShellState = {
   acquisitionLoading: boolean
   acquisitionCancelling: boolean
   acquisitionError?: string
+  syncStatus:
+    | 'unknown'
+    | 'pending'
+    | 'syncing'
+    | 'offline'
+    | 'cancelled'
+    | 'conflict'
+    | 'permission'
+    | 'complete'
+  syncRunning: boolean
+  retainedMerge?: RetainedMergeInspection
+  retainedMergeLoading: boolean
+  retainedMergeError?: string
+  retainedMergeSide?: { path: string; side: RetainedMergeSide; value: RetainedMergeSideRead }
 }
 export type ShellDependencies = {
   credentials: () => Credentials
@@ -40,6 +65,7 @@ export type ShellDependencies = {
   listBranches(remote: string, signal: ShellSignal): Promise<string[]>
   acquireVault(selection: VaultSelection, signal: ShellSignal): Promise<VaultSelection>
   notesFor(selection: VaultSelection): import('./notes-browser').NotesBrowser
+  syncFor?(selection: VaultSelection): ReturnType<typeof import('./note-drafts').createNoteDrafts>
 }
 
 export function createMobileShell(deps: ShellDependencies, publish: (state: ShellState) => void) {
@@ -56,6 +82,9 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     discoveryLoading: false,
     acquisitionLoading: false,
     acquisitionCancelling: false,
+    syncStatus: 'unknown',
+    syncRunning: false,
+    retainedMergeLoading: false,
   }
   let generation = 0
   let restoreGeneration = 0
@@ -65,35 +94,312 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   let discoveryController: ReturnType<typeof createCancellation> | undefined
   let acquisitionController: ReturnType<typeof createCancellation> | undefined
   let acquisitionPromise: Promise<void> | undefined
+  let syncController: ReturnType<typeof createCancellation> | undefined
+  let syncPromise: Promise<void> | undefined
+  let syncGeneration = 0
+  let mergeGeneration = 0
+  let recoveryRunning = false
   let disposed = false
-  const switchBusy = () => openingVault || state.acquisitionLoading
+  let currentInspection: RetainedMergeInspection | undefined
+  let currentReview: RetainedMergeReview | undefined
+  const switchBusy = () =>
+    openingVault || state.acquisitionLoading || state.syncRunning || recoveryRunning
+  const copyMerge = (merge: RetainedMergeInspection): RetainedMergeInspection =>
+    JSON.parse(JSON.stringify(merge))
+  const copySide = (value: RetainedMergeSideRead): RetainedMergeSideRead =>
+    value.present ? { ...value, bytes: new Uint8Array(value.bytes) } : { ...value }
+  const getState = (): ShellState => ({
+    ...state,
+    retainedMerge: state.retainedMerge && copyMerge(state.retainedMerge),
+    retainedMergeSide: state.retainedMergeSide && {
+      ...state.retainedMergeSide,
+      value: copySide(state.retainedMergeSide.value),
+    },
+    remembered: state.remembered.map((selection) => ({ ...selection })),
+    repositories: state.repositories.map((repository) => ({
+      ...repository,
+      owner: { ...repository.owner },
+    })),
+    branches: [...state.branches],
+    repository: state.repository
+      ? { ...state.repository, owner: { ...state.repository.owner } }
+      : undefined,
+    vault: state.vault ? { ...state.vault } : null,
+  })
   const emit = () => {
-    if (!disposed)
-      publish({
-        ...state,
-        remembered: state.remembered.map((selection) => ({ ...selection })),
-        repositories: state.repositories.map((repository) => ({
-          ...repository,
-          owner: { ...repository.owner },
-        })),
-        branches: [...state.branches],
-        repository: state.repository
-          ? { ...state.repository, owner: { ...state.repository.owner } }
-          : undefined,
-        vault: state.vault ? { ...state.vault } : null,
-      })
+    if (!disposed) publish(getState())
   }
   const invalidate = () => {
     generation++
     state = { ...state, auth: 'idle', code: undefined, verificationUri: undefined }
     return generation
   }
+  const selectionKey = (selection: VaultSelection) =>
+    JSON.stringify([selection.remote.toLowerCase(), selection.branch])
+  const observeSync = async (selection: VaultSelection) => {
+    const request = ++syncGeneration
+    const key = selectionKey(selection)
+    const previous = state.syncStatus
+    state = { ...state, syncStatus: 'unknown' }
+    emit()
+    try {
+      const coordinator = deps.syncFor?.(selection)
+      if (!coordinator) return
+      const status = await coordinator.workingCopyStatus?.()
+      const pending = coordinator.hasPendingDrafts() || !!status?.changes.length
+      if (
+        request !== syncGeneration ||
+        disposed ||
+        !state.vault ||
+        selectionKey(state.vault) !== key
+      )
+        return
+      state = {
+        ...state,
+        syncStatus: status?.merge
+          ? 'conflict'
+          : pending
+            ? 'pending'
+            : previous === 'complete'
+              ? 'complete'
+              : 'unknown',
+      }
+    } catch {
+      if (
+        request === syncGeneration &&
+        !disposed &&
+        state.vault &&
+        selectionKey(state.vault) === key
+      )
+        state = { ...state, syncStatus: 'pending' }
+    }
+    emit()
+  }
+  const invalidateMergeInspection = () => {
+    currentInspection = undefined
+    currentReview = undefined
+    mergeGeneration++
+    state = {
+      ...state,
+      retainedMerge: undefined,
+      retainedMergeLoading: false,
+      retainedMergeError: undefined,
+      retainedMergeSide: undefined,
+    }
+  }
   const activateVault = (vault: VaultSelection) => {
+    invalidateMergeInspection()
     const sameVault = state.vault?.remote === vault.remote && state.vault.branch === vault.branch
     const browser = sameVault && state.browser ? state.browser : deps.notesFor(vault)
     const previous = state.browser
-    state = { ...state, vault, browser, screen: 'notes', vaultLoading: false }
+    state = {
+      ...state,
+      syncStatus: sameVault ? state.syncStatus : 'unknown',
+      vault,
+      browser,
+      screen: 'notes',
+      vaultLoading: false,
+    }
     if (previous !== browser) previous?.dispose()
+    void observeSync(vault)
+  }
+  const syncVault = async () => {
+    const selection = state.vault
+    if (!selection || disposed || switchBusy() || !deps.syncFor) return
+    const key = selectionKey(selection)
+    const coordinator = deps.syncFor(selection)
+    const controller = (syncController = createCancellation())
+    const request = ++syncGeneration
+    invalidateMergeInspection()
+    state = { ...state, syncRunning: true, syncStatus: 'syncing' }
+    emit()
+    const promise = coordinator
+      .sync(
+        {
+          message: 'Sync mobile vault',
+          author: { name: 'Holi Mobile', email: 'mobile@localhost' },
+        },
+        { signal: controller.signal },
+      )
+      .then((result) => {
+        if (
+          request !== syncGeneration ||
+          disposed ||
+          !state.vault ||
+          selectionKey(state.vault) !== key
+        )
+          return
+        const pending = result.pending || coordinator.hasPendingDrafts()
+        state = {
+          ...state,
+          syncStatus: pending ? 'pending' : 'complete',
+        }
+      })
+      .catch((error: unknown) => {
+        if (
+          request !== syncGeneration ||
+          disposed ||
+          !state.vault ||
+          selectionKey(state.vault) !== key
+        )
+          return
+        const failure =
+          typeof error === 'object' && error !== null && 'syncFailure' in error
+            ? (error as { syncFailure?: string }).syncFailure
+            : undefined
+        state = {
+          ...state,
+          syncStatus: isAcquisitionCancelled(error)
+            ? 'cancelled'
+            : failure === 'conflict'
+              ? 'conflict'
+              : failure === 'transport'
+                ? 'offline'
+                : failure === 'permission'
+                  ? 'permission'
+                  : 'pending',
+        }
+      })
+      .finally(() => {
+        if (syncController === controller) syncController = undefined
+        if (request === syncGeneration && !disposed) {
+          state = { ...state, syncRunning: false }
+          emit()
+        }
+        if (syncPromise === promise) syncPromise = undefined
+      })
+    syncPromise = promise
+    await promise
+  }
+  const cancelSync = () => {
+    if (!syncController) return
+    syncController.abort()
+  }
+  const inspectRetainedMerge = async () => {
+    const selection = state.vault
+    if (!selection || disposed || switchBusy() || !deps.syncFor) return null
+    invalidateMergeInspection()
+    const request = mergeGeneration
+    state = { ...state, retainedMergeLoading: true }
+    emit()
+    try {
+      const merge = await deps.syncFor(selection).inspectMerge()
+      if (disposed || request !== mergeGeneration) return null
+      if (merge && selectionKey(merge) !== selectionKey(selection))
+        throw new Error('Unexpected merge selection')
+      state = {
+        ...state,
+        retainedMerge: merge ? copyMerge(merge) : undefined,
+        retainedMergeLoading: false,
+      }
+      const inspected = merge ? copyMerge(merge) : null
+      currentInspection = inspected ?? undefined
+      emit()
+      return inspected
+    } catch {
+      if (!disposed && request === mergeGeneration) {
+        state = {
+          ...state,
+          retainedMergeLoading: false,
+          retainedMergeError: 'Retained merge evidence could not be read.',
+        }
+        emit()
+      }
+      return null
+    }
+  }
+  const recoveryFor = (inspection: RetainedMergeInspection | undefined) => {
+    const selection = state.vault
+    if (
+      !selection ||
+      disposed ||
+      state.vaultLoading ||
+      switchBusy() ||
+      !inspection ||
+      inspection !== currentInspection ||
+      inspection.id !== state.retainedMerge?.id ||
+      selectionKey(inspection) !== selectionKey(selection)
+    )
+      return null
+    return deps.syncFor?.(selection)
+  }
+  const reviewRetainedMerge = async (inspection: RetainedMergeInspection) => {
+    const coordinator = recoveryFor(inspection)
+    if (!coordinator) return null
+    const mergeId = inspection.id
+    currentReview = undefined
+    recoveryRunning = true
+    try {
+      const review = await coordinator.reviewMerge(mergeId)
+      if (disposed || inspection !== currentInspection || review.mergeId !== mergeId) return null
+      currentReview = review
+      return review
+    } finally {
+      recoveryRunning = false
+      emit()
+    }
+  }
+  const acknowledgeRetainedMerge = async (review: RetainedMergeReview) => {
+    if (!currentReview || review !== currentReview || review.mergeId !== currentInspection?.id)
+      return false
+    const coordinator = recoveryFor(currentInspection)
+    if (!coordinator) return false
+    currentReview = undefined
+    recoveryRunning = true
+    try {
+      await coordinator.acknowledgeReviewedMerge(review)
+      return !disposed
+    } finally {
+      recoveryRunning = false
+      emit()
+    }
+  }
+  const abortRetainedMerge = async (inspection: RetainedMergeInspection) => {
+    const coordinator = recoveryFor(inspection)
+    if (!coordinator) return false
+    currentReview = undefined
+    recoveryRunning = true
+    ++mergeGeneration
+    try {
+      await coordinator.abortMerge(inspection.id)
+      if (!disposed) {
+        invalidateMergeInspection()
+        ++syncGeneration
+        state = { ...state, syncStatus: 'unknown' }
+      }
+      return true
+    } finally {
+      recoveryRunning = false
+      emit()
+    }
+  }
+  const readRetainedMergeSide = async (path: string, side: RetainedMergeSide) => {
+    const selection = state.vault
+    const merge = state.retainedMerge
+    if (!selection || !merge || disposed || switchBusy() || !deps.syncFor) return null
+    if (
+      !merge.conflicts.some(
+        (item) =>
+          item.base?.path === path || item.ours?.path === path || item.theirs?.path === path,
+      )
+    )
+      return null
+    const request = ++mergeGeneration
+    state = { ...state, retainedMergeSide: undefined, retainedMergeError: undefined }
+    emit()
+    try {
+      const value = await deps.syncFor(selection).readMergeSide(merge.id, path, side)
+      if (disposed || request !== mergeGeneration) return null
+      state = { ...state, retainedMergeSide: { path, side, value: copySide(value) } }
+      emit()
+      return value
+    } catch {
+      if (!disposed && request === mergeGeneration) {
+        state = { ...state, retainedMergeError: 'Retained merge side could not be read.' }
+        emit()
+      }
+      return null
+    }
   }
   const restore = async () => {
     if (switchBusy()) return
@@ -284,6 +590,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       emit()
       await acquisitionPromise
     }
+    if (syncController) {
+      syncController.abort()
+      await syncPromise
+    }
     invalidate()
     try {
       const credentials = activeCredentials ?? deps.credentials()
@@ -318,6 +628,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const acquireVault = async () => {
     if (!state.repository || !state.branch || switchBusy() || state.discoveryLoading) return
+    invalidateMergeInspection()
     const repository = { ...state.repository, owner: { ...state.repository.owner } }
     const branch = state.branch
     ++restoreGeneration
@@ -403,7 +714,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const closePicker = () => {
-    if (switchBusy()) return
+    if (switchBusy() && state.screen !== 'settings') return
     invalidateDiscovery()
     state = {
       ...state,
@@ -429,6 +740,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       return { ...snapshot }
     }
     ++restoreGeneration
+    invalidateMergeInspection()
     openingVault = true
     state = { ...state, screen: 'vaults', vaultLoading: true, vaultError: undefined }
     emit()
@@ -458,10 +770,11 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const showSettings = () => {
-    if (switchBusy()) return
+    if (openingVault || state.acquisitionLoading) return
     invalidateDiscovery()
     state = { ...state, screen: 'settings' }
     emit()
+    if (state.vault && !state.syncRunning) void observeSync(state.vault)
   }
   const closeSecondary = () => {
     if (state.screen === 'settings' || state.screen === 'vaults') closePicker()
@@ -476,6 +789,13 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     chooseBranch,
     acquireVault,
     cancelAcquisition,
+    syncVault,
+    cancelSync,
+    inspectRetainedMerge,
+    readRetainedMergeSide,
+    abortRetainedMerge,
+    reviewRetainedMerge,
+    acknowledgeRetainedMerge,
     backToRepositories,
     closePicker,
     signIn,
@@ -483,23 +803,13 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     openVerification,
     signOut,
     openVault,
-    getState: () => ({
-      ...state,
-      remembered: state.remembered.map((selection) => ({ ...selection })),
-      repositories: state.repositories.map((repository) => ({
-        ...repository,
-        owner: { ...repository.owner },
-      })),
-      branches: [...state.branches],
-      repository: state.repository
-        ? { ...state.repository, owner: { ...state.repository.owner } }
-        : undefined,
-      vault: state.vault ? { ...state.vault } : null,
-    }),
+    getState,
     dispose() {
       invalidateDiscovery()
       ++restoreGeneration
       if (acquisitionController) acquisitionController.abort()
+      if (syncController) syncController.abort()
+      ++syncGeneration
       state.browser?.dispose()
       state = { ...state, browser: null }
       invalidate()

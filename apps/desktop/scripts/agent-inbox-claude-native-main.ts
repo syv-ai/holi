@@ -193,7 +193,8 @@ async function run() {
     if (name === 'agent.sessions')
       return [...ctx.sessions.sessions(), ...ctx.ptySessions.sessions()]
     if (name === 'agent.terminals') return ctx.terminals.list()
-    if (name === 'agent.history' || name === 'agent.turns') return []
+    if (name === 'agent.history') return { sessions: [], gap: null }
+    if (name === 'agent.turns') return []
     const capability = (
       capabilities as Record<
         string,

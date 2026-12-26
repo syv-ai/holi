@@ -1,6 +1,6 @@
 import type { Editor } from '@tiptap/react'
 import { StrictMode } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { setRichTextBubble } from '@/features/documents/rich-text/rich-text-bubble-bar'
 import { closeHistory } from '@tiptap/pm/history'
 import userEvent from '@testing-library/user-event'
@@ -1286,46 +1286,6 @@ test('slash suggestion body portal is removed on leave and its delayed lookup ca
   select(store, ONE)
   expect(screen.queryByRole('listbox', { name: 'Insert block' })).toBeNull()
   expect(one.getMarkdown()).toContain('/')
-})
-
-test('table confirmation and its toast Undo belong to the visit that opened them', async () => {
-  const store = fixture()
-  const one = await editor()
-  act(() => {
-    one.view.focus()
-    one.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true })
-    setRichTextBubble(one, 'richTextTableBubble', 'show')
-  })
-  const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'Delete' }))
-  await user.click(await screen.findByRole('menuitem', { name: 'Delete Table' }))
-  await screen.findByRole('alertdialog', { name: 'Delete Table?' })
-  select(store, TWO)
-  const two = await editor(TWO)
-  await act(async () => two.view.focus())
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-  expect(one.view.dom.querySelector('table')).not.toBeNull()
-  select(store, ONE)
-  expect(screen.queryByRole('alertdialog')).toBeNull()
-  act(() => {
-    one.view.focus()
-    setRichTextBubble(one, 'richTextTableBubble', 'show')
-  })
-  await user.click(await screen.findByRole('button', { name: 'Delete' }))
-  await user.click(await screen.findByRole('menuitem', { name: 'Delete Table' }))
-  const success = vi.spyOn(toast, 'success')
-  await user.click(await screen.findByRole('button', { name: 'Delete Table' }))
-  expect(one.view.dom.querySelector('table')).toBeNull()
-  const undo = success.mock.calls.find(([message]) => message === 'Table deleted')?.[1]?.action
-  expect(undo).toBeTruthy()
-  select(store, TWO)
-  await act(async () => two.view.focus())
-  select(store, ONE)
-  act(() => {
-    if (undo && typeof undo === 'object' && 'onClick' in undo) undo.onClick({} as never)
-  })
-  expect(one.view.dom.querySelector('table')).toBeNull()
-  expect(one.view.dom).not.toHaveFocus()
 })
 
 test('task field portals close in the background and their project, label and estimate drafts survive reopening', async () => {

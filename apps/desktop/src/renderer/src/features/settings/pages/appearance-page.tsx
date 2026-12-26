@@ -54,7 +54,6 @@ export function AppearancePage() {
           onChange={(next) => void write('colorScheme', next)}
         />
       </SettingsFieldRow>
-      {}
       {isMac() ? (
         <SettingsFieldRow
           settingKey="windowGlass"

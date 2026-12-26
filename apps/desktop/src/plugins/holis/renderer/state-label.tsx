@@ -27,7 +27,6 @@ export function StateLabel({
   if (state === 'working') {
     return (
       <span className={cn('inline-flex shrink-0 items-center gap-1 text-foreground', className)}>
-        {}
         <LoaderCircle className="size-3 motion-orbit" />
         Working…
       </span>

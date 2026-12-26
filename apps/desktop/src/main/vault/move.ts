@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { rewriteWikiLinksMulti, vaultRelPath } from '@holi/shared'
 import { moveNoteComments } from './note-comments'
 import { isScratchpadPath } from './scratchpad'
@@ -8,6 +8,7 @@ import {
   carryFolder,
   listFiles,
   lockPath,
+  refuseLinked,
   removeDocFile,
   withFileLock,
   withFileLocks,
@@ -46,6 +47,10 @@ export function moveNotes(
 ): Promise<Moved> {
   return oneMoveAtATime(async () => {
     await refuseUnconfirmedShare(root, share, moves, folders)
+    for (const folder of folders) {
+      await refuseLinked(root, vaultRelPath(folder.from))
+      await refuseLinked(root, vaultRelPath(folder.to))
+    }
     const moved = await moveNow(root, moves)
     for (const folder of folders) {
       await carryFolder(root, vaultRelPath(folder.from), vaultRelPath(folder.to))
@@ -75,22 +80,27 @@ async function moveLocked(
   root: string,
   map: Map<string, string>,
 ): Promise<{ rewritten: { path: string; count: number }[]; linksOnly: string[] }> {
+  for (const [from, to] of map) {
+    await refuseLinked(root, vaultRelPath(from))
+    await refuseLinked(root, vaultRelPath(to))
+  }
+
   const rewritten: { path: string; count: number }[] = []
   const linksOnly: string[] = []
-  const planned: { dest: string; data: string | Uint8Array }[] = []
+  const planned = new Map<string, { dest: string; data: string | Uint8Array }>()
 
   for (const path of await listFiles(root)) {
     const dest = map.get(path)
     if (!path.endsWith('.md')) {
       if (dest !== undefined) {
-        planned.push({ dest, data: await readFile(absPathFor(root, vaultRelPath(path))) })
+        planned.set(path, { dest, data: await readFile(absPathFor(root, vaultRelPath(path))) })
       }
       continue
     }
     const protectedMove = isScratchpadPath(path) || (dest !== undefined && isScratchpadPath(dest))
     if (protectedMove) {
       if (dest !== undefined) {
-        planned.push({ dest, data: await readFile(absPathFor(root, vaultRelPath(path))) })
+        planned.set(path, { dest, data: await readFile(absPathFor(root, vaultRelPath(path))) })
       }
       continue
     }
@@ -101,10 +111,29 @@ async function moveLocked(
       continue
     }
     if (count > 0) rewritten.push({ path: dest, count })
-    planned.push({ dest, data: next })
+    planned.set(path, { dest, data: next })
   }
 
-  for (const from of map.keys()) await removeDocFile(root, vaultRelPath(from))
-  for (const p of planned) await writeAtomic(root, vaultRelPath(p.dest), p.data)
+  const destinations = new Set<string>()
+  for (const start of planned.keys()) {
+    const chain = []
+    let path = start
+    while (planned.has(path)) {
+      const entry = planned.get(path)!
+      chain.push(entry)
+      planned.delete(path)
+      path = entry.dest
+    }
+    for (const p of chain.reverse()) {
+      const dest = vaultRelPath(p.dest)
+      await writeAtomic(root, dest, p.data, () => refuseLinked(root, dest))
+      destinations.add(await realpath(absPathFor(root, dest)))
+    }
+  }
+  for (const from of map.keys()) {
+    const rel = vaultRelPath(from)
+    await refuseLinked(root, rel)
+    if (!destinations.has(await realpath(absPathFor(root, rel)))) await removeDocFile(root, rel)
+  }
   return { rewritten, linksOnly }
 }

@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import {
   jsonFileStore,
   readVaultEnv,
-  readVaultSettings,
+  readDefaultAgent,
   type MainPlugin,
 } from '../../../main/plugin-api'
 import { TRANSCRIBE_INFO } from '../info'
@@ -11,7 +11,7 @@ import { createMeetings } from './engine'
 import { createProfiles, parseProfilesFile } from './profiles'
 import type { Launched } from './scribe'
 import { createSpeechKey } from './speech-key'
-import { parseServiceFile } from './speech-service'
+import { createSpeechServices } from './speech-service'
 import { createSileroVad, dataUrlBytes } from './silero'
 import SILERO_VAD from './assets/silero-vad.onnx?url&inline'
 import { readVaultHead, removeVaultFiles, vaultFolderExists, writeVaultText } from './vault-write'
@@ -28,7 +28,7 @@ export const transcribeMain: MainPlugin = {
     )
     const { speechKeyStore } = await import('./electron')
     const fetchImpl = (url: string, init: RequestInit) => fetch(url, init)
-    const services = jsonFileStore(join(ctx.userData, 'speech-service.json'), parseServiceFile)
+    const services = createSpeechServices(join(ctx.userData, 'speech-service.json'))
     const speechKey = createSpeechKey({
       store: speechKeyStore(ctx.userData, ctx.credentials),
       vaultEnv: () => readVaultEnv(ctx.root),
@@ -66,7 +66,7 @@ export const transcribeMain: MainPlugin = {
         },
         sendToHoli: async (args) => (await ctx.call('holis.send', args)) as { sessionId: string },
       },
-      provider: async () => (await readVaultSettings(ctx.root)).agentProvider,
+      provider: () => readDefaultAgent(ctx.root),
       log: (level, message) =>
         level === 'debug' ? console.debug(`[transcribe] ${message}`) : ctx.log(level, message),
       vad: createSileroVad({

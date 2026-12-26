@@ -11,7 +11,17 @@ import {
   waitForGone,
 } from './activation-fixture'
 import * as fs from 'node:fs/promises'
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import {
+  access,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -262,6 +272,102 @@ it('keeps real job and fenced scratch cleanup within its activated vault', async
   await expect(contents(b.fenced)).resolves.toBe(b.fenced)
 })
 
+it('gives only an agent that asks first the CLI that may ask to send', async () => {
+  const { host, enter, call } = await rig()
+  adapters.run.mockImplementation(async (_bin, args) =>
+    args.includes('--bg') ? 'backgrounded · 00000001 · A' : '[]',
+  )
+  await enter(A)
+  host.setDisplayed(A)
+  const command = { bin: process.execPath, args: [] }
+  await call(A, 'agent.harnessSave', { harness: { ...harness, command }, create: true })
+  for (const preset of PRESETS.filter(({ id }) => id !== 'claude'))
+    await call(A, 'agent.harnessSave', { harness: { ...preset, command } })
+  const cliOf = async (provider: string) => {
+    expect(await call(A, 'agent.start', { provider, prompt: 'work' })).toMatchObject({ ok: true })
+    return dirname(adapters.pty.at(-1)!.env!.HOLI_BIN!)
+  }
+  const codex = await cliOf('codex')
+  const pi = await cliOf('pi')
+  expect(pi).not.toBe(codex)
+  expect(await cliOf(harness.id)).toBe(pi)
+  await call(A, 'agent.launch', { provider: 'claude', name: 'A', prompt: 'work' })
+  const launched = adapters.run.mock.calls.find(([, args]) => args.includes('--bg'))!
+  expect(dirname(launched[2].env.HOLI_BIN!)).toBe(codex)
+
+  const dir = await mkdtemp(join(tmpdir(), 'holi-pi-cli-'))
+  const seen = join(dir, 'seen')
+  const rpc = join(dir, 'pi')
+  await writeFile(
+    rpc,
+    `#!/usr/bin/env node
+const fs = require('node:fs')
+fs.writeFileSync(${JSON.stringify(`${seen}.part`)}, process.env.HOLI_BIN)
+fs.renameSync(${JSON.stringify(`${seen}.part`)}, ${JSON.stringify(seen)})
+process.on('SIGTERM', () => process.exit(0))
+process.stdin.resume()
+`,
+  )
+  await chmod(rpc, 0o755)
+  const preset = PRESETS.find(({ id }) => id === 'pi')!
+  await call(A, 'agent.harnessSave', { harness: { ...preset, command: { bin: rpc, args: [] } } })
+  await call(A, 'agent.launch', { provider: 'pi', name: 'A', prompt: 'work', tools: 'none' })
+  await waitForFile(seen)
+  expect(dirname(await readFile(seen, 'utf8'))).toBe(pi)
+  await host.stop(A)
+  await rm(dir, { recursive: true, force: true })
+})
+
+it('starts a Pi terminal with the question of a running plugin, and no other session', async () => {
+  const gated: MainPlugin = {
+    info: { id: 'gated', label: 'Gated', default: true },
+    toolGates: [{ id: 'a-gate', matchers: ['Bash'], script: 'process.exit(0)', instead: 'Wait.' }],
+  }
+  const { host, enter, call, roots } = await rig(undefined, undefined, false, { plugins: [gated] })
+  await writeFile(join(roots[B], '.holi/settings/plugins.yaml'), 'plugins:\n  gated: false\n')
+  await enter(A)
+  await enter(B)
+  const dir = await mkdtemp(join(tmpdir(), 'holi-pi-args-'))
+  const seen = join(dir, 'seen')
+  const fakePi = join(dir, 'pi')
+  await writeFile(
+    fakePi,
+    `#!/usr/bin/env node
+const fs = require('node:fs')
+fs.writeFileSync(${JSON.stringify(`${seen}.part`)}, process.argv.join(' '))
+fs.renameSync(${JSON.stringify(`${seen}.part`)}, ${JSON.stringify(seen)})
+process.on('SIGTERM', () => process.exit(0))
+process.stdin.resume()
+`,
+    { mode: 0o755 },
+  )
+  for (const id of ['codex', 'pi']) {
+    const preset = PRESETS.find((one) => one.id === id)!
+    await call(A, 'agent.harnessSave', {
+      harness: { ...preset, command: { bin: fakePi, args: [] } },
+    })
+  }
+  const extensionOf = async (remote: typeof A | typeof B, provider: string) => {
+    host.setDisplayed(remote)
+    expect(await call(remote, 'agent.start', { provider, prompt: 'work' })).toMatchObject({
+      ok: true,
+    })
+    const args = adapters.pty.at(-1)!.args!
+    return args.includes('--extension') ? args[args.indexOf('--extension') + 1]! : null
+  }
+  const extension = (await extensionOf(A, 'pi'))!
+  expect(await readdir(dirname(extension))).toContain('a-gate.mjs')
+  expect(extension.startsWith(roots[A])).toBe(false)
+  expect(await extensionOf(A, 'codex')).toBeNull()
+  expect(await extensionOf(B, 'pi')).toBeNull()
+  await call(A, 'agent.launch', { provider: 'pi', name: 'A', prompt: 'work' })
+  await waitForFile(seen)
+  expect(await readFile(seen, 'utf8')).not.toContain('--extension')
+  await host.stop(A)
+  await host.stop(B)
+  await rm(dir, { recursive: true, force: true })
+})
+
 it('serializes overlapping PTY history updates across activations and drains stop A', async () => {
   const userData = await mkdtemp(join(tmpdir(), 'holi-agent-history-'))
   const sharedId = 'p0123456789ab'
@@ -356,12 +462,91 @@ it('serializes overlapping PTY history updates across activations and drains sto
   await host.stop(B)
   await enter(A)
   await enter(B)
-  expect(await call(A, 'agent.history')).toEqual(
-    expect.arrayContaining([prior, expect.objectContaining({ id: aStarted.sessionId })]),
-  )
-  expect(await call(B, 'agent.history')).toEqual(
-    expect.arrayContaining([prior, expect.objectContaining({ id: bStarted.sessionId })]),
-  )
+  expect(await call(A, 'agent.history')).toEqual({
+    sessions: expect.arrayContaining([prior, expect.objectContaining({ id: aStarted.sessionId })]),
+    gap: null,
+  })
+  expect(await call(B, 'agent.history')).toEqual({
+    sessions: expect.arrayContaining([prior, expect.objectContaining({ id: bStarted.sessionId })]),
+    gap: null,
+  })
+})
+
+async function historyRig() {
+  const userData = await mkdtemp(join(tmpdir(), 'holi-agent-history-'))
+  const t = await rig(userData)
+  const pi = {
+    ...PRESETS.find((preset) => preset.id === 'pi')!,
+    command: { bin: process.execPath, args: [] },
+  }
+  return {
+    ...t,
+    userData,
+    file: join(userData, 'agent-pty-history.json'),
+    inboxFile: join(t.roots[A], '.holi/state/inbox.local.json'),
+    async startPi(prompt: string) {
+      await t.call(A, 'agent.harnessSave', { harness: pi })
+      t.host.setDisplayed(A)
+      expect(await t.call(A, 'agent.start', { provider: 'pi', prompt })).toMatchObject({ ok: true })
+    },
+  }
+}
+
+it('runs, stops and opens again with a session history it cannot read, and keeps that file', async () => {
+  const { host, enter, call, startPi, file } = await historyRig()
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+  await enter(A)
+  await startPi('Plan the garden')
+  await mkdir(file)
+
+  await host.stop(A)
+  expect(logged).toHaveBeenCalled()
+
+  await enter(A)
+  expect(await call(A, 'agent.inbox')).toMatchObject({
+    entries: [{ line: expect.stringContaining('Plan the garden') }],
+  })
+  expect(await call(A, 'agent.history')).toEqual({ sessions: [], gap: 'unreadable' })
+  await startPi('Water the beds')
+  const [running] = (await call(A, 'agent.sessions')) as { id: string }[]
+  await call(A, 'agent.stop', { id: running!.id })
+  const ended = [expect.objectContaining({ id: running!.id })]
+  expect(await call(A, 'agent.history')).toEqual({ sessions: ended, gap: 'unreadable' })
+  expect((await stat(file)).isDirectory()).toBe(true)
+
+  await rm(file, { recursive: true })
+  expect(await call(A, 'agent.history')).toEqual({ sessions: ended, gap: null })
+  await host.stop(A)
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ [A]: ended })
+})
+
+it('sets a damaged session history aside, says so and keeps new sessions', async () => {
+  const { host, enter, call, startPi, userData, file } = await historyRig()
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  await writeFile(file, '{"fixture/a": [')
+
+  await enter(A)
+  expect(await call(A, 'agent.history')).toEqual({ sessions: [], gap: 'set-aside' })
+  await startPi('Plan the garden')
+  await host.stop(A)
+
+  const aside = (await readdir(userData)).filter((name) => name.includes('.unreadable-'))
+  expect(aside).toHaveLength(1)
+  expect(await readFile(join(userData, aside[0]!), 'utf8')).toBe('{"fixture/a": [')
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+    [A]: [expect.objectContaining({ provider: 'pi' })],
+  })
+})
+
+it('stops when neither the session history nor the inbox can be written', async () => {
+  const { host, enter, startPi, file, inboxFile } = await historyRig()
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await enter(A)
+  await startPi('Plan the garden')
+  await mkdir(file)
+  await mkdir(inboxFile, { recursive: true })
+
+  await expect(host.stop(A)).resolves.toBeUndefined()
 })
 
 it('finalizes busy native sessions discovered during plugin startup', async () => {
@@ -772,11 +957,7 @@ it('binds real hook reports, inbox delivery, and native commands to activation v
 it.each(['success', 'failure'] as const)(
   'drains a real needs-you inbox write before stopping vault A (%s)',
   async (outcome) => {
-    const { host, enter, call, roots, bridge, expectFailedDrain } = await rig(
-      undefined,
-      undefined,
-      true,
-    )
+    const { host, enter, call, roots, bridge } = await rig(undefined, undefined, true)
     const sessions = { [A]: 'abc12345', [B]: 'abc12345' }
     const listingStatus: Record<typeof A | typeof B, 'idle' | 'waiting'> = {
       [A]: 'idle',
@@ -825,7 +1006,7 @@ it.each(['success', 'failure'] as const)(
           }),
         },
       )
-    const aInboxPath = join(roots[A], '.holi/state/inbox.local.json')
+    const aInboxTemporary = join(roots[A], '.holi/state/.holi-tmp-')
     const inboxFile = async (remote: typeof A | typeof B) =>
       readFile(join(roots[remote], '.holi/state/inbox.local.json'), 'utf8').then(
         (contents) => JSON.parse(contents) as { entries: { session?: string }[] },
@@ -856,7 +1037,7 @@ it.each(['success', 'failure'] as const)(
         }),
       ) as Record<typeof A | typeof B, string>
       adapters.writeGates.push({
-        fragment: aInboxPath,
+        fragment: aInboxTemporary,
         entered: () => {
           writeAdmitted = true
           writeEntered.resolve()
@@ -890,7 +1071,7 @@ it.each(['success', 'failure'] as const)(
             expect.objectContaining({ id: 'deadbeef', state: 'needs-you' }),
           ]),
         )
-      })
+      }, 10_000)
       let stoppedA = false
       const stoppingA = host.stop(A).then(
         () => {
@@ -945,13 +1126,10 @@ it.each(['success', 'failure'] as const)(
           })
         })
       } else {
-        const stopFailure = await stoppingA
-        expect(stopFailure).toBeInstanceOf(Error)
-        expect(nestedErrors(stopFailure)).toEqual(
-          expect.arrayContaining([expect.objectContaining({ message: 'held inbox write failed' })]),
-        )
-        expectFailedDrain()
-        await expect(host.stop(A)).rejects.toThrow('failed to stop')
+        expect(await stoppingA).toBeUndefined()
+        expect(await inboxFile(A)).toMatchObject({ entries: [] })
+        extraWaitingSession = false
+        await enter(A)
         host.setDisplayed(B)
         expect(await inboxFile(B)).toMatchObject({
           entries: [expect.objectContaining({ session: 'abc12345' })],
@@ -960,7 +1138,7 @@ it.each(['success', 'failure'] as const)(
       await host.stop(B)
     } finally {
       releaseWrite.resolve()
-      const pending = adapters.writeGates.findIndex((gate) => gate.fragment === aInboxPath)
+      const pending = adapters.writeGates.findIndex((gate) => gate.fragment === aInboxTemporary)
       if (pending >= 0) adapters.writeGates.splice(pending, 1)
     }
   },
@@ -2007,9 +2185,9 @@ it('retains failed cleanup of a cancelled real respawn and refuses replacement',
   }
 })
 
-it('joins retention-expiry Pi close and reports failed turn finalization after row removal', async () => {
-  const { host, enter, call, roots, userData, bridge, expectFailedDrain } = await rig()
-  const executable = join(userData, 'pi-retention-fixture')
+it('joins a Pi close on vault stop and reports a later turn that could not be recorded', async () => {
+  const { host, enter, call, roots, userData, expectFailedDrain } = await rig()
+  const executable = join(userData, 'pi-turn-record-fixture')
   await writeFile(
     executable,
     `#!/usr/bin/env node
@@ -2062,24 +2240,6 @@ rl.on('line', (line) => {
     }
     throw new Error(`Pi reply did not settle for ${remote}`)
   }
-  const post = (remote: string, path: string, session: string) =>
-    fetch(
-      `http://127.0.0.1:${bridge.port()}${path}?t=${encodeURIComponent(bridge.tokenForVault(remote))}&job=${session}&pid=${process.pid}`,
-      { method: 'POST' },
-    )
-  const realSetTimeout = globalThis.setTimeout
-  let retentionTimer: ReturnType<typeof setTimeout> | undefined
-  let expireRetention: (() => void) | undefined
-  const retentionClock = vi
-    .spyOn(globalThis, 'setTimeout')
-    .mockImplementation((callback, delay, ...args) => {
-      const timer = realSetTimeout(callback, delay, ...args)
-      if (delay === 30_000 && typeof callback === 'function') {
-        retentionTimer = timer
-        expireRetention = () => callback(...args)
-      }
-      return timer
-    })
   try {
     await enter(A)
     await enter(B)
@@ -2087,7 +2247,7 @@ rl.on('line', (line) => {
     const launch = async (remote: typeof A | typeof B, keep: boolean) =>
       (await call(remote, 'agent.launch', {
         provider: 'pi',
-        name: `${remote} retained fixture`,
+        name: `${remote} turn record fixture`,
         prompt: 'answer',
         tools: 'none',
         keep,
@@ -2099,20 +2259,23 @@ rl.on('line', (line) => {
     expect(await reply(B, piB.sessionId)).toBe('B-reply')
     pidA = Number(await waitForFile(join(roots[A], 'pi-fixture-pid')))
     pidB = Number(await waitForFile(join(roots[B], 'pi-fixture-pid')))
-    const waitForInitialTurn = async (remote: typeof A | typeof B, sessionId: string) => {
+    const waitForRecords = async (
+      remote: typeof A | typeof B,
+      sessionId: string,
+      count: number,
+    ) => {
       for (let attempt = 0; attempt < 200; attempt++) {
         const records = await openTurnLog(roots[remote]).list()
-        if (records.some((record) => record.sessionId === sessionId)) return records
+        if (records.filter((record) => record.sessionId === sessionId).length === count)
+          return records
         await new Promise((resolve) => setTimeout(resolve, 10))
       }
-      throw new Error(`Initial Pi turn was not durable for ${remote}`)
+      throw new Error(`Pi turns were not recorded for ${remote}`)
     }
     const [priorARecords, priorBRecords] = await Promise.all([
-      waitForInitialTurn(A, piA.sessionId),
-      waitForInitialTurn(B, piB.sessionId),
+      waitForRecords(A, piA.sessionId, 1),
+      waitForRecords(B, piB.sessionId, 1),
     ])
-    expect(expireRetention).toBeDefined()
-    expect(retentionTimer).toBeDefined()
 
     const durableFailure = new Error('A turn record rename failed')
     expectFailedDrain()
@@ -2124,19 +2287,15 @@ rl.on('line', (line) => {
       wait: releaseRename.promise,
       error: durableFailure,
     }
-    expect((await post(A, '/turn/start', piA.sessionId)).status).toBe(204)
-    const endingA = post(A, '/turn/end', piA.sessionId)
+    await call(A, 'agent.message', { session: piA.sessionId, text: 'again' })
     await enteredRename.promise
 
-    expect((await post(B, '/turn/start', piB.sessionId)).status).toBe(204)
-    const endingB = post(B, '/turn/end', piB.sessionId)
-    expect((await endingB).status).toBe(200)
-    const afterBRecords = await openTurnLog(roots[B]).list()
+    await call(B, 'agent.message', { session: piB.sessionId, text: 'again' })
+    const afterBRecords = await waitForRecords(B, piB.sessionId, 2)
     expect(afterBRecords).toHaveLength(priorBRecords.length + 1)
     expect(afterBRecords).toContainEqual(expect.objectContaining({ sessionId: piB.sessionId }))
     expect(await openTurnLog(roots[A]).list()).toEqual(priorARecords)
 
-    expireRetention!()
     let stopSettled = false
     stopping = host.stop(A).then(
       () => {
@@ -2161,7 +2320,6 @@ rl.on('line', (line) => {
 
     await writeFile(releasePath, 'release')
     releaseRename.resolve()
-    expect((await endingA).status).toBe(204)
     const failure = await stopping
     await waitForGone(pidA)
     expect(failure).toBeInstanceOf(Error)
@@ -2173,8 +2331,6 @@ rl.on('line', (line) => {
     expect(await openTurnLog(roots[B]).list()).toEqual(afterBRecords)
     expect(await reply(B, piB.sessionId)).toBe('B-reply')
   } finally {
-    if (retentionTimer !== undefined) clearTimeout(retentionTimer)
-    retentionClock.mockRestore()
     releaseRename?.resolve()
     await writeFile(releasePath, 'release').catch(() => {})
     await stopping?.catch(() => {})

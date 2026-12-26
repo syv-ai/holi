@@ -38,7 +38,114 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+test('admits a nonzero byte exit and a closed listener at the upper port limit', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  fixture.cleanup.processes[0].nativeExit = { code: 255, signal: null }
+  fixture.cleanup.listener.port = 65535
+  assert.equal(admit(captures[0], fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+})
+
+test('admits sequential listings that reuse PIDs and exit by Darwin signal', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  for (const process of fixture.cleanup.processes.filter((p) => /^listing-[12]$/.test(p.label))) {
+    process.supervisorPid = 2
+    process.anchorPid = 3
+    process.nativePid = 0x7fffffff
+    process.nativeExit = { code: null, signal: 31 }
+  }
+  assert.equal(admit(captures[0], fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+})
+
+function withListings(count) {
+  const fixture = structuredClone(fixtureReceipt)
+  const processes = fixture.cleanup.processes
+  const first = processes.find((p) => p.label === 'listing-1')
+  for (let i = 4; i <= count; i++) {
+    processes.push({
+      ...first,
+      label: 'listing-' + i,
+      supervisorPid: 20000 + i * 3,
+      anchorPid: 20001 + i * 3,
+      nativePid: 20002 + i * 3,
+    })
+  }
+  return fixture
+}
+
+test('admits reordered cleanup through the final allowed listing retry', () => {
+  const fixture = withListings(12)
+  fixture.cleanup.processes.reverse()
+  for (const capture of captures) assert.equal(admit(capture, fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+})
+
 const invalidFixtures = {
+  'only the interactive process': (f) => {
+    f.cleanup.processes = f.cleanup.processes.filter((p) => p.label === 'tui')
+  },
+  'a missing containment probe': (f) => {
+    f.cleanup.processes = f.cleanup.processes.filter((p) => p.label !== 'containment')
+  },
+  'a duplicate discovery process': (f) => {
+    f.cleanup.processes.find((p) => p.label === 'help').label = 'agents-help'
+  },
+  'an unknown process instead of initial discovery': (f) => {
+    f.cleanup.processes.find((p) => p.label === 'listing-initial').label = 'other'
+  },
+  'too few ownership listings': (f) => {
+    f.cleanup.processes = f.cleanup.processes.filter((p) => p.label !== 'listing-3')
+  },
+  'a gap in listing retries': (f) => {
+    f.cleanup.processes.find((p) => p.label === 'listing-2').label = 'listing-4'
+  },
+  'more than twelve listings': (f) => {
+    f.cleanup.processes = withListings(13).cleanup.processes
+  },
+  'a wildcard listener': (f) => {
+    f.cleanup.listener.host = '0.0.0.0'
+  },
+  'an unassigned listener port': (f) => {
+    f.cleanup.listener.port = 0
+  },
+  'an oversized listener port': (f) => {
+    f.cleanup.listener.port = 65536
+  },
+  'a fractional listener port': (f) => {
+    f.cleanup.listener.port = 1.5
+  },
+  'a never-started process': (f) => {
+    f.cleanup.processes[0].started = false
+  },
+  'a supervisor using the init PID': (f) => {
+    f.cleanup.processes[0].supervisorPid = 1
+  },
+  'a native PID beyond signed pid_t': (f) => {
+    f.cleanup.processes[0].nativePid = 0x80000000
+  },
+  'a native process acting as its own anchor': (f) => {
+    const tui = f.cleanup.processes.find((p) => p.label === 'tui')
+    tui.anchorPid = tui.nativePid
+  },
+  'a signal outside the Darwin range': (f) => {
+    f.cleanup.processes[0].nativeExit = { code: null, signal: 32 }
+  },
+  'simultaneous exit code and signal': (f) => {
+    f.cleanup.processes[0].nativeExit = { code: 0, signal: 9 }
+  },
+  'a negative exit code': (f) => {
+    f.cleanup.processes[0].nativeExit = { code: -1, signal: null }
+  },
+  'an oversized exit code': (f) => {
+    f.cleanup.processes[0].nativeExit = { code: 256, signal: null }
+  },
+  'a missing signal field': (f) => {
+    f.cleanup.processes[0].nativeExit = { code: 0 }
+  },
+  'a missing exit code field': (f) => {
+    f.cleanup.processes[0].nativeExit = { signal: 9 }
+  },
   'wrong pinned version': (f) => {
     f.provenance.version = '2.1.318'
   },
@@ -66,11 +173,47 @@ const invalidFixtures = {
   'no native launch': (f) => {
     f.nativeLaunched = false
   },
+  'no workspace selection': (f) => {
+    delete f.workspaceConsent.selected
+  },
+  'a declined workspace': (f) => {
+    f.workspaceConsent.selected = 'No, exit'
+  },
+  'no API-key prompt observation': (f) => {
+    delete f.workspaceConsent.apiKeyPromptObserved
+  },
+  'approval without seeing the API-key prompt': (f) => {
+    f.workspaceConsent.apiKeyPromptObserved = false
+  },
   'incomplete consent': (f) => {
     f.workspaceConsent.progressedBeyondApiKeyConsent = false
   },
   'failed post-consent': (f) => {
     f.postConsent.outcome = 'unverified'
+  },
+  'a finished first response': (f) => {
+    f.postConsent.firstPrompt.unfinished = false
+  },
+  'no first response offset': (f) => {
+    delete f.postConsent.firstPrompt.outputOffset
+  },
+  'a zero first response offset': (f) => {
+    f.postConsent.firstPrompt.outputOffset = 0
+  },
+  'a fractional cancellation offset': (f) => {
+    f.postConsent.cancellation.outputOffset += 0.5
+  },
+  'cancellation before the first response': (f) => {
+    f.postConsent.cancellation.outputOffset = f.postConsent.firstPrompt.outputOffset - 1
+  },
+  'cancellation beyond the recording': (f) => {
+    f.postConsent.cancellation.outputOffset = f.output.bytes + 1
+  },
+  'no new output during recovery': (f) => {
+    f.postConsent.recovery.outputOffset = f.postConsent.cancellation.outputOffset
+  },
+  'recovery after the initial checkpoint': (f) => {
+    f.postConsent.recovery.outputOffset = f.ownership.checkpoints[0].outputEpoch + 1
   },
   'incomplete cancellation': (f) => {
     f.postConsent.cancellation.closed = false
@@ -150,6 +293,7 @@ for (const [scenario, mutate] of Object.entries(invalidFixtures)) {
     const fixture = structuredClone(fixtureReceipt)
     mutate(fixture)
     assert.equal(admit(captures[0], fixture).admitted, false)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
   })
 }
 

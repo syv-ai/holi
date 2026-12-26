@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { pluginRunDeny, readAllowList, readPluginAllowList } from '@holi/shared'
-import type { PrivateRouteHandler } from '../../../main/plugin-api'
+import {
+  pluginRunDeny,
+  readAllowList,
+  readPluginAllowList,
+  SETTINGS_LOCAL_FILE,
+} from '@holi/shared'
+import { DefaultAgentUnknownError, type PrivateRouteHandler } from '../../../main/plugin-api'
 import { createCommunityAgentDelegation, type DelegatedRun } from '../main/agent-delegation'
 
 const directories: string[] = []
@@ -24,7 +29,12 @@ function deferred<T>() {
 
 function setup(
   userData: string,
-  options: { provider?: () => Promise<string>; allow?: string[]; unreadable?: number } = {},
+  options: {
+    provider?: () => Promise<string>
+    allow?: string[]
+    unreadable?: number
+    plugin?: () => { pin: unknown } | null
+  } = {},
 ) {
   const routes = new Map<string, PrivateRouteHandler>()
   const disposed: string[] = []
@@ -37,8 +47,10 @@ function setup(
     remote: 'owner/repo',
     snapshot: async (id) => {
       if (unreadable-- > 0) throw new Error('unreadable')
-      return { source: { id }, manifest: {}, pin: {}, allow: options.allow ?? ['Read'] }
+      const plugin = options.plugin === undefined ? { pin: {} } : options.plugin()
+      return plugin && { source: { id }, manifest: {}, ...plugin, allow: options.allow ?? ['Read'] }
     },
+    consentReadable: async () => true,
     provider: options.provider ?? (async () => 'claude'),
     launch: async (owner, input) => {
       launches.push({ owner, input })
@@ -122,6 +134,7 @@ describe('community agent delegation', () => {
         pin: {},
         allow: ['Read'],
       }),
+      consentReadable: async () => true,
       provider: async () => 'claude',
       launch: async () => ({ ok: true, sessionId: 'other' }),
       stop: async () => ({ ok: true }),
@@ -131,7 +144,7 @@ describe('community agent delegation', () => {
     await otherVault.close()
   })
 
-  it('restores consent after restart without restoring old runs', async () => {
+  it('restores consent after restart with a fresh owner that can launch', async () => {
     const userData = await directory()
     const first = setup(userData)
     const grant = await first.delegation.grant(
@@ -139,10 +152,14 @@ describe('community agent delegation', () => {
       (await first.delegation.approval('plugin')).token,
     )
     await first.routeCall('plugin', { method: 'start', prompt: 'hello' })
+    const oldOwner = first.launches[0]?.owner
     await first.delegation.close()
     const next = setup(userData)
     expect((await next.delegation.approval('plugin')).approved).toBe(true)
     expect((await next.routeCall('plugin', { method: 'list' })).body).toBe('[]')
+    expect((await next.routeCall('plugin', { method: 'start', prompt: 'again' })).status).toBe(200)
+    expect(next.launches).toHaveLength(1)
+    expect(next.launches[0]?.owner).not.toBe(oldOwner)
     expect(grant.approved).toBe(true)
     await next.delegation.close()
   })
@@ -248,6 +265,98 @@ describe('community agent delegation', () => {
     await claude.delegation.close()
   })
 
+  it('keeps a grant, and starts nothing on it, while the default agent is unknown', async () => {
+    const unknown = new DefaultAgentUnknownError({
+      file: SETTINGS_LOCAL_FILE,
+      reason: 'unreadable',
+    })
+    let known = true
+    const { delegation, launches, routeCall, routes } = setup(await directory(), {
+      provider: async () => {
+        if (!known) throw unknown
+        return 'codex'
+      },
+    })
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    await delegation.environment('plugin')
+    const running = [...routes.values()][0]!
+    known = false
+    await delegation.reconcile()
+    expect(await delegation.approval('plugin')).toMatchObject({
+      approved: false,
+      error: unknown.message,
+    })
+    expect((await delegation.environment('plugin')).env).toEqual({})
+    const reply = await running(
+      JSON.stringify({ method: 'start', prompt: 'do work' }),
+      new AbortController().signal,
+    )
+    expect(reply.status).toBe(403)
+    expect(launches).toHaveLength(0)
+    known = true
+    await delegation.reconcile()
+    expect((await delegation.approval('plugin')).approved).toBe(true)
+    expect((await routeCall('plugin', { method: 'start', prompt: 'do work' })).status).toBe(200)
+    expect(launches).toMatchObject([{ input: { provider: 'codex' } }])
+    await delegation.close()
+  })
+
+  describe('while the default agent is unknown', () => {
+    const unknown = new DefaultAgentUnknownError({
+      file: SETTINGS_LOCAL_FILE,
+      reason: 'unreadable',
+    })
+
+    it.each([
+      ['off', null],
+      ['changed', { pin: { version: '2' } }],
+    ])('a plugin that is %s loses its access and its runs stop', async (_what, after) => {
+      let known = true
+      let plugin: { pin: unknown } | null = { pin: {} }
+      const userData = await directory()
+      const { delegation, routeCall, stops } = setup(userData, {
+        provider: async () => {
+          if (!known) throw unknown
+          return 'codex'
+        },
+        plugin: () => plugin,
+      })
+      await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+      await routeCall('plugin', { method: 'start', prompt: 'do work' })
+      known = false
+      await delegation.reconcile()
+      expect(stops).toEqual([])
+      expect(await delegation.approval('plugin')).toMatchObject({ approved: false, kept: true })
+      plugin = after
+      await delegation.reconcile()
+      expect(stops).toMatchObject([{ sessionId: 'session-1' }])
+      expect(await storedGrants(userData)).toEqual({})
+      plugin = { pin: {} }
+      known = true
+      expect((await delegation.approval('plugin')).approved).toBe(false)
+      await delegation.close()
+    })
+
+    it('a grant from before a restart is withdrawn once its plugin is off', async () => {
+      const userData = await directory()
+      await storeGrant(userData, 'plugin', ['Read'], 'codex')
+      let on = true
+      const { delegation } = setup(userData, {
+        provider: async () => {
+          throw unknown
+        },
+        plugin: () => (on ? { pin: {} } : null),
+      })
+      expect((await delegation.approval('plugin')).kept).toBe(true)
+      await delegation.reconcile()
+      expect(Object.keys(await storedGrants(userData))).toEqual([grantKey('plugin')])
+      on = false
+      await delegation.reconcile()
+      expect(await storedGrants(userData)).toEqual({})
+      await delegation.close()
+    })
+  })
+
   it('honours a grant stored for rules that pass, as the manifest wrote them', async () => {
     const userData = await directory()
     const allow = [' Edit(notes/**) ', 'Read']
@@ -307,6 +416,7 @@ describe('community agent delegation', () => {
       root: '/vault',
       remote: 'owner/repo',
       snapshot: async () => null,
+      consentReadable: async () => true,
       provider: async () => 'claude',
       launch: async () => ({ ok: true, sessionId: 'session' }),
       stop: async () => ({ ok: true }),
@@ -314,6 +424,81 @@ describe('community agent delegation', () => {
     })
     await delegation.reconcile()
     expect(await storedGrants(userData)).toHaveProperty([grantKey('plugin')])
+    await delegation.close()
+  })
+
+  it.each(['drainInstall', 'reconcile'] as const)(
+    '%s stops the running agent when a newer Holi wrote the grants',
+    async (operation) => {
+      const userData = await directory()
+      const { delegation, routeCall, stops, disposed, routes } = setup(userData)
+      await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+      expect((await routeCall('plugin', { method: 'start', prompt: 'work' })).status).toBe(200)
+      const path = join(userData, 'plugin-agent-consent.json')
+      const newer = JSON.stringify({ ...(await storedGrants(userData)), version: 2 })
+      await writeFile(path, newer)
+
+      await delegation[operation]('plugin')
+
+      expect(stops.map((stop) => stop.sessionId)).toEqual(['session-1'])
+      expect(disposed).toHaveLength(1)
+      expect(routes.size).toBe(0)
+      const after = await delegation.approval('plugin')
+      expect(after).toMatchObject({ approved: false, error: expect.any(String) })
+      await expect(delegation.grant('plugin', after.token)).rejects.toMatchObject({
+        reason: 'newer',
+      })
+      expect(await readFile(path, 'utf8')).toBe(newer)
+      await delegation.close()
+    },
+  )
+
+  it('reports an unreadable grant on explicit revoke after draining its run', async () => {
+    const userData = await directory()
+    const { delegation, routeCall, stops } = setup(userData)
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    await routeCall('plugin', { method: 'start', prompt: 'work' })
+    const path = join(userData, 'plugin-agent-consent.json')
+    const newer = JSON.stringify({ ...(await storedGrants(userData)), version: 2 })
+    await writeFile(path, newer)
+
+    await expect(delegation.revoke('plugin', true)).rejects.toMatchObject({ reason: 'newer' })
+
+    expect(stops.map((stop) => stop.sessionId)).toEqual(['session-1'])
+    expect(await readFile(path, 'utf8')).toBe(newer)
+    await delegation.close()
+  })
+
+  it('drains every active owner when grants become unreadable', async () => {
+    const userData = await directory()
+    const { delegation, routeCall, stops, routes } = setup(userData)
+    for (const id of ['one', 'two']) {
+      await delegation.grant(id, (await delegation.approval(id)).token)
+      await routeCall(id, { method: 'start', prompt: `work ${id}` })
+    }
+    const path = join(userData, 'plugin-agent-consent.json')
+    await rm(path)
+    await mkdir(path)
+
+    await expect(delegation.reconcile()).rejects.toThrow()
+
+    expect(stops.map((stop) => stop.sessionId).sort()).toEqual(['session-1', 'session-2'])
+    expect(routes.size).toBe(0)
+    await delegation.close()
+  })
+
+  it('tells the running agent to stop before it writes the revocation', async () => {
+    const userData = await directory()
+    const { delegation, routeCall, stops } = setup(userData)
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    await routeCall('plugin', { method: 'start', prompt: 'work' })
+    const path = join(userData, 'plugin-agent-consent.json')
+    await rm(path)
+    await mkdir(path)
+
+    await expect(delegation.revoke('plugin')).rejects.toMatchObject({ code: 'EISDIR' })
+
+    expect(stops.map((stop) => stop.sessionId)).toEqual(['session-1'])
     await delegation.close()
   })
 

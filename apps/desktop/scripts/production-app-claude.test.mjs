@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { chmod, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { nativePlatform } from '../../../scripts/claude-compatibility.mjs'
 import { claudeNativeTuiProvenance } from '../../../scripts/claude-native-tui-provenance.mjs'
-import { stageProductionClaude } from './production-app-claude.mjs'
+import { prepareProductionClaude, stageProductionClaude } from './production-app-claude.mjs'
 
 const roots = []
 
@@ -13,7 +16,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-test('stages the pinned native Claude package without lifecycle scripts and verifies lock provenance', async () => {
+async function stageFixture(binary = '#!/bin/sh\nexit 0\n') {
   const root = await mkdtemp(join(tmpdir(), 'claude-acceptance-'))
   roots.push(root)
   await chmod(root, 0o700)
@@ -47,7 +50,7 @@ test('stages the pinned native Claude package without lifecycle scripts and veri
       )
       await writeFile(
         join(native, process.platform === 'win32' ? 'claude.exe' : 'claude'),
-        '#!/bin/sh\nexit 0\n',
+        binary,
         { mode: 0o700 },
       )
       await writeFile(
@@ -70,6 +73,66 @@ test('stages the pinned native Claude package without lifecycle scripts and veri
       )
     },
   })
+  return { root, staged, invocation }
+}
+
+test(
+  'Claude cleanup waits for a detached worker without stdin',
+  { skip: process.platform !== 'linux', timeout: 15000 },
+  async () => {
+    const { root, staged } = await stageFixture(await readFile('/bin/bash'))
+    const profile = join(root, 'profile')
+    await mkdir(profile)
+    const fixture = await prepareProductionClaude({
+      root,
+      profile: { profile },
+      installation: staged.installation,
+      baselineSha256: staged.baselineSha256,
+      port: 0,
+    })
+    const worker = spawn(
+      staged.executable,
+      ['-c', 'exec 3<&0 0<&-; echo ready; read -r -u 3 line'],
+      { detached: true, env: {}, stdio: ['pipe', 'pipe', 'ignore'] },
+    )
+    const exited = once(worker, 'close')
+    try {
+      await Promise.race([
+        once(worker.stdout, 'data'),
+        exited.then(() => {
+          throw new Error('worker exited before readiness')
+        }),
+      ])
+      await assert.rejects(readlink('/proc/' + worker.pid + '/fd/0'), { code: 'ENOENT' })
+      await assert.rejects(fixture.close(), /native or PTY processes remain/)
+      const rows = await fixture.processBinding.list()
+      assert.equal(rows.length, 1)
+      assert.equal(rows[0].pid, worker.pid)
+      assert.match(rows[0].startTicks, /^[0-9]+$/)
+      const probe = createServer()
+      try {
+        await assert.rejects(once(probe.listen(fixture.port, '127.0.0.1'), 'listening'), {
+          code: 'EADDRINUSE',
+        })
+      } finally {
+        if (probe.listening) probe.close()
+      }
+    } finally {
+      try {
+        worker.kill('SIGKILL')
+        await exited
+      } finally {
+        await fixture.close()
+      }
+    }
+    const replacement = createServer()
+    await once(replacement.listen(fixture.port, '127.0.0.1'), 'listening')
+    replacement.close()
+  },
+)
+
+test('stages the pinned native Claude package without lifecycle scripts and verifies lock provenance', async () => {
+  const { root, staged, invocation } = await stageFixture()
   assert.equal(invocation.command, 'npm')
   assert(invocation.args.includes('--ignore-scripts'))
   assert.equal(invocation.options.env.npm_config_ignore_scripts, 'true')

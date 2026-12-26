@@ -245,7 +245,8 @@ async function run() {
     if (name === 'agent.inboxDismiss') return inboxes.get(remote)!.dismiss(String(params?.id))
     if (name === 'agent.attach') return 'Controlled existing PTY; no provider inference\r\n'
     if (name === 'agent.providers') return []
-    if (name === 'agent.history' || name === 'agent.turns') return []
+    if (name === 'agent.history') return { sessions: [], gap: null }
+    if (name === 'agent.turns') return []
     throw new Error(`Unexpected capability ${name}`)
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

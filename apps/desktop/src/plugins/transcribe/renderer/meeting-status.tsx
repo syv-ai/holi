@@ -78,7 +78,7 @@ export function MeetingStatus({ meeting }: { meeting: MeetingState }): React.JSX
     waiting.length === 0
       ? 'All transcribed'
       : meeting.blocked !== undefined
-        ? `${waiting.length} waiting for a key`
+        ? `${waiting.length} waiting for ${meeting.blocked === 'no-service' ? 'a speech service' : 'a key'}`
         : `${waiting.length} transcribing`
   const sources =
     rec.meetingId === meeting.id && rec.sources !== null
@@ -87,12 +87,16 @@ export function MeetingStatus({ meeting }: { meeting: MeetingState }): React.JSX
           .join(' and ')
       : null
   const unsupported = meeting.scribeUnsupported !== undefined
-  const topics = unsupported ? 'off' : DOING[state]
-  const fix = unsupported
-    ? `${unsupportedReason(agent)} Recording and captions go on. Choose one in Settings › General › Agents, then start the assistant under Now.`
-    : state === 'gone'
-      ? `${SCRIBE_TITLE}, the session that writes the topics, ended. Recording and captions go on; open its session to see why.`
-      : null
+  const refused = meeting.scribeRefused
+  const topics = unsupported || refused !== undefined ? 'off' : DOING[state]
+  const fix =
+    refused !== undefined
+      ? `${refused} Recording and captions go on. Then start the assistant under Now.`
+      : unsupported
+        ? `${unsupportedReason(agent)} Recording and captions go on. Choose one in Settings › General › Agents, then start the assistant under Now.`
+        : state === 'gone'
+          ? `${SCRIBE_TITLE}, the session that writes the topics, ended. Recording and captions go on; open its session to see why.`
+          : null
 
   return (
     <div aria-label="Meeting health" className="flex min-w-0 items-center gap-1">
@@ -145,6 +149,9 @@ export function MeetingStatus({ meeting }: { meeting: MeetingState }): React.JSX
         </PopoverContent>
       </Popover>
       {meeting.blocked === 'no-key' && <Badge variant="warning">Transcription needs a key</Badge>}
+      {meeting.blocked === 'no-service' && (
+        <Badge variant="warning">Speech service cannot be read</Badge>
+      )}
       {meeting.blocked === 'bad-key' && (
         <Badge variant="destructive">Transcription key refused</Badge>
       )}

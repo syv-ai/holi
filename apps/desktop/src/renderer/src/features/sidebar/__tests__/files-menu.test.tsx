@@ -1328,8 +1328,8 @@ test("a note's menu creates a vault app from it once the agent can, and opens th
   const params = JSON.parse(
     capRun.mock.calls.find(([c]) => c.name === 'agent.scoped')![0].paramsJson,
   )
+  expect(params).not.toHaveProperty('provider')
   expect(params).toMatchObject({
-    provider: 'codex',
     scope: { read: ['kunder/brief.md'], write: ['kunder/brief.app/**'] },
   })
 })
