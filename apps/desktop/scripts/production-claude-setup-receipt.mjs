@@ -32,6 +32,7 @@ function validOwnedPtyReceipt(ownership, pausedPid) {
   if (
     ownership?.drained !== true ||
     Object.hasOwn(ownership, 'failure') ||
+    Object.hasOwn(ownership, 'cleanupError') ||
     (Object.hasOwn(ownership, 'started') && ownership.started !== true)
   )
     return false
