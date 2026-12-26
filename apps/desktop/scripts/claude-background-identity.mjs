@@ -1,5 +1,18 @@
 const JOB_ID = /^[0-9a-f]{8}$/
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const STARTED =
+  /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ( [1-9]|[12][0-9]|3[01]) (?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] ([0-9]{4})$/
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function canonicalStarted(value) {
+  const match = STARTED.exec(value)
+  if (!match) return false
+  const [, weekday, month, day, year] = match
+  const date = new Date(0)
+  date.setUTCFullYear(Number(year), MONTHS.indexOf(month), Number(day))
+  return MONTHS[date.getUTCMonth()] === month && WEEKDAYS[date.getUTCDay()] === weekday
+}
 
 function workerGenerations(entries) {
   const generations = new Set()
@@ -10,8 +23,7 @@ function workerGenerations(entries) {
       pid < 2 ||
       pid > 0x7fffffff ||
       typeof started !== 'string' ||
-      !started.trim() ||
-      started !== started.trim()
+      !canonicalStarted(started)
     )
       throw new Error('Invalid Claude worker generation')
     const key = `${pid}:${started}`

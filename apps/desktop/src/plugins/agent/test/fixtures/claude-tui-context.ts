@@ -90,15 +90,18 @@ type Helpers = {
 }
 
 type ProcessIdentity = { pid: number; started: string; command: string }
-function processIdentity(pid: number): ProcessIdentity | null {
+export function processIdentity(pid: number): ProcessIdentity | null {
   if (!Number.isSafeInteger(pid) || pid <= 1) return null
   try {
     const result = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart=', '-o', 'command='], {
+      env: { ...process.env, LC_ALL: 'C' },
       encoding: 'utf8',
       timeout: 1000,
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim()
-    return result ? { pid, started: result.slice(0, 24), command: result.slice(25) } : null
+    return result
+      ? { pid, started: result.slice(0, 24), command: result.slice(24).trimStart() }
+      : null
   } catch (error) {
     if ((error as { status?: number }).status === 1) return null
     throw error
