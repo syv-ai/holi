@@ -182,7 +182,7 @@ test('rejects missing stages, changed ownership, writes, account, or URL evidenc
   assert.throws(() => validateAccountTransitionReceipts(matrix().slice(1)))
 })
 
-const interruptionReceipt = (path, theme) => {
+const interruptionReceipt = (path, theme, contextIndex) => {
   const owner = {
     account: 'isolated-native-fixture',
     remote: 'fixture/codex-links',
@@ -193,10 +193,10 @@ const interruptionReceipt = (path, theme) => {
   const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'codex', alive: true }
   const launch = {
     pid: 123,
-    contextIndex: 0,
+    contextIndex,
     argv: [
       '-f',
-      '/owned/policy.sb',
+      `/owned/${contextIndex}/policy.sb`,
       '/bin/codex',
       '--no-daemon',
       '-c',
@@ -213,7 +213,7 @@ const interruptionReceipt = (path, theme) => {
     owner: structuredClone(owner),
     native: structuredClone(native),
     launch: structuredClone(launch),
-    launchCount: 3,
+    launchCount: contextIndex + 1,
     stream: { ...stream, requestIndex: stream.ordinal === 1 ? 1 : 3, threadId: 'native-thread' },
     turnRequestCount: requestCount,
     requestCount: requestCount + 1,
@@ -260,14 +260,27 @@ const interruptionReceipt = (path, theme) => {
 }
 
 const interruptionMatrix = () =>
-  ['surface', 'agents'].flatMap((path) =>
-    ['light', 'dark'].map((theme) => interruptionReceipt(path, theme)),
+  ['surface', 'agents'].flatMap((path, i) =>
+    ['light', 'dark'].map((theme, j) => interruptionReceipt(path, theme, i * 2 + j)),
   )
 
 test('accepts complete active-response interruption and recovery matrix', () => {
-  const receipts = interruptionMatrix()
+  const receipts = interruptionMatrix().reverse()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
+
+for (const collision of ['context index', 'sandbox policy', 'aliased sandbox policy']) {
+  test(`rejects a reused Codex ${collision} across interruption cases`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[3]
+    for (const { launch } of [held, interrupted, recovery]) {
+      if (collision === 'context index') launch.contextIndex = receipts[0].held.launch.contextIndex
+      else if (collision === 'sandbox policy') launch.argv[1] = receipts[0].held.launch.argv[1]
+      else launch.argv[1] = '/owned//0/./policy.sb'
+    }
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  })
+}
 
 for (const [field, value] of [
   ['ppid', 123],
