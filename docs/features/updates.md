@@ -141,7 +141,7 @@ main runs the update itself, in sequence: after the open is through (seeded, ope
 started) and after the vault's first pull has caught up with its remote, which the open asks for
 then rather than waiting for a focus or the pull timer. A teammate may already have brought the
 release in, and an update ahead of the pull would write it twice. It writes only what
-`pendingShipped` reports, with the same rules for a file the vault edited; a file that differs
+`shippedStatus` reports as pending, with the same rules for a file the vault edited; a file that differs
 from every shipped version with no base on this machine is left alone rather than staged as a
 conflict nobody asked about. A
 vault left before then is not touched, and one skills update runs at a time, asked for or not.
@@ -152,7 +152,8 @@ agent**, which starts the session Update skills would have. A failure is quiet.
 
 **Which release a vault's skills are from.** The seed state (`seed-state.local.json`) records the
 Holi version that last wrote shipped files on this machine, at creation, on a plugin's first
-enabling, or by an update that brought something in and left no conflict. It is never lowered.
+enabling, or by an update that brought something in and left no conflict and no file behind a link
+Holi does not follow ([agent config](agent-config.md)). It is never lowered.
 `skills.status` answers it with what is pending; the offer, Settings → Updates and
 `holi skills status` say it. It is machine-local like the bases beside it: a
 committed version would claim, on a teammate's machine, a write that never happened there. The
@@ -204,7 +205,7 @@ Shipped seed updates and frozen once-seeded files follow [the seed lifecycle dec
   Restart to update, and the vault's skills offer
 - `apps/desktop/src/renderer/src/features/shell/ready-update-dialog.tsx`: the ready update's dialog;
   `composites/release-notes.tsx` and `hooks/use-release-notes.ts`: the notes it shares with Settings
-- `apps/desktop/src/main/vault/seed/update.ts` (`pendingShipped`), `seed/state.ts` (`release`),
+- `apps/desktop/src/main/vault/seed/update.ts` (`shippedStatus`), `seed/state.ts` (`release`),
   `seed/update-on-open.ts`, `state/skills.ts`: the skills offer, the update on open and its notice
 - `apps/desktop/src/renderer/src/features/settings/pages/updates-page.tsx`: Settings → Updates
 - `apps/desktop/electron-builder.yml`, `.github/workflows/release.yml`: packaging and release;

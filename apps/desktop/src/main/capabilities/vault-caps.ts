@@ -12,6 +12,7 @@ import {
 } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 import { tryGit } from '../git'
+import { describeLinked } from '../vault/seed/update'
 import { isMarkdownNotePath, isOrdinaryNotePath } from '../vault/vault-store'
 import { writeScreenshot } from '../screenshot-files'
 import { readVaultSettings } from '../vault/settings'
@@ -52,6 +53,7 @@ export interface SkillsUpdated {
 
 export interface SkillsStatus {
   pending: string[]
+  linked: string[]
   release: string | null
   autoUpdate: boolean
 }
@@ -527,10 +529,15 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     },
     params: noParams,
     run: (ctx): Promise<SkillsStatus> => deps.skillsStatus(ctx.remote),
-    text: ({ pending, release }) =>
+    text: ({ pending, linked, release }) =>
       [
         release === null ? null : `From Holi ${release}.`,
-        pending.length === 0 ? 'Skills are up to date.' : pending.join('\n'),
+        pending.length > 0
+          ? pending.join('\n')
+          : linked.length === 0
+            ? 'Skills are up to date.'
+            : null,
+        linked.length === 0 ? null : [describeLinked(linked.length), ...linked].join('\n'),
       ]
         .filter((line) => line !== null)
         .join('\n'),

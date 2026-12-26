@@ -2,10 +2,11 @@ import {
   seedFolder,
   shellJobId,
   shellReadBridgeEnv,
+  type MergeFile,
   type SeedContribution,
   type SettingsFragment,
 } from '../../../../main/plugin-api'
-import { hookScript, mergeClaudeSettings } from './settings'
+import { hookScript, LOCAL_SETTINGS, mergeClaudeSettings, readSettings, SETTINGS } from './settings'
 import { SCRATCHPAD_GUIDANCE_HOOK } from '../scratchpad-guidance'
 
 const folder = seedFolder(
@@ -16,8 +17,6 @@ const folder = seedFolder(
     exhaustive: true,
   }),
 )
-
-const SETTINGS = '.claude/settings.json'
 
 const LEGACY_STATUS_LINE = [
   'input=$(cat)',
@@ -57,8 +56,10 @@ const OFF_SKILLS = [
   'schedule',
 ]
 
+const CONNECTORS_OFF = { disableClaudeAiConnectors: true }
+
 const SETTINGS_BASE = {
-  disableClaudeAiConnectors: true,
+  ...CONNECTORS_OFF,
   autoMemoryEnabled: false,
   awaySummaryEnabled: false,
   promptSuggestionEnabled: false,
@@ -157,32 +158,59 @@ export const agentSettings = (
   return merged ?? (migrated !== existing ? migrated : null)
 }
 
+const NOT_WIRED =
+  "Holi's hooks and permission rules are not wired there, nor the question before an agent sends mail"
+
+const mergeWith =
+  (
+    rel: string,
+    settingsFrom: (
+      existing: string | null,
+      fragments: readonly SettingsFragment[],
+      has: (rel: string) => boolean,
+      read: (rel: string) => string | null,
+    ) => string | null,
+  ): MergeFile =>
+  async (existing, fragments, has, read) => {
+    readSettings(rel, existing, NOT_WIRED)
+    const all = fragments as SettingsFragment[]
+    const present = new Set<string>()
+    for (const hook of all.flatMap((f) => f.hooks ?? [])) {
+      if ('script' in hook && (await has(hookScript(hook.script)))) {
+        present.add(hookScript(hook.script))
+      }
+    }
+    const replacements = new Map<string, string | null>()
+    for (const hooks of all.flatMap((f) => f.retired?.hooks ?? [])) {
+      replacements.set(hooks.replacedBy, await read(hooks.replacedBy))
+    }
+    return settingsFrom(
+      existing,
+      all,
+      (rel) => present.has(rel),
+      (rel) => replacements.get(rel) ?? null,
+    )
+  }
+
 export const claudeSeed: SeedContribution = {
   id: 'agent',
   owns: ['.claude/'],
   once: folder.once,
   shipped: folder.shipped,
   fragments: { [SETTINGS]: [AGENT_SETTINGS] },
-  merge: {
-    [SETTINGS]: async (existing, fragments, has, read) => {
-      const all = fragments as SettingsFragment[]
-      const present = new Set<string>()
-      for (const hook of all.flatMap((f) => f.hooks ?? [])) {
-        if ('script' in hook && (await has(hookScript(hook.script)))) {
-          present.add(hookScript(hook.script))
-        }
-      }
-      const replacements = new Map<string, string | null>()
-      for (const hooks of all.flatMap((f) => f.retired?.hooks ?? [])) {
-        replacements.set(hooks.replacedBy, await read(hooks.replacedBy))
-      }
-      return agentSettings(
-        existing,
-        all,
-        (rel) => present.has(rel),
-        (rel) => replacements.get(rel) ?? null,
-        process.platform,
-      )
+  merge: { [SETTINGS]: mergeWith(SETTINGS, agentSettings) },
+  besideLink: {
+    [SETTINGS]: {
+      path: LOCAL_SETTINGS,
+      merge: mergeWith(LOCAL_SETTINGS, (existing, fragments, has, read) =>
+        mergeClaudeSettings(
+          existing,
+          CONNECTORS_OFF,
+          fragments.map((fragment) => ({ ...fragment, retired: undefined })),
+          has,
+          read,
+        ),
+      ),
     },
   },
 }

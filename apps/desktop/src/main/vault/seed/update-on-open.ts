@@ -1,4 +1,4 @@
-import { pendingShipped, updateShipped, type UpdateReport } from './update'
+import { shippedStatus, updateShipped, type UpdateReport } from './update'
 import type { SeedContribution } from './types'
 
 export interface UpdateOnOpenDeps {
@@ -17,7 +17,7 @@ export async function updateOnOpen(deps: UpdateOnOpenDeps): Promise<UpdateReport
   return deps.exclusive(async () => {
     if (!deps.stillOpen()) return null
     const contributions = await deps.contributions()
-    const pending = await pendingShipped(deps.root, contributions)
+    const { pending } = await shippedStatus(deps.root, contributions)
     if (pending.length === 0 || !deps.stillOpen()) return null
     return updateShipped(deps.root, contributions, { release: deps.release, only: pending })
   })
