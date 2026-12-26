@@ -1,3 +1,4 @@
+import type { RunPermissions } from '@holi/shared'
 import {
   CapabilityError,
   UnconfirmedOwnedProgramError,
@@ -103,6 +104,7 @@ export interface AgentSessions {
     deny?: readonly string[]
     appendSystemPrompt?: string
     mcpConfig?: string
+    permissions?: RunPermissions
   }): Promise<LaunchResult>
   watched(id: string): boolean
   onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
@@ -910,7 +912,16 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       )
     },
 
-    async launch({ name, prompt, model, allow, deny, appendSystemPrompt, mcpConfig }) {
+    async launch({
+      name,
+      prompt,
+      model,
+      allow,
+      deny,
+      appendSystemPrompt,
+      mcpConfig,
+      permissions = 'asking',
+    }) {
       const owner = attached
       const c = await ensureCurrent()
       if (!admittedFor(c, owner)) return noVault
@@ -923,6 +934,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         ...(deny === undefined ? {} : { deny: [...deny] }),
         ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
         ...(mcpConfig === undefined ? {} : { mcpConfig }),
+        permissions,
       }
       return createBackground(c, target, () => bg.cli.startBg(target, options))
     },

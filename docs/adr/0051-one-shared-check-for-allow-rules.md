@@ -166,8 +166,8 @@ keeps a run off those files, and it does not stop:
 - **Letter case** in how Claude Code matches a path or a tool name. Untried.
 
 Claude Code's own protected paths are a separate mechanism this check does not rely on. What
-protects these files when a run starts is held in
-[#1448](https://github.com/syv-ai/holi/issues/1448).
+protects these files when a run starts is
+[ADR 0085](0085-a-background-run-asks-before-it-writes-what-steers-agents.md).
 
 A community plugin's manifest `agent.allow` is read by this check where a run is delegated, not
 where the manifest is parsed: see

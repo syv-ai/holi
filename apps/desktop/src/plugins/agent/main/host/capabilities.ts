@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import {
+  RUN_PERMISSIONS,
   shownPathOrNull,
   merge3,
   vaultRelPath,
@@ -516,6 +517,14 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (mcpConfig !== undefined && !mcpConfig.endsWith('.json')) {
           throw new CapabilityError('BAD_REQUEST', 'mcpConfig must be a .json file')
         }
+        const asked = p['permissions']
+        const permissions = RUN_PERMISSIONS.find((word) => word === asked)
+        if (asked !== undefined && permissions === undefined) {
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            `permissions is ${RUN_PERMISSIONS.join(', ')} or absent`,
+          )
+        }
         return {
           name: stringParam(p, 'name'),
           prompt: stringParam(p, 'prompt'),
@@ -525,6 +534,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(deny === undefined ? {} : { deny }),
           ...(system === undefined ? {} : { appendSystemPrompt: system }),
           ...(mcpConfig === undefined ? {} : { mcpConfig }),
+          ...(permissions === undefined ? {} : { permissions }),
           ...(tools === undefined ? {} : { noTools: true }),
           ...(keep ? { keep } : {}),
         }
@@ -667,6 +677,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             name: args.name,
             prompt: args.prompt,
             allow: scopeRules(scope),
+            permissions: 'guarded',
             ...(model === undefined ? {} : { model }),
             ...(system === undefined ? {} : { appendSystemPrompt: system }),
           })

@@ -1048,10 +1048,10 @@ describe('Claude launch admission queue', () => {
       expect(firstLease.commit).toHaveBeenCalledTimes(retained ? 1 : 0)
       expect(firstSettled).not.toHaveBeenCalled()
       if (verb === 'launch') {
-        expect(t.cli.startBg).toHaveBeenLastCalledWith(
-          expect.objectContaining({ root: ROOT }),
-          scheduled,
-        )
+        expect(t.cli.startBg).toHaveBeenLastCalledWith(expect.objectContaining({ root: ROOT }), {
+          ...scheduled,
+          permissions: 'asking',
+        })
       } else if (verb === 'fork') {
         expect(t.cli.forkBg).toHaveBeenCalledWith(
           expect.objectContaining({ root: ROOT }),
@@ -1145,7 +1145,10 @@ describe('Claude launch admission queue', () => {
       expect(t.cli.stop).not.toHaveBeenCalled()
     } else {
       expect(await next).toEqual({ ok: true, sessionId: nextId })
-      expect(t.cli.startBg).toHaveBeenLastCalledWith(expect.anything(), scheduled)
+      expect(t.cli.startBg).toHaveBeenLastCalledWith(expect.anything(), {
+        ...scheduled,
+        permissions: 'asking',
+      })
       await t.sessions.leave()
     }
   })
@@ -1157,9 +1160,16 @@ describe('launched sessions', () => {
     await attach()
     const args = { name: 'Tidy', prompt: 'tidy the inbox', model: 'opus', deny: ['WebFetch'] }
     expect(await sessions.launch(args)).toEqual({ ok: true, sessionId: 'launch00' })
-    expect(cli.startBg).toHaveBeenCalledWith(expect.anything(), args)
+    expect(cli.startBg).toHaveBeenCalledWith(expect.anything(), { ...args, permissions: 'asking' })
     expect(opened).toEqual([])
     expect(sessions.sessions()).toEqual([expect.objectContaining({ id: 'launch00' })])
+  })
+
+  it('ask about less only for a caller that says so', async () => {
+    const { sessions, cli, attach } = setup()
+    await attach()
+    await sessions.launch({ name: 'Edit', prompt: 'edit it', permissions: 'unguarded' })
+    expect(cli.startBg.mock.calls[0]![1]).toMatchObject({ permissions: 'unguarded' })
   })
 
   it('latches an unidentifiable late creation receipt as a sticky drain failure', async () => {

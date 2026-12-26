@@ -82,15 +82,15 @@ function AllowPill({
       <PopoverTrigger asChild>
         <Button variant="secondary" size="xs">
           <ShieldCheck className="size-3.5" />
-          {allow.length === 0 ? 'Asks for everything' : `${allow.length} allowed`}
+          {allow.length === 0 ? 'No extra rules' : `${allow.length} allowed`}
           <ChevronDown className="size-3" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" size="lg">
         <p className="type-caption">
-          Claude Code rules it may use without asking, one a line. Name the folders it writes:{' '}
-          <code className="font-mono">Edit(tilbud/**)</code>. A write rule begins with a folder's
-          name and a command rule names its command. Everything else asks you.
+          These rules add to Claude Code’s existing permissions. Enter one per line. Name a folder
+          for writes, like <code className="font-mono">Edit(tilbud/**)</code>, or a command for
+          shell access. File tools still ask before editing agent instructions.
         </p>
         <Textarea
           aria-label="Allowed without asking"
