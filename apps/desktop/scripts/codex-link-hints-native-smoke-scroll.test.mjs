@@ -20,7 +20,7 @@ function receipt() {
     id: owner.terminalId,
     sessionId: owner.sessionId,
     remote: owner.remote,
-    data: delta < 0 ? '[<64;15;9M' : '[<65;15;9M',
+    data: delta < 0 ? '\x1b[<64;15;9M' : '\x1b[<65;15;9M',
     applied: true,
   }))
   const stages = ['initial', 'away', 'returned', 'fresh', 'activated'].map((label, i) => {

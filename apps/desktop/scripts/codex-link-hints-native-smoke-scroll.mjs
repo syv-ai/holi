@@ -31,8 +31,18 @@ export async function runTranscriptScroll({
       await controls({ path, theme })
       if (path === 'agents')
         await page.locator('[data-agents-main="session"] [data-session-terminal]').waitFor()
-      await hints()
+      let baseline
+      await hints(undefined, (current) => {
+        baseline = current
+      })
       await cancel()
+      const cancelled = await proof()
+      for (const field of ['writes', 'opened', 'modelRequests'])
+        assert.deepEqual(
+          cancelled[field],
+          baseline[field],
+          'hint discovery and cancellation: ' + field,
+        )
       const screen = page.locator('.xterm-screen')
       await screen.hover()
       const witness = await screen.evaluateHandle((screen) => {

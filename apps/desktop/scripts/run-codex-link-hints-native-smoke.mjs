@@ -335,7 +335,7 @@ try {
     await page.keyboard.press('Escape')
     await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
   }
-  const hints = async (deadline = Date.now() + 10000) => {
+  const hints = async (deadline = Date.now() + 10000, beforeDiscovery) => {
     await pause(550)
     assert(Date.now() < deadline, 'Native hint discovery did not settle')
     let last = -1
@@ -348,6 +348,7 @@ try {
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     )
     await page.locator('#host-focus').focus()
+    if (beforeDiscovery) beforeDiscovery(await proof())
     await page.keyboard.press('f')
     await link.waitFor({ state: 'visible', timeout: Math.max(1, deadline - Date.now()) })
     const key = await link.getAttribute('data-hint-key')
