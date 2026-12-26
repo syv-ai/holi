@@ -109,7 +109,9 @@ afterEach(async () =>
 test('validates exactly the requested Claude consent receipts', () => {
   const setup = setupReceipt()
   const receipt = JSON.parse(setup.stdout)
-  receipt.receipts[1].inputs[2].outputOffset = 200
+  receipt.receipts[0].inputs[3].outputOffset = 107
+  receipt.receipts[1].inputs[2].outputOffset = 107
+  receipt.receipts[1].inputs[3].outputOffset = 107
   receipt.receipts[1].inputs.at(-1).outputOffset = 262143
   receipt.receipts[1].consentOutputBytes = 262144
   setup.stdout = JSON.stringify(receipt)
@@ -145,6 +147,8 @@ test('rejects missing, contradictory, replayed and reordered Claude consent evid
     (receipt) => (receipt.receipts[1].inputs[2].outputOffset = 201),
     (receipt) => (receipt.receipts[1].inputs[0].outputOffset = 0),
     (receipt) => (receipt.receipts[1].inputs[3].outputOffset = 100),
+    (receipt) => (receipt.receipts[0].inputs[3].outputOffset = 101),
+    (receipt) => (receipt.receipts[1].inputs[3].outputOffset = 106),
     (receipt) => (receipt.receipts[1].inputs[6].outputOffset = 262145),
     (receipt) => delete receipt.receipts[0].inputs,
     (receipt) => receipt.receipts[0].inputs.pop(),
