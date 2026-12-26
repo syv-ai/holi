@@ -347,34 +347,46 @@ describe('activation-owned revert', () => {
     },
   )
 
-  it.each(['read', 'delete'] as const)(
-    'retains a native %s failure on the admitted activation',
-    async (operation) => {
-      const userData = await tempDirectory('h674-')
-      const { host, enter, call, roots, expectFailedDrain } = await rig(userData, undefined, true)
-      await writeFile(join(roots[A], 'native.md'), 'before')
-      execFileSync('git', ['-C', roots[A], 'add', 'native.md'])
-      execFileSync('git', ['-C', roots[A], 'commit', '-qm', 'tracked fixture'])
-      await enter(A)
-      const nativeFailure = new Error(`native ${operation} failed`)
-      if (operation === 'read')
-        adapters.readGates.push({ fragment: 'native.md', error: nativeFailure })
-      else adapters.removeGates.push({ fragment: 'native.md', error: nativeFailure })
-      const mutation = await call(
-        A,
-        'agent.revert',
-        operation === 'delete'
-          ? { path: 'native.md', delete: true }
-          : { path: 'native.md', base: 'before', text: 'after' },
-      ).catch((error: unknown) => error)
-      expect(mutation).toBe(nativeFailure)
-      expectFailedDrain()
-      const stopped = await host.stop(A).catch((error: unknown) => error)
-      expect(nestedErrors(stopped)).toContain(nativeFailure)
-      await expect(host.stop(A)).rejects.toBe(stopped)
-      await expect(enter(A)).rejects.toBe(stopped)
-    },
-  )
+  it('retains a native delete failure on the admitted activation', async () => {
+    const userData = await tempDirectory('h674-')
+    const { host, enter, call, roots, expectFailedDrain } = await rig(userData, undefined, true)
+    await writeFile(join(roots[A], 'native.md'), 'before')
+    execFileSync('git', ['-C', roots[A], 'add', 'native.md'])
+    execFileSync('git', ['-C', roots[A], 'commit', '-qm', 'tracked fixture'])
+    await enter(A)
+    const nativeFailure = new Error('native delete failed')
+    adapters.removeGates.push({ fragment: 'native.md', error: nativeFailure })
+    const mutation = await call(A, 'agent.revert', { path: 'native.md', delete: true }).catch(
+      (error: unknown) => error,
+    )
+    expect(mutation).toBe(nativeFailure)
+    expectFailedDrain()
+    const stopped = await host.stop(A).catch((error: unknown) => error)
+    expect(nestedErrors(stopped)).toContain(nativeFailure)
+    await expect(host.stop(A)).rejects.toBe(stopped)
+    await expect(enter(A)).rejects.toBe(stopped)
+  })
+
+  it('leaves and reopens the vault after an undo that wrote nothing', async () => {
+    const userData = await tempDirectory('h1608-')
+    const { host, enter, call, roots } = await rig(userData, undefined, true)
+    await writeFile(join(roots[A], 'native.md'), 'after')
+    await enter(A)
+    for (const change of [{ delete: true }, { text: 'before' }]) {
+      const failure = new Error('native read failed')
+      adapters.readGates.push({ fragment: 'native.md', error: failure })
+      const undo = { path: 'native.md', base: 'after', ...change }
+      await expect(call(A, 'agent.revert', undo)).rejects.toBe(failure)
+    }
+    expect(await readFile(join(roots[A], 'native.md'), 'utf8')).toBe('after')
+    await host.stop(A)
+    await enter(A)
+    await expect(
+      call(A, 'agent.revert', { path: 'gone.md', delete: true, base: 'after' }),
+    ).resolves.toEqual({ ok: true })
+    await host.stop(A)
+    await enter(A)
+  })
 
   it('keeps conflict and invalid-path refusals non-poisoning, but retains an admitted write failure', async () => {
     const userData = await tempDirectory('h674-failure-')

@@ -136,7 +136,7 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
 `tools: 'none'` and an empty read/write scope. This is a separate `claude --print`
 job, not a background conversation or a terminal, with tools disabled and no
 permission bypass. Other scoped Claude work still uses its background sessions.
-Pi's `agent.launch` supports `tools: 'none'` for an RPC run. Google uses these
+A Pi run Holi starts is named `r` and twelve hex digits. Pi's `agent.launch` supports `tools: 'none'` for an RPC run. Google uses these
 paths, or Codex's empty-scope job, for [mail classification](google.md#personal-mail-labels).
 
 `agent.reply` is a UI-door read of `{ output: string | null }` for a known job or
@@ -234,12 +234,28 @@ Pi has no `jobs`, so a job asked of Pi is refused. The document menu's and the f
 **Which agent a new session runs** is this machine's `agentProvider` (`app.local.yaml`, an
 agent's id; the **Agents** card in Settings → General, a row per agent with **Make default**): which
 agent is installed and signed in is the machine's, not the vault's. The menu on the Sessions + picks
-another for one session. `agent.start` with no agent named starts that default, which main reads
-from the vault's settings at the call; the agent's service (`AgentService.start`: New app, the
-skills update, Google's mail actions, Start another session) names none unless one was picked.
-New session, a document's session and an Ask sent to a new session still name the agent the
-renderer read. A Pi terminal or RPC run is given the vault's `.claude/skills/` with
-`--skill`, except a run with no tools and a fenced session ([agent config](agent-config.md)). Pi's runs use the person's
+another for one session. `agent.start`, `agent.job`, `agent.scoped` and an `agent.send` to a new
+session with no agent named run on that default, which main reads from the vault's settings at the
+call; a default changed after that reading is for the next start. The renderer names an agent only
+when a person picked one (the + menu): New session, a document's session, an Ask sent to a new
+session, New app, Create vault app, the skills update, Google's mail actions and Start another
+session name none. What the window last read is for what it shows beforehand, such as the order of
+the + menu; the session's own row says which agent it runs on, and `agent.scoped` answers it for
+the run's pill. A document's Ask AI is the exception: what it asks for differs by agent, so it
+asks main for the default as it starts (`agent.default`) and names that agent.
+
+**A default Holi cannot read starts nothing**
+([ADR 0089](../adr/0089-an-unreadable-choice-of-agent-starts-none.md)). Every reader in main asks
+`readDefaultAgent` (`main/vault/default-agent.ts`), which refuses with one sentence naming the file
+when `app.local.yaml` cannot be read or its `agentProvider` is not an agent's id, and likewise for
+`app.yaml` when this machine names no agent. The Agents card shows the same sentence and marks no
+agent as the default. An agent picked in the + menu still starts. Meanwhile automations and Holis
+show the sentence and do not run, and approvals are kept as they are; an approved automation can be
+turned off. A community plugin's agent access is off but kept, unless the plugin is turned off,
+removed or changed ([community plugins](community-plugins.md#delegating-agent-runs)). A file that is
+missing, or names no agent (a blank `agentProvider:` too), is no fault.
+
+A Pi terminal or RPC run is given the vault's `.claude/skills/` with `--skill`, except a run with no tools and a fenced session ([agent config](agent-config.md)). Pi's runs use the person's
 normal filesystem permissions, without a sandbox or per-tool approval prompts; their configured
 `allow` rules are not enforced. A caller that needs a Pi run held to less starts it with `tools: 'none'`
 (`agent.launch`): Pi's `--no-tools`, with no extensions, skills, prompt templates, context files, MCP
@@ -248,7 +264,8 @@ between turns until it is stopped, and `agent.reply` reads its last turn's answe
 scribe is the one caller ([meetings](meetings.md)). A
 default that names an agent this machine no longer has (a harness removed) is said in Settings, and
 the Sessions + then opens its menu and asks which agent; nothing is started on another agent in its
-place, and `agent.start`, `agent.job` and a new session from `agent.send` refuse it in words.
+place, and `agent.start`, `agent.job`, `agent.scoped` and a new session from `agent.send` refuse it
+in words.
 
 ## Harnesses
 
@@ -546,7 +563,8 @@ app card's **Ask about this app** and a document's Ask AI **Start chat** start a
 way (the agent's slot `start`), the ask as its first turn and an app named ahead of it by its
 folder, or a selected passage quoted with its document's path; with only an app or a passage, its
 lines go in unsent for the person to finish. A document's header robot opens its contextual agent
-session beside the document; clicking it again closes only that pane, leaving the session running
+session beside the document; it is offered whichever agent is the default, and when that one is
+missing, not installed or takes no document, main refuses and the header says why. Clicking it again closes only that pane, leaving the session running
 and its conversation in History.
 
 **Start a session with files as context.** **Start session with this context** (**Start session
@@ -641,12 +659,35 @@ sync, the last to end resumes it and takes one settle commit (when the resume's 
 already running, the settle commit waits for it and takes what it left; with nothing left, that commit
 is the settle commit). A session also leaves the set when
 its process goes, on two consecutive `idle` readings (escaping a permission prompt fires no `Stop`),
-or on a 10 minute cap. Whether its process went is the process's own answer, not the listing's:
+or on a 10 minute cap (below). Whether its process went is the process's own answer, not the listing's:
 a working session the listing does not name stays in the set while either pid known for it (from the turn's
 start, or from the listing while it named the session) still runs, since the listing can lose
 sight of a live session after a resume. With no pid known, as from a hook older than it, the
 listing's silence is enough. A reused pid could hold the set past a crash, but only until the cap. Sessions keep running while Holi is closed, so the first read after a vault
 opens puts any session already busy into the set.
+
+**Sync runs in rounds while a session waits.** A session that waits for an answer stays in the set
+and sync stays paused, since nothing tells Holi of the answer before the allowed tool writes. When
+every session in the set has waited for 30 seconds since its newest prompt, Holi commits, pulls and
+pushes once under the pause (`syncUnderHold`), and again each minute. Everything goes out, half-done
+work too. Before each round Holi reads the listing afresh; a failed reading, or another session
+already at work, means no round. A session that starts during a round is recorded from its own start,
+and split like the others if the round merges. A `PermissionRequest` hook in the config directory's settings
+([agent-config](agent-config.md)) posts each prompt to `/turn/ask`, so a new prompt starts the 30
+seconds again. A session already waiting when a vault opens joins the set. After 10 minutes of work
+the same rounds begin for a session the listing shows `busy` in a live process, so its later edits
+are still recorded. The cap releases a session that Holi has not seen waiting or at work for 10
+minutes. An answer, or the end of the last turn, calls a round off: if it is still fetching it
+merges nothing, and if it is already committing or merging it finishes before the turn is recorded.
+Leaving the vault, the agent waits five seconds for such a round and then gives up on its records:
+the turns in it get none of what they did since sync last brought something in. Closing the vault
+still waits for a commit the round is making. A turn that has just ended on its `Stop`
+hook is waited for. A
+conflict met in a round is backed out and shown when the pause ends, with no more rounds until then.
+A `git commit` the session asks to run may find that a round has already committed the files. A
+subagent that writes while its session waits is inside the turn. Codex jobs and Pi runs never wait
+for an answer, and a session of another agent in a terminal gets no rounds
+([ADR 0088](../adr/0088-sync-runs-in-rounds-while-a-session-waits.md)).
 
 **Native terminal status.** Sessions Holi runs may report their root program status
 through OSC 7501. Holi answers the feature query directly to the PTY and accepts
@@ -665,9 +706,18 @@ ended. Records go to `.holi/state/turns.local.json` (50, newest first), keyed by
 diffs come from git when shown. A turn that changed nothing is recorded too, since the prompt hook
 counts "changed since your last turn" from it when its `Stop` hook has saved no tree for the
 conversation yet ([agent-config.md](agent-config.md)), but only the
-session's latest such one is kept, and the chip skips it. A chip under a session's window says
+session's latest such one is kept, beside those that name what sync brought in, and the chip skips it. A chip under a session's window says
 `Claude changed N files` and opens a review with per-hunk accept and reject, saved as one new
-commit per file. An overlapped turn says so; an unreachable range says its history is gone.
+commit per file. When a sync round brings something in, the turn is recorded in parts, so that a
+review or a reject never touches what came from others. The review shows the last part that changed
+something; earlier parts are recorded, but the app does not offer them. The later part names the
+range that came in (`incoming`), which is how an automation tells such a file from its run's own.
+Taking back a whole Holi run goes newest first, a file in one step as long as nothing came in between
+its parts. A created file that is already gone counts as deleted. A file that changed since where the
+run changed it, or a created one that changed at all, is refused, and the undo stops there: the files
+after it stay as the run left them. Trying again passes over what is already back, except where
+sync changed the same lines between two parts: that file is refused.
+An overlapped turn says so; an unreachable range says its history is gone.
 
 **Merge resolver.** "Ask Claude to reconcile" re-runs the merge without aborting and starts a
 session whose first turn names the conflicted paths. The agent resolves and commits the merge in

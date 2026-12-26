@@ -297,7 +297,6 @@ export interface ConversationStart {
 export interface DocumentSessionSlot {
   start: WritableAtom<null, [{ path: string }], Promise<AskResult>>
   cleanup?: WritableAtom<null, [{ remote: string; id: string }], Promise<AskResult>>
-  available: Atom<boolean>
 }
 
 export interface AgentsSlot {

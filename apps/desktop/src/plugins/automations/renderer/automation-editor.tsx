@@ -4,7 +4,7 @@
  */
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { activeRemoteAtom, cn } from '@/plugin-api'
 import {
@@ -15,7 +15,14 @@ import {
 } from '@holi/shared'
 import { HoliPicker } from './holi-picker'
 import { schedulesCap, type ScheduleSummary } from './schedules-cap'
-import { automationsFaultAtom, selectAutomationAtom } from './state'
+import {
+  automationsFaultAtom,
+  automationsRemovingAtom,
+  automationsRunningAtom,
+  DELETING_STOPS_ITS_RUN,
+  removeAutomationAtom,
+  selectAutomationAtom,
+} from './state'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -113,6 +120,7 @@ export function AutomationEditor({
 }): React.JSX.Element {
   const store = useStore()
   const remote = useAtomValue(activeRemoteAtom)
+  const running = useAtomValue(automationsRunningAtom)
   const faulted = useAtomValue(automationsFaultAtom) !== null
   const select = useSetAtom(selectAutomationAtom)
   const [draft, setDraft] = useState(initial)
@@ -132,7 +140,17 @@ export function AutomationEditor({
     setDraft(next)
   }
   const dirty = !same(draft, initial)
-  const [busy, setBusy] = useState(false)
+  const remove = useSetAtom(removeAutomationAtom)
+  const leaving = useAtomValue(automationsRemovingAtom).has(summary?.path ?? '')
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const [applying, setBusy] = useState(false)
+  const busy = applying || leaving
   const [error, setError] = useState<string | null>(null)
   const [advanced, setAdvanced] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -165,6 +183,17 @@ export function AutomationEditor({
     }
   }
 
+  const leave = (path: string) => {
+    setError(null)
+    void remove(path).catch((err: unknown) => {
+      if (mounted.current) fail(err)
+      else
+        toast.error(`“${draft.name}” was not deleted.`, {
+          description: err instanceof Error ? err.message : String(err),
+        })
+    })
+  }
+
   const save = () =>
     apply(async () => {
       const saved = await schedulesCap.save(remote!, {
@@ -190,7 +219,11 @@ export function AutomationEditor({
           schedule: saved.path,
           fingerprint: saved.fingerprint,
         })
-      } else if (!draft.active && draft.active !== baseline.active && saved.status === 'on') {
+      } else if (
+        !draft.active &&
+        draft.active !== baseline.active &&
+        (saved.status === 'on' || saved.waiting)
+      ) {
         await schedulesCap.disable(remote!, { schedule: saved.path })
       }
       select(saved.path)
@@ -287,9 +320,11 @@ export function AutomationEditor({
           <span>
             {summary?.status === 'changed' && !dirty
               ? 'Changed: turn it on again to approve'
-              : draft.active
-                ? 'Active'
-                : 'Inactive'}
+              : !draft.active
+                ? 'Inactive'
+                : summary?.waiting
+                  ? 'On, waiting'
+                  : 'Active'}
           </span>
           <span aria-hidden="true" className="ms-2 h-3 w-px bg-divider" />
           <HoliPicker
@@ -321,29 +356,33 @@ export function AutomationEditor({
             </>
           )}
         </div>
-        {removing && summary !== undefined && (
+        {(removing || leaving) && summary !== undefined && (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+            {running.has(summary.path) && (
+              <p role="note" className="basis-full">
+                {leaving
+                  ? 'Stopping the run. What it already changed stays.'
+                  : DELETING_STOPS_ITS_RUN}
+              </p>
+            )}
             <span className="min-w-0 flex-1 text-muted-foreground">
               Delete “{summary.name}”?{' '}
               {summary.local
                 ? 'Its file is only on this machine, so deleting it is final.'
                 : 'Its file leaves the vault for everyone; git keeps it.'}
             </span>
-            <Button size="xs" variant="ghost" onClick={() => setRemoving(false)}>
-              Cancel
-            </Button>
+            {!leaving && (
+              <Button size="xs" variant="ghost" onClick={() => setRemoving(false)}>
+                Cancel
+              </Button>
+            )}
             <Button
               size="xs"
               variant="destructive"
               disabled={busy || faulted}
-              onClick={() =>
-                void apply(async () => {
-                  await schedulesCap.remove(remote!, { schedule: summary.path })
-                  select('list')
-                })
-              }
+              onClick={() => leave(summary.path)}
             >
-              Delete
+              {leaving ? 'Deleting…' : 'Delete'}
             </Button>
           </div>
         )}

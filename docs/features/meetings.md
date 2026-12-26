@@ -162,7 +162,8 @@ its answer, and goes next; one that nothing will take (the run ended, the meetin
 never left pending. It has nothing to read a file or reach the web with, and the
 profile's model and MCP servers, which are Claude Code's, are not used. Codex has neither, so a
 meeting on it records and captions without topics (`scribeUnsupported`), and the header says so with
-the fix, never running another agent behind the person's choice. A Stop while the scribe is still
+the fix, never running another agent behind the person's choice. When the default agent cannot be
+read, the meeting has no assistant either, and says why (`scribeRefused`). A Stop while the scribe is still
 starting waits for it, up to a minute, before deciding the meeting has none, so a short meeting
 still gets its final pass; a scribe that starts after that, after the meeting was deleted or after
 the plugin stopped is stopped at once, never left running. **Start the assistant** under Now (`meeting.scribe.restart`) starts a new
