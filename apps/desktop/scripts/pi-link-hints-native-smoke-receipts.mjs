@@ -28,10 +28,14 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const validNative = (identity) =>
       Number.isSafeInteger(identity?.pid) &&
       identity.pid > 1 &&
+      identity.pid <= 0x7fffffff &&
+      identity.pid !== identity.ppid &&
       Number.isSafeInteger(identity?.ppid) &&
       identity.ppid > 0 &&
+      identity.ppid <= 0x7fffffff &&
       Number.isSafeInteger(identity?.pgid) &&
       identity.pgid > 0 &&
+      identity.pgid <= 0x7fffffff &&
       isNonemptyString(identity?.start) &&
       isNonemptyString(identity?.command) &&
       identity.alive === true
