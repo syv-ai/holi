@@ -7,54 +7,58 @@ import { assertClaudeBackgroundIdentity } from '../apps/desktop/scripts/claude-b
 import { runNativeAgentInbox } from '../apps/desktop/scripts/run-agent-inbox-codex-native.mjs'
 
 const conversationId = '123e4567-e89b-12d3-a456-426614174000'
-const report = () => ({
-  owners: [
+const report = () => {
+  const identities = [
+    { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4322 },
+    { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4321 },
     {
-      nativeDrained: true,
-      removed: true,
-      diagnostics: {
-        failures: [],
-        native: [
-          { kind: 'containment', receipt: { drained: true } },
-          { kind: 'foreground-supervisor', receipt: { drained: true } },
-        ],
-        workers: [
-          { pid: 4322, started: 'Sun Dec  1 11:10:35 2024' },
-          { pid: 4321, started: 'Sun Dec  1 11:10:33 2024' },
-        ],
-      },
+      event: 'UserPromptSubmit',
+      prompt: 'HOLI_942_OWNED_INPUT',
+      job: 'a1b2c3d4',
+      sessionId: conversationId,
+      pid: 4321,
     },
-  ],
-  identity: {
-    nativeConversation: true,
-    sessionId: 'a1b2c3d4',
-    nativeJob: 'a1b2c3d4',
-    conversationId,
-    nativeWorker: { job: 'a1b2c3d4', conversationId, pid: 4321 },
-    resumed: { id: 'a1b2c3d4', sessionId: conversationId, pid: 4322 },
-    processOwners: [
-      { pid: 4322, started: 'Sun Dec  1 11:10:35 2024', present: true },
-      { pid: 4321, started: 'Sun Dec  1 11:10:33 2024', present: false },
-    ],
-  },
-  context: {
-    workers: [
-      { pid: 4321, started: 'Sun Dec  1 11:10:33 2024', present: false },
-      { pid: 4322, started: 'Sun Dec  1 11:10:35 2024', present: false },
-    ],
-    identities: [
-      { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4322 },
-      { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4321 },
+  ]
+  return {
+    owners: [
       {
-        event: 'UserPromptSubmit',
-        prompt: 'HOLI_942_OWNED_INPUT',
-        job: 'a1b2c3d4',
-        sessionId: conversationId,
-        pid: 4321,
+        nativeDrained: true,
+        removed: true,
+        diagnostics: {
+          failures: [],
+          identities,
+          native: [
+            { kind: 'containment', receipt: { drained: true } },
+            { kind: 'foreground-supervisor', receipt: { drained: true } },
+          ],
+          workers: [
+            { pid: 4322, started: 'Sun Dec  1 11:10:35 2024' },
+            { pid: 4321, started: 'Sun Dec  1 11:10:33 2024' },
+          ],
+        },
       },
     ],
-  },
-})
+    identity: {
+      nativeConversation: true,
+      sessionId: 'a1b2c3d4',
+      nativeJob: 'a1b2c3d4',
+      conversationId,
+      nativeWorker: { job: 'a1b2c3d4', conversationId, pid: 4321 },
+      resumed: { id: 'a1b2c3d4', sessionId: conversationId, pid: 4322 },
+      processOwners: [
+        { pid: 4322, started: 'Sun Dec  1 11:10:35 2024', present: true },
+        { pid: 4321, started: 'Sun Dec  1 11:10:33 2024', present: false },
+      ],
+    },
+    context: {
+      workers: [
+        { pid: 4321, started: 'Sun Dec  1 11:10:33 2024', present: false },
+        { pid: 4322, started: 'Sun Dec  1 11:10:35 2024', present: false },
+      ],
+      identities,
+    },
+  }
+}
 
 test('accepts a distinct canonical Claude background conversation with matching ownership', () => {
   assert.doesNotThrow(() => assertClaudeBackgroundIdentity(report()))
@@ -103,7 +107,28 @@ test('keeps exited spare generations when a PID is recycled and new workers appe
   assert.throws(() => assertClaudeBackgroundIdentity(evidence))
 })
 
+test('requires cleanup to retain Claude hook observations in order', () => {
+  const evidence = report()
+  const { identities } = evidence.context
+  const altered = structuredClone(identities)
+  altered[0].job = 'ffffffff'
+  for (const final of [undefined, identities.slice(0, -1), [...identities].reverse(), altered]) {
+    evidence.owners[0].diagnostics.identities = final
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+})
+
 for (const event of ['SessionStart', 'UserPromptSubmit']) {
+  test(`requires cleanup ownership for late Claude ${event} hooks`, () => {
+    const evidence = report()
+    const { diagnostics } = evidence.owners[0]
+    const hook = { ...evidence.context.identities[0], event, pid: 4323, prompt: 'control' }
+    diagnostics.identities = [...structuredClone(evidence.context.identities), hook, { ...hook }]
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+    diagnostics.workers.push({ pid: hook.pid, started: 'Sun Dec  1 11:10:36 2024' })
+    assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+  })
+
   test(`requires a context worker for each Claude ${event} hook`, () => {
     const evidence = report()
     const hook = {
