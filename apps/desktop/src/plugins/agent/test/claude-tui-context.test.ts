@@ -553,6 +553,13 @@ describe('Claude native identity observations', () => {
     ).toBe(id)
   })
 
+  it.each(['SessionStart', 'UserPromptSubmit'])('rejects non-string %s session IDs', (event) => {
+    for (const sessionId of [[id], { toString: null }]) {
+      const payload = JSON.stringify({ event, sessionId, cwd: '/vault', observedAt: Date.now() })
+      expect(observeClaudeIdentity(JSON.parse(payload), '/vault')).toBeNull()
+    }
+  })
+
   it('refuses stale or cross-directory identity instead of attributing it', () => {
     const now = Date.now()
     expect(
