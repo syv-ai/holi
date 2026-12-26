@@ -103,7 +103,7 @@ async function launchFixture(
                 role: 'grandchild',
                 pid: child.pid + 2,
                 ppid: child.pid + 1,
-                denials,
+                denials: structuredClone(denials),
               }
               const result = {
                 role: 'child',
@@ -156,8 +156,6 @@ async function launchFixture(
                 nonce: request.nonce,
                 role: receipt.role,
                 pid: receipt.pid,
-                ppid: receipt.ppid,
-                denials: receipt.denials,
               })
               resolve()
             } catch (error) {
@@ -281,6 +279,12 @@ test(
   async (t) => {
     for (const proofMutation of [
       (proof) => {
+        proof.grandchild.denials[0] = proof.grandchild.denials[1]
+      },
+      (proof) => {
+        delete proof.denials[0].allowed
+      },
+      (proof) => {
         proof.denials[1].port = 81
       },
       (proof) => {
@@ -292,7 +296,7 @@ test(
       },
     ]) {
       const fixture = await launchFixture(t, { proofMutation })
-      await assert.rejects(fixture.launch())
+      await assert.rejects(fixture.launch(), /containment proof invalid/)
       assert.equal(fixture.effects.includes('persist'), false)
       assertStoppedBeforeDetach(fixture.effects)
     }
@@ -305,10 +309,10 @@ test(
   async (t) => {
     const fixture = await launchFixture(t, {
       probeMutation(proof) {
-        proof.denials[0].code = 'EACCES'
+        proof.grandchild.denials[0].code = 'EACCES'
       },
     })
-    await assert.rejects(fixture.launch())
+    await assert.rejects(fixture.launch(), /containment proof invalid/)
     assert.equal(fixture.effects.includes('persist'), false)
     assertStoppedBeforeDetach(fixture.effects)
   },

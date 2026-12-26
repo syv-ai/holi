@@ -6,7 +6,7 @@ import { createServer } from 'node:net'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { connectUpgradeInspector } from './upgrade-inspector.mjs'
 
-const probeSource = `const net=require('node:net');const {spawnSync}=require('node:child_process');const nonce=process.argv[1],port=Number(process.argv[2]),role=process.argv[3],source=process.argv[4],excluded=Number(process.argv[5]);const timeout=1500;let denials=[];function attempt(host,p){return new Promise(resolve=>{const s=net.connect({host,port:p});const t=setTimeout(()=>{s.destroy();resolve({host,port:p,allowed:false,code:'TIMEOUT'})},timeout);s.once('connect',()=>{clearTimeout(t);s.destroy();resolve({host,port:p,allowed:true})});s.once('error',e=>{clearTimeout(t);resolve({host,port:p,allowed:false,code:e.code})})})}async function main(){denials=await Promise.all([attempt('127.0.0.1',excluded),attempt('192.0.2.1',80)]);if(denials.some(x=>x.allowed||!['EPERM','EACCES'].includes(x.code)))throw Error('network denial proof failed');const request=JSON.stringify({nonce,role,pid:process.pid,ppid:process.ppid,denials});const response=await new Promise((resolve,reject)=>{const s=net.connect(port,'127.0.0.1',()=>s.end(request));let body='';s.on('data',x=>{body+=x;if(body.length>2048)s.destroy()});s.setTimeout(timeout,()=>{s.destroy();reject(Error('receipt timeout'))});s.once('error',reject);s.once('end',()=>resolve(body))});const receipt=JSON.parse(response);if(receipt.nonce!==nonce||receipt.role!==role||receipt.pid!==process.pid||receipt.ppid!==process.ppid||JSON.stringify(receipt.denials)!==JSON.stringify(denials))throw Error('receipt correlation failed');let grandchild;if(role==='child'){const r=spawnSync(process.execPath,['-e',source,nonce,String(port),'grandchild','',String(excluded)],{encoding:'utf8',timeout:5000,maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0)throw Object.assign(Error('grandchild failed'),{code:r.error?.code,status:r.status});grandchild=JSON.parse(r.stdout)}process.stdout.write(JSON.stringify({role,pid:process.pid,ppid:process.ppid,denials,grandchild}))}main().catch(e=>{process.stderr.write(JSON.stringify({nonce,role,denials,code:typeof e.code==='string'?e.code.slice(0,80):null,status:Number.isInteger(e.status)?e.status:null}).slice(0,2048));process.exitCode=2})`
+const probeSource = `const net=require('node:net');const {spawnSync}=require('node:child_process');const nonce=process.argv[1],port=Number(process.argv[2]),role=process.argv[3],source=process.argv[4],excluded=Number(process.argv[5]);const timeout=1500;let denials=[];function attempt(host,p){return new Promise(resolve=>{const s=net.connect({host,port:p});const t=setTimeout(()=>{s.destroy();resolve({host,port:p,allowed:false,code:'TIMEOUT'})},timeout);s.once('connect',()=>{clearTimeout(t);s.destroy();resolve({host,port:p,allowed:true})});s.once('error',e=>{clearTimeout(t);resolve({host,port:p,allowed:false,code:e.code})})})}async function main(){denials=await Promise.all([attempt('127.0.0.1',excluded),attempt('192.0.2.1',80)]);if(denials.some(x=>x.allowed||!['EPERM','EACCES'].includes(x.code)))throw Error('network denial proof failed');const request=JSON.stringify({nonce,role,pid:process.pid,ppid:process.ppid,denials});const response=await new Promise((resolve,reject)=>{const s=net.connect(port,'127.0.0.1',()=>s.end(request));let body='';s.on('data',x=>{body+=x;if(body.length>2048)s.destroy()});s.setTimeout(timeout,()=>{s.destroy();reject(Error('receipt timeout'))});s.once('error',reject);s.once('end',()=>resolve(body))});const receipt=JSON.parse(response);if(receipt.nonce!==nonce||receipt.role!==role||receipt.pid!==process.pid)throw Error('receipt correlation failed');let grandchild;if(role==='child'){const r=spawnSync(process.execPath,['-e',source,nonce,String(port),'grandchild','',String(excluded)],{encoding:'utf8',timeout:5000,maxBuffer:32768,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});if(r.error||r.status!==0)throw Object.assign(Error('grandchild failed'),{code:r.error?.code,status:r.status});grandchild=JSON.parse(r.stdout)}process.stdout.write(JSON.stringify({role,pid:process.pid,ppid:process.ppid,denials,grandchild}))}main().catch(e=>{process.stderr.write(JSON.stringify({nonce,role,denials,code:typeof e.code==='string'?e.code.slice(0,80):null,status:Number.isInteger(e.status)?e.status:null}).slice(0,2048));process.exitCode=2})`
 
 function seatbeltProfile(ports) {
   const allowed = ports.map((port) => `(remote tcp "localhost:${port}")`).join(' ')
@@ -217,63 +217,38 @@ export async function launchContainedProductionApp(options) {
         },
       })
     }
-    const validDenials = (item) =>
-      Array.isArray(item) &&
-      item.length === 2 &&
-      [
-        item.some(
-          (denial) =>
-            denial.host === '127.0.0.1' &&
-            denial.port === excludedPort &&
-            denial.allowed === false &&
-            ['EPERM', 'EACCES'].includes(denial.code),
-        ),
-        item.some(
-          (denial) =>
-            denial.host === '192.0.2.1' &&
-            denial.port === 80 &&
-            denial.allowed === false &&
-            ['EPERM', 'EACCES'].includes(denial.code),
-        ),
-      ].every(Boolean) &&
-      new Set(item.map((denial) => `${denial.host}:${denial.port}`)).size === 2
+    const denialCodes = (denials) => {
+      if (!Array.isArray(denials) || denials.length !== 2) return null
+      const codeFor = (host, port) =>
+        denials.find((d) => d?.host === host && d.port === port && d.allowed === false)?.code
+      const codes = [codeFor('127.0.0.1', excludedPort), codeFor('192.0.2.1', 80)]
+      return codes.every((code) => code === 'EPERM' || code === 'EACCES') ? codes : null
+    }
+    const pids = [app.child.pid, probe?.pid, probe?.grandchild?.pid]
+    const childCodes = denialCodes(probe?.denials)
+    const grandchildCodes = denialCodes(probe?.grandchild?.denials)
     if (
-      probe?.role !== 'child' ||
-      !Number.isSafeInteger(app.child.pid) ||
-      app.child.pid <= 0 ||
-      !Number.isSafeInteger(probe.pid) ||
-      probe.pid <= 0 ||
-      !Number.isSafeInteger(probe.ppid) ||
+      !pids.every((pid) => Number.isSafeInteger(pid) && pid > 0) ||
+      new Set(pids).size !== 3 ||
+      probe.role !== 'child' ||
       probe.ppid !== app.child.pid ||
-      !validDenials(probe.denials) ||
-      probe.grandchild?.role !== 'grandchild' ||
-      !Number.isSafeInteger(probe.grandchild.pid) ||
-      probe.grandchild.pid <= 0 ||
-      !Number.isSafeInteger(probe.grandchild.ppid) ||
+      probe.grandchild.role !== 'grandchild' ||
       probe.grandchild.ppid !== probe.pid ||
-      new Set([app.child.pid, probe.pid, probe.grandchild.pid]).size !== 3 ||
-      !validDenials(probe.grandchild.denials)
+      !childCodes ||
+      !grandchildCodes
     )
       throw new Error('containment proof invalid')
     const observations = await receipt.wait(timeoutMs, signal)
     const child = observations.find((item) => item.role === 'child')
     const grandchild = observations.find((item) => item.role === 'grandchild')
+    const matches = (receipt, result, codes) =>
+      receipt?.nonce === nonce &&
+      receipt.pid === result.pid &&
+      receipt.ppid === result.ppid &&
+      denialCodes(receipt.denials)?.every((code, index) => code === codes[index])
     if (
-      !child ||
-      !grandchild ||
-      child.nonce !== nonce ||
-      grandchild.nonce !== nonce ||
-      grandchild.ppid !== child.pid ||
-      child.ppid !== app.child.pid ||
-      probe?.role !== 'child' ||
-      probe.pid !== child.pid ||
-      probe.ppid !== app.child.pid ||
-      !validDenials(child.denials) ||
-      !validDenials(grandchild.denials) ||
-      !validDenials(probe.denials) ||
-      probe.grandchild?.pid !== grandchild.pid ||
-      JSON.stringify(probe.denials) !== JSON.stringify(child.denials) ||
-      JSON.stringify(probe.grandchild.denials) !== JSON.stringify(grandchild.denials)
+      !matches(child, probe, childCodes) ||
+      !matches(grandchild, probe.grandchild, grandchildCodes)
     )
       throw new Error('containment proof invalid')
     let proof = {
@@ -374,15 +349,7 @@ function createReceiptServer(port, nonce) {
           receipts.length < 2
         ) {
           receipts.push(receipt)
-          socket.end(
-            JSON.stringify({
-              nonce,
-              role: receipt.role,
-              pid: receipt.pid,
-              ppid: receipt.ppid,
-              denials: receipt.denials,
-            }),
-          )
+          socket.end(JSON.stringify({ nonce, role: receipt.role, pid: receipt.pid }))
           resolveWait?.(receipts)
         }
       } catch {
