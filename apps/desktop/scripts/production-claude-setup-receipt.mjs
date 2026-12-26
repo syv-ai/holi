@@ -154,6 +154,7 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
       if (matches.length !== 1) return true
       const [item] = matches
       return (
+        Object.hasOwn(item, 'error') ||
         item.remote !== vault.remote ||
         item.configDir !== resolve(request.userData, 'agent-config', configSlugs[label]) ||
         item.clone !== vault.clone ||
