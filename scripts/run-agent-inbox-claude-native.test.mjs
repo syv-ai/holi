@@ -20,6 +20,10 @@ const report = () => ({
     ],
   },
   context: {
+    workers: [
+      { pid: 4321, started: 'Sun Dec  1 11:10:33 2024', present: false },
+      { pid: 4322, started: 'Sun Dec  1 11:10:35 2024', present: false },
+    ],
     identities: [
       { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4322 },
       { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4321 },
@@ -29,6 +33,24 @@ const report = () => ({
 
 test('accepts a distinct canonical Claude background conversation with matching ownership', () => {
   assert.doesNotThrow(() => assertClaudeBackgroundIdentity(report()))
+})
+
+test('requires the initial worker PID and start stamp together in the context snapshot', () => {
+  const [initial, other] = report().context.workers
+  for (const workers of [
+    undefined,
+    [],
+    [other],
+    [{ ...initial, started: other.started }],
+    [
+      { ...initial, started: other.started },
+      { ...other, started: initial.started },
+    ],
+  ]) {
+    const evidence = report()
+    evidence.context.workers = workers
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
 })
 
 test('requires a single SessionStart matching the initial worker, job and conversation together', () => {
