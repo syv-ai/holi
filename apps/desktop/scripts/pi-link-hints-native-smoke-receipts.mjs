@@ -20,7 +20,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
   const recoveryReply = 'Native fixture says hello.'
   const probeAndPi = 2
-  const launchCounts = new Map()
+  const contexts = new Map()
   const policies = new Set()
   const processes = new Set()
   const conversations = new Set()
@@ -205,17 +205,25 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     sessions.add(session)
     terminals.add(terminal)
     const policy = posix.normalize(argv[1])
-    if (launchCounts.has(launch.contextIndex) || policies.has(policy))
+    if (contexts.has(launch.contextIndex) || policies.has(policy))
       throw new Error('Reused Pi interruption context')
-    launchCounts.set(launch.contextIndex, receipt.held.launchCount)
+    contexts.set(launch.contextIndex, receipt)
     policies.add(policy)
     seen.add(key)
   }
   if (seen.size !== expected.size) throw new Error('Missing active-response interruption receipt')
-  const ordered = [...launchCounts].sort(([a], [b]) => a - b)
+  const ordered = [...contexts.values()].sort(
+    (a, b) => a.held.launch.contextIndex - b.held.launch.contextIndex,
+  )
   for (let i = 1; i < ordered.length; i++) {
-    if (ordered[i][1] - ordered[i - 1][1] < 2 * probeAndPi)
+    const previous = ordered[i - 1].recovery
+    const current = ordered[i].held
+    if (current.launchCount - previous.launchCount < 2 * probeAndPi)
       throw new Error('Inconsistent Pi interruption launch count')
+    for (const field of ['writes', 'opened']) {
+      if (!sameJson(previous[field], current[field].slice(0, previous[field].length)))
+        throw new Error('Inconsistent Pi interruption history: ' + field)
+    }
   }
   return receipts
 }

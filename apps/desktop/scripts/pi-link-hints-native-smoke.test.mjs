@@ -205,12 +205,40 @@ const interruptionReceipt = (path, theme, contextIndex) => {
   }
 }
 
-const interruptionMatrix = () => [
-  interruptionReceipt('agents', 'dark', 6),
-  interruptionReceipt('surface', 'light', 0),
-  interruptionReceipt('agents', 'light', 4),
-  interruptionReceipt('surface', 'dark', 2),
-]
+const interruptionMatrix = () => {
+  const first = interruptionReceipt('surface', 'light', 0)
+  const second = interruptionReceipt('surface', 'dark', 2)
+  const third = interruptionReceipt('agents', 'light', 4)
+  const last = interruptionReceipt('agents', 'dark', 6)
+  let previous = first.recovery
+  for (const receipt of [second, third, last]) {
+    for (const stage of [receipt.held, receipt.interrupted, receipt.recovery]) {
+      stage.writes.unshift(...structuredClone(previous.writes))
+      stage.opened = [
+        ...previous.opened,
+        `https://example.invalid/${receipt.path}-${receipt.theme}`,
+      ]
+    }
+    previous = receipt.recovery
+  }
+  return [last, first, third, second]
+}
+
+for (const field of ['writes', 'opened']) {
+  for (const change of ['truncate', 'replace']) {
+    test(`rejects Pi interruption cases that ${change} earlier ${field}`, () => {
+      const receipts = interruptionMatrix()
+      const { held, interrupted, recovery } = receipts[0]
+      const length = held[field].length
+      for (const stage of [held, interrupted, recovery]) {
+        if (change === 'truncate') stage[field].splice(0, length)
+        else if (field === 'writes') stage.writes[0].data = 'changed'
+        else stage.opened[0] = 'https://other.invalid'
+      }
+      assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+    })
+  }
+}
 
 test('accepts complete active-response interruption and recovery matrix', () => {
   const receipts = interruptionMatrix()
@@ -236,12 +264,14 @@ for (const field of ['sessionId', 'terminalId']) {
   for (const padded of [false, true]) {
     test(`rejects a reused Pi interruption ${field} (padded: ${padded})`, () => {
       const receipts = interruptionMatrix()
-      const original = receipts[0].held.owner[field]
+      const original = receipts[3].held.owner[field]
       const duplicate = padded ? ` ${original} ` : original
-      const receipt = receipts[3]
+      const receipt = receipts[0]
+      const terminal = receipt.held.owner.terminalId
       for (const stage of [receipt.held, receipt.interrupted, receipt.recovery]) {
         stage.owner[field] = duplicate
-        if (field === 'terminalId') for (const write of stage.writes) write.id = duplicate
+        if (field === 'terminalId')
+          for (const write of stage.writes) if (write.id === terminal) write.id = duplicate
       }
       if (field === 'terminalId') receipt.escape.terminalId = duplicate
       assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
@@ -425,7 +455,7 @@ test('rejects interruption evidence that could mistake completion or stale recov
       r.escape.modifiers.ctrl = true
     },
     (r) => {
-      r.interrupted.writes[1].data = 'ESC'
+      r.interrupted.writes.at(-1).data = 'ESC'
     },
     (r) => {
       r.recovery.receivedPrompt = `${r.recovery.prompt} stale`
