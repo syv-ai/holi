@@ -237,8 +237,10 @@ review and acknowledgment, but does not infer consent or publish. Review returns
 coordinator's exact inventory and omissions. Dismissing the inspection during the busy
 notification prevents the coordinator call. If the idle notification dismisses the
 inspection or starts another review, the original caller receives null instead of a
-stale inventory. A separate acknowledgment consumes that
-review once, even on refusal. Only explicit completion with the same review object can
+stale inventory. A separate acknowledgment consumes that review once, even on refusal.
+Dismissal during its busy notification prevents acknowledgment. The shell reports
+success only if consent still holds after the idle notification. Only explicit
+completion with the same review object can
 use the resulting receipt. The shell never restores this authority from an inspection
 or after restart. A new review, inspection refresh, sync, vault switch, disposal or
 settlement attempt retires it. Recovery operations block each other, sync and vault

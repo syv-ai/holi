@@ -749,14 +749,14 @@ describe('mobile shell model', () => {
     author: { name: 'Ada', email: 'ada@example.test' },
   }
   async function completionShell() {
-    const { shell, coordinator, restoreVault } = conflictShell()
+    const { shell, coordinator, restoreVault, publish } = conflictShell()
     const reviewMerge = async () =>
       Object.freeze({ mergeId: 'merge-1', entries: {}, omissions: [] })
-    const acknowledgeReviewedMerge = async () => ({
+    const acknowledgeReviewedMerge = vi.fn(async () => ({
       acknowledgmentId: 'ack-1',
       mergeId: 'merge-1',
       resultTreeOID: 'f'.repeat(40),
-    })
+    }))
     const completeMerge = vi.fn(async () => ({
       outcome: 'completed',
       branch: 'main',
@@ -768,8 +768,50 @@ describe('mobile shell model', () => {
     await shell.restore()
     const inspection = (await shell.inspectRetainedMerge())!
     const review = (await shell.reviewRetainedMerge(inspection))!
-    return { shell, coordinator, completeMerge, inspection, review, restoreVault }
+    return {
+      shell,
+      coordinator,
+      completeMerge,
+      inspection,
+      review,
+      restoreVault,
+      publish,
+      acknowledgeReviewedMerge,
+    }
   }
+
+  it.each([true, false])(
+    'refuses acknowledgment when dismissed on recoveryRunning=%s',
+    async (running) => {
+      const { shell, inspection, review, publish, acknowledgeReviewedMerge } =
+        await completionShell()
+      publish.mockImplementation((state) => {
+        if (state.retainedMerge && state.recoveryRunning === running)
+          shell.dismissRetainedMerge(inspection)
+      })
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+      expect(acknowledgeReviewedMerge).toHaveBeenCalledTimes(running ? 0 : 1)
+      expect(shell.getState().recoveryRunning).toBe(false)
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      shell.dispose()
+    },
+  )
+
+  it('requires fresh consent when the idle notification starts a new review', async () => {
+    const { shell, inspection, review, publish } = await completionShell()
+    let replacement: ReturnType<typeof shell.reviewRetainedMerge> | undefined
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning && !replacement)
+        replacement = shell.reviewRetainedMerge(inspection)
+    })
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+    const fresh = await replacement
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+    expect(await shell.acknowledgeRetainedMerge(fresh!)).toBe(true)
+    expect(await shell.completeRetainedMerge(fresh!, metadata)).toBe(true)
+    shell.dispose()
+  })
+
   it.each(['failed', 'empty'])('retires reads and consent when restore is %s', async (outcome) => {
     const { shell, coordinator, completeMerge, inspection, review, restoreVault } =
       await completionShell()

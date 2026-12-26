@@ -387,6 +387,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     currentReview = undefined
     try {
       setRecoveryRunning(true)
+      if (disposed || currentInspection?.id !== review.mergeId) return false
       const receipt = await coordinator.acknowledgeReviewedMerge(review)
       if (
         disposed ||
@@ -395,10 +396,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       )
         return false
       acknowledgedReview = { review, acknowledgmentId: receipt.acknowledgmentId }
-      return true
     } finally {
       setRecoveryRunning(false)
     }
+    return acknowledgedReview?.review === review
   }
   const settleRetainedMerge = async (operation: () => Promise<unknown>) => {
     currentReview = undefined
