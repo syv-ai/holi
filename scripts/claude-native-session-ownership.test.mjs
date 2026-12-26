@@ -101,8 +101,12 @@ test('queued listing cannot restore ownership after teardown', async (t) => {
   assert.equal((await owner.observe('initial')).currentSession?.sessionId, sessionId)
   const release = fixture.deferListing()
   const pending = owner.observe('queued')
-  const teardown = owner.teardown()
-  release()
+  let teardown
+  try {
+    teardown = owner.teardown()
+  } finally {
+    release()
+  }
   assert.equal((await pending).currentSession, null)
   await teardown
   assert.equal(owner.snapshot().currentSession, null)

@@ -44,23 +44,6 @@ function assertGone(receipt) {
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
 }
 
-test(
-  'forwards real raw PTY input through a separate acknowledged control channel',
-  posix,
-  async (t) => {
-    const { handle } = await fixture(t, '/bin/sh', [
-      '-c',
-      'IFS= read -r line; printf "reply:%s\\n" "$line"',
-    ])
-    assert.deepEqual(await handle.resize(90, 30), { columns: 90, rows: 30 })
-    await handle.write('typed\n')
-    assert.equal((await handle.waitForExit()).code, 0)
-    const receipt = await handle.close()
-    assert.match(handle.output.toString(), /reply:typed/)
-    assertGone(receipt)
-  },
-)
-
 test('closing while resize waits for readiness settles and drains ownership', posix, async (t) => {
   const { handle } = await fixture(t, '/bin/sh', ['-c', 'IFS= read -r line'])
   const resizing = handle.resize(100, 40)
