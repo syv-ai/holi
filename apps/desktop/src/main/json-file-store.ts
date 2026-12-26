@@ -164,7 +164,7 @@ export function jsonFileStore<T>(
     publishOwned?: () => boolean,
   ): Promise<void> => {
     await mkdir(dirname(filename), { recursive: true })
-    const temporary = `${filename}.${randomUUID()}.tmp`
+    const temporary = resolve(dirname(filename), `.${randomUUID()}.tmp`)
     const handle = await open(temporary, 'wx', options.mode)
     try {
       try {
