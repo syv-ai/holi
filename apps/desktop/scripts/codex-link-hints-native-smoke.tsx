@@ -102,6 +102,7 @@ const targets = () => {
 const fixture = window as unknown as {
   codexHintFixture(value: Controls): void
   codexHintFixtureState(): unknown
+  codexHintCurrent(): boolean
   codexHintRemember(): boolean
   codexHintActivateRemembered(): boolean | Promise<boolean>
   codexHintObservePointer(): Array<{
@@ -189,6 +190,7 @@ document.addEventListener(
   true,
 )
 fixture.codexHintObservePointer = () => pointerObservations.splice(0)
+fixture.codexHintCurrent = () => remembered?.adapter?.unchanged([remembered]) ?? false
 fixture.codexHintRemember = () => {
   remembered = targets().find(
     (target) => target.adapter && target.label === 'https://example.invalid/fixture',
