@@ -5,6 +5,7 @@ import { isTaskFilePath, parseTaskFile } from '@holi/shared'
 import { vaultRelPath } from '@holi/shared'
 import {
   absPathFor,
+  isLinked,
   listFiles,
   moveNotes,
   type StagedChanges,
@@ -53,7 +54,10 @@ export async function archiveDone(
     const finishedAt = await lastCommitTime(root, path)
     if (finishedAt === null || finishedAt.getTime() > cutoff) continue
 
-    moves.push({ from: path, to: await freeArchivePath(root, path, taken) })
+    const to = await freeArchivePath(root, path, taken)
+    if (await isLinked(root, vaultRelPath(to))) continue
+
+    moves.push({ from: path, to })
   }
 
   if (moves.length === 0) return { changed: [], notes: [] }

@@ -1,4 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -347,5 +356,18 @@ describe('apps.archive', () => {
       ui('apps.archive', { bundle: 'Budget.app', archived: true }),
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
     expect(await readFile(join(root, 'Budget.app/app.yaml'), 'utf8')).toBe('- a list\n')
+  })
+
+  it('refuses a manifest that is a link, and leaves the link', async () => {
+    const { ui, root } = await rig()
+    const manifest = join(root, 'Budget.app/app.yaml')
+    await writeFile(join(root, 'shared.yaml'), 'description: Shared\n')
+    await rm(manifest)
+    await symlink('../shared.yaml', manifest)
+    await expect(
+      ui('apps.archive', { bundle: 'Budget.app', archived: true }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(await readlink(manifest)).toBe('../shared.yaml')
+    expect(await readFile(manifest, 'utf8')).toBe('description: Shared\n')
   })
 })

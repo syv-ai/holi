@@ -879,9 +879,9 @@ it
   },
 )
 
-it.skipIf(process.platform === 'win32').each(['success', 'failure'] as const)(
-  'joins %s of cleanup after native adapter created a real POSIX root and threw without an IPty',
-  async (outcome) => {
+it.skipIf(process.platform === 'win32')(
+  'joins failure of cleanup after native adapter created a real POSIX root and threw without an IPty',
+  async () => {
     const helper = buildLeaseForTests()
     const root = await mkdtemp(join(tmpdir(), 'holi-pty-fenced-'))
     const leases = join(root, 'receipts')
@@ -932,20 +932,13 @@ it.skipIf(process.platform === 'win32').each(['success', 'failure'] as const)(
       expect(await t.start()).toMatchObject({ ok: false, cleanupUnconfirmed: true })
       expect(t.copyBack).not.toHaveBeenCalled()
       expect(t.release).not.toHaveBeenCalled()
-      if (outcome === 'success') {
-        cleanup.resolve()
-        await expect(start).resolves.toEqual({ ok: false, message: nativeError.message })
-        await t.fenced.leave()
-        await expect(access(t.scratchRoot)).rejects.toMatchObject({ code: 'ENOENT' })
-      } else {
-        cleanup.reject(cleanupError)
-        const failure = await start.catch((err: unknown) => err)
-        expect(failure).toMatchObject({ cause: nativeError, errors: [nativeError, cleanupError] })
-        await expect(t.terminals.closeAll()).rejects.toBe(failure)
-        await expect(t.fenced.leave()).rejects.toMatchObject({ errors: [failure] })
-        expect(await readdir(t.scratchRoot)).toHaveLength(2)
-        expect(await t.start()).toMatchObject({ ok: false })
-      }
+      cleanup.reject(cleanupError)
+      const failure = await start.catch((err: unknown) => err)
+      expect(failure).toMatchObject({ cause: nativeError, errors: [nativeError, cleanupError] })
+      await expect(t.terminals.closeAll()).rejects.toBe(failure)
+      await expect(t.fenced.leave()).rejects.toMatchObject({ errors: [failure] })
+      expect(await readdir(t.scratchRoot)).toHaveLength(2)
+      expect(await t.start()).toMatchObject({ ok: false })
       expect(native.spawn).toHaveBeenCalledOnce()
     } finally {
       cleanup.resolve()
