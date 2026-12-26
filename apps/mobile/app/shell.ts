@@ -493,11 +493,13 @@ export function createShellView(
                           ? 'Offline'
                           : snapshot.syncStatus === 'cancelled'
                             ? 'Cancelled'
-                            : snapshot.syncStatus === 'syncing'
-                              ? 'Syncing…'
-                              : snapshot.syncStatus === 'conflict'
-                                ? 'Pending — resolve the retained conflict in Git'
-                                : 'Pending',
+                            : snapshot.syncStatus === 'permission'
+                              ? 'No write access — local work is pending'
+                              : snapshot.syncStatus === 'syncing'
+                                ? 'Syncing…'
+                                : snapshot.syncStatus === 'conflict'
+                                  ? 'Pending — resolve the retained conflict in Git'
+                                  : 'Pending',
                       'vault-sync-status',
                     ),
                     snapshot.syncRunning
