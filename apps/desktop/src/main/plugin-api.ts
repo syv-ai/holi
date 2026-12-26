@@ -281,6 +281,7 @@ export { gitignoreWith } from './vault/seed/core'
 export {
   absPathFor,
   isLinked,
+  linkOnTheWay,
   listFiles,
   lockPath,
   pruneEmptiedFolder,
@@ -291,6 +292,7 @@ export {
   withFileLocks,
   writeAtomic,
 } from './vault/vault-files'
+export { placeInVault, readDocument } from './vault/document-files'
 export {
   appendStateFile,
   stateFileStore,

@@ -1,9 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { lstat, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseFields, type TemplateField } from '../shared/template-fields'
 import { vaultRelPath } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
+import {
+  CapabilityError,
+  isLinked,
+  linkOnTheWay,
+  placeInVault,
+  readDocument,
+} from '../../../main/plugin-api'
 
 export interface Template {
   name: string
@@ -22,8 +29,10 @@ function parseLanguage(raw: unknown, warnings: string[]): string | undefined {
   return undefined
 }
 
-const TEMPLATES_REL = '.holi/document-templates'
-const REPORT_SLUG = 'report'
+const TEMPLATES_REL = vaultRelPath('.holi/document-templates')
+const REPORT_DIR = `${TEMPLATES_REL}/report`
+const REPORT_MANIFEST = `${REPORT_DIR}/template.json`
+const REPORT_TEMPLATE = `${REPORT_DIR}/template.typ`
 const PRE_CLIENT_REPORT_SHA256 = new Set([
   '48643bf402a24b07a24b1c9bfcef183847974b3244ec3b186fccce660c0f19af',
   'ac6d9af8f78a7de66079e0c6c835005c5235516987d661a10b3a280888f636e2',
@@ -33,14 +42,29 @@ const PRE_CLIENT_REPORT_SHA256 = new Set([
 ])
 const CLIENT_FIELD = { key: 'client', label: 'Client', type: 'text', required: false }
 
+async function readManifest(root: string, folder: string): Promise<string | null> {
+  try {
+    return (await readDocument(root, vaultRelPath(`${folder}/template.json`))).toString('utf8')
+  } catch {
+    return null
+  }
+}
+
 export async function listTemplates(vaultRoot: string): Promise<Template[]> {
+  const link = await linkOnTheWay(vaultRoot, TEMPLATES_REL)
+  if (link !== null) {
+    throw new CapabilityError(
+      'FORBIDDEN',
+      `${link} is a link, so Holi does not use the PDF templates in it. Put a real folder in its place.`,
+    )
+  }
   const base = join(vaultRoot, TEMPLATES_REL)
   const entries = await readdir(base, { withFileTypes: true }).catch(() => [])
   const templates: Template[] = []
   for (const e of entries) {
     if (!e.isDirectory() || e.name.startsWith('_')) continue
     const dir = join(base, e.name)
-    const raw = await readFile(join(dir, 'template.json'), 'utf8').catch(() => null)
+    const raw = await readManifest(vaultRoot, `${TEMPLATES_REL}/${e.name}`)
     if (raw === null) continue
     let parsed: unknown
     try {
@@ -66,6 +90,23 @@ export async function listTemplates(vaultRoot: string): Promise<Template[]> {
   return templates.sort((a, b) => a.name.localeCompare(b.name))
 }
 
+export async function refuseTemplateLinks(root: string, slug: string): Promise<void> {
+  const seen = new Set<string>()
+  const check = async (folder: string, wanted = (_name: string) => true): Promise<void> => {
+    if (seen.has(folder)) return
+    seen.add(folder)
+    for (const entry of await readdir(join(root, folder), { withFileTypes: true })) {
+      if (!wanted(entry.name)) continue
+      const path = `${folder}/${entry.name}`
+      if (entry.isDirectory()) await check(path)
+      if (!entry.isSymbolicLink()) continue
+      const place = await placeInVault(root, vaultRelPath(path))
+      if ((await stat(join(root, place))).isDirectory()) await check(place)
+    }
+  }
+  await check(TEMPLATES_REL, (name) => name === slug || name.startsWith('_'))
+}
+
 export async function migrateTemplates(
   root: string,
   seed: Record<string, string | Uint8Array>,
@@ -80,6 +121,9 @@ export async function migrateTemplates(
   const check = () => {
     if (signal?.aborted) throw new Error('PDF template migration cancelled')
   }
+  for (const file of [REPORT_MANIFEST, REPORT_TEMPLATE]) {
+    if (await isLinked(root, vaultRelPath(file))) return
+  }
   await upgradeReport(seed, safe, check)
 }
 
@@ -88,11 +132,8 @@ async function upgradeReport(
   safe: (rel: string) => Promise<string>,
   check: () => void,
 ): Promise<void> {
-  const dir = `${TEMPLATES_REL}/${REPORT_SLUG}`
-  const manifestRel = `${dir}/template.json`
-  const templateRel = `${dir}/template.typ`
   const replace = async (rel: string, bytes: Buffer): Promise<void> => {
-    const tempRel = `${dir}/.${rel.slice(rel.lastIndexOf('/') + 1)}-${randomUUID()}.local.tmp`
+    const tempRel = `${REPORT_DIR}/.${rel.slice(rel.lastIndexOf('/') + 1)}-${randomUUID()}.local.tmp`
     try {
       const tempPath = await safe(tempRel)
       check()
@@ -109,7 +150,7 @@ async function upgradeReport(
   }
 
   try {
-    const manifestPath = await safe(manifestRel)
+    const manifestPath = await safe(REPORT_MANIFEST)
     const stat = await lstat(manifestPath)
     if (stat.isFile() && !stat.isSymbolicLink()) {
       const raw = await readFile(manifestPath, 'utf8')
@@ -127,7 +168,7 @@ async function upgradeReport(
           )
         ) {
           value.fields.push(CLIENT_FIELD)
-          await replace(manifestRel, Buffer.from(`${JSON.stringify(value, null, 2)}\n`))
+          await replace(REPORT_MANIFEST, Buffer.from(`${JSON.stringify(value, null, 2)}\n`))
         }
       }
     }
@@ -136,11 +177,11 @@ async function upgradeReport(
       throw error
   }
 
-  const seededTemplate = seed[templateRel]
+  const seededTemplate = seed[REPORT_TEMPLATE]
   if (seededTemplate === undefined) return
   let templatePath: string
   try {
-    templatePath = await safe(templateRel)
+    templatePath = await safe(REPORT_TEMPLATE)
     const stat = await lstat(templatePath)
     if (!stat.isFile() || stat.isSymbolicLink()) return
   } catch (error) {
@@ -161,5 +202,5 @@ async function upgradeReport(
     )
   if (withClient === previous) return
 
-  await replace(templateRel, Buffer.from(withClient))
+  await replace(REPORT_TEMPLATE, Buffer.from(withClient))
 }

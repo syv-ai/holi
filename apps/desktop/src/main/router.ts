@@ -29,7 +29,6 @@ import {
   MEMORY_INDEX,
   isHiddenPath,
   isSecretPath,
-  SCRATCHPAD_PATH,
 } from '@holi/shared'
 import type { SeedResult } from './vault/seed/types'
 import type { OpenVault } from './plugin-host/host'
@@ -76,13 +75,13 @@ import type { TerminalInfo, TerminalOpened, Terminals } from './terminal/termina
 import { ensureClone } from './vault/clone'
 import {
   absPathFor,
-  lockPath,
   pruneEmptiedFolder,
+  refuseLinked,
   removeDocFile,
-  withFileLock,
   withFileLocks,
   writeAtomic,
 } from './vault/vault-files'
+import { readDocument, writeDocument } from './vault/document-files'
 import { vaultReadme } from './vault/readme'
 import { renameNote } from './vault/rename'
 import { UnconfirmedShareError } from './vault/share-guard'
@@ -288,6 +287,17 @@ function movesInput(raw: unknown): {
   }
 }
 
+async function refusalsTold<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (error) {
+    if (error instanceof CapabilityError) {
+      throw new TRPCError({ code: trpcCodeOf(error.code), message: error.message })
+    }
+    throw error
+  }
+}
+
 async function sharingConfirmed<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work()
@@ -484,14 +494,6 @@ export function createRouter(deps: RouterDeps) {
       return vaultRelPath(path)
     } catch (err) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: (err as Error).message })
-    }
-  }
-
-  async function guardScratchpadLink(root: string, rel: VaultRelPath): Promise<void> {
-    if (rel.toLowerCase() !== SCRATCHPAD_PATH.toLowerCase()) return
-    const info = await lstat(join(root, rel)).catch(() => null)
-    if (info?.isSymbolicLink()) {
-      throw new TRPCError({ code: 'BAD_REQUEST', message: 'scratchpad path cannot be a symlink' })
     }
   }
 
@@ -1041,9 +1043,12 @@ export function createRouter(deps: RouterDeps) {
     read: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
       .query(async ({ input }): Promise<Uint8Array> => {
-        const abs = absPathFor(await rootFor(input.remote), safe(input.path))
-        const buf = await readFile(abs).catch(() => null)
-        if (buf === null) throw new TRPCError({ code: 'NOT_FOUND', message: input.path })
+        const root = await rootFor(input.remote)
+        const rel = safe(input.path)
+        const buf = await refusalsTold(() => readDocument(root, rel)).catch((error: unknown) => {
+          if (error instanceof TRPCError) throw error
+          throw new TRPCError({ code: 'NOT_FOUND', message: input.path })
+        })
         return new Uint8Array(buf)
       }),
 
@@ -1057,8 +1062,11 @@ export function createRouter(deps: RouterDeps) {
       .mutation(async ({ input }): Promise<{ updatedAt: string }> => {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
-        mdxDiagnostics.invalidatePath(input.remote, rel)
-        await writeAtomic(root, rel, input.bytes)
+        await refusalsTold(() =>
+          writeDocument(root, rel, input.bytes, (place) =>
+            mdxDiagnostics.invalidatePath(input.remote, place),
+          ),
+        )
         const info = await stat(absPathFor(root, rel))
         return { updatedAt: info.mtime.toISOString() }
       }),
@@ -1409,11 +1417,10 @@ export function createRouter(deps: RouterDeps) {
       .query(async ({ input }): Promise<string> => {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
-        await guardScratchpadLink(root, rel)
-        const abs = absPathFor(root, rel)
         try {
-          return await readFile(abs, 'utf8')
+          return (await refusalsTold(() => readDocument(root, rel))).toString('utf8')
         } catch (error) {
+          if (error instanceof TRPCError) throw error
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
             throw new TRPCError({ code: 'NOT_FOUND', message: `not found: ${rel}` })
           }
@@ -1478,34 +1485,31 @@ export function createRouter(deps: RouterDeps) {
       .mutation(async ({ input }) => {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
-        await withFileLock(await lockPath(root, rel), async () => {
-          await guardScratchpadLink(root, rel)
-          mdxDiagnostics.invalidatePath(input.remote, rel)
-          const assertCurrent = async () => {
-            if (input.mustExist) {
-              try {
-                await lstat(absPathFor(root, rel))
-              } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-                throw new TRPCError({
-                  code: 'NOT_FOUND',
-                  message: `document no longer exists; not recreated: ${rel}`,
-                })
-              }
-            }
-            if (input.expectedText !== undefined) {
-              const current = await readFile(absPathFor(root, rel), 'utf8').catch(
-                (error: unknown) => {
-                  if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-                  throw error
-                },
-              )
-              if (current !== input.expectedText)
-                throw new TRPCError({ code: 'CONFLICT', message: `document changed: ${rel}` })
+        const assertCurrent = async (place: VaultRelPath) => {
+          mdxDiagnostics.invalidatePath(input.remote, place)
+          if (input.mustExist) {
+            try {
+              await lstat(absPathFor(root, place))
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+              throw new TRPCError({
+                code: 'NOT_FOUND',
+                message: `document no longer exists; not recreated: ${rel}`,
+              })
             }
           }
-          await writeAtomic(root, rel, input.text, assertCurrent)
-        })
+          if (input.expectedText !== undefined) {
+            const current = await readFile(absPathFor(root, place), 'utf8').catch(
+              (error: unknown) => {
+                if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+                throw error
+              },
+            )
+            if (current !== input.expectedText)
+              throw new TRPCError({ code: 'CONFLICT', message: `document changed: ${rel}` })
+          }
+        }
+        await refusalsTold(() => writeDocument(root, rel, input.text, assertCurrent))
         return { ok: true as const }
       }),
 
@@ -1927,6 +1931,7 @@ export function createRouter(deps: RouterDeps) {
       .mutation(async ({ input }) => {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
+        await refusalsTold(() => refuseLinked(root, rel))
         const text = await activeOrThrow().repo.show(input.sha, rel)
         mdxDiagnostics.invalidatePath(input.remote, rel)
         await writeAtomic(root, rel, text)
@@ -2092,7 +2097,7 @@ export function createRouter(deps: RouterDeps) {
         } catch {
           throw new TRPCError({ code: 'BAD_REQUEST', message: 'params are not JSON' })
         }
-        try {
+        return refusalsTold(async () => {
           const result = await capabilities.dispatch({
             door: 'ui',
             remote: input.remote,
@@ -2100,15 +2105,7 @@ export function createRouter(deps: RouterDeps) {
             params,
           })
           return result.value
-        } catch (err) {
-          if (err instanceof CapabilityError) {
-            throw new TRPCError({
-              code: trpcCodeOf(err.code),
-              message: err.message,
-            })
-          }
-          throw err
-        }
+        })
       }),
   })
 

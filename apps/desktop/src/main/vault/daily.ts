@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import {
   buildDailyNoteContent,
   dailyNoteFilename,
@@ -16,8 +16,11 @@ export async function getOrCreateDaily(
   todayIso: string,
 ): Promise<{ path: string; created: boolean }> {
   const rel = dailyNoteFilename(todayIso)
-  const existing = await readFile(absPathFor(root, vaultRelPath(rel)), 'utf8').catch(() => null)
-  if (existing !== null) return { path: rel, created: false }
+  const isThere = await lstat(absPathFor(root, vaultRelPath(rel))).then(
+    () => true,
+    () => false,
+  )
+  if (isThere) return { path: rel, created: false }
   await writeAtomic(root, vaultRelPath(rel), buildDailyNoteContent(todayIso))
   return { path: rel, created: true }
 }

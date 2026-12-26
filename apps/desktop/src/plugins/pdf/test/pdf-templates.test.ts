@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -140,6 +140,45 @@ describe('listTemplates', () => {
     await seed(root, 'p', { name: 'P', fields: [{ key: 'a', type: 'text' }] })
     const t = (await listTemplates(root))[0]!
     expect(t.warnings).toEqual([])
+  })
+})
+
+describe('linked templates', () => {
+  it.each(['.holi', '.holi/document-templates'])(
+    'refuses the templates when %s is a link, and an upgrade leaves them alone',
+    async (linked) => {
+      const root = await vault()
+      await seed(root, 'report', { name: 'Report', fields: [] })
+      await rename(join(root, linked), join(root, 'Shared'))
+      await symlink(join(root, 'Shared'), join(root, linked))
+      const manifest = join(root, '.holi/document-templates/report/template.json')
+      const before = await readFile(manifest)
+
+      await expect(listTemplates(root)).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+        message: expect.stringContaining(linked),
+      })
+      await migrateTemplates(root, {})
+
+      expect(await readFile(manifest)).toEqual(before)
+      expect((await lstat(join(root, linked))).isSymbolicLink()).toBe(true)
+    },
+  )
+
+  it('reads a linked manifest in the vault, and none that leads out', async () => {
+    const root = await vault()
+    const beside = await vault()
+    for (const [slug, folder] of [
+      ['inside', root],
+      ['outside', beside],
+    ] as const) {
+      await seed(root, slug, {})
+      const manifest = join(root, '.holi/document-templates', slug, 'template.json')
+      await writeFile(join(folder, 'kept.json'), JSON.stringify({ name: slug }))
+      await rm(manifest)
+      await symlink(join(folder, 'kept.json'), manifest)
+    }
+    expect((await listTemplates(root)).map((t) => t.slug)).toEqual(['inside'])
   })
 })
 

@@ -352,6 +352,49 @@ describe('pdf capabilities', () => {
     )
   }, 30_000)
 
+  it.each([
+    ['a file', 'logo.png', '.holi/document-templates/plain/logo.png'],
+    ['a folder', '', '.holi/document-templates/plain/assets'],
+    ['a shared file', 'logo.png', '.holi/document-templates/_brand/logo.png'],
+  ])(
+    'renders with %s linked in the vault, and refuses one that leads out',
+    async (_n, end, link) => {
+      const { root, run } = await rig(
+        { ...TEMPLATE_FILES, 'note.md': '# N', 'Kept/logo.png': 'x' },
+        true,
+      )
+      await mkdir(join(base, 'beside'))
+      await writeFile(join(base, 'beside/logo.png'), 'x')
+      await mkdir(dirname(join(root, link)), { recursive: true })
+      const render = () =>
+        run('pdf.render', { path: 'note.md', template: 'plain', meta: { recipient: 'Ada' } })
+
+      await symlink(join(root, 'Kept', end), join(root, link))
+      expect(await render()).toMatchObject({ vaultPath: 'note.pdf' })
+
+      await rm(join(root, link))
+      await rm(join(root, 'note.pdf'))
+      await symlink(join(base, 'beside', end), join(root, link))
+      await expect(render()).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+        message: expect.stringContaining(link),
+      })
+      await expect(readFile(join(root, 'note.pdf'))).rejects.toThrow()
+    },
+  )
+
+  it('refuses a link that leads out of the vault by way of a linked folder', async () => {
+    const { root, run } = await rig(
+      { ...TEMPLATE_FILES, 'note.md': '# N', 'Kept/a.txt': 'x' },
+      true,
+    )
+    await symlink(base, join(root, 'Kept/further'))
+    await symlink(join(root, 'Kept'), join(root, '.holi/document-templates/plain/assets'))
+    await expect(
+      run('pdf.render', { path: 'note.md', template: 'plain', meta: { recipient: 'Ada' } }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  })
+
   it('render will not read a note through a symlink that leaves the vault', async () => {
     const { root, run } = await rig({ ...TEMPLATE_FILES })
     await writeFile(join(base, 'secret.md'), '# Secret\n')

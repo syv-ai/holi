@@ -26,7 +26,7 @@ import { pdfCommentsInVault } from './comments'
 import type { DrawDiagrams } from './mermaid'
 import { renderPdf } from './render'
 import type { SignatureStore } from './signatures'
-import { listTemplates } from './templates'
+import { listTemplates, refuseTemplateLinks } from './templates'
 
 function dated<C extends { created: string | null; modified: string | null }>(c: C) {
   const date = (iso: string | null) => (iso === null ? null : new Date(iso))
@@ -266,6 +266,7 @@ export function pdfCapabilities(deps: PdfCapabilityDeps) {
             `${template} needs ${missing.map((f) => f.key).join(', ')}`,
           )
         }
+        await refuseTemplateLinks(ctx.root, tpl.slug)
         const typstBin = await typst()
         const aside = unique ? await mkdtemp(join(tmpdir(), 'holi-pdf-out-')) : null
         try {

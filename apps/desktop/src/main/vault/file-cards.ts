@@ -1,6 +1,7 @@
-import { readFile, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { summarizeNote, type NoteSummary, type VaultRelPath } from '@holi/shared'
 import type { CommitFact } from './file-facts'
+import { placeInVault, readDocument } from './document-files'
 import { absPathFor } from './vault-files'
 
 export interface FileCard {
@@ -37,15 +38,16 @@ async function cardFor(
   path: VaultRelPath,
   lastCommit: (path: VaultRelPath) => Promise<CommitFact | null>,
 ): Promise<FileCard> {
-  const abs = absPathFor(root, path)
   const [info, last] = await Promise.all([
-    stat(abs).catch(() => null),
+    placeInVault(root, path)
+      .then((place) => stat(absPathFor(root, place)))
+      .catch(() => null),
     lastCommit(path).catch(() => null),
   ])
   const card: FileCard = { path, size: info?.size ?? 0, last }
   if (/\.md$/i.test(path) && info !== null) {
-    const text = await readFile(abs, 'utf8').catch(() => null)
-    if (text !== null) card.note = summarizeNote(text)
+    const bytes = await readDocument(root, path).catch(() => null)
+    if (bytes !== null) card.note = summarizeNote(bytes.toString('utf8'))
   }
   return card
 }

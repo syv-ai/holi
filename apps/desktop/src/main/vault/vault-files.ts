@@ -56,7 +56,8 @@ export async function refuseLinked(root: string, rel: VaultRelPath): Promise<voi
   }
 }
 
-const READ_UNLINKED = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+export const READ_UNLINKED =
+  constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
 
 export async function readForChange(root: string, rel: VaultRelPath): Promise<Buffer> {
   await refuseLinked(root, rel)
