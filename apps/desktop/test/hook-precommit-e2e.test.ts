@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
-import { taskClaim } from '@holi/shared'
+import sharp from 'sharp'
+import { MEMORY_INDEX, taskClaim } from '@holi/shared'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createBridgeServer, type BridgeServer } from '../src/main/bridge/server'
 import { registerGitRoutes } from '../src/main/vault/git-routes'
@@ -96,6 +97,94 @@ describe('normalize-md, through a real commit', () => {
     await git(dir, ['commit', '-q', '-m', 'write'])
 
     expect(await committed(dir, 'a.md')).toBe('# Title\n\nbody\n')
+  })
+})
+
+describe('a link, through a real commit', () => {
+  const UNTIDY = '# Title \n\nbody'
+
+  async function elsewhere(name: string, data: string | Uint8Array): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), 'holi-e2e-'))
+    dirs.push(dir)
+    await writeFile(join(dir, name), data)
+    return join(dir, name)
+  }
+
+  const modeOf = async (dir: string, rel: string) =>
+    (await git(dir, ['ls-tree', 'HEAD', '--', rel])).stdout.split(' ')[0]
+  it('relinks a renamed staged link without restaging its unstaged replacement', async () => {
+    const dir = await vault()
+    await symlink('missing', join(dir, 'old.md'))
+    await writeFile(join(dir, 'ref.md'), '[[old.md]]\n')
+    await git(dir, ['add', '-A'])
+    await git(dir, ['commit', '-qm', 'link'])
+    await git(dir, ['mv', 'old.md', 'new.md'])
+    await rm(join(dir, 'new.md'))
+    await writeFile(join(dir, 'new.md'), UNTIDY)
+    await git(dir, ['commit', '-qm', 'rename'])
+    expect(await modeOf(dir, 'new.md')).toBe('120000')
+    expect(await committed(dir, 'new.md')).toBe('missing')
+    expect(await committed(dir, 'ref.md')).toContain('[[new.md]]')
+    expect(await readFile(join(dir, 'new.md'), 'utf8')).toBe(UNTIDY)
+  })
+
+  it('commits a linked note and a linked image as links', async () => {
+    const dir = await vault()
+    const png = await sharp({
+      create: { width: 512, height: 384, channels: 3, background: '#204060' },
+    })
+      .png({ compressionLevel: 0 })
+      .toBuffer()
+    const note = await elsewhere('note.md', UNTIDY)
+    const image = await elsewhere('image.png', png)
+    await symlink(note, join(dir, 'linked.md'))
+    await symlink(image, join(dir, 'linked.png'))
+    await writeFile(join(dir, 'plain.md'), UNTIDY)
+    await writeFile(join(dir, 'plain.png'), png)
+    await git(dir, ['add', '-A'])
+    await git(dir, ['commit', '-q', '-m', 'links'])
+
+    expect(await modeOf(dir, 'linked.md')).toBe('120000')
+    expect(await committed(dir, 'linked.md')).toBe(note)
+    expect(await modeOf(dir, 'linked.png')).toBe('120000')
+    expect(await committed(dir, 'linked.png')).toBe(image)
+    expect(await readFile(note, 'utf8')).toBe(UNTIDY)
+    expect(await committed(dir, 'plain.md')).toBe('# Title\n\nbody\n')
+    const { stdout } = await git(dir, ['cat-file', '-s', 'HEAD:plain.png'])
+    expect(Number(stdout)).toBeLessThan(png.length)
+  })
+
+  it.each(['folder/note.md', 'folder'])(
+    'commits the staged note when a link took the place of %s after staging',
+    async (replaced) => {
+      const dir = await vault()
+      const note = await elsewhere('note.md', UNTIDY)
+      await mkdir(join(dir, 'folder'))
+      await writeFile(join(dir, 'folder/note.md'), 'staged\n')
+      await git(dir, ['add', '-A'])
+      await rm(join(dir, replaced), { recursive: true })
+      await symlink(replaced === 'folder' ? dirname(note) : note, join(dir, replaced))
+      await git(dir, ['commit', '-q', '-m', 'write'])
+
+      expect(await committed(dir, 'folder/note.md')).toBe('staged\n')
+      expect(await readFile(note, 'utf8')).toBe(UNTIDY)
+    },
+  )
+
+  it('leaves a linked memory index as it is', async () => {
+    const dir = await vault({ 'memory-index': true })
+    const index = await elsewhere('index.md', 'kept elsewhere\n')
+    await mkdir(join(dir, '.holi/memory'), { recursive: true })
+    await writeFile(
+      join(dir, '.holi/memory/a.md'),
+      '---\ntype: environment\ntitle: A\ndescription: a\n---\n\nThe fact.\n',
+    )
+    await symlink(index, join(dir, MEMORY_INDEX))
+    await git(dir, ['add', '-A'])
+    await git(dir, ['commit', '-q', '-m', 'remember'])
+
+    expect(await modeOf(dir, MEMORY_INDEX)).toBe('120000')
+    expect(await committed(dir, MEMORY_INDEX)).toBe(index)
   })
 })
 
