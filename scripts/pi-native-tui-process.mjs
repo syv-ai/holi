@@ -211,7 +211,7 @@ export async function startOwnedPty({
         anchorPid,
         nativePid,
         nativeExit,
-        failure: failure?.message,
+        ...(failure ? { failure: failure.message } : {}),
         drained:
           result.code === 0 &&
           drain?.groupGone === true &&
