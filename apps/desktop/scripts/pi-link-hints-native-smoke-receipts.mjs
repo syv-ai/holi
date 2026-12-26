@@ -18,6 +18,7 @@ const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
+  const recoveryReply = 'Native fixture says hello.'
   const probeAndPi = 2
   const launchCounts = new Map()
   const policies = new Set()
@@ -177,7 +178,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       receipt.recovery.prompt !== prompt ||
       receipt.recovery.receivedPrompt !== prompt ||
       !recognizedText(stagesForReceipt[0].recognized, 'Held-open synthetic response.') ||
-      !recognizedText(stagesForReceipt[2].recognized, 'Native fixture says hello.')
+      recognizedText(stagesForReceipt[0].recognized, recoveryReply) ||
+      recognizedText(stagesForReceipt[1].recognized, recoveryReply) ||
+      !recognizedText(stagesForReceipt[2].recognized, recoveryReply)
     )
       throw new Error(`Incomplete active-response interruption evidence for ${key}`)
     const processKey = `${native.pid}:${native.start.trim()}`
