@@ -34,6 +34,7 @@ export function SettingOrigin({
   const vault = part(layers.committed[settingKey])
   const local = part(layers.local[settingKey])
   const current = part(settings[settingKey])
+  const unknown = settingKey === 'agentProvider' && settings.defaultAgentFault !== undefined
   const source =
     flag === undefined
       ? layers.sources[settingKey]
@@ -65,8 +66,10 @@ export function SettingOrigin({
         {local === undefined && hasSaved('local') ? 'Invalid' : format(local)}
       </span>
       <span className="type-caption">
-        Applies: {format(current)} ·{' '}
-        {source === 'local' ? 'Your override' : source === 'committed' ? 'Vault' : 'Holi default'}
+        Applies:{' '}
+        {unknown
+          ? 'Unknown'
+          : `${format(current)} · ${source === 'local' ? 'Your override' : source === 'committed' ? 'Vault' : 'Holi default'}`}
       </span>
       <Button
         variant="ghost"

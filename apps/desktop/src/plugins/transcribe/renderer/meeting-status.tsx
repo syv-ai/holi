@@ -87,12 +87,16 @@ export function MeetingStatus({ meeting }: { meeting: MeetingState }): React.JSX
           .join(' and ')
       : null
   const unsupported = meeting.scribeUnsupported !== undefined
-  const topics = unsupported ? 'off' : DOING[state]
-  const fix = unsupported
-    ? `${unsupportedReason(agent)} Recording and captions go on. Choose one in Settings › General › Agents, then start the assistant under Now.`
-    : state === 'gone'
-      ? `${SCRIBE_TITLE}, the session that writes the topics, ended. Recording and captions go on; open its session to see why.`
-      : null
+  const refused = meeting.scribeRefused
+  const topics = unsupported || refused !== undefined ? 'off' : DOING[state]
+  const fix =
+    refused !== undefined
+      ? `${refused} Recording and captions go on. Then start the assistant under Now.`
+      : unsupported
+        ? `${unsupportedReason(agent)} Recording and captions go on. Choose one in Settings › General › Agents, then start the assistant under Now.`
+        : state === 'gone'
+          ? `${SCRIBE_TITLE}, the session that writes the topics, ended. Recording and captions go on; open its session to see why.`
+          : null
 
   return (
     <div aria-label="Meeting health" className="flex min-w-0 items-center gap-1">

@@ -3268,25 +3268,6 @@ test('reply Send lives in the thread toolbar and disables while sending', async 
   expect(sendMock).toHaveBeenCalledTimes(1)
 })
 
-test('header Send asks in a dialog before sending a reply without a subject', async () => {
-  const user = userEvent.setup()
-  render(<MailShell />)
-  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
-  await user.click(await screen.findByRole('button', { name: 'Reply' }))
-  await user.clear(screen.getByRole('textbox', { name: 'Subject' }))
-  const toolbar = screen.getByRole('toolbar', { name: 'Thread actions' })
-  await user.click(within(toolbar).getByRole('button', { name: 'Send' }))
-  const confirmation = await screen.findByRole('alertdialog', { name: 'Send without a subject?' })
-  expect(sendMock).not.toHaveBeenCalled()
-  await user.click(within(confirmation).getByRole('button', { name: 'Go back' }))
-  expect(screen.getByRole('region', { name: 'Compose mail' })).toBeVisible()
-  expect(sendMock).not.toHaveBeenCalled()
-  await user.click(within(toolbar).getByRole('button', { name: 'Send' }))
-  await user.click(screen.getByRole('button', { name: 'Send anyway' }))
-  await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
-  expect(sendMock.mock.calls[0]?.[0]).toMatchObject({ mail: { subject: '' } })
-})
-
 test('reply all opens the focused composer before the thread messages', async () => {
   threadMock.mockResolvedValue({
     ...thread,

@@ -6,7 +6,7 @@
 attention. It adds an entry to the inbox, raises a native notification (the one reminders use) when
 no Holi window has focus, and appends a line to the day's work log. `--path` is a vault path the
 entry opens, held to what `holi docs open` may show (never `.holi/state/` or a secret file, the
-shared `shownPathOrNull`), `--session` a session by job id (eight hex characters; anything else is refused, so
+shared `shownPathOrNull`), `--session` a session by job id (eight hex characters, or `p`, `j` or `r` and twelve; anything else is refused, so
 no value can reach `claude attach` as a flag). Run from a background session, the `holi` script
 fills `--session` from `$CLAUDE_JOB_DIR` itself, as the status line does, so the agent never
 passes its own id, and refuses a different one there (a `job` param is always the calling

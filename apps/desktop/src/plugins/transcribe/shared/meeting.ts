@@ -159,6 +159,7 @@ export interface MeetingState {
   blocked?: MeetingBlock
   scribeUnreachable?: boolean
   scribeUnsupported?: AgentProviderId
+  scribeRefused?: string
   folder: string
   minutesPath?: string
 }

@@ -6,7 +6,7 @@ import { parentOf } from '@/lib/tree-paths'
 import { trpc } from '@/lib/trpc'
 
 import { agentSourceAtom } from './plugins'
-import { loadedAgentProviderAtom } from './settings'
+import { agentProviderSettingAtom, loadedAgentProviderAtom } from './settings'
 import { activeRemoteAtom, snapshotAtom } from './vaults'
 
 export const NOTE_ACTIONS: Readonly<Record<'copyLink' | 'createVaultApp', { label: string }>> = {
@@ -72,7 +72,8 @@ export async function agentCapability<T>(
   })) as T
 }
 
-type StartResult = { ok: true; sessionId: string } | { ok: false; message: string }
+type StartResult =
+  { ok: true; sessionId: string; provider?: AgentProviderId } | { ok: false; message: string }
 
 let launches = 0
 
@@ -105,11 +106,19 @@ export const launchRunAtom = atom(
         }
         return
       }
+      if (!result.ok) {
+        set(patchRunAtom, { path, patch: { status: 'failed', message: result.message } })
+        return
+      }
+      const { sessionId, provider } = result
       set(patchRunAtom, {
         path,
-        patch: result.ok
-          ? { sessionId: result.sessionId }
-          : { status: 'failed', message: result.message },
+        patch: {
+          sessionId,
+          ...(provider === undefined
+            ? {}
+            : { provider, agent: set(agentLabelAtom, { remote, id: provider, path }) }),
+        },
       })
     } catch (err) {
       if (current() === undefined) return
@@ -158,7 +167,7 @@ export const forgetAgentLabelsAtom = atom(null, (get, set) => {
   set(agentLabelsRevisionAtom, get(agentLabelsRevisionAtom) + 1)
 })
 
-export function useAgentLabel(id: AgentProviderId): string | null {
+export function useAgentLabel(id: AgentProviderId | null): string | null {
   const remote = useAtomValue(activeRemoteAtom)
   const labels = useAtomValue(providerLabelsAtom)
   const revision = useAtomValue(agentLabelsRevisionAtom)
@@ -167,12 +176,17 @@ export function useAgentLabel(id: AgentProviderId): string | null {
   useEffect(() => {
     if (remote !== null && !known) void load(remote)
   }, [remote, known, load, revision])
-  return known ? (labels.labels[id] ?? null) : null
+  return known && id !== null ? (labels.labels[id] ?? null) : null
 }
 
 export const agentLabelAtom = atom(
   null,
-  (get, set, { remote, id, path }: { remote: string; id: AgentProviderId; path: string }) => {
+  (
+    get,
+    set,
+    { remote, id, path }: { remote: string; id: AgentProviderId | null; path: string },
+  ) => {
+    if (id === null) return 'the agent'
     const labels = get(providerLabelsAtom)
     const known = labels !== null && labels.remote === remote ? labels.labels[id] : undefined
     if (known !== undefined) return known
@@ -241,7 +255,7 @@ export const startVaultAppAtom = atom(null, async (get, set, path: string) => {
   )
     return
   const appPath = vaultAppPathFor(path, takenIn(get(snapshotAtom)))
-  const agent = set(agentLabelAtom, { remote, id: provider, path })
+  const agent = set(agentLabelAtom, { remote, id: get(agentProviderSettingAtom), path })
   set(documentRunsAtom, (all) => ({
     ...all,
     [path]: {
@@ -261,10 +275,9 @@ export const startVaultAppAtom = atom(null, async (get, set, path: string) => {
     path,
     capabilityName: 'agent.scoped',
     params: {
-      provider,
       name: `${name}: vault app`,
       prompt: vaultAppPrompt(path, appPath),
-      ...(provider === 'claude' ? { model: AGENT_MODEL } : {}),
+      model: AGENT_MODEL,
       system: VAULT_APP_SYSTEM,
       scope: { read: [path], write: [`${appPath}/**`] },
     },

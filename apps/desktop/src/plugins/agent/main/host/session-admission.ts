@@ -44,10 +44,15 @@ export function admitAgentSessions(
     onSessions: (listener) => api.onSessions(listener),
     send: (args, lease) => asyncCall(() => api.send(args, lease)),
     stop: (id) => asyncCall(() => api.stop(id)),
+    goneRuns: (ids) => asyncCall(() => api.goneRuns(ids)),
+    stopRuns: (ids) => asyncCall(() => api.stopRuns(ids)),
     respawn: (id, lease) => asyncCall(() => api.respawn(id, lease)),
     duplicate: (id, geometry, lease) => asyncCall(() => api.duplicate(id, geometry, lease)),
     noteTurn: (remote, jobId, active, pending, pid) =>
       asyncCall(() => api.noteTurn(remote, jobId, active, pending, pid)),
+    noteAsked: (remote, jobId) => {
+      if (!isRevoked()) api.noteAsked(remote, jobId)
+    },
     noteStatus: (remote, jobId, status) => {
       if (!isRevoked()) api.noteStatus(remote, jobId, status)
     },
