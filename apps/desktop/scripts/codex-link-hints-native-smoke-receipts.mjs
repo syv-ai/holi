@@ -93,7 +93,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       Number.isSafeInteger(stage.launch?.contextIndex) &&
       stage.launch.contextIndex >= 0 &&
       Array.isArray(stage.launch?.argv) &&
-      stage.launch.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0')) &&
+      stage.launch.argv.every(
+        (arg) => typeof arg === 'string' && !arg.includes('\0') && arg.isWellFormed(),
+      ) &&
       stage.launch.argv[0] === '-f' &&
       stage.launch.argv[1]?.startsWith('/') &&
       stage.launch.argv[1].endsWith('/policy.sb') &&

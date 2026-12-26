@@ -438,12 +438,15 @@ for (const [index, path] of [
   [1, 'policy'],
   [2, 'executable'],
 ]) {
-  test('rejects an embedded NUL in the Codex ' + path + ' path across all stages', () => {
-    const receipts = interruptionMatrix()
-    const { held, interrupted, recovery } = receipts[0]
-    for (const stage of [held, interrupted, recovery])
-      stage.launch.argv[index] = '/truncated\0' + stage.launch.argv[index]
-    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  test('requires lossless Codex ' + path + ' paths across all stages', () => {
+    for (const prefix of ['/truncated\0', '/high\ud800', '/low\udc00', '/�🌍']) {
+      const receipts = interruptionMatrix()
+      const { held, interrupted, recovery } = receipts[0]
+      for (const stage of [held, interrupted, recovery])
+        stage.launch.argv[index] = prefix + stage.launch.argv[index]
+      if (prefix === '/�🌍') validateActiveResponseInterruptionReceipts(receipts)
+      else assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+    }
   })
 }
 
