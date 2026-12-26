@@ -149,6 +149,60 @@ final class HoliShellAcceptance: XCTestCase {
         add(attachment)
     }
 
+    func testOfflineEditSurvivesRestartAsPendingSync() throws {
+        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "picker"
+        app.launch()
+        signIn()
+        if app.staticTexts["notes-vault-identity"].label != "fixture/vault" { openRememberedVault("fixture/vault") }
+        notesHome("fixture/vault")
+        try notesRow("note-selected.md").tap()
+        let source = expectSource("selected.md", "selected branch bytes\n")
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.96)).tap()
+        typeNativeKeyboardText("123")
+        let edited = "selected branch bytes\n123"
+        XCTAssertEqual(source.value as? String, edited)
+        app.buttons["BackButton"].tap()
+        showSettings()
+        app.buttons["vault-sync-start"].tap()
+        XCTAssertTrue(app.staticTexts["vault-sync-status"].waitForExistence(timeout: 30))
+        let offline = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Offline"),
+            object: app.staticTexts["vault-sync-status"]
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [offline], timeout: 30), .completed)
+        app.terminate()
+        app.launch()
+        notesHome("fixture/vault")
+        try notesRow("note-selected.md").tap()
+        expectSource("selected.md", edited)
+        app.buttons["BackButton"].tap()
+        showSettings()
+        let pending = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Pending"),
+            object: app.staticTexts["vault-sync-status"]
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [pending], timeout: 30), .completed)
+        capture("mobile-sync-pending-after-restart")
+    }
+
+    func testReconnectRequiresExplicitSyncAndPublishesSelectedNote() throws {
+        app.launch()
+        notesHome("fixture/vault")
+        showSettings()
+        let pending = app.staticTexts["vault-sync-status"]
+        XCTAssertTrue(pending.waitForExistence(timeout: 30))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Pending"), object: pending)], timeout: 30), .completed)
+        XCTAssertTrue(app.buttons["vault-sync-start"].exists)
+        capture("mobile-sync-reconnect-pending")
+        app.buttons["vault-sync-start"].tap()
+        let complete = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Sync complete"),
+            object: app.staticTexts["vault-sync-status"]
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [complete], timeout: 60), .completed)
+        capture("mobile-sync-complete")
+    }
+
     func testDefaultLaunchIsShell() {
         app.launchEnvironment.removeValue(forKey: "HOLI_MOBILE_LAUNCH")
         app.launchEnvironment.removeValue(forKey: "HOLI_MOBILE_SHELL_FIXTURE_RUN_ID")

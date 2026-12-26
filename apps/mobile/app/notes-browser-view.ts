@@ -112,6 +112,10 @@ function isVisibleInScrollView(target: UIView) {
   return true
 }
 
+const mutations = new WeakMap<NotesBrowser, Set<() => void>>()
+export const refreshNotesBrowser = (browser: NotesBrowser) =>
+  mutations.get(browser)?.forEach((notify) => notify())
+
 export function createNotesBrowserView(navigation: Navigation) {
   const vaultProps = {
     browser: { type: Object as PropType<NotesBrowser>, required: true },
@@ -173,8 +177,7 @@ export function createNotesBrowserView(navigation: Navigation) {
     }
   }
 
-  const mutations = new WeakMap<NotesBrowser, Set<() => void>>()
-  const changed = (browser: NotesBrowser) => mutations.get(browser)?.forEach((notify) => notify())
+  const changed = refreshNotesBrowser
 
   const NoteLocationView = defineComponent({
     name: 'HoliNoteLocation',
@@ -464,6 +467,24 @@ export function createNotesBrowserView(navigation: Navigation) {
       const eligible = ref(false)
       let controller: ReturnType<typeof createCancellation> | undefined
 
+      let invalidated = false
+      const reloadCleanNote = () => {
+        const state = draft?.getState()
+        if (state?.dirty || state?.saving || state?.error) return
+        if (!active) {
+          invalidated = true
+          return
+        }
+        invalidated = false
+        controller?.abort()
+        controller = undefined
+        text.value = null
+        void read()
+      }
+      const updates = mutations.get(props.browser) ?? new Set<() => void>()
+      mutations.set(props.browser, updates)
+      updates.add(reloadCleanNote)
+      onUnmounted(() => updates.delete(reloadCleanNote))
       const activate = (candidate: Page | undefined) => {
         if (!candidate || candidate.frame?.currentPage !== candidate) return
         notePage = candidate
@@ -472,7 +493,8 @@ export function createNotesBrowserView(navigation: Navigation) {
         unsubscribeSummary ??= navigation.summary?.subscribe((next) => {
           summaryState.value = next
         })
-        if (text.value === null && !contentError.value) void read()
+        if (invalidated) reloadCleanNote()
+        else if (text.value === null && !contentError.value) void read()
       }
       const read = async () => {
         if (!active || controller) return

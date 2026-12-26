@@ -58,7 +58,15 @@ function readFixtureConfig(runId: string): FixtureConfig | null {
     throw new Error('Invalid shell fixture configuration')
   const endpoints: Record<string, string> = {}
   for (const [remote, endpoint] of Object.entries(config.endpoints)) {
-    if (!['fixture/vault', 'fixture/missing', 'fixture/cancel', 'fixture/partial'].includes(remote))
+    if (
+      ![
+        'fixture/vault',
+        'fixture/shell',
+        'fixture/missing',
+        'fixture/cancel',
+        'fixture/partial',
+      ].includes(remote)
+    )
       throw new Error('Invalid shell fixture configuration')
     if (typeof endpoint !== 'string') throw new Error('Invalid shell fixture configuration')
     let url: URL
@@ -188,9 +196,12 @@ export function createFixtureMobileShell() {
       return undefined
     },
   })
-  const metadataSettings: MetadataKeyValue & { remove(key: string): void } = {
+  const metadataSettings: MetadataKeyValue & {
+    remove(key: string): void
+    keys(): string[]
+  } = {
     get(key) {
-      if (metadataReadFault) {
+      if (metadataReadFault && key.includes('note-metadata')) {
         metadataReadFault = false
         throw new Error('Disposable metadata read failure')
       }
@@ -218,11 +229,16 @@ export function createFixtureMobileShell() {
     remove(key) {
       noteMetadataSettings.remove(key)
     },
+    keys() {
+      return noteMetadataSettings.keys()
+    },
   }
   const credentials = () =>
     createGitHubCredentials(createNativeCredentialStore({ runId, slot: 'primary' }))
   const fixtureRoot = `${knownFolders.documents().path}/vaults/fixture/shell`
   const identity = HoliManagedIdentity.alloc().init()
+  const shellEndpoint = config?.endpoints['fixture/shell']
+  if (!shellEndpoint) throw new Error('Fixture shell Git endpoint is unavailable')
   const identityError = new interop.Reference<NSError>()
   let record = identity.readIdentityAtRootError(fixtureRoot, identityError)
   if (!record && identityError.value?.code === 2)
@@ -230,7 +246,7 @@ export function createFixtureMobileShell() {
       fixtureRoot,
       'fixture/shell',
       'main',
-      'https://github.com/fixture/shell.git',
+      shellEndpoint,
       new interop.Reference<NSError>(),
     )
   if (
@@ -239,7 +255,7 @@ export function createFixtureMobileShell() {
       record,
       'fixture/shell',
       'main',
-      'https://github.com/fixture/shell.git',
+      shellEndpoint,
       new interop.Reference<NSError>(),
     )
   )
@@ -256,8 +272,13 @@ export function createFixtureMobileShell() {
         checkoutUnavailable = false
         throw new Error('Disposable checkout unavailable')
       }
-      if (selection.remote === 'fixture/shell') return createManagedWorkingCopyIOS(selection, token)
       const endpoint = config?.endpoints[selection.remote]
+      if (selection.remote === 'fixture/shell' && endpoint)
+        return createManagedWorkingCopyIOS(selection, token, {
+          endpoint,
+          username: config!.username,
+          runId,
+        })
       if (!config || !endpoint) throw new Error('Fixture acquisition endpoint is unavailable')
       return createManagedWorkingCopyIOS(selection, token, {
         endpoint,
@@ -447,6 +468,22 @@ export function createFixtureMobileShell() {
     }
     return metadata
   }
+  const fixtureStorages = new Map<string, ReturnType<typeof createVaultStorage>>([
+    ['fixture/shell', fixtureStorage],
+  ])
+  const fixtureDraftRegistry = new Map<string, ReturnType<typeof createNoteDrafts>>()
+  const storageFor = (remote: string) => {
+    let storage = fixtureStorages.get(remote)
+    if (!storage) {
+      storage = createVaultStorage(
+        fixtureFiles,
+        { remote, root: roots(remote, false) },
+        { createParents: false },
+      )
+      fixtureStorages.set(remote, storage)
+    }
+    return storage
+  }
   const relocationStorage = (storage: ReturnType<typeof createVaultStorage>, remote: string) => ({
     ...storage,
     async move(...args: Parameters<typeof storage.move>) {
@@ -485,31 +522,38 @@ export function createFixtureMobileShell() {
       return moved
     },
   })
-  const fixtureDrafts = createNoteDrafts({
-    remote: 'fixture/shell',
-    branch: 'main',
-    storage: relocationStorage(fixtureStorage, 'fixture/shell'),
-    settings: metadataSettings,
-    metadataFor: () => metadataFor('fixture/shell'),
-  })
-  const fixtureStorages = new Map<string, ReturnType<typeof createVaultStorage>>([
-    ['fixture/shell', fixtureStorage],
-  ])
-  const fixtureDraftRegistry = new Map([[JSON.stringify(['fixture/shell', 'main']), fixtureDrafts]])
-  const storageFor = (remote: string) => {
-    let storage = fixtureStorages.get(remote)
-    if (!storage) {
-      storage = createVaultStorage(
-        fixtureFiles,
-        {
-          remote,
-          root: roots(remote, false),
+  const workingCopyFor = (selection: { remote: string; branch: string }) => {
+    const token = () => credentials().readToken() ?? undefined
+    const endpoint = config?.endpoints[selection.remote]
+    if (!config || !endpoint) throw new Error('Fixture working-copy endpoint is unavailable')
+    return createManagedWorkingCopyIOS(
+      { ...selection, root: roots(selection.remote, false) },
+      token,
+      { endpoint, username: config.username, runId },
+    )
+  }
+  const draftsFor = (selection: { remote: string; branch: string }) => {
+    const draftKey = JSON.stringify([selection.remote.toLowerCase(), selection.branch])
+    let drafts = fixtureDraftRegistry.get(draftKey)
+    if (!drafts) {
+      drafts = createNoteDrafts({
+        ...selection,
+        storage: relocationStorage(storageFor(selection.remote), selection.remote),
+        settings: metadataSettings,
+        metadataFor: () => metadataFor(selection.remote),
+        recoverBeforeCheckpoint: async () => {
+          await workingCopyFor(selection).reopen()
         },
-        { createParents: false },
-      )
-      fixtureStorages.set(remote, storage)
+        commitWorkingCopy: (metadata) => workingCopyFor(selection).commitLocal(metadata),
+        fetchWorkingCopy: (options) => workingCopyFor(selection).fetch(options),
+        publishWorkingCopy: (metadata, options) =>
+          workingCopyFor(selection).publish(metadata, options),
+        integrateFetched: (metadata) => workingCopyFor(selection).integrateFetched(metadata),
+        workingCopyStatus: () => workingCopyFor(selection).status(),
+      })
+      fixtureDraftRegistry.set(draftKey, drafts)
     }
-    return storage
+    return drafts
   }
   const dependencies: ShellDependencies = {
     credentials,
@@ -538,6 +582,7 @@ export function createFixtureMobileShell() {
       return listGitHubBranches({ remote, token, fetch: http.branches, signal })
     },
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
+    syncFor: draftsFor,
     notesFor: (selection) => {
       const storage = storageFor(selection.remote)
       let releaseCreateCompletion: (() => void) | undefined
@@ -628,18 +673,7 @@ export function createFixtureMobileShell() {
           return document
         },
       }
-      const draftKey = JSON.stringify([selection.remote.toLowerCase(), selection.branch])
-      let drafts = fixtureDraftRegistry.get(draftKey)
-      if (!drafts) {
-        drafts = createNoteDrafts({
-          remote: selection.remote,
-          branch: selection.branch,
-          storage: relocationStorage(storage, selection.remote),
-          settings: metadataSettings,
-          metadataFor: () => metadataFor(selection.remote),
-        })
-        fixtureDraftRegistry.set(draftKey, drafts)
-      }
+      const drafts = draftsFor(selection)
       const coordinator = drafts
       const browser = createNotesBrowser(
         notesStorage,
