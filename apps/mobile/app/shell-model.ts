@@ -18,6 +18,12 @@ type RetainedMergeReview = {
   entries: MergeResultEntries
   omissions: readonly string[]
 }
+export type RetainedResolutionEditor = {
+  getState(): import('./note-drafts').NoteDraftState
+  change(source: string): void
+  save(): Promise<void>
+  detach(): void
+}
 export type ShellState = {
   credentialAvailable: boolean
   credentialError?: string
@@ -102,6 +108,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   let recoveryRunning = false
   let disposed = false
   let currentInspection: RetainedMergeInspection | undefined
+  let resolutionGeneration = 0
   let currentReview: RetainedMergeReview | undefined
   let acknowledgedReview: { review: RetainedMergeReview; acknowledgmentId: string } | undefined
   const switchBusy = () =>
@@ -177,7 +184,11 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
     emit()
   }
+  const revokeResolutionEditor = () => {
+    resolutionGeneration++
+  }
   const invalidateMergeInspection = () => {
+    revokeResolutionEditor()
     currentInspection = undefined
     currentReview = undefined
     acknowledgedReview = undefined
@@ -370,6 +381,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     acknowledgedReview = undefined
     recoveryRunning = true
     ++mergeGeneration
+    revokeResolutionEditor()
     try {
       await operation()
       if (disposed) return false
@@ -394,6 +406,60 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     return settleRetainedMerge(() =>
       coordinator.completeMerge(review.mergeId, consent.acknowledgmentId, metadata),
     )
+  }
+  const openRetainedMergeResolution = async (
+    inspection: RetainedMergeInspection,
+    path: string,
+    signal?: ShellSignal,
+  ): Promise<RetainedResolutionEditor | null> => {
+    const coordinator = recoveryFor(inspection)
+    if (!coordinator || signal?.aborted) return null
+    const conflict = state.retainedMerge?.conflicts.find(
+      (item) => item.base?.path === path && item.ours?.path === path && item.theirs?.path === path,
+    )
+    if (!conflict) return null
+    revokeResolutionEditor()
+    const request = resolutionGeneration
+    const mergeId = inspection.id
+    const attached = () => !signal?.aborted && request === resolutionGeneration && !disposed
+    const assertAttached = () => {
+      if (!attached()) throw new Error('Resolution editor is detached')
+    }
+    recoveryRunning = true
+    try {
+      const handle = await coordinator.openResolution(mergeId, path)
+      if (!attached() || mergeId !== currentInspection?.id) return null
+      return {
+        getState() {
+          assertAttached()
+          return handle.getState()
+        },
+        change(source) {
+          assertAttached()
+          if (switchBusy()) throw new Error('Recovery operation in progress')
+          currentReview = undefined
+          acknowledgedReview = undefined
+          handle.change(source)
+        },
+        async save() {
+          assertAttached()
+          if (switchBusy()) throw new Error('Recovery operation in progress')
+          recoveryRunning = true
+          try {
+            await handle.flush()
+          } finally {
+            recoveryRunning = false
+            emit()
+          }
+        },
+        detach() {
+          if (attached()) revokeResolutionEditor()
+        },
+      }
+    } finally {
+      recoveryRunning = false
+      emit()
+    }
   }
   const abortRetainedMerge = async (inspection: RetainedMergeInspection) => {
     const coordinator = recoveryFor(inspection)
@@ -431,6 +497,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   const restore = async () => {
     if (switchBusy()) return
     const request = ++restoreGeneration
+    revokeResolutionEditor()
     state = { ...state, vaultLoading: true, vaultError: undefined }
     emit()
     try {
@@ -820,6 +887,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     cancelSync,
     inspectRetainedMerge,
     readRetainedMergeSide,
+    openRetainedMergeResolution,
     abortRetainedMerge,
     reviewRetainedMerge,
     acknowledgeRetainedMerge,

@@ -920,6 +920,136 @@ describe('mobile shell model', () => {
     expect(acknowledgeReviewedMerge).not.toHaveBeenCalled()
   })
 
+  async function resolutionShell() {
+    const { shell, coordinator } = conflictShell()
+    const state = {
+      currentLFBody: 'ours',
+      savedSource: 'ours',
+      dirty: false,
+      saving: false,
+      durability: 'saved-file' as const,
+      editable: true,
+    }
+    const change = vi.fn((source: string) => {
+      state.currentLFBody = source
+      state.dirty = true
+    })
+    const flush = vi.fn(async () => {
+      state.dirty = false
+    })
+    const resolution = { getState: () => ({ ...state }), change, flush }
+    const openResolution = vi.fn(async () => resolution)
+    Object.assign(coordinator, { openResolution })
+    const originalInspection = await coordinator.inspectMerge()
+    coordinator.inspectMerge.mockImplementation(async () => ({
+      ...originalInspection!,
+      conflicts: [
+        {
+          base: { path: 'note.md', oid: 'd'.repeat(40), mode: 0o100644 },
+          ours: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 },
+          theirs: { path: 'note.md', oid: 'f'.repeat(40), mode: 0o100644 },
+        },
+      ],
+    }))
+    await shell.restore()
+    const inspection = await shell.inspectRetainedMerge()
+    const open = (signal?: AbortSignal) =>
+      shell.openRetainedMergeResolution(inspection!, 'note.md', signal)
+    return { shell, coordinator, inspection: inspection!, open, flush, resolution, openResolution }
+  }
+
+  it('opens a revocable full-source resolution editor only for the current conflict inspection', async () => {
+    const { shell, inspection, open, openResolution } = await resolutionShell()
+    const editor = await open()
+    expect(editor?.getState().currentLFBody).toBe('ours')
+    editor?.change('resolved')
+    expect(editor?.getState().dirty).toBe(true)
+    await editor?.save()
+    expect(editor?.getState()).toMatchObject({ currentLFBody: 'resolved', dirty: false })
+    expect(openResolution).toHaveBeenCalledWith('merge-1', 'note.md')
+    editor?.detach()
+    expect(() => editor?.change('detached')).toThrow()
+    expect(await shell.openRetainedMergeResolution(inspection!, 'elsewhere.md')).toBeNull()
+    shell.dispose()
+  })
+
+  it('retires editor access before vault restoration can switch the active selection', async () => {
+    const { shell, open } = await resolutionShell()
+    const editor = (await open())!
+    const restoring = shell.restore()
+    expect(shell.getState().vaultLoading).toBe(true)
+    const save = editor.save()
+    await expect(save).rejects.toThrow()
+    await restoring
+    expect(() => editor.change('late')).toThrow()
+    shell.dispose()
+  })
+
+  it('holds a cancelled editor open through drainage and refuses stale access', async () => {
+    const { shell, open, openResolution, resolution } = await resolutionShell()
+    const gate = deferred<typeof resolution>()
+    openResolution.mockReturnValueOnce(gate.promise)
+    const view = new AbortController()
+    const opening = open(view.signal)
+    view.abort()
+    expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+    gate.resolve(resolution)
+    expect(await opening).toBeNull()
+    const first = (await open())!
+    const next = (await open())!
+    expect(() => first.change('late')).toThrow()
+    first.detach()
+    next.change('new')
+    await shell.inspectRetainedMerge()
+    await expect(next.save()).rejects.toThrow()
+    expect(await open()).toBeNull()
+    shell.dispose()
+  })
+
+  it('retains the save lease after detachment and permits recovery after refusal', async () => {
+    const { shell, open, flush, inspection } = await resolutionShell()
+    const editor = (await open())!
+    editor.change('both')
+    const gate = deferred<void>()
+    flush.mockReturnValueOnce(gate.promise)
+    const saving = editor.save()
+    await expect(editor.save()).rejects.toThrow()
+    editor.detach()
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+    gate.reject(new Error('revision changed'))
+    await expect(saving).rejects.toThrow('revision changed')
+    const retry = (await open())!
+    expect(retry.getState().currentLFBody).toBe('both')
+    await retry.save()
+    await shell.openVault({ remote: 'other/repo', branch: 'main' })
+    await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    expect(() => retry.change('late')).toThrow()
+    expect(await open()).toBeNull()
+    shell.dispose()
+  })
+
+  it('requires fresh review after editing a reviewed or acknowledged result', async () => {
+    const { shell, coordinator, inspection, open } = await resolutionShell()
+    Object.assign(coordinator, {
+      reviewMerge: async () => ({ mergeId: inspection.id, entries: {}, omissions: [] }),
+      acknowledgeReviewedMerge: async () => ({ mergeId: inspection.id, acknowledgmentId: 'ack' }),
+      completeMerge: async () => ({}),
+    })
+    const editor = (await open())!
+    const reviewed = (await shell.reviewRetainedMerge(inspection))!
+    editor.change('one')
+    expect(await shell.acknowledgeRetainedMerge(reviewed)).toBe(false)
+    const accepted = (await shell.reviewRetainedMerge(inspection))!
+    expect(await shell.acknowledgeRetainedMerge(accepted)).toBe(true)
+    editor.change('two')
+    await editor.save()
+    expect(await shell.completeRetainedMerge(accepted, metadata)).toBe(false)
+    await shell.abortRetainedMerge(inspection)
+    expect(() => editor.change('late')).toThrow()
+    shell.dispose()
+  })
+
   it('clears the conflict locally and ignores late side reads after abort', async () => {
     const { shell, coordinator, readMergeSide } = conflictShell()
     coordinator.workingCopyStatus = async () => ({ changes: [], merge: { id: 'merge-1' } })
