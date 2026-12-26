@@ -66,6 +66,18 @@ const invalidFixtures = {
   'no native launch': (f) => {
     f.nativeLaunched = false
   },
+  'no workspace selection': (f) => {
+    delete f.workspaceConsent.selected
+  },
+  'a declined workspace': (f) => {
+    f.workspaceConsent.selected = 'No, exit'
+  },
+  'no API-key prompt observation': (f) => {
+    delete f.workspaceConsent.apiKeyPromptObserved
+  },
+  'approval without seeing the API-key prompt': (f) => {
+    f.workspaceConsent.apiKeyPromptObserved = false
+  },
   'incomplete consent': (f) => {
     f.workspaceConsent.progressedBeyondApiKeyConsent = false
   },
