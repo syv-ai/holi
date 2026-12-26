@@ -821,8 +821,9 @@ export function createManagedWorkingCopy(
         )
           return { present: false, bytes: null, mode: null, oid: null }
         if (
-          Object.keys(result).length !== 4 ||
+          Object.keys(result).length !== 5 ||
           result.present !== true ||
+          result.path !== path ||
           typeof result.bytes !== 'string' ||
           (result.mode !== 0o100644 && result.mode !== 0o100755) ||
           !exactMatch(result.oid, mergeOID, 40) ||

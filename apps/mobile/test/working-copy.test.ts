@@ -110,8 +110,8 @@ describe('managed working copy transport', () => {
         path === 'missing.bin'
           ? { present: false, bytes: null, mode: null }
           : path === 'empty.bin'
-            ? { present: true, bytes: '', mode: 0o100644, oid: '0'.repeat(40) }
-            : { present: true, bytes: 'AAEC/w==', mode: 0o100644, oid: 'd'.repeat(40) },
+            ? { present: true, path, bytes: '', mode: 0o100644, oid: '0'.repeat(40) }
+            : { present: true, path, bytes: 'AAEC/w==', mode: 0o100644, oid: 'd'.repeat(40) },
       captureMergeResult: async () => ({
         mergeId,
         entries: { 'image.bin': { oid: 'f'.repeat(40), mode: 0o100755 } },
@@ -184,6 +184,19 @@ describe('managed working copy transport', () => {
     }).native
     await expect(
       createManagedWorkingCopy(malformedSide, vault).readMergeSide(mergeId, 'file.md', 'ours'),
+    ).rejects.toThrow()
+    const mismatchedPath = transport({
+      mergeStatus: async () => status,
+      readMergeSide: async () => ({
+        present: true,
+        path: 'other.md',
+        bytes: '',
+        mode: 0o100644,
+        oid: 'd'.repeat(40),
+      }),
+    }).native
+    await expect(
+      createManagedWorkingCopy(mismatchedPath, vault).readMergeSide(mergeId, 'file.md', 'ours'),
     ).rejects.toThrow()
     const staleMerge = transport({
       mergeStatus: async () => ({ ...status, id: '22345678-1234-1234-1234-123456789abc' }),
