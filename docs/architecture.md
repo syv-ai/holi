@@ -184,6 +184,10 @@ and it does not claim permanent remote freshness. Nothing runs automatically. Se
 [ADR 0032](adr/0032-mobile-note-draft-checkpoints.md) and
 [ADR 0037](adr/0037-mobile-note-draft-publication.md).
 
+The coordinator queues read-only `inspectMerge()` and `readMergeSide(id, path, side)`
+with opens, publication and relocation. The checked managed working copy supplies
+retained conflict evidence without flushing drafts or committing changes.
+
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
 text is saved to the local file, retained as a durable draft, or only held in memory,
