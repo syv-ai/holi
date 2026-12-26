@@ -32,6 +32,7 @@ function setupReceipt(overrides = {}) {
       nativeExit: { code: 0, signal: null },
       drained: true,
     },
+    consentOutputBytes: 501,
     consent: {
       selected: 'Yes, I trust this folder',
       confirmed: true,
@@ -109,6 +110,8 @@ test('validates exactly the requested Claude consent receipts', () => {
   const setup = setupReceipt()
   const receipt = JSON.parse(setup.stdout)
   receipt.receipts[1].inputs[2].outputOffset = 200
+  receipt.receipts[1].inputs.at(-1).outputOffset = 262143
+  receipt.receipts[1].consentOutputBytes = 262144
   setup.stdout = JSON.stringify(receipt)
   const { endpoint, ...expected } = JSON.parse(setup.stdout)
   assert.deepEqual(validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid), expected)
@@ -129,6 +132,13 @@ test('rejects Claude consent outside the paused production process', () => {
 
 test('rejects missing, contradictory, replayed and reordered Claude consent evidence', () => {
   const malformed = [
+    (receipt) => (receipt.receipts[0].inputs.at(-1).outputOffset = 262144),
+    (receipt) => delete receipt.receipts[0].consentOutputBytes,
+    (receipt) => (receipt.receipts[1].consentOutputBytes = 500),
+    (receipt) => (receipt.receipts[1].consentOutputBytes = 499),
+    (receipt) => (receipt.receipts[0].consentOutputBytes = 501.5),
+    (receipt) => (receipt.receipts[0].consentOutputBytes = '501'),
+    (receipt) => (receipt.receipts[1].consentOutputBytes = 262145),
     (receipt) => delete receipt.receipts[0].consent.apiKeyPromptObserved,
     (receipt) => (receipt.receipts[0].consent.progressedBeyondApiKeyConsent = false),
     (receipt) => (receipt.receipts[1].inputs[1].outputOffset = 99),
