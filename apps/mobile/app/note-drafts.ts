@@ -1497,38 +1497,117 @@ export function createNoteDrafts(options: {
     Object.fromEntries(
       Object.entries(entries).map(([path, entry]) => [path, { oid: entry.oid, mode: entry.mode }]),
     )
-  const reviewedInventories = new WeakMap<object, string>()
-  const reviewMerge = (mergeId: string) =>
-    enqueue(async () => {
+  const inventoryJSON = (entries: MergeResultEntries) =>
+    JSON.stringify(
+      Object.fromEntries(
+        Object.entries(entries).sort(([left], [right]) => left.localeCompare(right)),
+      ),
+    )
+  const draftSnapshot = (handle: NoteDraftHandle) =>
+    JSON.stringify({ record: controls.get(handle)?.snapshot(), state: handle.getState() })
+  const draftsMatch = (snapshots: ReadonlyArray<readonly [string, string]>) =>
+    snapshots.every(([key, snapshot]) => {
+      const handle = handles.get(key)
+      return !!handle && draftSnapshot(handle) === snapshot
+    })
+  const inspectionJSON = (merge: RetainedMergeInspection) =>
+    JSON.stringify({
+      id: merge.id,
+      nativeId: merge.nativeId,
+      headOID: merge.headOID,
+      incomingOID: merge.incomingOID,
+      baseOID: merge.baseOID,
+      oursEntries: inventoryJSON(merge.oursEntries),
+      theirsEntries: inventoryJSON(merge.theirsEntries),
+      cleanEntries: inventoryJSON(merge.cleanEntries),
+    })
+  const reviewedInventories = new WeakMap<object, { json: string; inspection: string }>()
+  const reviewMerge = (mergeId: string) => {
+    const draftsAtInvocation = [...handles].map(([key, handle]): [string, string] => [
+      key,
+      draftSnapshot(handle),
+    ])
+    return enqueue(async () => {
       if (!options.inspectMerge || !options.captureMergeResult)
         throw new Error('Merge review unavailable')
       const merge = await options.inspectMerge()
       if (!merge || merge.id !== mergeId) throw new Error('Retained merge identity changed')
-      const entries = await options.captureMergeResult(mergeId)
+      const entries = copyInventory(await options.captureMergeResult(mergeId))
+      const latest = await options.inspectMerge()
+      const latestEntries = copyInventory(await options.captureMergeResult(mergeId))
+      if (
+        !latest ||
+        latest.id !== mergeId ||
+        latest.nativeId !== merge.nativeId ||
+        latest.headOID !== merge.headOID ||
+        latest.incomingOID !== merge.incomingOID ||
+        latest.baseOID !== merge.baseOID ||
+        inspectionJSON(latest) !== inspectionJSON(merge) ||
+        inventoryJSON(entries) !== inventoryJSON(latestEntries) ||
+        !draftsMatch(draftsAtInvocation)
+      )
+        throw new Error('Merge review changed; review again')
       const paths = new Set([
         ...Object.keys(merge.oursEntries),
         ...Object.keys(merge.theirsEntries),
+        ...Object.keys(merge.cleanEntries),
       ])
-      const omissions = [...paths].filter((path) => !(path in entries)).sort()
-      const review = { mergeId, entries: copyInventory(entries), omissions }
-      reviewedInventories.set(review, JSON.stringify(review))
+      const omissions = [...paths].filter((path) => !Object.hasOwn(entries, path)).sort()
+      const frozenEntries = Object.freeze(
+        Object.fromEntries(
+          Object.entries(entries).map(([path, entry]) => [path, Object.freeze({ ...entry })]),
+        ),
+      )
+      const review = Object.freeze({
+        mergeId,
+        entries: frozenEntries,
+        omissions: Object.freeze(omissions),
+      })
+      reviewedInventories.set(review, {
+        json: JSON.stringify(review),
+        inspection: inspectionJSON(merge),
+      })
       return review
     })
+  }
   const acknowledgeReviewedMerge = (review: {
     mergeId: string
     entries: MergeResultEntries
-    omissions?: string[]
-  }) =>
-    enqueue(async () => {
+    omissions?: readonly string[]
+  }) => {
+    const draftsAtInvocation = [...handles].map(([key, handle]): [string, string] => [
+      key,
+      draftSnapshot(handle),
+    ])
+    return enqueue(async () => {
       if (!options.acknowledgeMerge || !options.inspectMerge)
         throw new Error('Merge acknowledgment unavailable')
-      if (reviewedInventories.get(review) !== JSON.stringify(review))
+      const storedReview = reviewedInventories.get(review)
+      if (!storedReview || storedReview.json !== JSON.stringify(review))
         throw new Error('Merge review changed; review again')
       const merge = await options.inspectMerge()
-      if (!merge || merge.id !== review.mergeId) throw new Error('Retained merge identity changed')
+      if (
+        !merge ||
+        merge.id !== review.mergeId ||
+        merge.acknowledged ||
+        inspectionJSON(merge) !== storedReview.inspection
+      )
+        throw new Error('Retained merge identity changed')
       const receipt = await options.acknowledgeMerge(review.mergeId, copyInventory(review.entries))
+      const current = await options.inspectMerge()
+      if (
+        !current ||
+        current.id !== review.mergeId ||
+        !current.acknowledged ||
+        current.acknowledgmentId !== receipt.acknowledgmentId ||
+        !current.acknowledgedEntries ||
+        inventoryJSON(current.acknowledgedEntries) !== inventoryJSON(review.entries) ||
+        !draftsMatch(draftsAtInvocation)
+      )
+        throw new Error('Native acknowledgment no longer matches the review')
       return { ...receipt }
     })
+  }
   const retireSettledResolution = async (mergeId: string) => {
     for (const [key, handle] of handles) {
       const control = controls.get(handle)
@@ -1561,19 +1640,38 @@ export function createNoteDrafts(options: {
     mergeId: string,
     acknowledgmentId: string,
     metadata: WorkingCopyCommitMetadata,
-  ) =>
-    enqueue(async () => {
-      if (!options.completeMerge) throw new Error('Merge completion unavailable')
-      const captured = {
-        message: metadata?.message,
-        author: { name: metadata?.author?.name, email: metadata?.author?.email },
-      }
+  ) => {
+    const captured = {
+      message: metadata?.message,
+      author: { name: metadata?.author?.name, email: metadata?.author?.email },
+    }
+    const draftsAtInvocation = [...handles].map(([key, handle]): [string, string] => [
+      key,
+      draftSnapshot(handle),
+    ])
+    return enqueue(async () => {
+      if (!options.completeMerge || !options.inspectMerge)
+        throw new Error('Merge completion unavailable')
       if (!validWorkingCopyCommitMetadata(captured))
         throw new Error('Invalid merge completion request')
-      const result = await options.completeMerge(mergeId, acknowledgmentId, captured)
-      if (!(await options.inspectMerge?.())) await retireSettledResolution(mergeId)
+      const merge = await options.inspectMerge()
+      if (
+        !merge ||
+        merge.id !== mergeId ||
+        !merge.acknowledged ||
+        merge.acknowledgmentId !== acknowledgmentId ||
+        !merge.acknowledgedEntries ||
+        !draftsMatch(draftsAtInvocation)
+      )
+        throw new Error('Merge acknowledgment or draft state changed')
+      const result = await options.completeMerge(mergeId, acknowledgmentId, {
+        message: captured.message,
+        author: { name: captured.author.name, email: captured.author.email },
+      })
+      if (!(await options.inspectMerge())) await retireSettledResolution(mergeId)
       return result
     })
+  }
   const abortMerge = (mergeId: string) =>
     enqueue(async () => {
       if (!options.abortMerge) throw new Error('Merge abort unavailable')

@@ -191,11 +191,17 @@ and it does not claim permanent remote freshness. Nothing runs automatically. Se
 
 The coordinator queues read-only `inspectMerge()` and `readMergeSide(id, path, side)`
 with opens, publication and relocation. `reviewMerge(id)` captures the complete current
-result inventory and reports paths present in either retained parent inventory but absent
-from the result; `acknowledgeReviewedMerge(review)` accepts only an unchanged review object
-issued by that coordinator. Native acknowledgment remains authoritative and revalidates the
-inventory. The production shell wires capture, acknowledgment, completion and abort through
-the managed working copy. The checked managed working copy supplies
+result inventory and reports paths present in either retained parent or clean-entry
+inventory but absent from the result. It rejects a review if retained identity, captured
+result, or app-owned draft state changes during inspection. Reviews are immutable and
+bound to the retained identity and parent inventories; acknowledgment accepts only that
+unchanged coordinator-issued review. Native acknowledgment remains authoritative, and its
+current receipt and exact acknowledged inventory must match before the coordinator returns
+consent. Completion snapshots metadata and draft state at invocation, then requires the
+current native acknowledgment identity before calling native completion; a cold coordinator
+uses native lifecycle evidence rather than a UI flag. Edits arriving during an admitted
+native action remain retained instead of being flushed or consumed. The production shell
+wires capture, acknowledgment, completion and abort through the managed working copy. The checked managed working copy supplies
 retained conflict evidence without flushing drafts or committing changes. Its
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
 base, ours and theirs stages are present, same-path regular text and the working bytes
