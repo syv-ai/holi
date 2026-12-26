@@ -15,7 +15,7 @@ function validProvenance(provenance) {
     provenance?.version === '2.1.319' &&
     provenance.observedVersion === '2.1.319 (Claude Code)' &&
     typeof provenance.package === 'string' &&
-    /^@anthropic-ai\/claude-code-(darwin|linux|win32)-(arm64|x64)$/.test(provenance.package) &&
+    /^@anthropic-ai\/claude-code-darwin-(arm64|x64)$/.test(provenance.package) &&
     hash(provenance.packageManifestSha256) &&
     hash(provenance.binarySha256) &&
     provenance.expectedRegistry === 'https://registry.npmjs.org/' &&
