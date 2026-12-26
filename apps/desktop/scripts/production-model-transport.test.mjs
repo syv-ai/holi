@@ -663,14 +663,16 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
 })
 
 test('Claude completion is withheld until explicitly released and cannot be replayed', async () => {
-  const transport = await prepareProductionModelTransport({
-    port: 0,
-    completion: {
-      provider: 'claude',
-      hold: true,
-      turns: [{ prompt: 'held prompt', reply: 'held answer' }],
-    },
-  })
+  const completion = {
+    provider: 'claude',
+    hold: true,
+    turns: [{ prompt: 'held prompt', reply: 'held answer' }],
+  }
+  const transport = await prepareProductionModelTransport({ port: 0, completion })
+  completion.hold = false
+  completion.turns[0].prompt = 'changed prompt'
+  completion.turns[0].reply = 'changed answer'
+  completion.turns.push({ prompt: 'extra prompt', reply: 'extra answer' })
   const body = {
     model: 'claude-fixture',
     max_tokens: 32,
@@ -679,8 +681,10 @@ test('Claude completion is withheld until explicitly released and cannot be repl
   }
   try {
     const pending = sendResume(transport.port, { path: '/v1/messages', body })
-    while (transport.pendingCompletionCount !== 1)
+    const deadline = Date.now() + 2000
+    while (transport.pendingCompletionCount !== 1 && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(transport.pendingCompletionCount, 1)
     assert.equal(transport.completedCount, 0)
     assert.equal(transport.validationOutcome, 'pending')
     assert.equal(transport.requests[0].admitted, true)
@@ -692,6 +696,8 @@ test('Claude completion is withheld until explicitly released and cannot be repl
     assert.match(reply.text, /held answer/)
     assert.equal(transport.completedCount, 1)
     assert.equal(transport.validationOutcome, 'complete')
+    assert.equal((await sendResume(transport.port, { path: '/v1/messages', body })).status, 400)
+    body.messages[0].content = 'extra prompt'
     assert.equal((await sendResume(transport.port, { path: '/v1/messages', body })).status, 400)
   } finally {
     await transport.close()
