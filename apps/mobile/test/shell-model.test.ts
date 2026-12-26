@@ -827,11 +827,15 @@ describe('mobile shell model', () => {
     expect(coordinator.sync).not.toHaveBeenCalled()
     expect(shell.getState()).toMatchObject({ retainedMerge: undefined, syncStatus: 'unknown' })
   })
-  it.each(['review', 'refresh', 'sync', 'switch', 'abort', 'dispose'])(
+  it.each(['review', 'refresh', 'sync', 'switch', 'abort', 'dispose', 'settings back'])(
     'retires completion authority on %s',
     async (action) => {
       const { shell, coordinator, completeMerge, inspection, review } = await completionShell()
       expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+      if (action === 'settings back') {
+        shell.showSettings()
+        shell.closeSecondary()
+      }
       if (action === 'review') await shell.reviewRetainedMerge(inspection)
       if (action === 'sync') await shell.syncVault()
       if (action === 'switch') {
@@ -1087,6 +1091,41 @@ describe('mobile shell model', () => {
     await shell.abortRetainedMerge(inspection)
     expect(() => editor.change('late')).toThrow()
     shell.dispose()
+  })
+
+  it('revokes the editor and confirmed actions on Back from Settings', async () => {
+    const { shell, coordinator, inspection, open } = await resolutionShell()
+    shell.showSettings()
+    const editor = (await open())!
+    shell.closeSecondary()
+    expect(() => editor.change('late')).toThrow()
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+  })
+
+  it('discards late evidence on Settings Back but holds the review until drainage', async () => {
+    const { shell, coordinator, inspection, review } = await completionShell()
+    shell.showSettings()
+    const side = deferred<typeof absent>()
+    const capture = deferred<typeof review>()
+    coordinator.readMergeSide.mockReturnValueOnce(side.promise)
+    Object.assign(coordinator, { reviewMerge: () => capture.promise })
+    const read = shell.readRetainedMergeSide(inspection, 'note.md', 'theirs')
+    const reviewing = shell.reviewRetainedMerge(inspection)
+    shell.closePicker()
+    expect(shell.getState().screen).toBe('notes')
+    expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+    side.resolve(absent)
+    capture.resolve(review)
+    expect(await read).toBeNull()
+    expect(await reviewing).toBeNull()
+    expect(shell.getState()).toMatchObject({
+      retainedMerge: undefined,
+      retainedMergeSide: undefined,
+    })
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+    shell.showSettings()
+    expect(await shell.inspectRetainedMerge()).not.toBeNull()
   })
 
   it('clears the conflict locally and ignores late side reads after abort', async () => {

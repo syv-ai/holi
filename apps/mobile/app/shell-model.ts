@@ -813,6 +813,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const closePicker = () => {
     if (switchBusy() && state.screen !== 'settings') return
+    if (state.screen === 'settings') invalidateMergeInspection()
     invalidateDiscovery()
     state = {
       ...state,
