@@ -63,6 +63,7 @@ type NativeHandle = {
   waitForExit(): Promise<{ code: number; signal: string | null }>
   close(): Promise<{
     drained: boolean
+    failure?: string
     nativePid?: number
     anchorPid?: number
     supervisorPid?: number
@@ -533,6 +534,7 @@ export async function createClaudeTuiContext({
     if (
       probeExit.code !== 0 ||
       !probe.receipt.drained ||
+      probe.receipt.failure !== undefined ||
       !validObservation(containment.direct) ||
       !validObservation(containment.descendant) ||
       containment.childExit !== 0 ||
@@ -594,7 +596,12 @@ export async function createClaudeTuiContext({
       const exit = await version.handle.waitForExit()
       version.receipt = await version.handle.close()
       executableVersion = stripVTControlCharacters(version.handle.output.toString()).trim()
-      if (exit.code !== 0 || !version.receipt.drained || !executableVersion)
+      if (
+        exit.code !== 0 ||
+        !version.receipt.drained ||
+        version.receipt.failure !== undefined ||
+        !executableVersion
+      )
         throw new Error('Native Claude version observation failed')
       const setup = await launch('setup-consent', [])
       const controllerUrl = pathToFileURL(
@@ -652,6 +659,7 @@ export async function createClaudeTuiContext({
       throwIfAborted()
       setup.receipt = await setup.handle.close()
       if (!setup.receipt.drained) throw new Error('Native setup consent PTY did not drain')
+      if (setup.receipt.failure !== undefined) throw new Error('Native setup consent PTY failed')
     }
     const provider = claudeProvider({
       userData,
