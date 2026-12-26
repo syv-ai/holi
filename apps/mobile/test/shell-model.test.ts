@@ -1377,6 +1377,45 @@ describe('mobile shell model', () => {
     shell.dispose()
   })
 
+  it.each(['vaults', 'repositories', 'same vault'] as const)(
+    'retires recovery consent when navigating to %s',
+    async (destination) => {
+      const { shell, review, completeMerge } = await completionShell()
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+      if (destination === 'vaults') shell.showVaults()
+      if (destination === 'repositories') await shell.showRepositories()
+      if (destination === 'same vault')
+        await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      expect(completeMerge).not.toHaveBeenCalled()
+      expect(shell.getState().retainedMerge).toBeUndefined()
+      const fresh = await shell.inspectRetainedMerge()
+      expect(fresh).not.toBeNull()
+      shell.dispose()
+    },
+  )
+
+  it.each(['vaults', 'repositories', 'same vault'] as const)(
+    'retires editor access and pending reads when navigating to %s',
+    async (destination) => {
+      const { shell, coordinator, inspection, open } = await resolutionShell()
+      const editor = (await open())!
+      const side = deferred<typeof absent>()
+      coordinator.readMergeSide.mockReturnValueOnce(side.promise)
+      const reading = shell.readRetainedMergeSide(inspection, 'note.md', 'ours')
+      if (destination === 'vaults') shell.showVaults()
+      if (destination === 'repositories') await shell.showRepositories()
+      if (destination === 'same vault')
+        await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+      expect(() => editor.change('stale')).toThrow('Resolution editor is detached')
+      side.resolve(absent)
+      expect(await reading).toBeNull()
+      expect(shell.getState().retainedMergeSide).toBeUndefined()
+      expect(await shell.inspectRetainedMerge()).not.toBeNull()
+      shell.dispose()
+    },
+  )
+
   it('revokes the editor and confirmed actions on Back from Settings', async () => {
     const { shell, coordinator, inspection, open } = await resolutionShell()
     shell.showSettings()

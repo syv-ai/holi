@@ -672,6 +672,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const showRepositories = async () => {
     if (switchBusy()) return
+    invalidateMergeInspection()
     invalidateDiscovery()
     const request = discoveryGeneration
     const controller = (discoveryController = createCancellation())
@@ -876,6 +877,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const openVault = async (selection: VaultSelection): Promise<VaultSelection | null> => {
     if (switchBusy() || disposed) return null
+    invalidateMergeInspection()
     invalidateDiscovery()
     const snapshot = { remote: selection.remote, branch: selection.branch }
     if (
@@ -888,7 +890,6 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       return { ...snapshot }
     }
     ++restoreGeneration
-    invalidateMergeInspection()
     openingVault = true
     state = { ...state, screen: 'vaults', vaultLoading: true, vaultError: undefined }
     emit()
@@ -913,6 +914,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const showVaults = () => {
     if (switchBusy()) return
+    invalidateMergeInspection()
     invalidateDiscovery()
     state = { ...state, screen: 'vaults', repository: undefined, branches: [], branch: undefined }
     emit()
