@@ -18,7 +18,7 @@ import {
 import type { VaultSelection } from './vault-selection-registry'
 import type { NotesBrowser } from './notes-browser'
 import type { createMobileShell, ShellState } from './shell-model'
-import { createNotesBrowserView, restorePageFocus } from './notes-browser-view'
+import { createNotesBrowserView, refreshNotesBrowser, restorePageFocus } from './notes-browser-view'
 import type { createNoteAssistance } from './note-assistance'
 
 type Secondary = 'chooser' | 'settings'
@@ -67,6 +67,13 @@ export function createShellView(
         )
           summary?.invalidate()
         state.value = next
+        if (
+          previous?.syncRunning &&
+          !next.syncRunning &&
+          next.browser &&
+          previous.browser === next.browser
+        )
+          refreshNotesBrowser(next.browser)
         scheduleReconcile()
       })
       state.value ??= model.getState()

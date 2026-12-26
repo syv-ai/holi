@@ -36,27 +36,30 @@ export function checkedNativeGit<T>(operation: (error: interop.Reference<NSError
     const recovery: unknown = value.userInfo?.objectForKey('recoveryNeeded')
     const recoveryNeeded =
       recovery === true || recovery === 1 || (recovery instanceof NSNumber && recovery.boolValue)
-    const code = recoveryNeeded
-      ? 'recovery-needed'
-      : number === 2 || number === -3
-        ? 'missing'
-        : number === -16
-          ? 'authentication'
-          : number === -17
-            ? 'certificate'
-            : number === -11
-              ? 'non-fast-forward'
-              : number === -15
-                ? 'stale'
-                : number === -7 || number === 27
-                  ? 'resource-limit'
-                  : number === 17 || number === -4
-                    ? 'collision'
-                    : number === 22 || number === 1 || number === -12
-                      ? 'rejected'
-                      : number === -1
-                        ? 'transport'
-                        : 'rejected'
+    const code =
+      number === 13 && value.userInfo?.objectForKey('gitErrorClass') != null
+        ? 'permission'
+        : recoveryNeeded
+          ? 'recovery-needed'
+          : number === 2 || number === -3
+            ? 'missing'
+            : number === -16
+              ? 'authentication'
+              : number === -17
+                ? 'certificate'
+                : number === -11
+                  ? 'non-fast-forward'
+                  : number === -15
+                    ? 'stale'
+                    : number === -7 || number === 27
+                      ? 'resource-limit'
+                      : number === 17 || number === -4
+                        ? 'collision'
+                        : number === 22 || number === 1 || number === -12
+                          ? 'rejected'
+                          : number === -1
+                            ? 'transport'
+                            : 'rejected'
     const transaction = value.userInfo?.objectForKey('transactionPath')
     const cancelled = value.userInfo?.objectForKey('HoliGitCancelled')
     if (

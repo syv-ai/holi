@@ -150,7 +150,10 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     func testOfflineEditSurvivesRestartAsPendingSync() throws {
+        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "picker"
         app.launch()
+        signIn()
+        if app.staticTexts["notes-vault-identity"].label != "fixture/vault" { openRememberedVault("fixture/vault") }
         notesHome("fixture/vault")
         try notesRow("note-selected.md").tap()
         let source = expectSource("selected.md", "selected branch bytes\n")

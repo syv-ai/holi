@@ -58,7 +58,15 @@ function readFixtureConfig(runId: string): FixtureConfig | null {
     throw new Error('Invalid shell fixture configuration')
   const endpoints: Record<string, string> = {}
   for (const [remote, endpoint] of Object.entries(config.endpoints)) {
-    if (!['fixture/vault', 'fixture/missing', 'fixture/cancel', 'fixture/partial'].includes(remote))
+    if (
+      ![
+        'fixture/vault',
+        'fixture/shell',
+        'fixture/missing',
+        'fixture/cancel',
+        'fixture/partial',
+      ].includes(remote)
+    )
       throw new Error('Invalid shell fixture configuration')
     if (typeof endpoint !== 'string') throw new Error('Invalid shell fixture configuration')
     let url: URL
@@ -193,7 +201,7 @@ export function createFixtureMobileShell() {
     keys(): string[]
   } = {
     get(key) {
-      if (metadataReadFault) {
+      if (metadataReadFault && key.includes('note-metadata')) {
         metadataReadFault = false
         throw new Error('Disposable metadata read failure')
       }

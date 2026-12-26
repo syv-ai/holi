@@ -1122,7 +1122,7 @@ export function createNoteDrafts(options: {
         checkpoint = await checkpointQueued(captured)
       } catch (error) {
         throw Object.assign(error instanceof Error ? error : new Error('Local checkpoint failed'), {
-          syncFailure: 'local',
+          syncFailure: classifySyncFailure(error),
         })
       }
       throwIfAcquisitionCancelled(signal)

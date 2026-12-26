@@ -188,7 +188,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         const pending = result.pending || coordinator.hasPendingDrafts()
         state = {
           ...state,
-          syncStatus: controller.signal.aborted ? 'cancelled' : pending ? 'pending' : 'complete',
+          syncStatus: pending ? 'pending' : 'complete',
         }
       })
       .catch((error: unknown) => {
@@ -543,7 +543,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const closePicker = () => {
-    if (switchBusy()) return
+    if (switchBusy() && state.screen !== 'settings') return
     invalidateDiscovery()
     state = {
       ...state,
@@ -598,11 +598,11 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const showSettings = () => {
-    if (switchBusy()) return
+    if (openingVault || state.acquisitionLoading) return
     invalidateDiscovery()
     state = { ...state, screen: 'settings' }
     emit()
-    if (state.vault) void observeSync(state.vault)
+    if (state.vault && !state.syncRunning) void observeSync(state.vault)
   }
   const closeSecondary = () => {
     if (state.screen === 'settings' || state.screen === 'vaults') closePicker()

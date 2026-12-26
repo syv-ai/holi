@@ -61,7 +61,7 @@ async function recordSimulatorVideo({ simulator, video, signal }) {
     child.once('close', (code, signal) => resolve({ code, signal }))
   })
   const stop = async () => {
-    if (child.exitCode === null && child.signalCode === null) {
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
       try {
         process.kill(-child.pid, 'SIGINT')
       } catch (error) {
@@ -76,32 +76,37 @@ async function recordSimulatorVideo({ simulator, video, signal }) {
       }),
     ])
     clearTimeout(timeout)
-    if (!result) {
+    if (!result && child.pid) {
       try {
-        process.kill(-child.pid, 'SIGTERM')
+        process.kill(-child.pid, 'SIGKILL')
       } catch (error) {
         if (error.code !== 'ESRCH') throw error
       }
+      await closed
       throw new Error('Owned simulator video recorder did not stop')
     }
     if (result.error) throw result.error
     assert.equal(result.code, 0, 'Owned simulator video recorder failed')
     assert.ok((await stat(video)).size > 0, 'Owned simulator video is empty')
   }
-  const started = Date.now()
-  while (Date.now() - started < 5000) {
-    if (child.exitCode !== null || child.signalCode !== null)
-      throw new Error('Owned simulator video recorder exited before the UI phase')
-    try {
-      await stat(video)
-      return stop
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error
+  try {
+    const started = Date.now()
+    while (Date.now() - started < 5000) {
+      if (child.exitCode !== null || child.signalCode !== null)
+        throw new Error('Owned simulator video recorder exited before the UI phase')
+      try {
+        await stat(video)
+        return stop
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+      await sleep(50, undefined, { signal })
     }
-    await sleep(50, undefined, { signal })
+    throw new Error('Owned simulator video recorder did not create its artifact')
+  } catch (error) {
+    await stop()
+    throw error
   }
-  await stop()
-  throw new Error('Owned simulator video recorder did not create its artifact')
 }
 
 export async function finalizeShellResources({ cleanup, resources, device, fixture, buildRoot }) {
@@ -1371,7 +1376,9 @@ async function runShellSimulator() {
           await phase.before?.()
           const resultBundle = join(privateArtifacts, `${phase.name}.xcresult`)
           let phaseError
-          const video = join(artifacts, `${phase.name}.mp4`)
+          const videoDir = join(privateArtifacts, `${phase.name}-video-captures`)
+          if (phase.name.startsWith('phase-17')) await mkdir(videoDir, { mode: 0o700 })
+          const video = join(videoDir, `${phase.name}.mp4`)
           const stopVideo = phase.name.startsWith('phase-17')
             ? await recordSimulatorVideo({ simulator, video, signal })
             : undefined
