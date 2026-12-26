@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { CheckIcon, CopyIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import {
   CodeBlock,

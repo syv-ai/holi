@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -92,8 +92,10 @@ describe('the env file', () => {
     )
     expect((await stat(file())).mode & 0o777).toBe(0o600)
 
+    await chmod(file(), 0o644)
     other()
     await env.attach('syv/vault', dir)
+    expect((await stat(file())).mode & 0o777).toBe(0o600)
     expect(await readFile(file(), 'utf8')).toBe('HOLI_BRIDGE_PORT=5000\nHOLI_BRIDGE_TOKEN=ab12\n')
     await env.detach('syv/vault')
     await env.detach('syv/vault')

@@ -4,8 +4,16 @@ import type { CoreServices } from './services'
 
 export type Door = 'app' | 'cli' | 'ui'
 
+export interface CommandCaller {
+  asks: boolean
+  answered?: boolean
+  inHoliSession: boolean
+  cwd: string | null
+}
+
 export interface CapabilityContext {
   door?: Door
+  caller?: CommandCaller
   remote: string
   root: string
   bundle: string | null

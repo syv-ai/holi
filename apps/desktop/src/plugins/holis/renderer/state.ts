@@ -1,6 +1,5 @@
 import { atom } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
-import { toast } from 'sonner'
 import {
   activeRemoteAtom,
   agentProviderSettingAtom,
@@ -9,6 +8,7 @@ import {
   appModeAtom,
   openPathAtom,
   showAgentSessionAtom,
+  toast,
   type AgentSessionRow,
   type AgentsSessionItem,
   type ArcadeCastMember,

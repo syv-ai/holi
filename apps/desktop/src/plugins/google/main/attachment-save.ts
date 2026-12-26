@@ -27,7 +27,7 @@ function cleanName(filename: string): string {
     .replace(/[\p{Cc}<>:"|?*]/gu, '-')
     .replace(/\s+/g, ' ')
     .replace(/\.local(?=\.)/g, '')
-    .replace(/^[\s.]+|[\s.]+$/g, '')
+    .replace(/^[\s.]+|(?<![\s.])[\s.]+$/g, '')
   return cleaned === '' ? 'attachment' : cleaned
 }
 

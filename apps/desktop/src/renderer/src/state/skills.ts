@@ -62,7 +62,7 @@ const refreshSkillsAtom = atom(null, async (get, set): Promise<void> => {
   try {
     status = await skills.status(remote)
   } catch {
-    status = { pending: [], release: null, autoUpdate: false }
+    status = { pending: [], linked: [], release: null, autoUpdate: false }
   }
   if (get(activeRemoteAtom) !== remote) return
   set(skillsStatusAtom, { ...status, remote })

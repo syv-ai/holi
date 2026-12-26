@@ -1,9 +1,9 @@
 import { render, screen } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
-import { Toaster, toast } from 'sonner'
+import { Toaster } from 'sonner'
 import { afterEach, expect, test, vi } from 'vitest'
-import { activeRemoteAtom } from '@/plugin-api'
+import { activeRemoteAtom, toast } from '@/plugin-api'
 import { ApproveHoliDialog } from '../renderer/approve-holi-dialog'
 import { DocumentHoliActions } from '../renderer/document-holi-actions'
 import {

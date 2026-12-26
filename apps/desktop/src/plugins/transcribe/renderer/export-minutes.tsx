@@ -1,8 +1,7 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useState } from 'react'
 import { ChevronDown, Download } from 'lucide-react'
-import { toast } from 'sonner'
-import { activeRemoteAtom, openPathAtom, useHasCapability } from '@/plugin-api'
+import { activeRemoteAtom, openPathAtom, useHasCapability, toast } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -62,7 +61,7 @@ export function ExportMinutes({
           : `Minutes saved, with ${warnings.length} note${warnings.length === 1 ? '' : 's'}: ${warnings.join('; ')}`,
       )
     } catch (e) {
-      toast(`The minutes didn’t export: ${message(e)}`)
+      toast.error(`The minutes didn’t export: ${message(e)}`)
     }
   }
 

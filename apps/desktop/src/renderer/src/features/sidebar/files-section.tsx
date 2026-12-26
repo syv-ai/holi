@@ -19,7 +19,7 @@ import {
   type ItemInstance,
 } from '@headless-tree/core'
 import { useTree } from '@headless-tree/react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import {
   appParentRefusal,
   holiWebLink,
@@ -407,7 +407,10 @@ export function FilesSection({
         ? await importFiles(outside, dest)
         : { imported: [], skipped: [], refused: undefined }
     if (refused !== undefined) toast.error('Couldn’t add the files.', { description: refused })
-    for (const { name, reason } of skipped) toast.error(`${name}: ${reason}`)
+    const notAdded = skipped.map(({ name, reason }) => `${name}: ${reason}`)
+    if (notAdded.length === 1) toast.error(notAdded[0]!)
+    else if (notAdded.length > 1)
+      toast.error(`Couldn’t add ${notAdded.length} files.`, { description: notAdded.join('\n') })
     land([...moved, ...imported])
   }
 

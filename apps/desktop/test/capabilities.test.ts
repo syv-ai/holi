@@ -356,6 +356,16 @@ describe('sync.status', () => {
     expect(value).toBeNull()
     expect(text).toBe('not open')
   })
+
+  it('keeps what git said about a failing commit from a vault app', async () => {
+    const said = 'cannot commit: /Users/ada/vault/.git/index.lock exists'
+    const syncState = () => ({ kind: 'paused' as const, reason: said, commitFailing: true })
+    const app = await runCapability('sync.status', 'app', ctx({ syncState }), {})
+    const cli = await runCapability('sync.status', 'cli', ctx({ syncState }, null), {})
+    expect(app.value).toMatchObject({ kind: 'paused', commitFailing: true })
+    expect(JSON.stringify(app)).not.toContain('/Users/ada')
+    expect(cli.value).toEqual(syncState())
+  })
 })
 
 describe('vault.members', () => {

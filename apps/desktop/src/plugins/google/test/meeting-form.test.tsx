@@ -168,7 +168,10 @@ it('refuses a guest that is not an address and keeps every field', async () => {
   await user.type(screen.getByLabelText('Guests'), 'invalid')
   await user.type(screen.getByLabelText('Location'), 'Synthetic venue')
   await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
-  expect(toastError).toHaveBeenCalledWith('Enter a valid email address for each guest.')
+  expect(toastError).toHaveBeenCalledWith(
+    'Enter a valid email address for each guest.',
+    expect.anything(),
+  )
   expect(screen.getByLabelText('Title')).toHaveValue(draft.title)
   expect(screen.getByLabelText('Location')).toHaveValue('Synthetic venue')
   expect(screen.getByLabelText('Guests')).toHaveValue('invalid')
@@ -190,7 +193,9 @@ it('restores unresolved intent on reopen, checks read-only, and explicitly retri
   cap.checkMeeting.mockRejectedValueOnce(new Error('Status is still unavailable.'))
   await user.click(screen.getByRole('button', { name: 'Check status' }))
   expect(cap.checkMeeting).toHaveBeenCalledWith(identity.remote, { sub: identity.sub })
-  await waitFor(() => expect(toastError).toHaveBeenCalledWith('Status is still unavailable.'))
+  await waitFor(() =>
+    expect(toastError).toHaveBeenCalledWith('Status is still unavailable.', expect.anything()),
+  )
   expect(screen.getByLabelText('Title')).toBeDisabled()
   expect(cap.createMeeting).not.toHaveBeenCalled()
   first.unmount()
@@ -296,7 +301,10 @@ it('retains restored event fields after status clears a refusal and the card is 
   expect(screen.getByRole('switch', { name: 'Add Google Meet' })).toBeChecked()
   expect(screen.getByRole('button', { name: 'Create and send invitations' })).toBeEnabled()
   await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
-  expect(toastError).toHaveBeenCalledWith('Enter a valid email address for each guest.')
+  expect(toastError).toHaveBeenCalledWith(
+    'Enter a valid email address for each guest.',
+    expect.anything(),
+  )
   expect(cap.createMeeting).not.toHaveBeenCalled()
 
   await user.clear(screen.getByLabelText('Guests'))
@@ -362,7 +370,9 @@ it('allows corrected submission after a definitive refusal with no unresolved op
   cap.createMeeting.mockRejectedValueOnce(new Error('Google refused the event.'))
   await user.type(screen.getByLabelText('Guests'), 'guest@example.com')
   await user.click(screen.getByRole('button', { name: 'Create and send invitations' }))
-  await waitFor(() => expect(toastError).toHaveBeenCalledWith('Google refused the event.'))
+  await waitFor(() =>
+    expect(toastError).toHaveBeenCalledWith('Google refused the event.', expect.anything()),
+  )
   expect(cap.meetingState).toHaveBeenCalledTimes(2)
   expect(screen.getByLabelText('Title')).toBeEnabled()
   expect(screen.getByLabelText('Title')).toHaveValue(draft.title)
@@ -466,7 +476,9 @@ it('read/reconnect errors keep the form and Retry only reads options', async () 
   cap.meetingState.mockRejectedValueOnce(new Error('Synthetic reconnect required'))
   const user = userEvent.setup()
   card()
-  await waitFor(() => expect(toastError).toHaveBeenCalledWith('Synthetic reconnect required'))
+  await waitFor(() =>
+    expect(toastError).toHaveBeenCalledWith('Synthetic reconnect required', expect.anything()),
+  )
   expect(screen.queryByRole('button', { name: 'Add event' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Retry' }))
   await ready()
