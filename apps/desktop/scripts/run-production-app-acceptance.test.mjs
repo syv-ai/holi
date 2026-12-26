@@ -287,6 +287,27 @@ test('standalone setup emits completion only after both vaults and cleanup succe
   }
 })
 
+for (const blocked of ['alpha-transcript.base64', 'alpha-failed.json']) {
+  test(`preserves consent rejection when ${blocked} cannot be written`, async (t) => {
+    const request = await consentFixture('consent')
+    const { evidence } = request
+    await mkdir(join(evidence, blocked), { recursive: true })
+    const runSetup = await loadClaudeSetup(t)
+    await assert.rejects(runSetup(request), (error) => error === undefined)
+    if (blocked === 'alpha-transcript.base64') {
+      const failed = JSON.parse(await readFile(join(evidence, 'alpha-failed.json'), 'utf8'))
+      assert.equal(failed.error, 'undefined')
+      assert.equal(failed.ownership.drained, true)
+    } else {
+      assert.equal(
+        await readFile(join(evidence, 'alpha-transcript.base64'), 'utf8'),
+        Buffer.alloc(10).toString('base64'),
+      )
+    }
+    await assert.rejects(access(request.beta.clone), { code: 'ENOENT' })
+  })
+}
+
 async function consentFixture(scenario) {
   const parent = await temporaryRoot()
   for (const [file, code] of Object.entries({
