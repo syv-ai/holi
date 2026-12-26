@@ -690,6 +690,102 @@ describe('mobile shell model', () => {
     expect(shell.getState().syncStatus).toBe('complete')
     shell.dispose()
   })
+  it('exposes retained merge evidence and rejects side reads after selection replacement', async () => {
+    const inspection = {
+      id: 'merge-1',
+      remote: 'owner/repo',
+      branch: 'main',
+      nativeId: 'native-1',
+      headOID: 'a'.repeat(40),
+      incomingOID: 'b'.repeat(40),
+      baseOID: 'c'.repeat(40),
+      conflicts: [
+        {
+          base: { path: 'note.md', oid: 'd'.repeat(40), mode: 0o100644 },
+          ours: { path: 'note.md', oid: 'e'.repeat(40), mode: 0o100644 },
+          theirs: null,
+        },
+      ],
+      oursEntries: {},
+      theirsEntries: {},
+      cleanEntries: {},
+      acknowledged: false,
+      acknowledgmentId: null,
+      acknowledgedEntries: null,
+    }
+    const side = deferred<{ present: false; bytes: null; mode: null; oid: null }>()
+    const coordinator = {
+      hasPendingDrafts: () => false,
+      workingCopyStatus: async () => ({ changes: [], merge: null }),
+      inspectMerge: async () => inspection,
+      readMergeSide: () => side.promise,
+    }
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      openVault: async (selection) => selection,
+      syncFor: () =>
+        coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
+    })
+    await shell.restore()
+    await shell.inspectRetainedMerge()
+    expect(shell.getState().retainedMerge).toEqual(inspection)
+    const read = shell.readRetainedMergeSide('note.md', 'theirs')
+    await shell.openVault({ remote: 'other/repo', branch: 'main' })
+    side.resolve({ present: false, bytes: null, mode: null, oid: null })
+    expect(await read).toBeNull()
+    expect(shell.getState().retainedMerge).toBeUndefined()
+    shell.dispose()
+  })
+
+  it('does not publish delayed inspection failures or side results after an A-B-A switch', async () => {
+    const inspection = deferred<{
+      id: string
+      remote: string
+      branch: string
+      nativeId: string
+      headOID: string
+      incomingOID: string
+      baseOID: string
+      conflicts: {
+        base: { path: string; oid: string; mode: 0o100644 } | null
+        ours: null
+        theirs: null
+      }[]
+      oursEntries: Record<string, never>
+      theirsEntries: Record<string, never>
+      cleanEntries: Record<string, never>
+      acknowledged: boolean
+      acknowledgmentId: null
+      acknowledgedEntries: null
+    }>()
+    const coordinator = {
+      hasPendingDrafts: () => false,
+      workingCopyStatus: async () => ({ changes: [], merge: null }),
+      inspectMerge: () => inspection.promise,
+      readMergeSide: async () => ({
+        present: true as const,
+        bytes: new Uint8Array(),
+        mode: 0o100644 as const,
+        oid: 'd'.repeat(40),
+      }),
+    }
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      openVault: async (selection) => selection,
+      syncFor: () =>
+        coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
+    })
+    await shell.restore()
+    const pending = shell.inspectRetainedMerge()
+    await shell.openVault({ remote: 'other/repo', branch: 'main' })
+    await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    inspection.reject(new Error('old inspection failed'))
+    expect(await pending).toBeNull()
+    expect(shell.getState()).toMatchObject({
+      retainedMergeError: undefined,
+      retainedMerge: undefined,
+    })
+    shell.dispose()
+  })
+
   it('lets Back leave settings during sync and respects a confirmed push after late cancellation', async () => {
     const completion = deferred<{ pending: boolean }>()
     const coordinator = {
