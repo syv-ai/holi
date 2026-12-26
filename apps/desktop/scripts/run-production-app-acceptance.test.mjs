@@ -254,7 +254,7 @@ test('validates Claude consent paths and port before setup creates directories',
       assert.doesNotThrow(validate)
       const paths = {
         repository: join(parent, 'missing' + suffix),
-        evidence: join(parent, 'evidence' + suffix),
+        evidence: root + '-evidence',
         executable: join(parent, 'unused' + suffix),
       }
       await assert.rejects(runProductionClaudePrintSetup({ ...request, ...paths }), {
@@ -271,6 +271,18 @@ test('validates Claude consent paths and port before setup creates directories',
         await assert.rejects(
           runProductionClaudePrintSetup({ ...request, ...paths, evidence }),
           /Evidence path must be absolute/,
+        )
+        assert.deepEqual(await readdir(parent), [])
+      }
+      for (const evidence of [
+        root,
+        request.alpha.clone,
+        root + '-logs/../runtime' + suffix + '/transcripts',
+        root + '/..hidden',
+      ]) {
+        await assert.rejects(
+          runProductionClaudePrintSetup({ ...request, ...paths, evidence }),
+          /Evidence must be outside the disposable runtime/,
         )
         assert.deepEqual(await readdir(parent), [])
       }

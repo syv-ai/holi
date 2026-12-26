@@ -1,6 +1,6 @@
 import { createServer } from 'vite'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertProductionClaudeSetupRequest } from './production-claude-setup-receipt.mjs'
 import { readBoundedJson } from './read-bounded-json.mjs'
@@ -41,10 +41,15 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
   assert(isAbsolute(request.executable), 'Executable path must be absolute')
   assert(isAbsolute(request.evidence), 'Evidence path must be absolute')
   assertProductionClaudeSetupRequest(request)
-  const repository = await realpath(request.repository)
-  const desktop = join(repository, 'apps/desktop')
   const evidence = resolve(request.evidence)
   const runtime = resolve(request.runtime)
+  const fromRuntime = relative(runtime, evidence)
+  assert(
+    fromRuntime === '..' || fromRuntime.startsWith('..' + sep) || isAbsolute(fromRuntime),
+    'Evidence must be outside the disposable runtime',
+  )
+  const repository = await realpath(request.repository)
+  const desktop = join(repository, 'apps/desktop')
   const userData = resolve(request.userData)
   const profile = resolve(request.profile)
   await mkdir(evidence, { recursive: true, mode: 0o700 })
