@@ -5,6 +5,7 @@ export function hasProductionClaudeTurnReceipt({
   validationOutcome,
   cancelled,
 }) {
+  if (typeof cancelled !== 'boolean') return false
   if (!Array.isArray(requests) || requests.length !== 1) return false
   const [request] = requests
   return (
