@@ -41,6 +41,20 @@ const matrix = () =>
     ['light', 'dark'].map((theme) => makeReceipt(path, theme)),
   )
 
+test('requires a possible native process even when every account stage agrees', () => {
+  const check = (identity) => {
+    const receipts = matrix()
+    for (const stage of receipts[0].stages) Object.assign(stage.native, identity)
+    return validateAccountTransitionReceipts(receipts)
+  }
+  assert.doesNotThrow(() => check({ pid: 0x7fffffff, pgid: 0x7fffffff, ppid: 1 }))
+  assert.doesNotThrow(() => check({ ppid: 0x7fffffff }))
+  assert.throws(() => check({ pid: 42, ppid: 42 }), /Incomplete account transition/)
+  for (const field of ['pid', 'ppid', 'pgid']) {
+    assert.throws(() => check({ [field]: 0x80000000 }), /Incomplete account transition/)
+  }
+})
+
 test('accepts complete account transition evidence for the surface and theme matrix', () => {
   const receipts = matrix()
   assert.equal(validateAccountTransitionReceipts(receipts), receipts)

@@ -17,6 +17,21 @@ const interruptionStages = ['held', 'interrupted', 'recovery']
 const isNonemptyString = (value) => typeof value === 'string' && value.trim().length > 0
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 
+const validNative = (identity) =>
+  Number.isSafeInteger(identity?.pid) &&
+  identity.pid > 1 &&
+  identity.pid <= 0x7fffffff &&
+  identity.pid !== identity.ppid &&
+  Number.isSafeInteger(identity?.ppid) &&
+  identity.ppid > 0 &&
+  identity.ppid <= 0x7fffffff &&
+  Number.isSafeInteger(identity?.pgid) &&
+  identity.pgid > 0 &&
+  identity.pgid <= 0x7fffffff &&
+  isNonemptyString(identity?.start) &&
+  isNonemptyString(identity?.command) &&
+  identity.alive === true
+
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
   const policies = new Set()
@@ -30,20 +45,6 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const owner = stagesForReceipt[0]?.owner
     const native = stagesForReceipt[0]?.native
     const launch = stagesForReceipt[0]?.launch
-    const validNative = (identity) =>
-      Number.isSafeInteger(identity?.pid) &&
-      identity.pid > 1 &&
-      identity.pid <= 0x7fffffff &&
-      identity.pid !== identity.ppid &&
-      Number.isSafeInteger(identity?.ppid) &&
-      identity.ppid > 0 &&
-      identity.ppid <= 0x7fffffff &&
-      Number.isSafeInteger(identity?.pgid) &&
-      identity.pgid > 0 &&
-      identity.pgid <= 0x7fffffff &&
-      isNonemptyString(identity?.start) &&
-      isNonemptyString(identity?.command) &&
-      identity.alive === true
     const validWrites = (writes) =>
       Array.isArray(writes) &&
       writes.every(
@@ -250,17 +251,7 @@ export function validateAccountTransitionReceipts(receipts) {
           stage.sessionId !== first?.sessionId ||
           !stage.terminalId ||
           stage.terminalId !== first?.terminalId ||
-          !Number.isSafeInteger(native?.pid) ||
-          native.pid <= 1 ||
-          !Number.isSafeInteger(native?.ppid) ||
-          native.ppid < 1 ||
-          !Number.isSafeInteger(native?.pgid) ||
-          native.pgid < 1 ||
-          typeof native?.start !== 'string' ||
-          !native.start.trim() ||
-          typeof native?.command !== 'string' ||
-          !native.command.trim() ||
-          native?.alive !== true ||
+          !validNative(native) ||
           !sameProcess ||
           !Array.isArray(stage.opened) ||
           !Array.isArray(stage.writes) ||
