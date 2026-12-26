@@ -7,6 +7,9 @@ import {
   type WorkingCopyCommitMetadata,
   type WorkingCopyCommitResult,
   type WorkingCopyStatus,
+  type RetainedMergeInspection,
+  type RetainedMergeSide,
+  type RetainedMergeSideRead,
 } from './working-copy'
 import { markdownBody } from '@holi/shared/markdown-body'
 import {
@@ -176,6 +179,12 @@ export function createNoteDrafts(options: {
   integrateFetched?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyStatus['merge']>
   fetchWorkingCopy?: (options?: AcquisitionOptions) => Promise<void>
   workingCopyStatus?: () => Promise<WorkingCopyStatus>
+  inspectMerge?: () => Promise<RetainedMergeInspection | null>
+  readMergeSide?: (
+    mergeId: string,
+    path: string,
+    side: RetainedMergeSide,
+  ) => Promise<RetainedMergeSideRead>
   recoverBeforeCheckpoint?: () => Promise<void>
 }) {
   if (!isRemote(options.remote)) throw new Error('Invalid vault identity')
@@ -1231,10 +1240,22 @@ export function createNoteDrafts(options: {
       await recoverPending()
       return options.workingCopyStatus()
     })
+  const inspectMerge = () =>
+    enqueue(async () => {
+      if (!options.inspectMerge) throw new Error('Merge inspection unavailable')
+      return options.inspectMerge()
+    })
+  const readMergeSide = (mergeId: string, path: string, side: RetainedMergeSide) =>
+    enqueue(async () => {
+      if (!options.readMergeSide) throw new Error('Merge side reading unavailable')
+      return options.readMergeSide(mergeId, path, side)
+    })
 
   return {
     hasPendingDrafts: () => hasPendingDrafts() || options.settings.get(syncKey) !== undefined,
     workingCopyStatus,
+    inspectMerge,
+    readMergeSide,
     checkpoint,
     publish,
     integrateFetched,
