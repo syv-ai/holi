@@ -383,6 +383,21 @@ test('rejects a changed physical PID even when the changed checkpoint appears in
   assert.equal(validateNativeTuiEvidenceSequence(receipts, fixture).valid, false)
 })
 
+for (const [index, { stage }] of captures.entries()) {
+  test(`refuses a missing ${stage} capture in a full-length sequence`, () => {
+    const receipts = captures.slice()
+    delete receipts[index]
+    assert.equal(validateNativeTuiEvidenceSequence(receipts, fixtureReceipt).valid, false)
+  })
+
+  test(`refuses a missing ${stage} ownership checkpoint in a full-length sequence`, () => {
+    const fixture = structuredClone(fixtureReceipt)
+    delete fixture.ownership.checkpoints[index]
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
+    for (const capture of captures) assert.equal(admit(capture, fixture).admitted, false)
+  })
+}
+
 test('rejects invalid ordering, stale generations and different resumed sessions', () => {
   for (const receipts of [
     null,
