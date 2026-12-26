@@ -739,6 +739,100 @@ describe('mobile shell model', () => {
   const content = (...bytes: number[]) =>
     ({ present: true, bytes: new Uint8Array(bytes), mode: 0o100644, oid: 'e'.repeat(40) }) as const
 
+  it('returns the exact coordinator review and requires its current object for acknowledgment', async () => {
+    const { shell, coordinator } = conflictShell()
+    const review = Object.freeze({ mergeId: 'merge-1', entries: {}, omissions: ['note.md'] })
+    const reviewMerge = vi.fn(async () => review)
+    const acknowledgeReviewedMerge = vi.fn(async () => ({
+      acknowledgmentId: 'ack-1',
+      mergeId: 'merge-1',
+      resultTreeOID: 'f'.repeat(40),
+    }))
+    Object.assign(coordinator, { reviewMerge, acknowledgeReviewedMerge })
+    await shell.restore()
+    const inspection = await shell.inspectRetainedMerge()
+    const returned = await shell.reviewRetainedMerge(inspection!)
+    expect(returned).toBe(review)
+    expect(returned?.omissions).toEqual(['note.md'])
+    expect(await shell.acknowledgeRetainedMerge({ ...review })).toBe(false)
+    expect(acknowledgeReviewedMerge).not.toHaveBeenCalled()
+    expect(await shell.acknowledgeRetainedMerge(review!)).toBe(true)
+    expect(await shell.acknowledgeRetainedMerge(review!)).toBe(false)
+    expect(acknowledgeReviewedMerge).toHaveBeenCalledOnce()
+    expect(acknowledgeReviewedMerge).toHaveBeenCalledWith(review)
+  })
+
+  it('drains recovery before allowing another action and requires fresh review after refusal', async () => {
+    const { shell, coordinator } = conflictShell()
+    const capture = deferred<void>()
+    const consent = deferred<void>()
+    const reviewMerge = async () => {
+      await capture.promise
+      return { mergeId: 'merge-1', entries: {}, omissions: [] }
+    }
+    const acknowledgeReviewedMerge = vi
+      .fn()
+      .mockReturnValueOnce(consent.promise)
+      .mockResolvedValue({ acknowledgmentId: 'ack-2' })
+    Object.assign(coordinator, { reviewMerge, acknowledgeReviewedMerge })
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    expect(await shell.reviewRetainedMerge({ ...inspected })).toBeNull()
+    inspected.id = 'another-merge'
+    expect(await shell.reviewRetainedMerge(inspected)).toBeNull()
+    inspected.id = 'merge-1'
+    const reviewing = shell.reviewRetainedMerge(inspected)
+    const checkBusy = async () => {
+      expect(await shell.abortRetainedMerge(inspected)).toBe(false)
+      expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+      await shell.syncVault()
+      expect(coordinator.sync).not.toHaveBeenCalled()
+    }
+    await checkBusy()
+    capture.resolve()
+    const review = (await reviewing)!
+    const acknowledging = shell.acknowledgeRetainedMerge(review)
+    await checkBusy()
+    consent.reject(new Error('result changed'))
+    await expect(acknowledging).rejects.toThrow()
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+    const retry = await shell.reviewRetainedMerge(inspected)
+    expect(await shell.acknowledgeRetainedMerge(retry!)).toBe(true)
+  })
+
+  it('retires retained consent after a new review, sync, A-B-A switch, and disposal', async () => {
+    const { shell, coordinator } = conflictShell()
+    const reviewMerge = vi.fn(async () => ({ mergeId: 'merge-1', entries: {}, omissions: [] }))
+    const acknowledgeReviewedMerge = vi.fn(async () => ({
+      acknowledgmentId: 'ack-1',
+      mergeId: 'merge-1',
+      resultTreeOID: 'f'.repeat(40),
+    }))
+    Object.assign(coordinator, { reviewMerge, acknowledgeReviewedMerge })
+    await shell.restore()
+    let inspection = await shell.inspectRetainedMerge()
+    const refreshed = await shell.reviewRetainedMerge(inspection!)
+    await shell.reviewRetainedMerge(inspection!)
+    expect(await shell.acknowledgeRetainedMerge(refreshed!)).toBe(false)
+
+    inspection = await shell.inspectRetainedMerge()
+    const beforeSync = await shell.reviewRetainedMerge(inspection!)
+    await shell.syncVault()
+    expect(await shell.acknowledgeRetainedMerge(beforeSync!)).toBe(false)
+
+    inspection = await shell.inspectRetainedMerge()
+    const beforeSwitch = await shell.reviewRetainedMerge(inspection!)
+    await shell.openVault({ remote: 'other/repo', branch: 'main' })
+    await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    expect(await shell.acknowledgeRetainedMerge(beforeSwitch!)).toBe(false)
+
+    inspection = await shell.inspectRetainedMerge()
+    const beforeDispose = await shell.reviewRetainedMerge(inspection!)
+    shell.dispose()
+    expect(await shell.acknowledgeRetainedMerge(beforeDispose!)).toBe(false)
+    expect(acknowledgeReviewedMerge).not.toHaveBeenCalled()
+  })
+
   it('clears the conflict locally and ignores late side reads after abort', async () => {
     const { shell, coordinator, readMergeSide } = conflictShell()
     coordinator.workingCopyStatus = async () => ({ changes: [], merge: { id: 'merge-1' } })

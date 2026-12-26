@@ -8,9 +8,15 @@ import {
   type RetainedMergeInspection,
   type RetainedMergeSide,
   type RetainedMergeSideRead,
+  type MergeResultEntries,
 } from './working-copy'
 
 type Credentials = ReturnType<typeof createGitHubCredentials>
+type RetainedMergeReview = {
+  mergeId: string
+  entries: MergeResultEntries
+  omissions: readonly string[]
+}
 export type ShellState = {
   credentialAvailable: boolean
   credentialError?: string
@@ -92,11 +98,12 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   let syncPromise: Promise<void> | undefined
   let syncGeneration = 0
   let mergeGeneration = 0
-  let abortingMerge = false
+  let recoveryRunning = false
   let disposed = false
   let currentInspection: RetainedMergeInspection | undefined
+  let currentReview: RetainedMergeReview | undefined
   const switchBusy = () =>
-    openingVault || state.acquisitionLoading || state.syncRunning || abortingMerge
+    openingVault || state.acquisitionLoading || state.syncRunning || recoveryRunning
   const copyMerge = (merge: RetainedMergeInspection): RetainedMergeInspection =>
     JSON.parse(JSON.stringify(merge))
   const copySide = (value: RetainedMergeSideRead): RetainedMergeSideRead =>
@@ -170,6 +177,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const invalidateMergeInspection = () => {
     currentInspection = undefined
+    currentReview = undefined
     mergeGeneration++
     state = {
       ...state,
@@ -300,25 +308,60 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       return null
     }
   }
-  const abortRetainedMerge = async (inspection: RetainedMergeInspection) => {
+  const recoveryFor = (inspection: RetainedMergeInspection | undefined) => {
     const selection = state.vault
     if (
       !selection ||
       disposed ||
       state.vaultLoading ||
       switchBusy() ||
-      !deps.syncFor ||
-      !state.retainedMerge ||
+      !inspection ||
       inspection !== currentInspection ||
-      inspection.id !== state.retainedMerge.id ||
+      inspection.id !== state.retainedMerge?.id ||
       selectionKey(inspection) !== selectionKey(selection)
     )
+      return null
+    return deps.syncFor?.(selection)
+  }
+  const reviewRetainedMerge = async (inspection: RetainedMergeInspection) => {
+    const coordinator = recoveryFor(inspection)
+    if (!coordinator) return null
+    const mergeId = inspection.id
+    currentReview = undefined
+    recoveryRunning = true
+    try {
+      const review = await coordinator.reviewMerge(mergeId)
+      if (disposed || inspection !== currentInspection || review.mergeId !== mergeId) return null
+      currentReview = review
+      return review
+    } finally {
+      recoveryRunning = false
+      emit()
+    }
+  }
+  const acknowledgeRetainedMerge = async (review: RetainedMergeReview) => {
+    if (!currentReview || review !== currentReview || review.mergeId !== currentInspection?.id)
       return false
-    const mergeId = state.retainedMerge.id
-    abortingMerge = true
+    const coordinator = recoveryFor(currentInspection)
+    if (!coordinator) return false
+    currentReview = undefined
+    recoveryRunning = true
+    try {
+      await coordinator.acknowledgeReviewedMerge(review)
+      return !disposed
+    } finally {
+      recoveryRunning = false
+      emit()
+    }
+  }
+  const abortRetainedMerge = async (inspection: RetainedMergeInspection) => {
+    const coordinator = recoveryFor(inspection)
+    if (!coordinator) return false
+    currentReview = undefined
+    recoveryRunning = true
     ++mergeGeneration
     try {
-      await deps.syncFor(selection).abortMerge(mergeId)
+      await coordinator.abortMerge(inspection.id)
       if (!disposed) {
         invalidateMergeInspection()
         ++syncGeneration
@@ -326,7 +369,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       }
       return true
     } finally {
-      abortingMerge = false
+      recoveryRunning = false
       emit()
     }
   }
@@ -751,6 +794,8 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     inspectRetainedMerge,
     readRetainedMergeSide,
     abortRetainedMerge,
+    reviewRetainedMerge,
+    acknowledgeRetainedMerge,
     backToRepositories,
     closePicker,
     signIn,

@@ -204,10 +204,13 @@ The production shell exposes read-only retained conflict inspection and base, ou
 incoming side reads through the app-owned draft coordinator. Results are scoped to the
 active remote, branch and retained merge identity; selection changes and sync invalidate
 in-flight evidence. These reads do not flush drafts or commit changes. The shell model
-accepts an explicit abort only with the current inspection object, not a copied snapshot.
-It blocks sync and vault switches until the coordinator settles. Refusal preserves the
-inspection; success clears the conflict without claiming synchronization. The
-coordinator's
+requires the current inspection object for review or explicit abort. Review returns the
+coordinator's exact inventory and omissions. A separate acknowledgment consumes that
+review once, even on refusal. A new review, inspection refresh, sync, vault switch or
+abort retires the previous review. Recovery operations block each other, sync and vault
+switches until the coordinator settles. Acknowledgment neither completes nor publishes
+the merge. Abort refusal preserves the inspection; successful abort clears the conflict
+without claiming synchronization. The coordinator's
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
 base, ours and theirs stages are present and same-path regular text, and working bytes
 match ours or an exactly verified body publication. It checks each immutable stage and
