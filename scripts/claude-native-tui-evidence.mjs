@@ -46,7 +46,9 @@ function validFixture(fixture) {
     typeof fixture.source?.commit !== 'string' ||
     !/^[a-f0-9]{40}$/.test(fixture.source.commit) ||
     fixture.nativeLaunched !== true ||
+    fixture.workspaceConsent?.selected !== 'Yes, I trust this folder' ||
     fixture.workspaceConsent?.confirmed !== true ||
+    fixture.workspaceConsent?.apiKeyPromptObserved !== true ||
     fixture.workspaceConsent?.apiKeyApproved !== true ||
     fixture.workspaceConsent?.progressedBeyondApiKeyConsent !== true ||
     fixture.postConsent?.outcome !== 'verified' ||
