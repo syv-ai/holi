@@ -398,6 +398,48 @@ for (const [index, { stage }] of captures.entries()) {
   })
 }
 
+test('requires every bounded prefix to overlap the longest recorded prefix', () => {
+  const rebuild = (capture, bytes) => captureNativeTuiEvidence({ ...capture, bytes })
+  for (let index = 0; index < captures.length; index++) {
+    const bytes = Buffer.from(output.subarray(0, captures[index].bytes))
+    bytes[4095] ^= 1
+    const receipts = captures.map((capture, captureIndex) =>
+      rebuild(capture, captureIndex === index ? bytes : output.subarray(0, capture.bytes)),
+    )
+    assert.equal(validateNativeTuiEvidenceSequence(receipts, fixtureReceipt).valid, false)
+  }
+})
+
+test('accepts growing short prefixes only with exact lengths, encoding and digests', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  fixture.postConsent.firstPrompt.outputOffset = 10
+  fixture.postConsent.cancellation.outputOffset = 20
+  fixture.postConsent.recovery.outputOffset = 30
+  const snapshots = captures.map((capture, index) => {
+    const outputEpoch = [64, 128, 256][index]
+    const checkpoint = { ...capture.checkpoint, outputEpoch }
+    fixture.ownership.checkpoints[index] = checkpoint
+    fixture.navigation[['first', 'second', 'resumed'][index]] = checkpoint
+    return captureNativeTuiEvidence({
+      ...capture,
+      checkpoint,
+      outputEpoch,
+      bytes: output.subarray(0, outputEpoch),
+    })
+  })
+  assert.equal(validateNativeTuiEvidenceSequence(snapshots, fixture).valid, true)
+
+  for (const prefix of [
+    { prefixBase64: snapshots[1].prefixBase64 + '\n' },
+    { prefixBase64: snapshots[0].prefixBase64, prefixSha256: snapshots[0].prefixSha256 },
+    { prefixSha256: '0'.repeat(64) },
+  ]) {
+    const receipts = snapshots.slice()
+    receipts[1] = { ...snapshots[1], ...prefix }
+    assert.equal(validateNativeTuiEvidenceSequence(receipts, fixture).valid, false)
+  }
+})
+
 test('rejects invalid ordering, stale generations and different resumed sessions', () => {
   for (const receipts of [
     null,
