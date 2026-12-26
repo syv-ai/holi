@@ -1020,6 +1020,17 @@ export async function runProductionAppAcceptance({
             'Native jobs did not consume exactly the two authorized completions',
           )
       } else if (resumeScenario && !cancelWhenNativeReady) {
+        if (bannerTarget !== 'live') {
+          const banner = receipt.interaction.banner
+          if (
+            banner?.target !== bannerTarget ||
+            !banner.clicked ||
+            !banner.nativeForeground ||
+            banner.windowOwner?.method !== 'XRes 1.2 kernel client PID' ||
+            banner.windowOwner.pid !== banner.daemonPid
+          )
+            cleanupError ??= new Error('Missing physical Pi banner evidence')
+        }
         observation.generationReceipt = {
           completedCount: native.completedCount,
           validationOutcome: native.validationOutcome,

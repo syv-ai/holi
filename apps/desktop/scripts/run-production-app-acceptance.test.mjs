@@ -112,6 +112,17 @@ test(
   },
 )
 
+test('live Pi banners cannot stand in for archived history checks', async () => {
+  const evidence = join(await temporaryRoot(), 'evidence')
+  for (const bannerTarget of ['ended-pi', 'unavailable-pi']) {
+    await assert.rejects(
+      runProductionAppAcceptance({ evidence, scenario: 'pi-banner', bannerTarget }),
+      /require pi-inbox-resume scenario/,
+    )
+  }
+  await assert.rejects(access(evidence), { code: 'ENOENT' })
+})
+
 test('rejects ended Codex banners for job notifications before filesystem changes', async () => {
   await assert.rejects(
     runProductionAppAcceptance({

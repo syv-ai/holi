@@ -319,6 +319,10 @@ export async function runProductionInboxScenario({
         result.sessionConversationId = live.conversationId
         const terminal = findTerminal(await cap('terminals'))
         if (!terminal) return null
+        if (terminalId !== terminal.id) {
+          result.cleanup.confirmed = false
+          nativeIdentity = undefined
+        }
         terminalId = terminal.id
         result.terminalId = terminal.id
         return { stopped: false }
@@ -874,9 +878,6 @@ export async function runProductionInboxScenario({
       const originalIdentity = nativeIdentity
       const originalTerminal = terminalId
       const originalDrainage = await stop()
-      result.cleanup.confirmed = false
-      result.cleanup.terminalId = undefined
-      result.cleanup.nativeIdentity = undefined
       const originalSessions = await cap('sessions')
       assert.deepEqual(originalSessions, [])
       const historyAfterStop = await wait(
@@ -896,8 +897,6 @@ export async function runProductionInboxScenario({
         'Stopped native history did not retain the original session identity',
       )
       await openInbox()
-      nativeIdentity = undefined
-      terminalId = undefined
       const physicalPiNotice = async () => {
         const title = `Banner ${randomUUID()}`
         const body = 'Synthetic owned native notification'
@@ -928,7 +927,7 @@ export async function runProductionInboxScenario({
           },
           onVisible: async () => {
             assert(await selected('beta'))
-            await desktop.capture('pi-ended-banner-visible.png')
+            assert.equal(await evaluate('document.hasFocus()'), false)
           },
           verifyOpened: () =>
             wait('physical Pi banner click selects alpha', () => selected('alpha')),
@@ -1065,6 +1064,14 @@ export async function runProductionInboxScenario({
       assert.equal(native.requests.filter((entry) => entry.generation === 'completed').length, 2)
       assert(native.requests.every((entry) => ['completed', 'refused'].includes(entry.generation)))
       await capture('completed-reopened')
+      if (bannerTarget === 'unavailable-pi') {
+        await click('close reopened tab before removing history', {
+          selector: `${tab} button[aria-label^="Close "]`,
+        })
+        await wait('reopened tab closed', () =>
+          evaluate(`document.querySelectorAll(${JSON.stringify(tab)}).length===0`),
+        )
+      }
       await stop()
       const renamed = `${completeHistory.path}.acceptance-${randomUUID()}`
       let moved = false
