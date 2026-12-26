@@ -466,10 +466,14 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     if (!coordinator) return false
     return settleRetainedMerge(() => coordinator.abortMerge(inspection.id))
   }
-  const readRetainedMergeSide = async (path: string, side: RetainedMergeSide) => {
-    const selection = state.vault
+  const readRetainedMergeSide = async (
+    inspection: RetainedMergeInspection,
+    path: string,
+    side: RetainedMergeSide,
+  ) => {
+    const coordinator = recoveryFor(inspection)
     const merge = state.retainedMerge
-    if (!selection || !merge || disposed || switchBusy() || !deps.syncFor) return null
+    if (!coordinator || !merge) return null
     if (
       !merge.conflicts.some(
         (item) =>
@@ -481,7 +485,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     state = { ...state, retainedMergeSide: undefined, retainedMergeError: undefined }
     emit()
     try {
-      const value = await deps.syncFor(selection).readMergeSide(merge.id, path, side)
+      const value = await coordinator.readMergeSide(merge.id, path, side)
       if (disposed || request !== mergeGeneration) return null
       state = { ...state, retainedMergeSide: { path, side, value: copySide(value) } }
       emit()
