@@ -108,3 +108,14 @@ export async function commitFile(repo: string, rel: string, text: string): Promi
   await plainGit(repo, ['add', '-A'])
   await plainGit(repo, ['commit', '-m', `write ${rel}`])
 }
+
+export const SUBCOMMAND_SH = `subcommand() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -c|-C) shift 2 ;;
+      -*) shift ;;
+      *) printf '%s' "$1"; return ;;
+    esac
+  done
+}
+`

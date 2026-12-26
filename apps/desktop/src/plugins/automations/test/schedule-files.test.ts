@@ -41,6 +41,8 @@ beforeEach(async () => {
     sessions: {
       launch: () => launch(),
       sessions: () => [],
+      goneRuns: async (ids) => ids,
+      stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       stop: async () => ({ ok: true }),
       watched: () => false,
       onTurnEnd: () => () => {},
@@ -204,6 +206,120 @@ it.runIf(diskIgnoresCase)(
     })
   },
 )
+
+it.each([
+  ['is not YAML', NOT_YAML],
+  ['has no frontmatter', 'Check my mail.\n'],
+  ['has settings and no prompt', FILE.replace('Check my mail.', '')],
+  ['has a frontmatter that never ends', FILE.replace('---\nCheck', 'Check')],
+  ['holds a rule Holi does not take', FILE.replace('name:', 'allow: [Bash]\nname:')],
+  [
+    'repeats a value through an alias',
+    FILE.replace('name:', 'allow: &rules [Read]\nmine: *rules\nname:'),
+  ],
+])('refuses a save over a file that %s, and leaves it as it is', async (_what, text) => {
+  await mkdir(schedules())
+  const path = `${FOLDER}/inbox.local.md`
+  await writeFile(join(root, path), text)
+
+  const refusal = await refused(scheduler.save(vault(), DRAFT, path))
+
+  expect(refusal.code).toBe('BAD_REQUEST')
+  expect(quotedAtStart(refusal.message)).toBe(path)
+  expect(refusal.message).not.toMatch(/[\r\n]/)
+  expect(await readFile(join(root, path), 'utf8')).toBe(text)
+})
+
+it('names the file it cannot read, and not one it reads whose Holi is gone', async () => {
+  await mkdir(schedules())
+  await writeFile(join(schedules(), 'broken.local.md'), NOT_YAML)
+  await writeFile(join(schedules(), 'inbox.local.md'), FILE.replace('name:', 'holi: gone\nname:'))
+
+  const [broken, inbox] = await listed(scheduler.list(vault()))
+
+  expect(broken).toMatchObject({
+    status: 'invalid',
+    unread: { path: `${FOLDER}/broken.local.md`, fix: 'text' },
+  })
+  expect(inbox).toMatchObject({ status: 'invalid', prompt: 'Check my mail.' })
+  expect(inbox!.unread).toBeUndefined()
+})
+
+it('says of a schedule without the local marker that the file is at fault, not its text', async () => {
+  await mkdir(schedules())
+  await writeFile(join(schedules(), 'inbox.md'), FILE)
+
+  const [inbox] = await listed(scheduler.list(vault()))
+
+  expect(inbox!.unread).toEqual({ path: `${FOLDER}/inbox.md`, fix: 'file' })
+})
+
+it.each([
+  ['is empty', ''],
+  ['holds only blank lines', '\ufeff\r\n \n'],
+])('keeps the editor of a file that %s, and saves into it', async (_what, text) => {
+  await mkdir(schedules())
+  const path = `${FOLDER}/inbox.local.md`
+  await writeFile(join(root, path), text)
+
+  const [inbox] = await listed(scheduler.list(vault()))
+  expect(inbox).toMatchObject({ status: 'invalid' })
+  expect(inbox!.unread).toBeUndefined()
+
+  expect(await scheduler.save(vault(), DRAFT, path)).toMatchObject({ prompt: DRAFT.prompt })
+})
+
+it('reads and saves a file that starts with a byte order mark, and keeps its own settings', async () => {
+  await mkdir(schedules())
+  const path = `${FOLDER}/inbox.local.md`
+  await writeFile(join(root, path), `\ufeff${FILE.replace('name:', 'mine: kept\nname:')}`)
+
+  const [inbox] = await listed(scheduler.list(vault()))
+  expect(inbox).toMatchObject({ prompt: 'Check my mail.' })
+
+  await scheduler.save(vault(), DRAFT, path)
+  expect(await readFile(join(root, path), 'utf8')).toMatch(/^mine: kept$/m)
+})
+
+it.runIf(process.platform !== 'win32')(
+  'classifies a literal backslash filename before its text',
+  async () => {
+    await mkdir(schedules())
+    const name = 'bad\\name.local.md'
+    await writeFile(join(schedules(), name), NOT_YAML)
+
+    const [entry] = await listed(scheduler.list(vault()))
+
+    expect(entry).toMatchObject({
+      status: 'invalid',
+      unread: { path: `${FOLDER}/${name}`, fix: 'file' },
+    })
+  },
+)
+
+it('says the schedules changed when a scan finds one of their files changed', () => {
+  const scan = (path: string, updatedAt: string) => ({
+    docs: [],
+    claimed: {},
+    files: [{ path, updatedAt }],
+    dirs: [],
+    icons: {},
+    ignored: [],
+  })
+  let told = 0
+  onChanged = () => told++
+  const path = `${FOLDER}/inbox.local.md`
+
+  scheduler.snapshot(scan(path, '1'))
+  scheduler.snapshot(scan(path, '1'))
+  expect(told).toBe(0)
+  scheduler.snapshot(scan(path, '2'))
+  expect(told).toBe(1)
+  scheduler.snapshot(scan('notes/a.md', '2'))
+  expect(told).toBe(2)
+  scheduler.snapshot(scan('notes/a.md', '3'))
+  expect(told).toBe(2)
+})
 
 it('answers a save with the text it wrote, so a file swapped after it is not approved', async () => {
   onChanged = () => {

@@ -458,6 +458,9 @@ export const agentMain: MainPlugin = {
                 return ctx.activationSignal.aborted ? null : tree
               })(),
             ),
+          onAsked: (remote, id) => {
+            if (!ctx.activationSignal.aborted) sessions.noteAsked(remote, id)
+          },
           onStatus: (remote, id, status) => {
             if (!ctx.activationSignal.aborted) sessions.noteStatus(remote, id, status)
           },

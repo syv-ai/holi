@@ -429,15 +429,9 @@ export async function startMailLabelClassifier({
         isCurrent: binding.isCurrent,
         api: {
           get: (path, params) =>
-            api().get(
-              path,
-              params,
-              async () => {
-                ctx.activationSignal.throwIfAborted()
-                if (!binding.isCurrent()) throw new Error('Mail account changed')
-              },
-              { signal: ctx.activationSignal },
-            ),
+            api(ctx.activationSignal).get(path, params, async () => {
+              if (!binding.isCurrent()) throw new Error('Mail account changed')
+            }),
         },
       }
     },
@@ -455,6 +449,7 @@ export async function startMailLabelClassifier({
     paused.has(ctx)
       ? Promise.resolve()
       : classifier.poll().catch((error: unknown) => {
+          if (ctx.activationSignal.aborted) return
           const count = error instanceof AggregateError ? error.errors.length : 1
           ctx.log('warn', `Mail classification failed for ${count} connection(s)`)
         })

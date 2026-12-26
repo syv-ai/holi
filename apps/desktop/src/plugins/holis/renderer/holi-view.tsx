@@ -15,6 +15,7 @@ import {
   holisEpochAtom,
   holisLoadedAtom,
   loadHolisAtom,
+  openHoliFileAtom,
   pendingApprovalAtom,
   type HoliSummary,
 } from './state'
@@ -158,11 +159,13 @@ function Habits({ holi }: { holi: HoliSummary }): React.JSX.Element {
 
 export function HoliView({ id }: { id: string }): React.JSX.Element {
   const holis = useAtomValue(holisAtom)
+  const remote = useAtomValue(activeRemoteAtom)
   const loaded = useAtomValue(holisLoadedAtom)
   const reload = useSetAtom(loadHolisAtom)
   const state = useAtomValue(holiStateAtom)[id] ?? 'idle'
   const openSettings = useSetAtom(holiSettingsAtom)
   const approve = useSetAtom(pendingApprovalAtom)
+  const openFile = useSetAtom(openHoliFileAtom)
   const holi = holis.find((h) => h.id === id)
 
   if (holi === undefined) {
@@ -205,21 +208,27 @@ export function HoliView({ id }: { id: string }): React.JSX.Element {
           <IconButton
             label="Soul"
             size="icon-xs"
-            onClick={() => openSettings({ id: holi.id, section: 'soul' })}
+            onClick={() =>
+              remote !== null && openSettings({ remote, path: holi.path, section: 'soul' })
+            }
           >
             <Sparkles />
           </IconButton>
           <IconButton
             label="Memory"
             size="icon-xs"
-            onClick={() => openSettings({ id: holi.id, section: 'memory' })}
+            onClick={() =>
+              remote !== null && openSettings({ remote, path: holi.path, section: 'memory' })
+            }
           >
             <StickyNote />
           </IconButton>
           <IconButton
             label="Settings"
             size="icon-xs"
-            onClick={() => openSettings({ id: holi.id, section: 'general' })}
+            onClick={() =>
+              remote !== null && openSettings({ remote, path: holi.path, section: 'general' })
+            }
           >
             <Settings />
           </IconButton>
@@ -238,10 +247,16 @@ export function HoliView({ id }: { id: string }): React.JSX.Element {
                 ? 'Its soul or rules changed since this machine approved it. Sends wait until you look again.'
                 : 'Not approved on this machine yet. Approve what it says now, and sends run without asking again.'}
           </span>
-          {holi.status !== 'invalid' && (
+          {holi.unread === undefined ? (
             <Button size="xs" variant="secondary" onClick={() => approve({ holi })}>
               Review and approve
             </Button>
+          ) : (
+            holi.unread.fix === 'text' && (
+              <Button size="xs" variant="secondary" onClick={() => openFile(holi.unread!.path)}>
+                Open file
+              </Button>
+            )
           )}
         </div>
       )}

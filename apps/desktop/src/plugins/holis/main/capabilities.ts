@@ -146,16 +146,16 @@ const memoryWriteLines = ({ said, redacted, more, rephrase, overBudget }: Memory
 
 export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())
-  const reach = async (
-    provider: AgentProviderId | undefined,
-  ): Promise<{ reachesCommands?: boolean }> => {
-    if (provider === undefined) return {}
-    const run = await deps.vaultRun(provider).catch(() => null)
-    return run === null ? {} : { reachesCommands: run.holiCommands }
-  }
+  const runOn = (provider: AgentProviderId | undefined): Promise<Pick<HoliSummary, 'agentRun'>> =>
+    provider === undefined
+      ? Promise.resolve({})
+      : deps.vaultRun(provider).then(
+          (agentRun) => ({ agentRun }),
+          () => ({}),
+        )
   const shown = async (summary: HoliSummary): Promise<HoliSummary> => ({
     ...summary,
-    ...(await reach(summary.provider)),
+    ...(await runOn(summary.provider)),
   })
   return {
     'holis.list': cap({
@@ -166,8 +166,8 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         const all = await deps.holis.list(vaultOf(ctx))
         const first = all[0]
         if (first === undefined) return all
-        const reached = await reach(first.provider)
-        return all.map((summary) => ({ ...summary, ...reached }))
+        const run = await runOn(first.provider)
+        return all.map((summary) => ({ ...summary, ...run }))
       },
       text: (all: HoliSummary[]) =>
         all.length === 0 ? 'No Holis in .holi/holis/.' : all.map(line).join('\n'),

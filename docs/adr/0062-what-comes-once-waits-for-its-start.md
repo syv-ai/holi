@@ -152,8 +152,8 @@ and a moment found again waits its minute and is launched.
 
 The record of a session that could not be stopped is in memory until it is written. If Holi
 quits or the vault is switched before that, the session runs on with no record, as it did
-before this decision. So does one whose automation is removed, also when the removal lands
-while the session is still launching. A Run now while the record cannot be written fails
+before this decision. Deleting its automation stops the session first, or is refused
+([ADR 0086](0086-removing-an-automation-or-a-holi-stops-its-runs.md)). A Run now while the record cannot be written fails
 with the store's own error, as any start that cannot be recorded does.
 
 A moment can still start two runs in one case: the run's record and the watermark are two
@@ -182,3 +182,5 @@ are not part of this decision. They belong to the walk in `cron.ts`. On the nigh
 goes back that walk passes over the second pass of the repeated hour, and answers a question
 asked inside it with a time before it. `latestDueRun` ends where that walk ends, so a time
 in the second pass is not found, as before this decision.
+[ADR 0075](0075-a-cron-line-has-one-set-of-moments-over-a-clock-change.md) has since settled
+both: the walk always moves forward, and `latestDueRun` no longer walks inside a repeated hour.

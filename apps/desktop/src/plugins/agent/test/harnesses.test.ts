@@ -806,13 +806,24 @@ describe('provider selection', () => {
   it('answers what a Holi run can do on an agent from what the agent declares, and null without one', async () => {
     const reaching = {
       ...claude,
-      capabilities: { ...claude.capabilities, vaultRun: { holiCommands: true } },
+      capabilities: {
+        ...claude.capabilities,
+        vaultRun: { holiCommands: true, beyondRules: 'asks', reports: 'command' },
+      },
     } as AgentProvider
     const { table } = caps([reaching, codexProvider(), custom])
     const entry = table['agent.vaultRun']
     const answer = (params: unknown) => entry.run(ctx, entry.params(params))
-    expect(await answer({ provider: 'claude' })).toEqual({ holiCommands: true })
-    expect(await answer({ provider: 'codex' })).toEqual({ holiCommands: false })
+    expect(await answer({ provider: 'claude' })).toEqual({
+      holiCommands: true,
+      beyondRules: 'asks',
+      reports: 'command',
+    })
+    expect(await answer({ provider: 'codex' })).toEqual({
+      holiCommands: false,
+      beyondRules: 'refused',
+      reports: 'last-message',
+    })
     expect(await answer({ provider: 'aider' })).toBeNull()
     expect(await answer({})).toBeNull()
     expect(await entry.run(ctx, { provider: 'removed' as never })).toBeNull()

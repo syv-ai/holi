@@ -389,9 +389,11 @@ lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-ident
 to the exact slug, with every character of the categories that rule removes (control, format,
 surrogate, private-use, unassigned, and the line and paragraph separators) written as an
 escape (`quoteExactIdentifier`), `name` by the rule above, and the error or the time as a JSON string of one line
-(`oneLine`). An error that repeats a stored schedule's path or `name` writes it by the rule
-above, and the reason after `cannot run:` is on one line. An error that repeats the path the
-caller sent (`No schedule`, and `is gone` and `is not an automation's file` from
+(`oneLine`). An automation's page shows its file's path as it is, or by the slug's rule when
+the path holds a character that does not show. An error that repeats a stored schedule's
+path or `name` writes it by the rule for `name`, and the reason after `cannot run:` is on
+one line. An error that repeats the path the caller sent (`No schedule`, and `is gone` and
+`is not an automation's file` from
 `schedules.save`) repeats it as it came.
 
 The scheduler lists and saves in `.holi/schedules` only by that exact path (`schedulePath` in
@@ -417,6 +419,17 @@ symbolic link is not listed; `schedules.save` asks `schedulePath` for the file i
 refuses with the same three reasons. A hard link is a regular file and is read and written
 like one. The check and the write are two steps: a folder or file swapped for a link between
 them is written through, and `schedules.remove` deletes the listed file the same way.
+
+A schedule or a Holi whose file does not read is listed with the reason and `unread`, the file's path
+and whether its text or the file itself (its name, a link, its permissions) is to be put right, and
+none of what it holds. `schedules.save` and `holis.update` refuse to write over it and leave it as it
+is. The app shows a notice in place of the settings, with the reason, the path and, when the text is
+at fault, a button that opens it; it can still be deleted there. Edits not yet saved stay on screen
+instead, and saving them says why it is refused. A file that reads and cannot run (its Holi is gone, a
+Google account is not connected) keeps its editor, and so does an empty schedule file, which a save
+fills. A scan that finds a file under `.holi/schedules` or `.holi/holis` added, changed or removed
+makes the app read that list again. A Holi in one `.local.yaml` file is found by the 30 second scan
+only, and what a linked Holi points to by none. See [ADR 0081](adr/0081-a-definition-that-does-not-read-is-not-edited-by-field.md).
 
 A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
 an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be
@@ -444,8 +457,12 @@ machine (automations, scheduled send, task reminders) runs on the one clock that
 offers, `startMachineClock` ([ADR 0048](adr/0048-one-machine-clock.md)); what each does
 on a check is its own. Automations lazily load Electron power events during activation;
 their scheduler owns per-automation missed-run policy and awake polling tolerance
-([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)). The independent start
-spacing rule is in [ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
+([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)).
+A `cron` line's times, on the nights the clock changes too, come from `nextCronTime` in
+`packages/shared/src/cron.ts`, which every check, list and editor asks
+([ADR 0075](adr/0075-a-cron-line-has-one-set-of-moments-over-a-clock-change.md)).
+The independent start spacing rule is in
+[ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
 Its strictly-less-than-120-seconds on-time spacing classification is independent of
 ADR 0054's inclusive 60-second `none` eligibility within an uninterrupted awake attachment.
 Successful clock runs record their actual due occurrence in the additive `scheduledAt`
@@ -682,10 +699,13 @@ without a window. See [ADR 0034](adr/0034-opt-in-agent-tab-lifetimes.md) and
 [ADR 0038](adr/0038-quit-on-last-window.md).
 
 A provider declares what the run a Holi or an automation is started as on it can do (`vaultRun`
-in `main/provider.ts`, asked through `agent.vaultRun`): whether it can run a `holi` command. The
-Codex job cannot, because its sandbox has no network. A Holi's run there is not told to report or
-to keep memory, it reads its notes only, and the approval dialog and the Holi's memory page say so.
-See [ADR 0061](adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md).
+in `main/provider.ts`, asked through `agent.vaultRun`): whether it can run a `holi` command, what
+happens to an action its rules do not allow (it asks, is refused, or nothing checks), and whether
+it reports by a command or by its last message. The Holis prompt and screens take their words from
+that. The Codex job reaches no command, because its sandbox has no network: a Holi's run there is
+not told to keep memory and reads its notes only. See
+[ADR 0061](adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md) and
+[ADR 0074](adr/0074-a-codex-jobs-last-message-is-the-holis-report.md).
 
 Only Claude Code receives a per-vault `CLAUDE_CONFIG_DIR`, so its process inherits the
 vault's committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's global
@@ -737,10 +757,26 @@ and does not apply the memory rules to Pi. See [agent memory](features/agent-mem
 [ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md) and
 [ADR 0071](adr/0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
 
+Deleting an automation (`schedules.remove`) or removing a Holi (`holis.remove`), both on the UI
+door only, first stops every recorded run without a known end (`agent.stopRuns`), and deletes
+nothing when the agent answers that one may still be live. The scheduler takes a run that is missing
+from the session list as ended only when the agent says that it is gone (`agent.goneRuns`). Main decides which runs those are; the question on screen only says
+that there is one. See
+[ADR 0086](adr/0086-removing-an-automation-or-a-holi-stops-its-runs.md).
+
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
-refused when the vault's agent is Claude Code and taken unbound elsewhere. See
+refused when the vault's agent is Claude Code, and elsewhere taken unbound unless the latest run
+reports by its last message. See
 [ADR 0059](adr/0059-a-holis-report-belongs-to-its-run.md).
+
+On Codex the last message of the job a document was sent to is the report. The run is recorded as
+awaiting it, and Holis settles it once, by its job id, when the agent's session list says the job
+ended: with the message, or with the reason it failed or was lost. Both ways to report share one
+text rule (2,000 characters, no invisible characters, credential shapes redacted), and a last message
+never asks for the person. A report that names no run, which other agents' runs may
+send, is refused when the latest run reports this way. See
+[ADR 0074](adr/0074-a-codex-jobs-last-message-is-the-holis-report.md).
 
 ## 6. The pillars
 

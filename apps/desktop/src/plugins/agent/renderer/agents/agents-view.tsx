@@ -24,6 +24,7 @@ import {
   useNow,
 } from '@/plugin-api'
 import { agentCap } from '../agent-cap'
+import { isPiRun } from '../lib/pi-run'
 import { SessionTerminal } from '../session-terminal'
 import { inboxCountAtom } from '../state/agents-status'
 import { inboxAtom } from '../state/inbox'
@@ -389,7 +390,7 @@ export function AgentsView({
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-agents-main={view.kind}>
       {view.kind === 'session' && !missing ? (
-        sessions.find((s) => s.id === view.id)?.provider === 'pi' && view.id.length === 8 ? (
+        isPiRun(sessions.find((s) => s.id === view.id)?.provider, view.id) ? (
           <PiRunView key={view.id} session={sessions.find((s) => s.id === view.id)!} />
         ) : (
           <SessionView key={view.id} id={view.id} visible={visible} />
