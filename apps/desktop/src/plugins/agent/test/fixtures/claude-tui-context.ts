@@ -108,6 +108,15 @@ export function processIdentity(pid: number): ProcessIdentity | null {
   }
 }
 
+export function snapshotWorkers(workers: readonly ProcessIdentity[]) {
+  const starts = new Map<number, string | undefined>()
+  return workers.map((worker) => {
+    const { pid, started } = worker
+    if (!starts.has(pid)) starts.set(pid, processIdentity(pid)?.started)
+    return { ...worker, present: starts.get(pid) === started }
+  })
+}
+
 export async function createClaudeTuiContext({
   root,
   bin,
@@ -772,12 +781,7 @@ export async function createClaudeTuiContext({
         identities: [...identities],
         commands: [...commands],
         terminalOwners: terminalOwners.map((record) => ({ ...record })),
-        workers: workers.map((worker) => ({
-          ...worker,
-          present: remainingWorkers().some(
-            (live) => live.pid === worker.pid && live.started === worker.started,
-          ),
-        })),
+        workers: snapshotWorkers(workers),
         configObservation,
         containment: JSON.stringify({
           loopback: containment.direct!.loopback,

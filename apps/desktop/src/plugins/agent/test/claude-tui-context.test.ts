@@ -11,6 +11,7 @@ import {
   createClaudeTuiContext,
   observeClaudeIdentity,
   processIdentity,
+  snapshotWorkers,
 } from './fixtures/claude-tui-context'
 
 const startModelServer = createRequire(import.meta.url)(
@@ -47,6 +48,16 @@ describe('Claude context admission and cleanup', () => {
       expect(process.env.LC_ALL).toBe('da_DK.UTF-8')
     },
   )
+
+  nativeOnly('retains the old worker but marks only the current generation present', () => {
+    const current = processIdentity(process.pid)
+    if (!current) throw new Error('Missing test process')
+    const previous = { ...current, started: 'Sun Dec  1 11:10:33 2024' }
+    expect(snapshotWorkers([previous, current])).toEqual([
+      { ...previous, present: false },
+      { ...current, present: true },
+    ])
+  })
 
   nativeOnly('cleans the real model server when native allocation refuses', async () => {
     const root = await mkdtemp(join(tmpdir(), 'claude-context-test-'))
