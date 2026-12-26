@@ -186,7 +186,22 @@ and it does not claim permanent remote freshness. Nothing runs automatically. Se
 
 The coordinator queues read-only `inspectMerge()` and `readMergeSide(id, path, side)`
 with opens, publication and relocation. The checked managed working copy supplies
-retained conflict evidence without flushing drafts or committing changes.
+retained conflict evidence without flushing drafts or committing changes. Its
+`openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
+base, ours and theirs stages are present, same-path regular text and the working bytes
+match ours. It checks each immutable stage and the exact working bytes before
+creating a handle. These records use the existing version-3 settings key and candidate
+publication protocol while leaving body-projection records unchanged. Resolution saves
+retain BOM and newline projection evidence, reject NUL or invalid UTF-8, and recheck the
+merge identity before publishing. Changing draft modes retires the previous editor
+instead of forwarding edits. `prepareResolution(mergeId)` converts body drafts on
+conflict paths into complete-source records without losing their frontmatter, then
+strictly publishes live and cold drafts through the same checkpoint preparation queue.
+It verifies every conflict and rechecks merge identity and outstanding edits before
+returning, without an ordinary commit. A converted draft keeps its prior body projection
+when that projection still reproduces the saved result after the merge. Binary or
+structural conflicts, changed sources, stale merge identities, and unresolved settings
+or publication state prevent preparation. Native operations drain before release.
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
