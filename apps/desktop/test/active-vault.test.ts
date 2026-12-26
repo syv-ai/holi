@@ -1,6 +1,6 @@
 import { SETTINGS_FILE, syncLabel, type VaultSnapshot } from '@holi/shared'
 import { taskClaim } from '@holi/shared'
-import { chmod, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GitError, openRepo } from '../src/main/git'
@@ -96,6 +96,7 @@ async function preparedRepo(dir: string) {
 async function vault(
   timings?: Parameters<typeof openActiveVault>[0]['timings'],
   prepare?: (dir: string) => Promise<void>,
+  activity?: Parameters<typeof openActiveVault>[0]['activity'],
 ) {
   const origin = await makeRemote()
   const dir = await makeClone(origin)
@@ -111,6 +112,7 @@ async function vault(
     onSyncState: () => {},
     onCommitted: (paths) => committed.push(paths),
     timings,
+    ...(activity === undefined ? {} : { activity }),
   })
   open.push(active)
   return { active, snaps, dir, origin, committed }
@@ -826,6 +828,37 @@ describe('ActiveVault — commit', () => {
         (await plainGit(origin, ['show', 'main:note.md']).catch(() => '')) === corrected.trimEnd(),
     )
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'opens and syncs with a linked state folder, writes nothing in it and says when pushes wait',
+    async () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const elsewhere = await tmp('holi-elsewhere-')
+      const said: string[] = []
+      const { active, dir, origin } = await vault(
+        { commitQuietMs: 60_000, pushQuietMs: 60_000, healIntervalMs: 60_000 },
+        async (root) => {
+          await mkdir(join(root, '.holi'), { recursive: true })
+          await symlink(elsewhere, join(root, '.holi', 'state'))
+          await plainGit(root, ['add', '-A'])
+          await plainGit(root, ['commit', '-m', 'a linked folder'])
+          await plainGit(root, ['push'])
+        },
+        ({ level }) => said.push(level),
+      )
+      await writeFile(join(dir, 'first.md'), 'first\n')
+      await active.syncNow()
+      expect(await plainGit(origin, ['show', 'main:first.md'])).toBe('first')
+      expect(said).not.toContain('error')
+
+      await writeFile(join(dir, 'note.md'), 'a note\n')
+      expect(await active.deliverNow('note.md', async () => true)).toBe(false)
+
+      expect(said).toContain('error')
+      expect(await readdir(elsewhere)).toEqual([])
+      errors.mockRestore()
+    },
+  )
 
   it('keeps a rejected follow-up commit quarantined after the first push', async () => {
     const { active, dir, origin } = await vault({

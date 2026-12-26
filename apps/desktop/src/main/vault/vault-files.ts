@@ -48,18 +48,22 @@ export async function lockPath(root: string, rel: VaultRelPath): Promise<string>
   return (await exactPath(root, rel)) ?? absPathFor(root, rel)
 }
 
-export async function isLinked(root: string, rel: VaultRelPath): Promise<boolean> {
-  let path = root
+export async function linkOnTheWay(root: string, rel: VaultRelPath): Promise<string | null> {
+  let path = ''
   for (const segment of rel.split('/')) {
-    path = join(path, segment)
-    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    path = path === '' ? segment : `${path}/${segment}`
+    const info = await lstat(join(root, path)).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return null
       throw error
     })
-    if (info === null) return false
-    if (info.isSymbolicLink()) return true
+    if (info === null) return null
+    if (info.isSymbolicLink()) return path
   }
-  return false
+  return null
+}
+
+export async function isLinked(root: string, rel: VaultRelPath): Promise<boolean> {
+  return (await linkOnTheWay(root, rel)) !== null
 }
 
 export async function refuseLinked(root: string, rel: VaultRelPath): Promise<void> {
@@ -168,6 +172,7 @@ export async function writeAtomic(
   data: string | Uint8Array,
   assertCurrent?: () => void | Promise<void>,
   assertUnchanged?: () => void,
+  mode = 0o666,
 ): Promise<void> {
   const abs = absPathFor(root, rel)
   const tmp = tmpPathIn(dirname(abs))
@@ -177,7 +182,7 @@ export async function writeAtomic(
   try {
     await assertCurrent?.()
     tempMayExist = true
-    await writeFile(tmp, data)
+    await writeFile(tmp, data, { mode })
     await assertCurrent?.()
     if (assertUnchanged === undefined) await rename(tmp, abs)
     else {

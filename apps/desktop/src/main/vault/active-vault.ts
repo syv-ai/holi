@@ -4,9 +4,8 @@ import {
   MACHINE_STATE_DIR,
   SCRATCHPAD_PATH,
   syncLabel,
-  vaultRelPath,
 } from '@holi/shared'
-import { readFile, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
@@ -24,18 +23,13 @@ import { readMaxCommittedFileBytes } from './vault-settings'
 import type { VaultRegistry } from './registry'
 import { scanVault, type ScanClaim } from './vault-store'
 import { watchVault, type VaultWatcher } from './watcher'
-import { writeAtomic } from './vault-files'
+import { readStateFile, writeStateFile } from './state-files'
 
 const DELIVERY_RESERVATIONS_FILE = '.holi/state/delivery-reservations.local.json'
 
 async function readDeliveryReservations(root: string): Promise<Set<string>> {
-  let text: string
-  try {
-    text = await readFile(join(root, DELIVERY_RESERVATIONS_FILE), 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Set()
-    throw error
-  }
+  const text = await readStateFile(root, DELIVERY_RESERVATIONS_FILE)
+  if (text === null) return new Set()
   const parsed: unknown = JSON.parse(text)
   if (
     typeof parsed !== 'object' ||
@@ -187,12 +181,19 @@ export async function openActiveVault(args: {
   }
   const rejectedDeliveries = await readDeliveryReservations(root)
   let reservationWriteFailed = false
+  function reservationsFailed(what: string, error: unknown): void {
+    reservationWriteFailed = true
+    console.error(`[vault] delivery reservation ${what} failed:`, error)
+    log('sync', 'error', 'Pushes wait until the vault is opened again', errorText(error))
+  }
   async function persistReservations(): Promise<void> {
-    await writeAtomic(
+    const written = await writeStateFile(
       root,
-      vaultRelPath(DELIVERY_RESERVATIONS_FILE),
+      DELIVERY_RESERVATIONS_FILE,
       JSON.stringify({ paths: [...rejectedDeliveries].sort() }),
     )
+    if (!written)
+      throw new Error(`${DELIVERY_RESERVATIONS_FILE} is a link, or is in a linked folder`)
   }
   async function releaseReservation(path: string): Promise<void> {
     rejectedDeliveries.delete(path)
@@ -200,8 +201,7 @@ export async function openActiveVault(args: {
       await persistReservations()
     } catch (error) {
       rejectedDeliveries.add(path)
-      reservationWriteFailed = true
-      console.error('[vault] delivery reservation clear failed:', error)
+      reservationsFailed('clear', error)
     }
   }
   let maxCommittedFileBytes = await readMaxCommittedFileBytes(root)
@@ -214,10 +214,11 @@ export async function openActiveVault(args: {
       .join('\\0')
     if (key === heldBackWritten) return
     heldBackWritten = key
-    await writeHeldBackFile(root, heldBack).catch((err) => {
-      heldBackWritten = null
+    const written = await writeHeldBackFile(root, heldBack).catch((err) => {
       console.error('[vault] held-back list write failed:', err)
+      return false
     })
+    if (!written) heldBackWritten = null
   }
   async function refreshGitHook(): Promise<void> {
     try {
@@ -966,8 +967,7 @@ export async function openActiveVault(args: {
           try {
             await persistReservations()
           } catch (error) {
-            reservationWriteFailed = true
-            console.error('[vault] delivery reservation write failed:', error)
+            reservationsFailed('write', error)
             return false
           }
           if (pushTimer !== null) clearTimeout(pushTimer)
@@ -1012,8 +1012,7 @@ export async function openActiveVault(args: {
             await persistReservations()
           } catch (error) {
             rejectedDeliveries.add(path)
-            reservationWriteFailed = true
-            console.error('[vault] delivery reservation clear failed:', error)
+            reservationsFailed('clear', error)
             return false
           }
           schedulePush()

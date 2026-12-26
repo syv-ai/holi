@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { MACHINE_STATE_DIR, vaultRelPath } from '@holi/shared'
-import { writeAtomic } from './vault-files'
+import { MACHINE_STATE_DIR } from '@holi/shared'
+import { writeStateFile } from './state-files'
 
 /** @public */
 export const OUT_DIR = `${MACHINE_STATE_DIR}/out`
@@ -22,7 +22,7 @@ export async function writeOut(
     randomBytes(3).toString('hex'),
   ]
   const rel = `${OUT_DIR}/${parts.join('-')}.local.${ext}`
-  await writeAtomic(root, vaultRelPath(rel), data)
+  if (!(await writeStateFile(root, rel, data))) throw new Error(`${rel} is in a linked folder`)
   await prune(join(root, OUT_DIR))
   return rel
 }
