@@ -43,7 +43,7 @@ export interface MailAttention {
 export interface MailAttentionDeps<S extends MailAttentionSession> {
   sessionFor(remote: string): Promise<S | null>
   grantFor(session: S): object
-  apiFor(session: S): GoogleApi
+  apiFor(session: S, untilRetired: AbortSignal): GoogleApi
   bindingFor(remote: string, session: S): Promise<{ revision: string; isCurrent(): boolean } | null>
   now?: () => Date
   pollMs?: number
@@ -78,7 +78,7 @@ interface AccountState<S extends MailAttentionSession> {
   cursor: string | null
   seenMessageIds: Set<string>
   stopTimer: () => void
-  retired: boolean
+  retirement: AbortController
   polling: Promise<void> | null
   pendingCell: PendingCell
 }
@@ -154,7 +154,7 @@ export function createMailAttention<S extends MailAttentionSession>(
           if (state === null || subscriber.session !== session || !isLive(subscriber)) return
           await state.polling
           if (
-            state.retired ||
+            state.retirement.signal.aborted ||
             subscriber.state !== state ||
             subscriber.session !== session ||
             !isLive(subscriber)
@@ -227,7 +227,7 @@ export function createMailAttention<S extends MailAttentionSession>(
         cursor: null,
         seenMessageIds: new Set(),
         stopTimer: () => {},
-        retired: false,
+        retirement: new AbortController(),
         polling: null,
         pendingCell,
       }
@@ -255,8 +255,8 @@ export function createMailAttention<S extends MailAttentionSession>(
     subscriber.state = null
     if (state === null) return
     state.subscribers.delete(subscriber)
-    if (state.subscribers.size > 0 || state.retired) return
-    state.retired = true
+    if (state.subscribers.size > 0 || state.retirement.signal.aborted) return
+    state.retirement.abort(new Error('Mail attention stopped'))
     state.stopTimer()
     accounts.delete(state.grant)
     if (drain) await state.polling
@@ -273,7 +273,7 @@ export function createMailAttention<S extends MailAttentionSession>(
   }
 
   function pollAccount(state: AccountState<S>): Promise<void> {
-    if (state.retired || state.subscribers.size === 0) return Promise.resolve()
+    if (state.retirement.signal.aborted || state.subscribers.size === 0) return Promise.resolve()
     if (state.polling !== null) return state.polling
     const pending = runPoll(state)
       .catch((error) => log(`poll ${state.sub}: ${String(error)}`))
@@ -287,7 +287,7 @@ export function createMailAttention<S extends MailAttentionSession>(
   async function runPoll(state: AccountState<S>): Promise<void> {
     const authorized = [...state.subscribers].find(isLive)
     if (authorized === undefined) return
-    const api = deps.apiFor(authorized.session!)
+    const api = deps.apiFor(authorized.session!, state.retirement.signal)
     const counts = fetchMailCounts(api)
     const history =
       state.cursor === null
@@ -296,7 +296,7 @@ export function createMailAttention<S extends MailAttentionSession>(
     const [countResult, historyResult] = await Promise.allSettled([counts, history])
 
     let current = await revalidate(state)
-    if (state.retired || current.size === 0) return
+    if (state.retirement.signal.aborted || current.size === 0) return
 
     if (countResult.status === 'fulfilled' && countResult.value !== null) {
       const stamp = now().toISOString()
@@ -333,7 +333,7 @@ export function createMailAttention<S extends MailAttentionSession>(
     if (arrivals.length === 0) return
 
     current = await revalidate(state)
-    if (state.retired || current.size === 0) return
+    if (state.retirement.signal.aborted || current.size === 0) return
     for (const subscriber of [...current].sort((a, b) => a.remote.localeCompare(b.remote))) {
       if (!isLive(subscriber) || subscriber.state !== state) continue
       let preference: { enabled: boolean; anonymize: boolean }

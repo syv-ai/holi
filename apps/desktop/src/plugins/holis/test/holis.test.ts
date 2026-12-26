@@ -23,9 +23,11 @@ import {
   memoryDayAfter,
   memoryEntry,
   type VaultRun,
+  type VaultSnapshot,
 } from '@holi/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { jsonFileStore } from '../../../main/plugin-api'
+import { jsonFileStore, type PluginCtx } from '../../../main/plugin-api'
+import { holisMain } from '../main'
 import { holiCapabilities } from '../main/capabilities'
 import {
   createHolis,
@@ -151,6 +153,47 @@ const approved = async (): Promise<void> => {
   await holis.approve(vault(), 'proposal', p!.fingerprint!)
 }
 
+it('says the Holis changed when a scan finds one of their files changed', async () => {
+  let scanned!: (snapshot: VaultSnapshot) => void
+  const told: string[] = []
+  const leave = await holisMain.activate!({
+    remote: REMOTE,
+    root,
+    userData: data,
+    activationSignal: new AbortController().signal,
+    hear: () => () => {},
+    call: async (name: string) => {
+      if (name === 'agent.sessions') return []
+      throw new Error(name)
+    },
+    onSnapshot: (hear: typeof scanned) => {
+      scanned = hear
+      return () => {}
+    },
+    emit: (_remote: string, name: string) => told.push(name),
+    register: () => () => {},
+    log: () => {},
+  } as unknown as PluginCtx)
+  const scan = (soul: string, note: string): VaultSnapshot => ({
+    docs: [
+      { path: '.holi/holis/proposal/SOUL.md', kind: 'note', updatedAt: soul },
+      { path: 'notes/a.md', kind: 'note', updatedAt: note },
+    ],
+    claimed: {},
+    files: [{ path: '.holi/holis/proposal/holi.yaml', updatedAt: '1' }],
+    dirs: [],
+    icons: {},
+    ignored: [],
+  })
+
+  scanned(scan('1', '1'))
+  scanned(scan('1', '2'))
+  expect(told).toEqual([])
+  scanned(scan('2', '2'))
+  expect(told).toEqual(['holis'])
+  await (leave as () => Promise<void>)()
+})
+
 describe('approval', () => {
   it('sends nothing to a Holi this machine has not approved', async () => {
     await writeHoli({ yaml: PROPOSAL, soul: SOUL })
@@ -189,6 +232,40 @@ describe('approval', () => {
     expect((await holis.list(vault()))[0]!.status).toBe('approved')
   })
 
+  it('removes a local Holi folder recursively and leaves unrelated shared files', async () => {
+    const dir = join(root, '.holi/holis/helper.local.copy')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'holi.yaml'), 'invalid: true\n')
+    await writeFile(join(dir, 'MEMORY.md'), 'machine memory\n')
+    await writeFile(join(root, '.holi/holis/shared.yaml'), PROPOSAL)
+    const entries = await holis.list(vault())
+    const local = entries.find((entry) => entry.id === 'helper.local.copy')!
+    expect(local).toMatchObject({ local: true, folder: true, status: 'invalid' })
+    await holis.remove(vault(), local.id, false)
+    expect(await holis.list(vault())).toHaveLength(1)
+    await expect(stat(join(dir, 'MEMORY.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(root, '.holi/holis/shared.yaml'), 'utf8')).toBe(PROPOSAL)
+  })
+
+  it('removes a shared single-file Holi without removing adjacent memory', async () => {
+    const dir = join(root, '.holi/holis/shared')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(root, '.holi/holis/shared.yaml'), PROPOSAL)
+    await writeFile(join(dir, 'MEMORY.md'), 'shared memory\n')
+    await holis.remove(vault(), 'shared', false)
+    await expect(stat(join(root, '.holi/holis/shared.yaml'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    expect(await readFile(join(dir, 'MEMORY.md'), 'utf8')).toBe('shared memory\n')
+  })
+
+  it('marks a secret-named Holi as machine-local', async () => {
+    await mkdir(join(root, '.holi/holis'), { recursive: true })
+    await writeFile(join(root, '.holi/holis/.secrets.yaml'), PROPOSAL)
+    const [entry] = await holis.list(vault())
+    expect(entry).toMatchObject({ path: '.holi/holis/.secrets.yaml', local: true, folder: false })
+  })
+
   it('makes no Holi with a rule that writes anywhere', async () => {
     const rule = 'Edit(/**)'
     await expect(holis.create(vault(), { name: 'Wide', allow: [rule] })).rejects.toThrow()
@@ -204,6 +281,29 @@ describe('approval', () => {
       allow: ['Edit(tilbud/**)'],
     })
   })
+
+  it.each([
+    ['is not YAML', `${PROPOSAL}color: a: b\n`, { allow: ['Read'] }],
+    [
+      'holds a rule Holi does not take',
+      PROPOSAL.replace('Edit(tilbud/**)', 'Edit(.claude/**)'),
+      { allow: ['Read'] },
+    ],
+    [
+      'repeats a value through an alias',
+      'accepts: &paths [Read]\nallow: *paths\n',
+      { accepts: ['tilbud/**'] },
+    ],
+  ])(
+    'refuses an edit of a definition that %s, and leaves it as it is',
+    async (_what, yaml, edits) => {
+      await writeHoli({ yaml, soul: SOUL })
+      await expect(holis.update(vault(), 'proposal', edits)).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+      expect(await readFile(join(root, '.holi/holis/proposal/holi.yaml'), 'utf8')).toBe(yaml)
+    },
+  )
 
   it('approves only what the dialog showed, not a soul written since', async () => {
     await writeHoli({ yaml: PROPOSAL, soul: SOUL })
@@ -2379,12 +2479,24 @@ describe('a file a Holi cannot read', () => {
     expect(await statuses()).toEqual({ assistant: 'invalid', proposal: 'approved' })
     const assistant = (await holis.list(vault())).find((h) => h.id === 'assistant')!
     expect(assistant.error).toContain(`${OTHER}/SOUL.md`)
+    expect(assistant.unread).toEqual({ path: `${OTHER}/SOUL.md`, fix: 'text' })
     expect(assistant.error).not.toContain(root)
     await expect(holis.context(vault(), 'proposal')).resolves.toMatchObject({ id: 'proposal' })
     const refusal = fault('too-large', `${OTHER}/SOUL.md`)
     await expect(holis.context(vault(), 'assistant')).rejects.toMatchObject(refusal)
     await expect(holis.approve(vault(), 'assistant', 'seen')).rejects.toMatchObject(refusal)
     await expect(holis.send(vault(), 'assistant', 'kunder/a.md')).rejects.toMatchObject(refusal)
+    await expect(
+      holis.update(vault(), 'assistant', { allow: ['Edit(tilbud/**)'] }),
+    ).rejects.toMatchObject(refusal)
+    expect(await readFile(join(root, OTHER, 'holi.yaml'), 'utf8')).toBe('name: Assistant\n')
+  })
+
+  it('says of a Holi folder with a name it does not take that the file is at fault, not its text', async () => {
+    await mkdir(join(root, '.holi/holis/Bad Name'))
+    await writeFile(join(root, '.holi/holis/Bad Name/holi.yaml'), 'name: Bad\n')
+    const bad = (await holis.list(vault())).find((h) => h.id === 'Bad Name')!
+    expect(bad.unread).toEqual({ path: '.holi/holis/Bad Name/holi.yaml', fix: 'file' })
   })
 
   it('gives the reason its definition does not parse before the one for its soul', async () => {
@@ -2406,6 +2518,7 @@ describe('a file a Holi cannot read', () => {
         await chmod(join(root, OTHER, 'SOUL.md'), 0o000)
         expect(await statuses()).toEqual({ assistant: 'invalid', proposal: 'approved' })
         const assistant = (await holis.list(vault())).find((h) => h.id === 'assistant')!
+        expect(assistant.unread).toEqual({ path: `${OTHER}/SOUL.md`, fix: 'file' })
         expect(assistant.error).not.toContain(root)
         await expect(holis.context(vault(), 'assistant')).rejects.toMatchObject(
           fault('unreadable', `${OTHER}/SOUL.md`),

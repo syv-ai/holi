@@ -1,4 +1,4 @@
-import { GoogleApi, untilGoogleAbort } from './api'
+import { GoogleApi } from './api'
 import { readDraft, sendDraft } from './gmail'
 import { ScheduledSendNotDispatched, type ScheduledMailbox } from './scheduled-send'
 import type { GoogleAccountsManager } from './accounts'
@@ -17,14 +17,20 @@ export function scheduledMailboxes(deps: {
     return {
       isCurrent: binding.isCurrent,
       readDraft: (draftId, signal) =>
-        readDraft(new GoogleApi({ accessToken: () => session.getAccessToken(), fetch }), draftId, {
-          signal,
-        }),
+        readDraft(
+          new GoogleApi({
+            accessToken: () => session.getAccessToken(),
+            fetch,
+            untilDispatched: signal,
+          }),
+          draftId,
+        ),
       sendDraft: async (draftId, ready, signal) => {
         let written = false
         let stopped: unknown
         const api = new GoogleApi({
-          accessToken: () => untilGoogleAbort(signal, () => session.getAccessToken()),
+          accessToken: () => session.getAccessToken(),
+          untilDispatched: signal,
           assertRequest: () => {
             if (!binding.isCurrent()) throw new Error(GONE)
           },
