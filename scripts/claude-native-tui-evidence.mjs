@@ -43,7 +43,7 @@ function validHookCleanup(hooks) {
   if (!Array.isArray(hooks) || hooks.length === 0 || hooks.length > 32) return false
   const seen = new Set()
   for (const hook of hooks) {
-    if (hook?.drained !== true || hook.failure) return false
+    if (hook?.drained !== true || Object.hasOwn(hook, 'failure')) return false
     const { pid, identity } = hook
     if (!validPid(pid) || seen.has(pid) || !nonempty(identity)) return false
     if (/^(\d+)[ \t]+\S.*$/.exec(identity)?.[1] !== String(pid)) return false
@@ -119,9 +119,9 @@ function validFixture(fixture) {
     !cleanup.processes.every((process) => {
       const pids = [process.supervisorPid, process.anchorPid, process.nativePid]
       return (
-        process.started !== false &&
+        (!Object.hasOwn(process, 'started') || process.started === true) &&
         process.drained === true &&
-        !process.failure &&
+        !Object.hasOwn(process, 'failure') &&
         pids.every(validPid) &&
         new Set(pids).size === 3 &&
         validNativeExit(process.nativeExit)

@@ -68,6 +68,13 @@ test('requires a fixture ending at the resumed checkpoint to agree on the output
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
 })
 
+test('admits explicitly started processes', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  for (const process of fixture.cleanup.processes) process.started = true
+  assert.equal(admit(captures[0], fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+})
+
 test('admits a nonzero byte exit and a closed listener at the upper port limit', () => {
   const fixture = structuredClone(fixtureReceipt)
   fixture.cleanup.processes[0].nativeExit = { code: 255, signal: null }
@@ -159,6 +166,18 @@ const invalidFixtures = {
   },
   'a fractional listener port': (f) => {
     f.cleanup.listener.port = 1.5
+  },
+  'a string start flag': (f) => {
+    f.cleanup.processes.at(-1).started = 'false'
+  },
+  'a null start flag': (f) => {
+    f.cleanup.processes[0].started = null
+  },
+  'an empty process failure': (f) => {
+    f.cleanup.processes.at(-1).failure = ''
+  },
+  'a false hook failure': (f) => {
+    f.cleanup.hooks.at(-1).failure = false
   },
   'a never-started process': (f) => {
     f.cleanup.processes[0].started = false
