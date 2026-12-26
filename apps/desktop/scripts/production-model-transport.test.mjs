@@ -770,6 +770,8 @@ test('Claude refuses malformed extra messages and noncanonical route queries wit
   }
   try {
     for (const messages of [
+      [null],
+      [...base.messages, null],
       [...base.messages, { role: 'system', content: '' }],
       [
         ...base.messages,
@@ -790,6 +792,7 @@ test('Claude refuses malformed extra messages and noncanonical route queries wit
           .status,
         400,
       )
+    assert.doesNotMatch(JSON.stringify(transport.requests), /native prompt/)
     for (const path of [
       '/v1/messages?beta=false',
       '/v1/messages?beta=true&beta=true',

@@ -447,7 +447,7 @@ export async function prepareProductionModelTransport({
                 ),
               exactPrompt:
                 Array.isArray(conversation) &&
-                conversation.every((item, index) => textOf(item.content) === expectedText[index]),
+                conversation.every((item, index) => textOf(item?.content) === expectedText[index]),
               systemShape:
                 body?.system === undefined ||
                 typeof body.system === 'string' ||
