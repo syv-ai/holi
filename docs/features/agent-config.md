@@ -13,7 +13,9 @@ marketplaces, MCP servers) is excluded by construction, and one vault's plugins 
 It is also the key of the vault's Claude Code supervisor, so the agent list shows that vault's
 sessions only. Holi creates the directory when it opens the vault and merges into its
 `settings.json`: `disableClaudeAiConnectors` (only when absent), `theme` (dark or light, from the
-app's resolved colour mode) and an `env` block with Holi's static paths (`HOLI_BIN`), the one
+app's resolved colour mode), a `PermissionRequest` hook that tells Holi of each prompt
+(`src/plugins/agent/main/claude/ask-hook.ts`; it runs asynchronously, for two seconds at most, and says
+nothing when Holi is closed) and an `env` block with Holi's static paths (`HOLI_BIN`), the one
 channel that reaches every background session. It
 removes the `statusLine` older versions installed. A theme change reaches a running session on
 **Restart** (`claude respawn`).

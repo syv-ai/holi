@@ -4,6 +4,7 @@ import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
 import { createScheduler, type HoliContext, type Launched, type SessionSummary } from './scheduler'
 import { schedulesStore } from './store'
+import { readLastTurn } from './last-turn'
 
 type Result = { ok: true } | { ok: false; message: string }
 
@@ -76,11 +77,7 @@ export const automationsMain: MainPlugin = {
       },
       tell: (event) => ctx.events.emit(event),
       onPowerChange: (listener) => onAutomationPowerChange(powerMonitor, listener),
-      lastTurnAt: async (jobId) => {
-        const turns = (await ctx.call('agent.turns', {})) as { at: string; sessionId?: string }[]
-        const turn = Array.isArray(turns) ? turns.find((t) => t.sessionId === jobId) : undefined
-        return turn === undefined ? null : Date.parse(turn.at)
-      },
+      lastTurn: (jobId) => readLastTurn((name, params) => ctx.call(name, params), jobId),
     })
     ctx.register(SCHEDULE_NAMESPACES, scheduleCapabilities({ scheduler }))
     const unevents = ctx.events.on((event) => scheduler.hear(event))

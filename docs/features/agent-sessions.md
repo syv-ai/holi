@@ -641,12 +641,35 @@ sync, the last to end resumes it and takes one settle commit (when the resume's 
 already running, the settle commit waits for it and takes what it left; with nothing left, that commit
 is the settle commit). A session also leaves the set when
 its process goes, on two consecutive `idle` readings (escaping a permission prompt fires no `Stop`),
-or on a 10 minute cap. Whether its process went is the process's own answer, not the listing's:
+or on a 10 minute cap (below). Whether its process went is the process's own answer, not the listing's:
 a working session the listing does not name stays in the set while either pid known for it (from the turn's
 start, or from the listing while it named the session) still runs, since the listing can lose
 sight of a live session after a resume. With no pid known, as from a hook older than it, the
 listing's silence is enough. A reused pid could hold the set past a crash, but only until the cap. Sessions keep running while Holi is closed, so the first read after a vault
 opens puts any session already busy into the set.
+
+**Sync runs in rounds while a session waits.** A session that waits for an answer stays in the set
+and sync stays paused, since nothing tells Holi of the answer before the allowed tool writes. When
+every session in the set has waited for 30 seconds since its newest prompt, Holi commits, pulls and
+pushes once under the pause (`syncUnderHold`), and again each minute. Everything goes out, half-done
+work too. Before each round Holi reads the listing afresh; a failed reading, or another session
+already at work, means no round. A session that starts during a round is recorded from its own start,
+and split like the others if the round merges. A `PermissionRequest` hook in the config directory's settings
+([agent-config](agent-config.md)) posts each prompt to `/turn/ask`, so a new prompt starts the 30
+seconds again. A session already waiting when a vault opens joins the set. After 10 minutes of work
+the same rounds begin for a session the listing shows `busy` in a live process, so its later edits
+are still recorded. The cap releases a session that Holi has not seen waiting or at work for 10
+minutes. An answer, or the end of the last turn, calls a round off: if it is still fetching it
+merges nothing, and if it is already committing or merging it finishes before the turn is recorded.
+Leaving the vault, the agent waits five seconds for such a round and then gives up on its records:
+the turns in it get none of what they did since sync last brought something in. Closing the vault
+still waits for a commit the round is making. A turn that has just ended on its `Stop`
+hook is waited for. A
+conflict met in a round is backed out and shown when the pause ends, with no more rounds until then.
+A `git commit` the session asks to run may find that a round has already committed the files. A
+subagent that writes while its session waits is inside the turn. Codex jobs and Pi runs never wait
+for an answer, and a session of another agent in a terminal gets no rounds
+([ADR 0088](../adr/0088-sync-runs-in-rounds-while-a-session-waits.md)).
 
 **Native terminal status.** Sessions Holi runs may report their root program status
 through OSC 7501. Holi answers the feature query directly to the PTY and accepts
@@ -665,9 +688,18 @@ ended. Records go to `.holi/state/turns.local.json` (50, newest first), keyed by
 diffs come from git when shown. A turn that changed nothing is recorded too, since the prompt hook
 counts "changed since your last turn" from it when its `Stop` hook has saved no tree for the
 conversation yet ([agent-config.md](agent-config.md)), but only the
-session's latest such one is kept, and the chip skips it. A chip under a session's window says
+session's latest such one is kept, beside those that name what sync brought in, and the chip skips it. A chip under a session's window says
 `Claude changed N files` and opens a review with per-hunk accept and reject, saved as one new
-commit per file. An overlapped turn says so; an unreachable range says its history is gone.
+commit per file. When a sync round brings something in, the turn is recorded in parts, so that a
+review or a reject never touches what came from others. The review shows the last part that changed
+something; earlier parts are recorded, but the app does not offer them. The later part names the
+range that came in (`incoming`), which is how an automation tells such a file from its run's own.
+Taking back a whole Holi run goes newest first, a file in one step as long as nothing came in between
+its parts. A created file that is already gone counts as deleted. A file that changed since where the
+run changed it, or a created one that changed at all, is refused, and the undo stops there: the files
+after it stay as the run left them. Trying again passes over what is already back, except where
+sync changed the same lines between two parts: that file is refused.
+An overlapped turn says so; an unreachable range says its history is gone.
 
 **Merge resolver.** "Ask Claude to reconcile" re-runs the merge without aborting and starts a
 session whose first turn names the conflicted paths. The agent resolves and commits the merge in

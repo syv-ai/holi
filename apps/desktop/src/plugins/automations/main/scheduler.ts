@@ -266,6 +266,11 @@ interface SchedulerVault {
   root: string
 }
 
+export interface LastTurn {
+  at: number
+  brought: ReadonlyMap<string, number>
+}
+
 export interface SchedulerDeps {
   activationSignal?: AbortSignal
   store: JsonFileStore<SchedulesFile>
@@ -285,7 +290,7 @@ export interface SchedulerDeps {
     watched(id: string): boolean | Promise<boolean>
     onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
   }
-  lastTurnAt?: (jobId: string) => Promise<number | null>
+  lastTurn?: (jobId: string) => Promise<LastTurn | null>
   emit(remote: string, name: string, payload: unknown): void
   holi?: HoliRuns
   workLog?: (root: string, at: Date, text: string) => Promise<void>
@@ -1041,21 +1046,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   async function settleRun(path: string): Promise<void> {
     const run = settling.get(path)
     if (run === undefined) return
-    const end =
-      run.turnEnd === undefined || deps.lastTurnAt === undefined
-        ? null
-        : await deps.lastTurnAt(run.jobId).catch(() => null)
+    const last = (await deps.lastTurn?.(run.jobId).catch(() => null)) ?? null
     if (settling.get(path) !== run) return
-    if (end !== null && run.turnEnd !== undefined && end >= run.turnEnd) {
-      settling.delete(path)
-      const held = router.settle(path, { from: run.from, to: end }, now().getTime())
-      if (held > 0) log(`${path}: ${held} file(s) changed during run ${run.jobId} by someone else`)
-      return
-    }
-    const waiting = run.turnEnd !== undefined && deps.lastTurnAt !== undefined
-    if (waiting && ++run.checks < SETTLE_CHECKS) return
+    const ended = last !== null && run.turnEnd !== undefined && last.at >= run.turnEnd
+    if (!ended && deps.lastTurn !== undefined && ++run.checks < SETTLE_CHECKS) return
     settling.delete(path)
-    router.settle(path, null, now().getTime())
+    const held = router.settle(
+      path,
+      last === null
+        ? null
+        : { from: run.from, to: ended ? last.at : Infinity, brought: last.brought },
+      now().getTime(),
+    )
+    if (held > 0) log(`${path}: ${held} file(s) changed during run ${run.jobId} by someone else`)
   }
 
   async function finish(vault: SchedulerVault, path: string, jobId: string, kept: boolean) {

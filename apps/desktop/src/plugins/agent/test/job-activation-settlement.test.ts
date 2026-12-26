@@ -51,6 +51,7 @@ async function attach(
       root: h.roots[A],
       pause: () => {},
       resume: () => {},
+      syncUnderHold: async () => null,
       drainSync: async () => {},
       commitNow: async () => head,
       repo: { head: async () => head },

@@ -198,7 +198,7 @@ export interface GitRepo {
   commit(sha: string): Promise<Commit | null>
   changedFiles(sha: string): Promise<string[]>
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
-  pull(options?: { fastForwardOnly: boolean }): Promise<PullResult>
+  pull(options?: { fastForwardOnly?: boolean; signal?: AbortSignal }): Promise<PullResult>
   remerge(): Promise<PullResult>
   push(): Promise<PushResult>
   abortMerge(): Promise<void>
@@ -544,6 +544,20 @@ function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
 
+async function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let stop = (): void => {}
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason)
+    if (signal.aborted) stop()
+    else signal.addEventListener('abort', stop, { once: true })
+  })
+  try {
+    return await Promise.race([work, aborted])
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
+}
+
 const isPrivateInAnyCase = (path: string): boolean => isPrivateCommitPath(path.toLowerCase())
 
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
@@ -556,8 +570,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`]
   }
 
-  async function pull({ fastForwardOnly } = { fastForwardOnly: false }): Promise<PullResult> {
-    return mergeRemote({ abortOnConflict: true, fastForwardOnly })
+  async function pull({
+    fastForwardOnly = false,
+    signal,
+  }: { fastForwardOnly?: boolean; signal?: AbortSignal } = {}): Promise<PullResult> {
+    return mergeRemote({ abortOnConflict: true, fastForwardOnly, signal })
   }
 
   async function remerge(): Promise<PullResult> {
@@ -764,9 +781,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function mergeRemote({
     abortOnConflict,
     fastForwardOnly,
+    signal,
   }: {
     abortOnConflict: boolean
     fastForwardOnly: boolean
+    signal?: AbortSignal
   }): Promise<PullResult> {
     const recorder = deps.commitProvenance
     let ticket: unknown = null
@@ -792,8 +811,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       }
     }
     try {
-      await runGit(root, ['fetch', 'origin'], opts)
-      const verified = await requireDefaultBranch()
+      const fetching = runGit(root, ['fetch', 'origin'], opts).then(requireDefaultBranch)
+      const verified = await (signal === undefined ? fetching : unlessAborted(fetching, signal))
       const target = `origin/${verified.branch}`
 
       const before = await runGit(root, ['rev-parse', 'HEAD'], opts)

@@ -188,6 +188,7 @@ async function rig(activation?: AbortSignal) {
     root: roots[remote]!,
     pause: () => {},
     resume: () => {},
+    syncUnderHold: async () => null,
     drainSync: async () => {},
     commitNow: async () => null,
     repo: { head: async () => 'fixture' },
