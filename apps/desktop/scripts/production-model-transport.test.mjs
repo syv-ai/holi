@@ -506,6 +506,9 @@ test('deny remains default and completion is scoped to two validated Codex turns
       ]),
     })
     assert.equal(first.status, 200)
+    assert.equal((await send(transport.port, { value: '{' })).status, 400)
+    assert.equal(transport.completedCount, 1)
+    assert.equal(transport.validationOutcome, 'refused')
     const parsed = resumeFrames(first.text)
       .filter((frame) => frame.data && frame.data !== '[DONE]')
       .map((frame) => JSON.parse(frame.data))
@@ -533,6 +536,9 @@ test('deny remains default and completion is scoped to two validated Codex turns
     })
     assert.equal(second.status, 200)
     assert.equal(transport.completedCount, 2)
+    assert.equal(transport.validationOutcome, 'complete')
+    await assert.rejects(sendResume(transport.port, { body: 'x'.repeat(100_000) }))
+    assert.equal(transport.requests.at(-1).completion, 'oversized')
     assert.equal(transport.validationOutcome, 'complete')
     assert.equal(
       (
@@ -624,6 +630,10 @@ test('Claude refuses malformed UTF-8 but accepts a literal replacement character
     assert.equal(refused.status, 400)
     assert(!JSON.stringify([refused, transport.requests]).includes('private-context'))
     assert.equal((await send(transport.port, { path, value })).status, 200)
+    assert.equal((await send(transport.port, { path, value: malformed })).status, 400)
+    assert.equal(transport.requests.at(-1).generation, 'refused')
+    assert.equal(transport.completedCount, 1)
+    assert.equal(transport.validationOutcome, 'complete')
   } finally {
     await transport.close()
   }
