@@ -6,13 +6,10 @@ const owner = {
   remote: 'fixture/codex-links',
   sessionId: 'session',
   terminalId: 'codex-1',
-  epoch: 1,
-  leaseId: 'presentation-1',
-  attachmentEpoch: 1,
-  live: true,
+  account: 'fixture',
 }
 const receipt = () => {
-  const native = [{ pid: 12, generation: 'one', alive: true }]
+  const native = { pid: 12, alive: true }
   const writes = [
     ...[...'fjord'].map((data) => ({
       id: owner.terminalId,
@@ -39,20 +36,20 @@ const receipt = () => {
     keyEvents: events(keyEvents),
     overlays: 0,
     overlaySeen: false,
-    presentation: owner,
+    presentation: { ...owner, epoch: 1, visible: true, path: 'surface', theme: 'light' },
+    owner,
+    generation: 'one',
+    stream: { completed: true },
+    vim: false,
     native,
     opened: [],
-    modelRequests: [],
+    requests: [],
     writes: writes.slice(0, count),
   })
   return {
     path: 'surface',
     theme: 'light',
     vim: false,
-    owner,
-    initialWrites: 0,
-    initialOpened: [],
-    initialModelRequests: [],
     stages: [
       stage('initial', [''], [], 0),
       stage('typed', ['fjord'], [...'fjord'], 5),
@@ -66,6 +63,8 @@ test('accepts trusted native typing and erasure with stable ownership and no hin
 })
 
 for (const [reason, change] of [
+  ['preference ignored', (v) => (v.stages[1].vim = true)],
+  ['native replacement', (v) => (v.stages[1].native = { pid: 13, alive: true })],
   ['untrusted key', (value) => (value.stages[1].keyEvents[0].trusted = false)],
   ['wrong native target', (value) => (value.stages[1].keyEvents[0].terminalId = 'other')],
   ['visible overlay', (value) => (value.stages[1].overlays = 1)],
@@ -76,7 +75,7 @@ for (const [reason, change] of [
     'leaked link activation',
     (value) => (value.stages[2].opened = ['https://example.invalid/fixture']),
   ],
-  ['extra request', (value) => (value.stages[2].modelRequests = ['request'])],
+  ['extra request', (value) => (value.stages[2].requests = ['request'])],
   ['wrong PTY write', (value) => (value.stages[2].writes[0].id = 'other')],
 ])
   test('rejects ' + reason, () => {

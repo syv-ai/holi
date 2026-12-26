@@ -2,18 +2,7 @@ import assert from 'node:assert/strict'
 import { replay } from './codex-link-hints-native-smoke-scroll.mjs'
 
 const text = 'fjord'
-const keys = [...text, 'Backspace', ...text]
-const ownerFields = [
-  'remote',
-  'sessionId',
-  'terminalId',
-  'epoch',
-  'leaseId',
-  'attachmentEpoch',
-  'live',
-]
-const ownerOf = (presentation) =>
-  Object.fromEntries(ownerFields.map((field) => [field, presentation[field]]))
+const keys = [...text, ...Array(text.length).fill('Backspace')]
 
 export async function runNativeTyping({
   page,
@@ -28,19 +17,25 @@ export async function runNativeTyping({
   const cases = []
   for (const path of ['surface', 'agents'])
     for (const theme of ['light', 'dark']) {
-      await controls({ path, theme, vim: false })
-      if (path === 'agents')
-        await page.locator('[data-agents-main="session"] [data-session-terminal]').waitFor()
-      const stages = []
+      let first
       for (const vim of [false, true]) {
         await controls({ path, theme, vim })
-        await page.locator('.xterm-helper-textarea').waitFor()
+        if (path === 'agents')
+          await page.locator('[data-agents-main="session"] [data-session-terminal]').waitFor()
+        const stages = []
+        await page.locator('.xterm-helper-textarea').focus()
+        await until(
+          async (current) =>
+            current.geometry &&
+            (await replay(current)).some((line) =>
+              line.includes('https://example.invalid/fixture'),
+            ),
+          'native reply',
+        )
         const initial = await proof()
         const beforeKeys = await page.evaluate(
           () => window.codexHintFixtureState().keyEvents.length,
         )
-        const beforeOpened = [...initial.opened]
-        const beforeRequests = [...initial.modelRequests]
         await page.evaluate(() => {
           window.__codexTypingHintSeen = false
           window.__codexTypingHintObserver?.disconnect()
@@ -68,6 +63,7 @@ export async function runNativeTyping({
               new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
           )
           const current = await proof()
+          await snapshot(name + '-' + label)
           const observed = await observeStage(current, 0, name + '-' + label, path, theme)
           const renderer = await page.evaluate(() => window.codexHintFixtureState())
           const screen = await replay(current)
@@ -80,49 +76,43 @@ export async function runNativeTyping({
             keyEvents: renderer.keyEvents.slice(beforeKeys),
             overlays,
             overlaySeen,
-            opened: current.opened,
-            modelRequests: current.modelRequests,
-            presentation: current.presentation,
-            native: current.snapshot.native,
-            writes: current.writes,
+            vim: renderer.vim,
+            presentation: renderer.presentation,
+            generation: current.snapshot.native.at(-1).generation,
           }
-          await snapshot(name + '-' + label)
           stages.push(record)
-          return current
         }
-        await page.locator('.xterm-helper-textarea').focus()
         await capture('initial')
         await page.keyboard.type(text)
         await until(
-          (current) =>
-            current.writes.slice(initial.writes.length).filter((write) => write.applied).length >=
-            text.length,
+          async (current) =>
+            current.writes.length >= initial.writes.length + text.length &&
+            current.writes.at(-1).applied &&
+            (await replay(current)).some((line) => line.includes(text)),
           'trusted native typing writes',
         )
         await capture('typed')
         for (let index = 0; index < text.length; index++) await page.keyboard.press('Backspace')
         await until(
-          (current) =>
-            current.writes.slice(initial.writes.length).filter((write) => write.applied).length >=
-            text.length * 2,
+          async (current) =>
+            current.writes.length >= initial.writes.length + text.length * 2 &&
+            current.writes.at(-1).applied &&
+            !(await replay(current)).some((line) => line.includes(text)),
           'trusted native erase writes',
         )
         await capture('erased')
-        const receipt = {
-          path,
-          theme,
-          vim,
-          owner: ownerOf(initial.presentation),
-          initialWrites: initial.writes.length,
-          initialOpened: beforeOpened,
-          initialModelRequests: beforeRequests,
-          stages,
-        }
+        await page.evaluate(() => window.__codexTypingHintObserver.disconnect())
+        first ??= stages[0]
+        for (const field of ['native', 'owner', 'generation', 'requests', 'opened'])
+          assert.deepEqual(stages[0][field], first[field])
+        const receipt = { path, theme, vim, stages }
         validateNativeTyping(receipt)
         cases.push(receipt)
       }
       const baseline = await proof()
       const hintKey = await hints()
+      assert(hintKey)
+      await snapshot('typing-' + path + '-' + theme + '-hints')
       assert(
         await page.locator('[data-host-hints]').count(),
         'Explicit hint discovery did not show hints',
@@ -142,16 +132,7 @@ export async function runNativeTyping({
   return cases
 }
 
-export function validateNativeTyping({
-  path,
-  theme,
-  vim,
-  owner,
-  initialWrites,
-  initialOpened,
-  initialModelRequests,
-  stages,
-}) {
+export function validateNativeTyping({ path, theme, vim, stages }) {
   assert(['surface', 'agents'].includes(path))
   assert(['light', 'dark'].includes(theme))
   assert.equal(typeof vim, 'boolean')
@@ -160,17 +141,32 @@ export function validateNativeTyping({
     ['initial', 'typed', 'erased'],
   )
   const [initial, typed, erased] = stages
+  const { owner, presentation } = initial
+  assert(
+    presentation.visible && initial.native.alive && initial.generation && initial.stream.completed,
+  )
+  assert.equal(presentation.path, path)
+  assert.equal(presentation.theme, theme)
+  for (const field of ['remote', 'account', 'terminalId', 'sessionId'])
+    assert.equal(presentation[field], owner[field])
   for (const stage of stages) {
-    assert.deepEqual(ownerOf(stage.presentation), owner)
-    assert.deepEqual(stage.native, initial.native)
-    assert.deepEqual(stage.opened, initialOpened)
-    assert.deepEqual(stage.modelRequests, initialModelRequests)
+    assert.equal(stage.vim, vim)
+    for (const field of [
+      'presentation',
+      'owner',
+      'generation',
+      'native',
+      'requests',
+      'opened',
+      'stream',
+    ])
+      assert.deepEqual(stage[field], initial[field])
     assert.equal(stage.overlays, 0)
     assert.equal(stage.overlaySeen, false)
     assert(stage.screen.every((line) => !line.includes('fjord') || stage.label === 'typed'))
     assert.deepEqual(
       stage.keyEvents.map((event) => event.key),
-      stage.label === 'initial' ? [] : stage.label === 'typed' ? [...'fjord'] : keys,
+      stage.label === 'initial' ? [] : stage.label === 'typed' ? [...text] : keys,
     )
     assert(
       stage.keyEvents.every(
@@ -181,11 +177,11 @@ export function validateNativeTyping({
   }
   assert(typed.screen.some((line) => line.includes('fjord')))
   assert(!erased.screen.some((line) => line.includes('fjord')))
-  assert.equal(initial.writes.length, initialWrites)
-  const accepted = erased.writes.slice(initialWrites)
+  const accepted = erased.writes.slice(initial.writes.length)
+  assert.deepEqual(typed.writes, [...initial.writes, ...accepted.slice(0, text.length)])
   assert.deepEqual(
     accepted.map((write) => write.data),
-    [...'fjord', ...Array(5).fill('\x7f')],
+    [...text, ...Array(text.length).fill('\x7f')],
   )
   assert(
     accepted.every(

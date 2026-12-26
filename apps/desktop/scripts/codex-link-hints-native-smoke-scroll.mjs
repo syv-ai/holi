@@ -136,7 +136,7 @@ export async function runTranscriptScroll({
 }
 
 const steps = 8
-async function replay(current) {
+export async function replay(current) {
   const terminal = new xterm.Terminal({ ...current.geometry, allowProposedApi: true })
   try {
     await new Promise((resolve) => terminal.write(current.output, resolve))
