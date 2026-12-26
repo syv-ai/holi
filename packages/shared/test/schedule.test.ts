@@ -7,6 +7,8 @@ import {
   isScheduleFilePath,
   latestDueRun,
   MIN_SCHEDULE_GAP_MINUTES,
+  neverComesError,
+  neverStartsError,
   nextRun,
   ON_TIME_START_MINUTES,
   onTimeMoment,
@@ -112,6 +114,26 @@ describe('parseScheduleFile', () => {
     )
     expect(error(file('cron: "0 9 * * *"\nallow: Bash'))).toMatch(/list/)
     expect(error(file('cron: "0 9 * * *"', ''))).toMatch(/prompt/)
+  })
+})
+
+describe('a cron line whose date never comes', () => {
+  it('is a fault beside what the file holds when nothing else would start the automation', () => {
+    for (const cron of ['"0 0 31 2 *"', '["0 0 31 2 *", "0 0 30 2 *"]']) {
+      const dead = def(file(`cron: ${cron}\nmodel: opus`, 'Sort the inbox.'))
+      expect(dead).toMatchObject({ model: 'opus', prompt: 'Sort the inbox.' })
+      expect(neverStartsError(dead)).not.toBeNull()
+    }
+  })
+
+  it('leaves an automation running that has another line or an event', () => {
+    const beside = def(file('cron: ["0 0 31 2 *", "0 9 * * *"]'))
+    expect(nextRun(beside.when!, at(2026, 10, 9, 10))).toEqual(at(2026, 10, 10, 9))
+    expect(neverComesError(beside.when)).not.toBeNull()
+    expect(neverStartsError(beside)).toBeNull()
+    const event = def(file('cron: "0 0 31 2 *"\non:\n  - file: inbox/**'))
+    expect(event.on).toHaveLength(1)
+    expect(neverStartsError(event)).toBeNull()
   })
 })
 
@@ -225,7 +247,6 @@ describe('latestDueRun', () => {
 
   it('asks for a next time about once per halving of the time away, for each line', () => {
     const YEARS_AWAY = 3
-    const QUESTIONS_IN_A_REPEATED_HOUR = 14
     const lines = ['*/5 * * 1-6 *', '*/5 * * * *', '0 9 * * 1', '0 0 29 2 *', '30 6 1 * *']
     const when = whenOf(...lines)
     const since = at(2026, 7, 1, 10, 1)
@@ -238,7 +259,7 @@ describe('latestDueRun', () => {
     const found = latestDueRun(when, since, now, counting)
     const halvings = Math.ceil(Math.log2((now.getTime() - since.getTime()) / MINUTE))
     expect(found).toEqual(at(2026 + YEARS_AWAY, 12, 31, 22, 0))
-    expect(asked).toBeLessThanOrEqual(lines.length * (halvings + 2 + QUESTIONS_IN_A_REPEATED_HOUR))
+    expect(asked).toBeLessThanOrEqual(lines.length * (halvings + 2))
   })
 })
 

@@ -20,26 +20,38 @@ import { Loading, ReadError } from './holi-settings-parts'
 export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
   const { files, error, retry, remote } = useFiles(holi)
   const [adding, setAdding] = useState<string | null>(null)
-  const [editing, setEditing] = useState<{ index: number; text: string } | null>(null)
+  const [editing, setEditing] = useState<{
+    index: number
+    text: string
+    original: string
+    memory: string
+    hash: string
+  } | null>(null)
 
-  if (error) return <ReadError retry={retry} />
-  if (files === null) return <Loading />
+  if (files === null) return error ? <ReadError retry={retry} /> : <Loading />
+  const typing = editing !== null || (adding ?? '') !== ''
+  if (error && !typing) return <ReadError retry={retry} />
   const words = memoryWords(holi.agentRun)
   const lines = memoryLines(files.memory)
   const count = files.memory.split('\n').filter((l) => l.trim() !== '').length
   const dropped = Math.max(0, count - MEMORY_MAX_LINES)
 
-  const write = (next: string) => {
-    if (remote === null) return
-    void holiCap
-      .save(remote, { holi: holi.id, file: 'memory', text: next, expected: files.memoryHash })
-      .then(
-        (res) => {
-          if (!res.ok) onError('Its memory changed meanwhile: look again and redo that.')
-          retry()
-        },
-        (err: unknown) => onError(failed(err).message),
-      )
+  const write = (next: string, expected = files.memoryHash) => {
+    if (remote === null) return Promise.resolve(false)
+    return holiCap.save(remote, { holi: holi.path, file: 'memory', text: next, expected }).then(
+      (res) => {
+        if (!res.ok) {
+          onError('Its memory changed meanwhile. Check again, then keep or discard your edit.')
+          return false
+        }
+        retry()
+        return true
+      },
+      (err: unknown) => {
+        onError(failed(err).message)
+        return false
+      },
+    )
   }
   const tryWrite = (f: () => string) => {
     try {
@@ -51,6 +63,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {error && <ReadError retry={retry} />}
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 type-caption" role={words.readOnly ? 'note' : undefined}>
           {words.page}
@@ -70,11 +83,15 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
             if (e.key === 'Escape') setAdding(null)
             if (e.key === 'Enter' && adding.trim() !== '') {
               const fact = adding
-              setAdding('')
-              tryWrite(() => {
+              try {
                 const entry = memoryEntry(fact, memoryDate())
-                return `${files.memory.replace(/\s*$/, '')}${files.memory.trim() === '' ? '' : '\n'}${entry}\n`
-              })
+                const next = `${files.memory.replace(/\s*$/, '')}${files.memory.trim() === '' ? '' : '\n'}${entry}\n`
+                void write(next).then((saved) => {
+                  if (saved) setAdding((current) => (current === fact ? null : current))
+                })
+              } catch (err) {
+                onError(failed(err).message)
+              }
             }
           }}
           onBlur={() => {
@@ -99,16 +116,35 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
                   autoFocus
                   aria-label="Edit fact"
                   value={editing.text}
-                  onChange={(e) => setEditing({ index: line.index, text: e.target.value })}
+                  onChange={(e) => setEditing({ ...editing, text: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') setEditing(null)
                     if (e.key === 'Enter') e.currentTarget.blur()
                   }}
                   onBlur={() => {
-                    const next = editing.text
-                    setEditing(null)
-                    if (next.trim() !== '' && next !== line.text) {
-                      tryWrite(() => withLineEdited(files.memory, line.index, next, memoryDate()))
+                    const draft = editing
+                    if (draft.text.trim() === '' || draft.text === draft.original) {
+                      setEditing(null)
+                      return
+                    }
+                    try {
+                      const next = withLineEdited(
+                        draft.memory,
+                        draft.index,
+                        draft.text,
+                        memoryDate(),
+                      )
+                      void write(next, draft.hash).then((saved) => {
+                        if (saved) {
+                          setEditing((current) =>
+                            current?.text === draft.text && current.hash === draft.hash
+                              ? null
+                              : current,
+                          )
+                        }
+                      })
+                    } catch (err) {
+                      onError(failed(err).message)
                     }
                   }}
                 />
@@ -135,7 +171,15 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
                   <IconButton
                     label="Edit"
                     size="icon-xs"
-                    onClick={() => setEditing({ index: line.index, text: line.text })}
+                    onClick={() =>
+                      setEditing({
+                        index: line.index,
+                        text: line.text,
+                        original: line.text,
+                        memory: files.memory,
+                        hash: files.memoryHash,
+                      })
+                    }
                   >
                     <Pencil />
                   </IconButton>

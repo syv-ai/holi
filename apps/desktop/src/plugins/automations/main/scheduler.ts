@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { lstat, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { exactPath } from '@holi/shared/path-safety-node'
 import type { AgentProviderId } from '@holi/shared'
 import {
   describeSchedule,
   dueRun,
+  isLocalOnlyPath,
   holiSlug,
   oneLine,
   interestOf,
@@ -12,6 +14,8 @@ import {
   isScheduleFilePath,
   latestDueRun,
   MIN_SCHEDULE_GAP_MINUTES,
+  neverComesError,
+  neverStartsError,
   nextRun,
   onTimeMoment,
   parseScheduleFile,
@@ -22,9 +26,12 @@ import {
   scheduleFileText,
   scheduleSlug,
   SCHEDULES_DIR,
+  vaultRelPath,
+  filesDiffer,
   startsTooSoon,
   triggerAccountError,
   type ScheduleDef,
+  type UnreadFile,
   type ScheduleDraft,
   type RunStart,
   type Trigger,
@@ -33,10 +40,15 @@ import {
 } from '@holi/shared'
 import {
   CapabilityError,
+  DefaultAgentUnknownError,
   startMachineClock,
+  stopRunsOfRemoved,
+  within,
   type Door,
+  type EndedRuns,
   type JsonFileStore,
   type MachineClock,
+  writeAtomic,
 } from '../../../main/plugin-api'
 import {
   createTriggerRouter,
@@ -99,6 +111,7 @@ export const RUNS_KEPT = 20
 const CLOSE_POLL_MS = 2_000
 const CLOSE_POLLS = 15
 const MISSED_STOP_MS = 60_000
+const GONE_WAIT_MS = 5_000
 const SETTLE_CHECKS = 4
 const TURN_ENDS_KEPT = 200
 
@@ -114,6 +127,7 @@ export interface RunRecord {
   finishedAt?: string
   scheduledAt?: string | null
   kept?: true
+  stopped?: true
 }
 
 interface ScheduleState {
@@ -134,7 +148,9 @@ export interface ScheduleSummary {
   local: boolean
   name: string
   status: ScheduleStatus
+  waiting?: true
   error?: string
+  unread?: UnreadFile
   when?: string
   crons?: string[]
   on?: Trigger[]
@@ -192,6 +208,7 @@ const RUN_MAY_HOLD: Reads<Exclude<keyof RunRecord, RequiredKey<RunRecord> | 'sch
   cause: text,
   finishedAt: storedTime,
   kept: (raw) => raw === true,
+  stopped: (raw) => raw === true,
 }
 
 function storedMoment(raw: unknown): string | null {
@@ -257,6 +274,11 @@ interface SchedulerVault {
   root: string
 }
 
+export interface LastTurn {
+  at: number
+  brought: ReadonlyMap<string, number>
+}
+
 export interface SchedulerDeps {
   activationSignal?: AbortSignal
   store: JsonFileStore<SchedulesFile>
@@ -273,10 +295,12 @@ export interface SchedulerDeps {
     }): Promise<Launched>
     sessions(): SessionSummary[]
     stop(id: string): Promise<{ ok: true } | { ok: false; message: string }>
+    goneRuns(ids: readonly string[]): Promise<readonly string[]>
+    stopRuns(ids: readonly string[]): Promise<EndedRuns>
     watched(id: string): boolean | Promise<boolean>
     onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
   }
-  lastTurnAt?: (jobId: string) => Promise<number | null>
+  lastTurn?: (jobId: string) => Promise<LastTurn | null>
   emit(remote: string, name: string, payload: unknown): void
   holi?: HoliRuns
   workLog?: (root: string, at: Date, text: string) => Promise<void>
@@ -285,6 +309,9 @@ export interface SchedulerDeps {
   tickMs?: number
   firstTickMs?: number
   closePollMs?: number
+  stopWaitMs?: number
+  goneWaitMs?: number
+  note?: (msg: string) => void
   log?: (msg: string) => void
   warn?: (msg: string) => void
   onPowerChange(listener: (state: 'suspend' | 'resume') => void): () => void
@@ -299,6 +326,11 @@ export interface Scheduler {
   run(vault: SchedulerVault, ref: string, door?: Door): Promise<RunRecord>
   save(vault: SchedulerVault, draft: ScheduleDraft, path?: string): Promise<ScheduleSummary>
   remove(vault: SchedulerVault, ref: string): Promise<void>
+  runsStopping(jobs: readonly string[]): Promise<void>
+  runsStopped(
+    vault: SchedulerVault,
+    args: { jobs: readonly string[]; stopped: readonly string[]; holi: string },
+  ): Promise<void>
   tick(): Promise<void>
   turnEnded(jobId: string, pending?: number | null): Promise<void>
   sessionsChanged(sessions: readonly SessionSummary[]): void
@@ -309,10 +341,12 @@ export interface Scheduler {
 
 interface FileEntry {
   path: string
+  unread?: UnreadFile
   parsed: ReturnType<typeof parseScheduleFile>
   provider?: AgentProviderId
   holi?: HoliContext | { error: string }
   accountsUnavailable?: boolean
+  agentUnknown?: string
 }
 
 interface SchedulesFolder {
@@ -336,6 +370,8 @@ const errorOf = (entry: FileEntry): string | null =>
   !entry.parsed.ok
     ? entry.parsed.error
     : (scheduleFileNameError(entry.path) ??
+      neverStartsError(entry.parsed.def) ??
+      entry.agentUnknown ??
       (entry.accountsUnavailable
         ? 'Google connections are temporarily unavailable'
         : entry.holi !== undefined && 'error' in entry.holi
@@ -432,6 +468,8 @@ function addRunMergingRepeatedSkip(runs: readonly RunRecord[], record: RunRecord
   return addRun(repeatsSkip(head, record) ? rest : runs, record)
 }
 
+const isBlank = (text: string): boolean => text.trim() === ''
+
 async function readSchedules(root: string): Promise<SchedulesFolder> {
   const folder = await listSchedulesFolder(root)
   if (folder instanceof SchedulesFolderFault) return { entries: [], fault: folder }
@@ -447,18 +485,46 @@ async function readSchedules(root: string): Promise<SchedulesFolder> {
     if (shared) {
       const local = name.replace(/\.md$/, '.local.md')
       const error = `Not a schedule: a schedule is one person's and never syncs. Rename it to ${quoteIdentifier(local)}.`
-      out.push({ path, parsed: { ok: false, error } })
+      out.push({ path, parsed: { ok: false, error }, unread: { path, fix: 'file' } })
       continue
     }
-    const text = await readFile(abs, 'utf8').catch(() => null)
-    if (text === null) continue
-    out.push({ path, parsed: parseScheduleFile(text, path) })
+    const current = await exactPath(root, path)
+    const text = current === null ? null : await readFile(current, 'utf8').catch(() => null)
+    const parsed = text === null ? null : parseScheduleFile(text, path)
+    const nameError = scheduleFileNameError(path)
+    if (nameError !== null && !parsed?.ok) {
+      out.push({ path, parsed: { ok: false, error: nameError }, unread: { path, fix: 'file' } })
+      continue
+    }
+    if (text === null || parsed === null) continue
+    const lost = !parsed.ok && !isBlank(text)
+    out.push({ path, parsed, ...(lost ? { unread: { path, fix: 'text' } } : {}) })
   }
   return { entries: out, fault: null }
 }
 
+const haltOf = ({ entries, fault }: SchedulesFolder): { message: string } | null => {
+  if (fault !== null) return fault
+  const message = entries.find((e) => e.agentUnknown !== undefined)?.agentUnknown
+  return message === undefined ? null : { message }
+}
+
 const cannotRun = (entry: FileEntry, error: string): CapabilityError =>
   new CapabilityError('BAD_REQUEST', `${quoteIdentifier(entry.path)} cannot run: ${oneLine(error)}`)
+
+const notSaved = (path: string, why: string): CapabilityError =>
+  new CapabilityError('BAD_REQUEST', `${quoteIdentifier(path)} was not saved: ${why}`)
+
+function savedText(draft: ScheduleDraft, held: string | undefined, path: string): string {
+  try {
+    return Buffer.from(scheduleFileText(draft, held)).toString()
+  } catch {
+    throw notSaved(
+      path,
+      'the file repeats a value through a YAML alias, and this change removes the value. Write it out in the file, then try again.',
+    )
+  }
+}
 
 function statusOf(entry: FileEntry, state: ScheduleState | undefined): ScheduleStatus {
   if (errorOf(entry) !== null) return 'invalid'
@@ -500,6 +566,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const firing = new Set<string>()
   const closing = new Set<string>()
   const paused = new Set<string>()
+  const starting = new Map<string, Promise<RunRecord>>()
+  const removing = new Map<string, Promise<void>>()
+  const heldByHoli = new Set<string>()
+  const beingStopped = (path: string, jobId: string): boolean =>
+    removing.has(path) || heldByHoli.has(jobId)
   let activation = 0
   let disposed = false
   let awake = true
@@ -534,7 +605,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     void work.finally(() => admitted.delete(work)).catch(() => {})
     return work
   }
-  const cleanupFailures: unknown[] = []
+  const unstoppedLaunches = new Map<string, unknown>()
   const assertActive = (epoch = activation): void => {
     if (!valid(epoch))
       throw new CapabilityError('UNAVAILABLE', 'This automation activation has stopped.')
@@ -575,7 +646,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (!result.ok) throw new Error(result.message)
       return true
     } catch (error) {
-      cleanupFailures.push(error)
+      unstoppedLaunches.set(id, error)
       return false
     }
   }
@@ -621,7 +692,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   const observeFolder = (
     vault: SchedulerVault,
-    fault: SchedulesFolder['fault'],
+    fault: { message: string } | null,
     epoch: number,
   ): void => {
     if (!valid(epoch) || attached?.remote !== vault.remote) return
@@ -644,7 +715,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     epoch: number,
   ): Promise<FileEntry> {
     const folder = await readAll(vault)
-    observeFolder(vault, folder.fault, epoch)
+    observeFolder(vault, haltOf(folder), epoch)
     return find(folder, ref)
   }
 
@@ -663,6 +734,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       !needsGoogle || deps.googleAccounts === undefined
         ? null
         : await deps.googleAccounts(vault).catch(() => null)
+    const agent = await deps.provider(vault.root).then(
+      (provider) => ({ provider }),
+      (error: unknown) => {
+        if (error instanceof DefaultAgentUnknownError) return { agentUnknown: error.message }
+        throw error
+      },
+    )
     return Promise.all(
       entries.map(async (e) => {
         if (e.parsed.ok && accounts !== null) {
@@ -679,7 +757,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           e = { ...e, accountsUnavailable: true }
         const id = e.parsed.ok ? e.parsed.def.holi : undefined
         if (!e.parsed.ok) return e
-        if (id === undefined) return { ...e, provider: await deps.provider(vault.root) }
+        if (id === undefined || 'agentUnknown' in agent) return { ...e, ...agent }
         const holi =
           deps.holi === undefined
             ? { error: HOLIS_OFF }
@@ -708,14 +786,22 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const base = {
       path: entry.path,
       slug: scheduleSlug(entry.path),
-      local: entry.path.includes('.local.'),
+      local: isLocalOnlyPath(entry.path),
       status,
+      ...(entry.agentUnknown === undefined || state?.approved === undefined
+        ? {}
+        : { waiting: true as const }),
       runs,
       ...(state?.lastRun === undefined ? {} : { lastRun: state.lastRun }),
       ...(session === undefined ? {} : { live: { id: session.id, state: session.state } }),
     }
     if (!entry.parsed.ok)
-      return { ...base, name: scheduleSlug(entry.path), error: entry.parsed.error }
+      return {
+        ...base,
+        name: scheduleSlug(entry.path),
+        error: entry.parsed.error,
+        ...(entry.unread === undefined ? {} : { unread: entry.unread }),
+      }
     const def = entry.parsed.def
     const since = new Date(state?.lastRun ?? state?.approvedAt ?? at.toISOString())
     const waiting = def.when?.kind === 'at' ? dueRun(def.when, since, at) : null
@@ -746,8 +832,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function list(vault: SchedulerVault): Promise<ScheduleList> {
     const epoch = activation
-    const [{ entries, fault }, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
-    observeFolder(vault, fault, epoch)
+    const [folder, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
+    const { entries, fault } = folder
+    observeFolder(vault, haltOf(folder), epoch)
     if (fault !== null) return { fault: fault.fault, message: fault.message }
     const live = attached?.remote === vault.remote ? deps.sessions.sessions() : []
     const at = now()
@@ -773,7 +860,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   ): Promise<RunRecord> {
     const { trigger, floored, due, held } = start
     const launchOwned = (): boolean =>
-      valid(epoch) && (generations.get(entry.path) ?? 0) === generation
+      valid(epoch) && !removing.has(entry.path) && (generations.get(entry.path) ?? 0) === generation
     const admittedNow = (): boolean =>
       launchOwned() && (scheduled === undefined || (awake && continuity === scheduled.continuity))
     const def = entry.parsed.def
@@ -889,7 +976,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const requestedModel = def.model ?? holi?.model
     const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
     if (!(await stillApproved().catch(() => false)) || !admittedNow())
-      return { at: at.toISOString(), trigger, outcome: 'skipped' }
+      return {
+        at: at.toISOString(),
+        trigger,
+        outcome: 'skipped',
+        message: 'Schedule was cancelled.',
+      }
     at = now()
     const admissionLive = deps.sessions.sessions()
     if (scheduled !== undefined && missedWindow(def, due, at, awakeSince))
@@ -950,6 +1042,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return recordRun(record)
   }
 
+  const startRun = (...args: Parameters<typeof fire>): Promise<RunRecord> => {
+    const { path } = args[1]
+    const run = fire(...args)
+    starting.set(path, run)
+    return run.finally(() => starting.delete(path))
+  }
+
   async function recordLate(vault: SchedulerVault, path: string): Promise<void> {
     const waiting = unrecorded.get(path)
     if (waiting === undefined) return
@@ -996,33 +1095,40 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   async function settleRun(path: string): Promise<void> {
     const run = settling.get(path)
     if (run === undefined) return
-    const end =
-      run.turnEnd === undefined || deps.lastTurnAt === undefined
-        ? null
-        : await deps.lastTurnAt(run.jobId).catch(() => null)
+    const last = (await deps.lastTurn?.(run.jobId).catch(() => null)) ?? null
     if (settling.get(path) !== run) return
-    if (end !== null && run.turnEnd !== undefined && end >= run.turnEnd) {
-      settling.delete(path)
-      const held = router.settle(path, { from: run.from, to: end }, now().getTime())
-      if (held > 0) log(`${path}: ${held} file(s) changed during run ${run.jobId} by someone else`)
-      return
-    }
-    const waiting = run.turnEnd !== undefined && deps.lastTurnAt !== undefined
-    if (waiting && ++run.checks < SETTLE_CHECKS) return
+    const ended = last !== null && run.turnEnd !== undefined && last.at >= run.turnEnd
+    if (!ended && deps.lastTurn !== undefined && ++run.checks < SETTLE_CHECKS) return
     settling.delete(path)
-    router.settle(path, null, now().getTime())
+    const held = router.settle(
+      path,
+      last === null
+        ? null
+        : { from: run.from, to: ended ? last.at : Infinity, brought: last.brought },
+      now().getTime(),
+    )
+    if (held > 0) log(`${path}: ${held} file(s) changed during run ${run.jobId} by someone else`)
   }
 
-  async function finish(vault: SchedulerVault, path: string, jobId: string, kept: boolean) {
+  async function finish(
+    vault: SchedulerVault,
+    path: string,
+    jobId: string,
+    how: { kept: true } | { stopped: true; message: string } | null,
+  ) {
     const { remote } = vault
     await recordLate(vault, path)
     const at = now().toISOString()
+    let open = false
     const file = await changeState(remote, path, (s) => ({
       ...s,
-      runs: s.runs.map((r) =>
-        r.jobId === jobId ? { ...r, finishedAt: at, ...(kept ? { kept: true as const } : {}) } : r,
-      ),
+      runs: s.runs.map((r) => {
+        if (r.jobId !== jobId || r.finishedAt !== undefined) return r
+        open = true
+        return { ...r, finishedAt: at, ...how }
+      }),
     }))
+    if (!open) return
     router.running(path, false)
     const started = file[remote]?.[path]?.runs.find((r) => r.jobId === jobId)?.at
     settling.set(path, {
@@ -1033,13 +1139,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     })
     turnEnds.delete(jobId)
     await settleRun(path)
-    log(`${path}: run ${jobId} finished${kept ? ', left open' : ', closed'}`)
-    await logRun(
-      vault.root,
-      await nameOf(vault.root, path),
-      path,
-      kept ? 'done, left open' : 'done',
-    )
+    const outcome = how === null ? 'done' : 'message' in how ? how.message : 'done, left open'
+    log(`${path}: run ${jobId} ended: ${outcome}`)
+    await logRun(vault.root, await nameOf(vault.root, path), path, outcome)
     changed(remote)
   }
 
@@ -1070,6 +1172,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     })
   }
 
+  const goneOf = async (ids: readonly string[]): Promise<ReadonlySet<string>> => {
+    if (ids.length === 0) return new Set()
+    const gone = await within(deps.sessions.goneRuns(ids), deps.goneWaitMs ?? GONE_WAIT_MS).catch(
+      (error: unknown) => {
+        log(`asking which runs have ended failed: ${String(error)}`)
+        return [] as const
+      },
+    )
+    return new Set(gone === 'late' ? [] : gone)
+  }
+
   async function closeWhenDone(jobId: string, pending: number | null = null): Promise<void> {
     const vault = attached
     const epoch = activation
@@ -1081,10 +1194,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (pending !== null) paused.delete(jobId)
     const path = await runOf(vault.remote, jobId)
     if (attached !== vault || !valid(epoch) || path === null || closing.has(jobId)) return
+    if (beingStopped(path, jobId)) return
     closing.add(jobId)
     try {
       for (let i = 0; i < CLOSE_POLLS; i++) {
-        if (attached !== vault || !valid(epoch)) return
+        if (attached !== vault || !valid(epoch) || beingStopped(path, jobId)) return
         const session = deps.sessions.sessions().find((s) => s.id === jobId)
         if (session?.outcome === 'failed' || session?.outcome === 'aborted') {
           return await failRun(
@@ -1094,15 +1208,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
             session.error ?? `The session ${session.outcome}.`,
           )
         }
-        if (session === undefined) return await finish(vault, path, jobId, false)
+        if (session === undefined) {
+          const gone = await goneOf([jobId])
+          if (attached !== vault || !valid(epoch) || beingStopped(path, jobId)) return
+          return gone.has(jobId) ? await finish(vault, path, jobId, null) : undefined
+        }
         if (session.state === 'needs-you') return
         if (session.state === 'idle') {
           const isWatched = await deps.sessions.watched(jobId)
           if (attached !== vault || !valid(epoch)) return
-          if (isWatched) return await finish(vault, path, jobId, true)
+          if (isWatched) return await finish(vault, path, jobId, { kept: true })
           const stopped = await deps.sessions.stop(jobId)
           if (attached !== vault || !valid(epoch)) return
-          if (stopped.ok) return await finish(vault, path, jobId, false)
+          if (stopped.ok) return await finish(vault, path, jobId, null)
           log(`${path}: could not close run ${jobId}: ${stopped.message}`)
           return
         }
@@ -1128,18 +1246,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     at: Date,
   ): Promise<void> {
     const live = deps.sessions.sessions()
-    for (const s of Object.values(state)) {
-      for (const run of s.runs) {
-        if (run.jobId === undefined || run.outcome !== 'started' || run.finishedAt !== undefined) {
-          continue
-        }
-        if (paused.has(run.jobId) || closing.has(run.jobId)) continue
-        if (at.getTime() - new Date(run.at).getTime() < MISSED_STOP_MS) continue
-        const session = live.find((l) => l.id === run.jobId)
-        if (session !== undefined && session.state !== 'idle') continue
-        if (attached !== vault) return
-        await closeWhenDone(run.jobId)
-      }
+    const missed = Object.values(state).flatMap((s) =>
+      s.runs.flatMap(({ jobId, outcome, finishedAt, at: startedAt }) => {
+        if (jobId === undefined || outcome !== 'started' || finishedAt !== undefined) return []
+        if (paused.has(jobId) || closing.has(jobId)) return []
+        if (at.getTime() - new Date(startedAt).getTime() < MISSED_STOP_MS) return []
+        const session = live.find((l) => l.id === jobId)?.state
+        return session === undefined || session === 'idle' ? [{ jobId, session }] : []
+      }),
+    )
+    const gone = await goneOf(missed.flatMap((r) => (r.session === undefined ? [r.jobId] : [])))
+    for (const { jobId, session } of missed) {
+      if (attached !== vault) return
+      if (session === 'idle' || gone.has(jobId)) await closeWhenDone(jobId)
     }
   }
 
@@ -1156,9 +1275,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       await recordLate(vault, path).catch((err: unknown) =>
         log(`${path}: run not recorded yet: ${String(err)}`),
       )
-    const [{ entries, fault }, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
+    const [folder, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
+    const { entries } = folder
     if (!valid(epoch) || attached !== vault || !continuouslyAwake()) return
-    observeFolder(vault, fault, epoch)
+    observeFolder(vault, haltOf(folder), epoch)
     const at = now()
     await closeMissed(vault, state, at).catch((err: unknown) =>
       log(`closing missed runs failed: ${String(err)}`),
@@ -1199,7 +1319,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       firing.add(entry.path)
       try {
-        await fire(
+        await startRun(
           vault,
           entry as ValidEntry,
           { trigger: 'schedule', floored: true, due: late },
@@ -1226,6 +1346,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     admittedGenerations: ReadonlyMap<string, number>,
     admittedContinuity: number,
   ): Promise<void> {
+    if (entries.some((e) => e.agentUnknown !== undefined)) return
     const state = await stateOf(vault.remote)
     if (!valid(epoch) || attached !== vault || !awake || continuity !== admittedContinuity) return
     const retained = entries.filter(
@@ -1266,7 +1387,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         const told: { batch?: Batch } = {}
         const held = (): Batch => (told.batch = router.batch(entry.path))
         try {
-          const record = await fire(
+          const record = await startRun(
             vault,
             entry,
             { trigger: 'event', floored: true, due: at, held },
@@ -1294,6 +1415,63 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         momentsSince: { ...x.momentsSince, ...iso },
       }))
     }
+  }
+
+  async function stopRunsOf(vault: SchedulerVault, entry: FileEntry): Promise<void> {
+    const { path } = entry
+    const name = entry.parsed.ok ? entry.parsed.def.name : scheduleSlug(path)
+    const launch = starting.get(path)
+    await stopRunsOfRemoved({
+      name,
+      path,
+      verb: 'deleted',
+      starting: launch === undefined ? [] : [launch],
+      runs: async () => {
+        const live = deps.sessions.sessions()
+        return ((await stateOf(vault.remote))[path]?.runs ?? []).flatMap((run) => {
+          if (run.outcome !== 'started' || run.jobId === undefined) return []
+          const session = sessionOf(run, live)?.state
+          return [
+            {
+              id: run.jobId,
+              ...(run.finishedAt === undefined ? {} : { finishedAt: run.finishedAt }),
+              ...(session === undefined ? {} : { session }),
+            },
+          ]
+        })
+      },
+      stop: (ids) => deps.sessions.stopRuns(ids),
+      stopped: async (ids) => {
+        for (const id of ids) {
+          await finish(vault, path, id, {
+            stopped: true,
+            message: 'Stopped to delete the automation.',
+          })
+          deps.note?.(`Stopped a run of ${quoteIdentifier(name)} to delete the automation.`)
+        }
+      },
+      ...(deps.stopWaitMs === undefined ? {} : { waitMs: deps.stopWaitMs }),
+    })
+  }
+
+  async function removeEntry(
+    vault: SchedulerVault,
+    entry: FileEntry,
+    epoch: number,
+  ): Promise<void> {
+    generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
+    await stopRunsOf(vault, entry)
+    assertActive(epoch)
+    for (const { jobId } of (await stateOf(vault.remote))[entry.path]?.runs ?? [])
+      if (jobId !== undefined) unstoppedLaunches.delete(jobId)
+    await rm(join(vault.root, entry.path), { force: true })
+    launchedAt.delete(entry.path)
+    unrecorded.delete(entry.path)
+    await deps.store.update((file) => {
+      const { [entry.path]: _gone, ...rest } = file[vault.remote] ?? {}
+      return { ...file, [vault.remote]: rest }
+    })
+    changed(vault.remote)
   }
 
   const api: Scheduler = {
@@ -1338,6 +1516,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       routed = []
       launchedAt.clear()
       unrecorded.clear()
+      heldByHoli.clear()
       settling.clear()
       router.keep(new Set())
       void machineClock?.stop()
@@ -1360,6 +1539,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           runOf(vault.remote, session.id)
             .then((path) => {
               if (path === null || !valid(epoch) || attached !== vault) return
+              if (beingStopped(path, session.id)) return
               return failRun(
                 vault,
                 path,
@@ -1382,7 +1562,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (attached === null) return
       const before = lastScan
       lastScan = snapshot
-      if (before === null || !routed.some((r) => r.on.some((t) => t.source === 'file'))) return
+      if (before === null) return
+      if (filesDiffer(before, snapshot, SCHEDULES_DIR)) changed(attached.remote)
+      if (!routed.some((r) => r.on.some((t) => t.source === 'file'))) return
       const at = now().getTime()
       for (const event of fileEvents(before, snapshot)) router.hear(event, routed, at)
     },
@@ -1395,8 +1577,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       for (const wake of [...sleepers]) wake()
       deps.activationSignal?.removeEventListener('abort', abort)
       while (admitted.size > 0) await Promise.allSettled([...admitted])
-      if (cleanupFailures.length)
-        throw new AggregateError(cleanupFailures, 'Failed to clean up automation launches.')
+      if (unstoppedLaunches.size > 0)
+        throw new AggregateError(
+          unstoppedLaunches.values(),
+          'Failed to clean up automation launches.',
+        )
     },
 
     async enable(vault, ref, seen) {
@@ -1507,7 +1692,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       firing.add(entry.path)
       try {
         return await track(
-          fire(
+          startRun(
             vault,
             entry as ValidEntry,
             { trigger: 'manual', floored: door !== 'ui', due: now() },
@@ -1552,21 +1737,52 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (path !== undefined && before === undefined) {
         throw new CapabilityError('NOT_FOUND', `${target} is gone`)
       }
-      const text = Buffer.from(scheduleFileText(draft, before)).toString()
+      const held = before === undefined || isBlank(before) ? undefined : before
+      const previous = held === undefined ? undefined : parseScheduleFile(held, target)
+      if (previous?.ok === false) {
+        throw notSaved(
+          target,
+          `Holi cannot read what the file holds now, and saving would replace it. Correct the file as text, then try again. ${oneLine(previous.error)}`,
+        )
+      }
+      const text = savedText(draft, held, target)
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
+      const never = neverComesError(parsed.def.when)
+      if (never !== null) throw new CapabilityError('BAD_REQUEST', never)
       assertActive(epoch)
-      const previous = before === undefined ? undefined : parseScheduleFile(before, target)
       if (
-        !previous?.ok ||
+        previous === undefined ||
         scheduleApprovalText(previous.def) !== scheduleApprovalText(parsed.def)
       ) {
         generations.set(target, (generations.get(target) ?? 0) + 1)
         router.reset(target)
       }
-      await mkdir(join(vault.root, SCHEDULES_DIR), { recursive: true })
-      assertActive(epoch)
-      await writeFile(file, text, before === undefined ? { flag: 'wx' } : {})
+      if (
+        previous?.ok &&
+        neverStartsError(previous.def) !== null &&
+        neverStartsError(parsed.def) === null
+      ) {
+        await changeState(vault.remote, target, ({ runs, lastRun }) => ({
+          runs,
+          ...(lastRun === undefined ? {} : { lastRun }),
+        }))
+      }
+      const assertCurrent = async () => {
+        assertActive(epoch)
+        const current = await exactPath(vault.root, target!)
+        if (current === null || current !== file)
+          throw new CapabilityError('BAD_REQUEST', `${target} is reached through a link`)
+        if (before === undefined) {
+          const info = await lstat(file).catch(() => null)
+          if (info !== null) throw new CapabilityError('BAD_REQUEST', `${target} already exists`)
+          return
+        }
+        const currentText = await readFile(file, 'utf8').catch(() => null)
+        if (currentText !== before)
+          throw new CapabilityError('BAD_REQUEST', `${target} changed while it was being saved`)
+      }
+      await writeAtomic(vault.root, vaultRelPath(target!), text, assertCurrent)
       changed(vault.remote)
       const [[written], state] = await Promise.all([
         resolveAll(vault, [{ path: target, parsed }]),
@@ -1583,15 +1799,30 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const entry = find(folder, ref)
       await deps.store.read()
       assertActive(epoch)
-      generations.set(entry.path, (generations.get(entry.path) ?? 0) + 1)
-      launchedAt.delete(entry.path)
-      unrecorded.delete(entry.path)
-      await rm(join(vault.root, entry.path), { force: true })
-      await deps.store.update((file) => {
-        const { [entry.path]: _gone, ...rest } = file[vault.remote] ?? {}
-        return { ...file, [vault.remote]: rest }
-      })
-      changed(vault.remote)
+      const under = removing.get(entry.path)
+      if (under !== undefined) return under
+      const removal = removeEntry(vault, entry, epoch).finally(() => removing.delete(entry.path))
+      removing.set(entry.path, removal)
+      return removal
+    },
+
+    async runsStopping(jobs) {
+      for (const job of jobs) heldByHoli.add(job)
+    },
+
+    async runsStopped(vault, { jobs, stopped, holi }) {
+      try {
+        for (const job of stopped) {
+          const path = await runOf(vault.remote, job)
+          if (path === null || removing.has(path)) continue
+          await finish(vault, path, job, {
+            stopped: true,
+            message: `Stopped to remove the Holi ${quoteIdentifier(holi)}.`,
+          })
+        }
+      } finally {
+        for (const job of jobs) heldByHoli.delete(job)
+      }
     },
 
     async tick() {
@@ -1614,5 +1845,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     run: (...args) => own(() => api.run(...args)),
     save: (...args) => own(() => api.save(...args)),
     remove: (...args) => own(() => api.remove(...args)),
+    runsStopping: (...args) => own(() => api.runsStopping(...args)),
+    runsStopped: (...args) => own(() => api.runsStopped(...args)),
   }
 }

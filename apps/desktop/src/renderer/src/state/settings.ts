@@ -1,6 +1,6 @@
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useRef } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import {
   PLUGINS_FILE,
   PLUGINS_LOCAL_FILE,
@@ -139,6 +139,8 @@ export const loadedAgentProviderAtom = atom(
   (get) => get(activeVaultSettingsAtom)?.agentProvider ?? null,
 )
 
-export const agentProviderSettingAtom = atom(
-  (get) => get(loadedAgentProviderAtom) ?? VAULT_SETTING_DEFAULTS.agentProvider,
+export const agentProviderSettingAtom = atom((get) =>
+  get(activeVaultSettingsAtom)?.defaultAgentFault === undefined
+    ? (get(loadedAgentProviderAtom) ?? VAULT_SETTING_DEFAULTS.agentProvider)
+    : null,
 )

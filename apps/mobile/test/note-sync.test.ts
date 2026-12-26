@@ -110,6 +110,7 @@ it('retains a conflicting integration and never publishes over it', async () => 
     baseOID: 'base',
   }))
   await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
+    syncFailure: 'conflict',
     refusal: { code: 'retained-merge' },
   })
   expect(f.calls).not.toContain('publish')
@@ -150,7 +151,46 @@ it('reports pending worktree changes and preserves observer failures after publi
   f.setStatus(async () => {
     throw new Error('observer failed')
   })
-  await expect(f.drafts.sync(metadata)).rejects.toThrow('observer failed')
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
+    message: 'observer failed',
+    syncFailure: 'local',
+  })
+})
+
+it('classifies native transport refusals as offline and unrelated failures as local', async () => {
+  const f = await fixture()
+  f.setFetch(async () => {
+    throw Object.assign(new Error('fetch unavailable'), {
+      refusal: { code: 'transport', message: 'fetch unavailable' },
+    })
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
+    message: 'fetch unavailable',
+    syncFailure: 'transport',
+  })
+  f.setFetch(async () => {
+    throw new Error('fetch was refused')
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({ syncFailure: 'local' })
+  f.setFetch(async () => {})
+  f.setPublish(async () => {
+    throw Object.assign(new Error('push unavailable'), {
+      refusal: { code: 'transport', message: 'push unavailable' },
+    })
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
+    message: 'push unavailable',
+    syncFailure: 'transport',
+  })
+  f.setPublish(async () => {
+    throw Object.assign(new Error('Write access to repository not granted'), {
+      refusal: { code: 'permission', message: 'Write access to repository not granted' },
+    })
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
+    syncFailure: 'permission',
+    refusal: { code: 'permission' },
+  })
 })
 
 it('rejects invalid metadata before checkpoint or network effects', async () => {
@@ -299,4 +339,28 @@ it('preserves a permission refusal and the local checkpoint instead of reporting
     'local work survives denied publication',
   )
   expect(draft.getState().dirty).toBe(false)
+})
+
+it('keeps an unpublished checkpoint pending across restart until publication succeeds', async () => {
+  const f = await fixture()
+  const draft = await f.drafts.open('a.md')
+  draft.change('Offline edit')
+  f.setFetch(async () => {
+    throw Object.assign(new Error('offline'), { refusal: { code: 'transport' } })
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({ syncFailure: 'transport' })
+  const reopened = f.create()
+  expect(reopened.hasPendingDrafts()).toBe(true)
+  f.setFetch(async () => {})
+  await reopened.sync(metadata)
+  expect(f.create().hasPendingDrafts()).toBe(false)
+})
+
+it('reports a retained conflict again when checkpointing a retry is refused', async () => {
+  const f = await fixture()
+  f.commit.mockRejectedValue(
+    Object.assign(new Error('retained'), { refusal: { code: 'retained-merge' } }),
+  )
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({ syncFailure: 'conflict' })
+  expect(f.calls).not.toContain('publish')
 })

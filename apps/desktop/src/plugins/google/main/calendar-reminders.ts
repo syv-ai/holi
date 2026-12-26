@@ -92,6 +92,7 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
   const log =
     deps.log ?? ((message: string) => console.warn('[google calendar reminders] ' + message))
   let closed = false
+  const closing = new AbortController()
   let timer: ReturnType<typeof setInterval> | null = null
   let pending: Promise<void> | null = null
   let rerun = false
@@ -168,6 +169,7 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
               timeMax: new Date(at + WINDOW + MINUTE).toISOString(),
             },
             settings.calendars,
+            closing.signal,
           )
           if (!(await valid())) continue
           for (const event of events) {
@@ -249,6 +251,7 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
     async close() {
       if (closed) return
       closed = true
+      closing.abort(new Error('Calendar reminders stopped'))
       unlisten()
       if (timer !== null) clearTimer(timer)
       timer = null

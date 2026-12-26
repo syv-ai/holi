@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { VaultEntry } from '@holi/shared'
+import { holiWebLink, type VaultEntry } from '@holi/shared'
 import { openHoliLink } from '../src/main/holi-link-opener'
 
 const roots: string[] = []
@@ -90,6 +90,18 @@ test('opens the HTTPS sharing format through the same authoritative checks', asy
     ),
   ).resolves.toEqual({ ok: true })
   expect(showPath).toHaveBeenCalledWith(entry.remote, 'notes/Topic.md', { heading: 'the-heading' })
+})
+
+test('opens a file and a folder whose names are stored decomposed, by the name on disk', async () => {
+  const { vault, deps, entry, showPath } = await fixture()
+  const folder = 'M\u00f8der p\u00e5 \u00e5en'.normalize('NFD')
+  const file = `${folder}/${'\u00c5rsplan.md'.normalize('NFD')}`
+  await mkdir(join(vault, folder))
+  await writeFile(join(vault, file), '# Plan\n')
+  await openHoliLink(holiWebLink({ remote: entry.remote, path: file }), deps)
+  expect(showPath).toHaveBeenLastCalledWith(entry.remote, file, {})
+  await openHoliLink(holiWebLink({ remote: entry.remote, path: folder }), deps)
+  expect(showPath).toHaveBeenLastCalledWith(entry.remote, folder, { kind: 'directory' })
 })
 
 test('matches remote case and forwards path and heading to the shared route', async () => {

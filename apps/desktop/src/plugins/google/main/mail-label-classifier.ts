@@ -1,5 +1,5 @@
 import type { AgentProviderId } from '@holi/shared'
-import { readVaultSettings, type PluginCtx } from '../../../main/plugin-api'
+import { readDefaultAgent, type PluginCtx } from '../../../main/plugin-api'
 import type { GoogleAccountsManager } from './accounts'
 import { accountApi } from './account-api'
 import { GoogleApiError } from './api'
@@ -136,24 +136,8 @@ export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
     if (!binding || !live()) return
     const current = () => live() && binding.isCurrent()
     const preferences = await deps.labels.preferences(connectionId)
-    const provider = await deps.provider()
-    const eligible = preferences.automatic && preferences.enabled.length > 0
-    const valid = async () => {
-      if (!current()) return false
-      const fresh = await deps.labels.preferences(connectionId)
-      const freshProvider = await deps.provider()
-      const rebound = await deps.bind(connectionId)
-      return (
-        current() &&
-        rebound?.revision === binding.revision &&
-        rebound.isCurrent() &&
-        fresh.classificationRevision === preferences.classificationRevision &&
-        freshProvider === provider &&
-        eligible
-      )
-    }
     const state = await deps.state.read(connectionId)
-    if (!eligible) {
+    if (!preferences.automatic || preferences.enabled.length === 0) {
       if (current())
         await deps.state.update(
           (s) => {
@@ -166,6 +150,20 @@ export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
           current,
         )
       return
+    }
+    const provider = await deps.provider()
+    const valid = async () => {
+      if (!current()) return false
+      const fresh = await deps.labels.preferences(connectionId)
+      const freshProvider = await deps.provider()
+      const rebound = await deps.bind(connectionId)
+      return (
+        current() &&
+        rebound?.revision === binding.revision &&
+        rebound.isCurrent() &&
+        fresh.classificationRevision === preferences.classificationRevision &&
+        freshProvider === provider
+      )
     }
     const baseline = async (enabledAt: number) => {
       const profile = await binding.api.get<{ historyId?: string }>(`${BASE}/profile`)
@@ -431,21 +429,15 @@ export async function startMailLabelClassifier({
         isCurrent: binding.isCurrent,
         api: {
           get: (path, params) =>
-            api().get(
-              path,
-              params,
-              async () => {
-                ctx.activationSignal.throwIfAborted()
-                if (!binding.isCurrent()) throw new Error('Mail account changed')
-              },
-              { signal: ctx.activationSignal },
-            ),
+            api(ctx.activationSignal).get(path, params, async () => {
+              if (!binding.isCurrent()) throw new Error('Mail account changed')
+            }),
         },
       }
     },
     labels,
     state: createMailLabelClassifierState(ctx.userData),
-    provider: async () => (await readVaultSettings(ctx.root)).agentProvider,
+    provider: () => readDefaultAgent(ctx.root),
     run: (input) => runMailLabelAgent({ ctx, ...input }),
     signal: ctx.activationSignal,
     vault: ctx.remote,
@@ -457,6 +449,7 @@ export async function startMailLabelClassifier({
     paused.has(ctx)
       ? Promise.resolve()
       : classifier.poll().catch((error: unknown) => {
+          if (ctx.activationSignal.aborted) return
           const count = error instanceof AggregateError ? error.errors.length : 1
           ctx.log('warn', `Mail classification failed for ${count} connection(s)`)
         })

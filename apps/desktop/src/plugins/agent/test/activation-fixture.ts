@@ -511,6 +511,7 @@ export async function rig(
         root,
         pause: () => pause(remote),
         resume: () => resume(remote),
+        syncUnderHold: async () => null,
         drainSync: async () => {},
         repo: {
           head: async () => {
@@ -619,6 +620,7 @@ export async function rig(
         },
         pause: () => pause(remote),
         resume: () => resume(remote),
+        syncUnderHold: async () => null,
         drainSync: async () => {},
         repo: {
           head: async () =>
@@ -639,6 +641,7 @@ export async function rig(
     root: roots[remote],
     pause: () => pause(remote),
     resume: () => resume(remote),
+    syncUnderHold: async () => null,
     drainSync: async () => {},
     commitNow: async () => commit(roots[remote]),
     repo: {

@@ -111,6 +111,15 @@ export const googleMain: MainPlugin = {
       ctx.userData,
       createPermissionReceipts(ctx.userData),
     )
+    const sendingNow = new Set<Promise<unknown>>()
+    const sendNow: typeof scheduledSends.sendNow = (remote, id) => {
+      const sending = scheduledSends.sendNow(remote, id, ctx.activationSignal)
+      const settled: Promise<unknown> = Promise.allSettled([sending]).then(() =>
+        sendingNow.delete(settled),
+      )
+      sendingNow.add(settled)
+      return sending
+    }
     const capabilities = googleCapabilities({
       accounts,
       mailLabels,
@@ -124,7 +133,7 @@ export const googleMain: MainPlugin = {
       getWindow: ctx.window,
       dataFor,
       dataForSession,
-      scheduledSends,
+      scheduledSends: { ...scheduledSends, sendNow },
       sendQuestion: sendQuestion(ctx.call),
       mailAttention: attention,
       settings: {
@@ -147,7 +156,7 @@ export const googleMain: MainPlugin = {
           data,
           api: accountApi(binding.session.accountSub, (sub) =>
             accounts.sessionForSub(sub) === session ? session : null,
-          )(),
+          )(ctx.activationSignal),
           isCurrent: async () => binding.isCurrent(),
         }
       },
@@ -229,7 +238,7 @@ export const googleMain: MainPlugin = {
       ctx.activationSignal.removeEventListener('abort', onAbort)
       disposeGoogleCapabilities(capabilities)
       stopScheduled()
-      await Promise.all([stopTriggers(), stopLabels(), scheduledClock.stop()])
+      await Promise.all([stopTriggers(), stopLabels(), scheduledClock.stop(), ...sendingNow])
       await localEventUploads.dispose()
       await attention.stop()
     }

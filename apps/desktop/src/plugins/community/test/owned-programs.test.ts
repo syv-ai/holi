@@ -1397,6 +1397,7 @@ async function coreHostedCommunity(userData: string) {
       remote,
       pause() {},
       resume() {},
+      syncUnderHold: async () => null,
       drainSync: async () => {},
       commitNow: async () => null,
       repo: { head: async () => null },

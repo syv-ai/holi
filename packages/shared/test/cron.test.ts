@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { CronError, describeCron, nextCronTime, parseCron, shortestGapMinutes } from '../src/cron'
+import {
+  CronError,
+  describeCron,
+  neverComes,
+  nextCronTime,
+  parseCron,
+  shortestGapMinutes,
+} from '../src/cron'
 
 const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi)
 
@@ -55,6 +62,37 @@ describe('nextCronTime', () => {
 
   it('answers null for a date that never comes', () => {
     expect(nextCronTime(parseCron('0 0 30 2 *'), at(2026, 1, 1))).toBeNull()
+  })
+
+  it('finds a leap day, across a century without one', () => {
+    const leapDay = parseCron('0 0 29 2 *')
+    expect(nextCronTime(leapDay, at(2026, 3, 1))).toEqual(at(2028, 2, 29))
+    expect(nextCronTime(leapDay, at(2096, 2, 29))).toEqual(at(2104, 2, 29))
+  })
+
+  it('looks at months, not minutes, for a date that is rare or never comes', () => {
+    for (const line of ['0 0 31 2 *', '0 0 29 2 *', '*/5 * 30 2 *']) {
+      let asked = 0
+      class CountedMonths extends Set<number> {
+        override has(month: number): boolean {
+          asked++
+          return super.has(month)
+        }
+      }
+      const cron = parseCron(line)
+      nextCronTime({ ...cron, months: new CountedMonths(cron.months) }, at(2096, 2, 29))
+      const monthsBetweenLeapDays = 8 * 12
+      expect(asked).toBeLessThanOrEqual(2 * (monthsBetweenLeapDays + 1))
+    }
+  })
+})
+
+describe('neverComes', () => {
+  it('is true only of a day no named month has', () => {
+    const never = ['0 0 31 2 *', '0 0 30,31 2 *', '0 9 31 2,4,6,9,11 *']
+    const rare = ['0 0 29 2 *', '0 0 29 2 1', '0 0 31 2 1', '0 0 31 2,3 *', '0 9 * * *']
+    expect(never.filter((line) => !neverComes(parseCron(line)))).toEqual([])
+    expect(rare.filter((line) => neverComes(parseCron(line)))).toEqual([])
   })
 })
 

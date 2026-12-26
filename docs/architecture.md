@@ -110,7 +110,16 @@ are native pages above the current browser page, so Back returns to the same pag
 replacing vault identity resets browser navigation. A cancelled iOS edge swipe leaves
 the current page and its pending note read intact. Committed departure cancels the read,
 and a vault switch disposes the old browser. Collections refresh their metadata on return
-without replacing their lists. The note page offers explicit on-device summaries of the
+without replacing their lists. Settings exposes explicit sync, retry and cancellation for
+the selected remote and branch. It observes retained drafts and working-copy state locally,
+including after restore, but never starts sync automatically. Sync uses the same note-draft
+coordinator queue for checkpoint, fetch, integration, publication and final status; cancellation
+keeps that operation owned until native work settles. A pending marker for the remote
+and branch survives a restart after checkpointing, even when the working tree is clean.
+Only confirmed publication and final status clear the marker. Offline, denied write
+access, retained conflicts, pending work and completion remain distinct. Sync never
+resolves conflicts.
+The note page offers explicit on-device summaries of the
 unsaved body and explanations of a selected passage. Explanation captures the current
 native selection and unsaved editor body at invocation, validates their match, and sends
 only the selected text as data. Both use the shared bounded one-shot request lifetime and
@@ -174,6 +183,25 @@ history and confirmed publication; newer drafts or working-copy changes remain p
 and it does not claim permanent remote freshness. Nothing runs automatically. See
 [ADR 0032](adr/0032-mobile-note-draft-checkpoints.md) and
 [ADR 0037](adr/0037-mobile-note-draft-publication.md).
+
+The coordinator queues read-only `inspectMerge()` and `readMergeSide(id, path, side)`
+with opens, publication and relocation. The checked managed working copy supplies
+retained conflict evidence without flushing drafts or committing changes. Its
+`openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
+base, ours and theirs stages are present, same-path regular text and the working bytes
+match ours. It checks each immutable stage and the exact working bytes before
+creating a handle. These records use the existing version-3 settings key and candidate
+publication protocol while leaving body-projection records unchanged. Resolution saves
+retain BOM and newline projection evidence, reject NUL or invalid UTF-8, and recheck the
+merge identity before publishing. Changing draft modes retires the previous editor
+instead of forwarding edits. `prepareResolution(mergeId)` converts body drafts on
+conflict paths into complete-source records without losing their frontmatter, then
+strictly publishes live and cold drafts through the same checkpoint preparation queue.
+It verifies every conflict and rechecks merge identity and outstanding edits before
+returning, without an ordinary commit. A converted draft keeps its prior body projection
+when that projection still reproduces the saved result after the merge. Binary or
+structural conflicts, changed sources, stale merge identities, and unresolved settings
+or publication state prevent preparation. Native operations drain before release.
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
@@ -389,9 +417,11 @@ lists as invalid. See [ADR 0056](adr/0056-a-name-reaches-a-run-as-a-quoted-ident
 to the exact slug, with every character of the categories that rule removes (control, format,
 surrogate, private-use, unassigned, and the line and paragraph separators) written as an
 escape (`quoteExactIdentifier`), `name` by the rule above, and the error or the time as a JSON string of one line
-(`oneLine`). An error that repeats a stored schedule's path or `name` writes it by the rule
-above, and the reason after `cannot run:` is on one line. An error that repeats the path the
-caller sent (`No schedule`, and `is gone` and `is not an automation's file` from
+(`oneLine`). An automation's page shows its file's path as it is, or by the slug's rule when
+the path holds a character that does not show. An error that repeats a stored schedule's
+path or `name` writes it by the rule for `name`, and the reason after `cannot run:` is on
+one line. An error that repeats the path the caller sent (`No schedule`, and `is gone` and
+`is not an automation's file` from
 `schedules.save`) repeats it as it came.
 
 The scheduler lists and saves in `.holi/schedules` only by that exact path (`schedulePath` in
@@ -417,6 +447,17 @@ symbolic link is not listed; `schedules.save` asks `schedulePath` for the file i
 refuses with the same three reasons. A hard link is a regular file and is read and written
 like one. The check and the write are two steps: a folder or file swapped for a link between
 them is written through, and `schedules.remove` deletes the listed file the same way.
+
+A schedule or a Holi whose file does not read is listed with the reason and `unread`, the file's path
+and whether its text or the file itself (its name, a link, its permissions) is to be put right, and
+none of what it holds. `schedules.save` and `holis.update` refuse to write over it and leave it as it
+is. The app shows a notice in place of the settings, with the reason, the path and, when the text is
+at fault, a button that opens it; it can still be deleted there. Edits not yet saved stay on screen
+instead, and saving them says why it is refused. A file that reads and cannot run (its Holi is gone, a
+Google account is not connected) keeps its editor, and so does an empty schedule file, which a save
+fills. A scan that finds a file under `.holi/schedules` or `.holi/holis` added, changed or removed
+makes the app read that list again. A Holi in one `.local.yaml` file is found by the 30 second scan
+only, and what a linked Holi points to by none. See [ADR 0081](adr/0081-a-definition-that-does-not-read-is-not-edited-by-field.md).
 
 A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
 an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be
@@ -444,8 +485,12 @@ machine (automations, scheduled send, task reminders) runs on the one clock that
 offers, `startMachineClock` ([ADR 0048](adr/0048-one-machine-clock.md)); what each does
 on a check is its own. Automations lazily load Electron power events during activation;
 their scheduler owns per-automation missed-run policy and awake polling tolerance
-([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)). The independent start
-spacing rule is in [ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
+([ADR 0054](adr/0054-a-moment-found-within-a-grace-is-on-time.md)).
+A `cron` line's times, on the nights the clock changes too, come from `nextCronTime` in
+`packages/shared/src/cron.ts`, which every check, list and editor asks
+([ADR 0075](adr/0075-a-cron-line-has-one-set-of-moments-over-a-clock-change.md)).
+The independent start spacing rule is in
+[ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
 Its strictly-less-than-120-seconds on-time spacing classification is independent of
 ADR 0054's inclusive 60-second `none` eligibility within an uninterrupted awake attachment.
 Successful clock runs record their actual due occurrence in the additive `scheduledAt`
@@ -653,12 +698,14 @@ by remote so they cannot drift to whichever vault happens to be displayed. Agent
 
 Runtime availability does not grant display authority. Agent-driven opens and screenshots retain the originating displayed-vault, window and document leases. Main-side receipt admission precedes renderer mutation; acknowledgements distinguish displayed results from refused or expired requests. Explicit user notifications and Holi links retain cross-vault navigation. See [ADR 0033](adr/0033-displayed-vault-agent-navigation.md).
 
-- **Autosave commits** keep each working tree clean, so a pull can always merge.
+- **Autosave commits** keep each working tree clean. A pull does not wait for that: it goes on around
+  what stays uncommitted, and is refused where it meets it.
 - **Auto-push** sends them within seconds; quit commits and pushes every active vault.
 - **Managed sync is restricted to the verified repository default branch.** Unsafe or unknown branch state pauses without rewriting local work; see [ADR 0022](adr/0022-default-branch-sync-safety.md).
 - **Auto-pull merges, never rebases.**
-- **A conflicting merge is aborted** at once, and the user may hand it to that vault's
-  agent to reconcile.
+- **A pull computes its merge before any file changes**, so a conflicting one never reaches the
+  tree, and the user may hand it to that vault's agent to reconcile. See
+  [ADR 0082](adr/0082-a-merge-is-computed-before-files-change.md).
 - **Removing a vault** stops only that vault; quitting Holi stops all active vaults.
 
 The file tree is a walk plus a watcher. Folders are real directories. A file with the
@@ -727,8 +774,9 @@ the topic list and of `search`, and `recall` of it refuses. Removing a row remov
 call says whether the row was a link, and main refuses when the entry is now the other kind. See
 [ADR 0065](adr/0065-holi-follows-no-link-in-a-holi-folder.md).
 
-Holi memory is presented to runs as fenced notes, and known runs are restricted to writing
-their own Holi's memory through the Holi commands. Main redacts newly added lines with the
+Holi memory is presented to runs as fenced notes, and the memory commands that write answer
+only a run main has on record, for that run's own Holi; a person writes on the Holi's page or in
+the file. Main redacts newly added lines with the
 shared secret detector and checks final serialized size before atomic publication; existing
 occurrences already on disk stay unchanged. A memory command answers the lines it redacted, as
 written, so a run can say a fact another way. These best-effort credential-shape rules are not
@@ -738,17 +786,27 @@ when a person's undated lines alone are over it, which the answer says. A run lo
 lines that fit and none past its `until` date; `revise` and `forget` change dated lines only; a
 held fact's `until` is replaced only by a `remember` that gives another. This isolation is
 provider-dependent, not a sandbox: main
-relies on the job identity supplied by the CLI, cannot account for every lifecycle interval,
-and does not apply the memory rules to Pi. See [agent memory](features/agent-memory.md),
+relies on the job identity supplied by the CLI, refuses a run in a lifecycle interval it cannot
+account for, and sends Pi no allow rules. The `holi` script takes that identity from `HOLI_JOB`,
+which Holi sets for a run it starts on Pi, and otherwise from Claude Code's `$CLAUDE_JOB_DIR`; a
+Codex run reaches no Holi command. See [agent memory](features/agent-memory.md),
 [ADR 0049](adr/0049-holi-memory-reaches-a-run-as-notes.md),
 [ADR 0058](adr/0058-one-secret-detector-and-memory-redaction-in-main.md),
-[ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md) and
+[ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md),
+[ADR 0069](adr/0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) and
 [ADR 0071](adr/0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
+
+Deleting an automation (`schedules.remove`) or removing a Holi (`holis.remove`), both on the UI
+door only, first stops every recorded run without a known end (`agent.stopRuns`), and deletes
+nothing when the agent answers that one may still be live. The scheduler takes a run that is missing
+from the session list as ended only when the agent says that it is gone (`agent.goneRuns`). Main decides which runs those are; the question on screen only says
+that there is one. See
+[ADR 0086](adr/0086-removing-an-automation-or-a-holi-stops-its-runs.md).
 
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
-refused when the vault's agent is Claude Code, and elsewhere taken unbound unless the latest run
-reports by its last message. See
+refused when the vault's agent is Claude Code or Pi, and elsewhere taken unbound unless the latest
+run reports by its last message. See
 [ADR 0059](adr/0059-a-holis-report-belongs-to-its-run.md).
 
 On Codex the last message of the job a document was sent to is the report. The run is recorded as

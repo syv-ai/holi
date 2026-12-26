@@ -1,7 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { EllipsisIcon, XIcon } from 'lucide-react'
 import { useRef } from 'react'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -19,7 +18,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
-import { openTabAtom } from '@/plugin-api'
+import { openTabAtom, toast } from '@/plugin-api'
+import { isPiRun } from '../lib/pi-run'
 import {
   duplicateSessionAtom,
   openConversationTerminalAtom,
@@ -125,7 +125,7 @@ function useRowActions(
   const background = liveSession?.provider === 'claude' && !signIn
   const nativePi =
     (liveSession?.provider ?? item.agent) === 'pi' && /^p[0-9a-f]{12}$/.test(jobId ?? '')
-  const piRpc = (liveSession?.provider ?? item.agent) === 'pi' && jobId?.length === 8
+  const piRpc = isPiRun(liveSession?.provider ?? item.agent, jobId)
   const sessionId = item.sessionId ?? jobId
 
   const selection = rowSelection(item, isLive)

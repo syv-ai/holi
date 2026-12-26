@@ -54,6 +54,10 @@ function openVault(
     pause: (reason) => void log.push(`pause ${reason}`),
     resume: () => void log.push('resume'),
     drainSync,
+    syncUnderHold: async (still) => {
+      log.push(`round ${still()}`)
+      return null
+    },
     commitNow: async () => null,
     repo: { head: async () => 'sha' },
   }
@@ -866,6 +870,38 @@ describe('the lifecycle', () => {
     })
     await new Promise<void>((resolve) => setImmediate(resolve))
     expect(events).toEqual(['B:still-running'])
+    await host.stopAll()
+  })
+
+  it('syncs under a hold only while that hold is the only one', async () => {
+    let ctx!: PluginCtx
+    const plugin: MainPlugin = {
+      info: { id: 'fake', label: 'Fake', default: true },
+      activate(at) {
+        ctx = at
+        return () => {}
+      },
+    }
+    const { host } = rig({ plugins: [plugin], roots: { A: '/A' } })
+    const log: string[] = []
+    await host.reconcile(openVault('A', '/A', log), 'open')
+    const stop = new AbortController()
+    const rounds = () => log.filter((line) => line.startsWith('round'))
+    const hold = ctx.pauseSync('the assistant is working')
+    await ctx.syncUnderHold(hold, stop.signal)
+    expect(rounds()).toEqual(['round true'])
+    const other = ctx.pauseSync('PDF migration')
+    await ctx.syncUnderHold(hold, stop.signal)
+    expect(rounds()).toHaveLength(1)
+    other()
+    await ctx.syncUnderHold(hold, stop.signal)
+    expect(rounds()).toHaveLength(2)
+    stop.abort()
+    await ctx.syncUnderHold(hold, stop.signal)
+    expect(rounds()).toHaveLength(2)
+    hold()
+    await ctx.syncUnderHold(hold, new AbortController().signal)
+    expect(rounds()).toHaveLength(2)
     await host.stopAll()
   })
 

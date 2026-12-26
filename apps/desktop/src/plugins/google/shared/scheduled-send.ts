@@ -33,6 +33,7 @@ export type ScheduledSendOutcome =
   | { outcome: 'sent' }
   | { outcome: 'scheduled' }
   | { outcome: 'unchanged' }
+  | { outcome: 'stopped' }
   | { outcome: 'held'; hold: ScheduledSendHold }
 
 export const SCHEDULED_SENDS_EVENT = 'scheduled-sends-changed'

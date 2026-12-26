@@ -455,6 +455,7 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
       const {
         warnings: _warnings,
         localFault: _localFault,
+        defaultAgentFault: _defaultAgentFault,
         ...settings
       } = await readVaultSettings(ctx.root)
       return settings
@@ -513,6 +514,8 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     run: async (ctx): Promise<SyncState | null> => {
       const state = ctx.core.syncState()
       if (ctx.bundle === null || state === null) return state
+      if (state.kind === 'paused' && state.commitFailing)
+        return { ...state, reason: 'cannot commit' }
       if (state.kind !== 'conflict' && state.kind !== 'reconciling') return state
       return { ...state, paths: state.paths.filter((p) => readableOrNull(p) !== null) }
     },

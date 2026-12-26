@@ -28,12 +28,12 @@ export function Soul({ holi, onError }: { holi: HoliSummary; onError: (m: string
       </p>
     )
   }
-  if (error) return <ReadError retry={retry} />
-  if (files === null || text === null) return <Loading />
+  if (files === null || text === null) return error ? <ReadError retry={retry} /> : <Loading />
+  if (error && text === files.soul) return <ReadError retry={retry} />
 
   const save = (body: string, expected: string) => {
     if (remote === null) return
-    void holiCap.save(remote, { holi: holi.id, file: 'soul', text: body, expected }).then(
+    void holiCap.save(remote, { holi: holi.path, file: 'soul', text: body, expected }).then(
       (res) => {
         if (res.ok) {
           opened.current = res.hash
@@ -46,6 +46,7 @@ export function Soul({ holi, onError }: { holi: HoliSummary; onError: (m: string
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {error && <ReadError retry={retry} />}
       <p className="type-caption">
         Who it is, and what it should always keep in mind. A run reads it first; changing it asks
         for approval again on each machine.

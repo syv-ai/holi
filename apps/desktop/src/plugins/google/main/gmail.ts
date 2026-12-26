@@ -165,23 +165,47 @@ function bodyParts(payload: RawPart | undefined): PreferredBody {
   return preferred
 }
 
+function withoutHiddenBlocks(html: string): string {
+  const opening = /<(script|style|head)/gi
+  const unclosed = new Set<string>()
+  let kept = ''
+  let from = 0
+  for (let open = opening.exec(html); open !== null; open = opening.exec(html)) {
+    const name = open[1]!.toLowerCase()
+    if (unclosed.has(name)) continue
+    const closing = new RegExp(`</${name}>`, 'gi')
+    closing.lastIndex = opening.lastIndex
+    if (!closing.test(html)) {
+      unclosed.add(name)
+      continue
+    }
+    kept += html.slice(from, open.index)
+    from = opening.lastIndex = closing.lastIndex
+  }
+  return kept + html.slice(from)
+}
+
+const replaceClosed =
+  (replacement: string) =>
+  (match: string, close: string): string =>
+    close === '' ? match : replacement
+
 /** @public */
 export function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
+  return withoutHiddenBlocks(html)
+    .replace(/<!--[\s\S]*?(-->|$)/g, replaceClosed(''))
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|h[1-6]|blockquote)>/gi, '\n\n')
     .replace(/<\/(tr|li)>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
+    .replace(/<li[^>]*(>|$)/gi, replaceClosed('• '))
+    .replace(/<[^>]+(>|$)/g, replaceClosed(''))
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#\d+;/g, (code) => decodeHTML(code))
-    .replace(/[ \t]+\n/g, '\n')
+    .replace(/(?<![ \t])[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
@@ -601,7 +625,8 @@ function isSystemLabel(id: string): boolean {
 
 function unsubscribeUrlOf(header: string | null): string | null {
   if (header === null) return null
-  for (const match of header.matchAll(/<([^>]+)>/g)) {
+  const closed = header.slice(0, header.lastIndexOf('>') + 1)
+  for (const match of closed.matchAll(/<([^>]+)>/g)) {
     const url = match[1]!.trim()
     if (/^https?:\/\//i.test(url)) return url
   }
@@ -615,7 +640,10 @@ function validUnsubscribeUri(candidate: string): string | null {
     if (url.protocol === 'http:' || url.protocol === 'https:') {
       return url.hostname ? candidate : null
     }
-    if (url.protocol === 'mailto:' && /^[^@\s,<>]+@[^@\s,<>]+\.[^@\s,<>]+$/.test(url.pathname)) {
+    if (
+      url.protocol === 'mailto:' &&
+      /^[^@\s,<>]+@[^@\s,<>][^@\s,<>.]*\.[^@\s,<>]+$/.test(url.pathname)
+    ) {
       return candidate
     }
   } catch {
@@ -626,11 +654,11 @@ function validUnsubscribeUri(candidate: string): string | null {
 
 function validListId(value: string | null): boolean {
   if (value === null) return false
-  const match =
-    /^\s*(?:[^<>\r\n]*?\s*)?<([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+)>\s*$/.exec(
-      value,
-    )
-  return match !== null
+  const id = value.indexOf('<')
+  if (id === -1 || /[>\r\n]/.test(value.slice(0, id).trim())) return false
+  return /^<[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+>\s*$/.test(
+    value.slice(id),
+  )
 }
 
 function hasAutomationHeaderEvidence(payload: RawPart | undefined): boolean {
@@ -921,8 +949,9 @@ function quotedHtmlText(html: string): string {
     },
   })
   parser.end(html)
-  let marked = html
-  for (const { start, end } of spans.reverse()) {
+  let marked = ''
+  let from = 0
+  for (const { start, end } of spans) {
     const quote = htmlToText(html.slice(start, end))
       .split('\n')
       .map((line) => `> ${line}`)
@@ -931,9 +960,10 @@ function quotedHtmlText(html: string): string {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/\n/g, '<br>')
-    marked = `${marked.slice(0, start)}<p>${quote}</p>${marked.slice(end)}`
+    marked += `${html.slice(from, start)}<p>${quote}</p>`
+    from = end
   }
-  return htmlToText(marked)
+  return htmlToText(marked + html.slice(from))
 }
 
 export function textOnly(
@@ -1344,16 +1374,11 @@ export async function listDrafts(api: GoogleApi): Promise<DraftSummary[]> {
 export async function readDraft(
   api: GoogleApi,
   draftId: string,
-  {
-    includeAttachmentBytes = true,
-    signal,
-  }: { includeAttachmentBytes?: boolean; signal?: AbortSignal } = {},
+  { includeAttachmentBytes = true }: { includeAttachmentBytes?: boolean } = {},
 ): Promise<DraftBody> {
   const draft = await api.get<{ id?: string; message?: RawMessage }>(
     `${BASE}/drafts/${encodeURIComponent(draftId)}`,
     { format: 'full' },
-    undefined,
-    { signal },
   )
   const message = draft.message
   const payload = message?.payload
@@ -1373,7 +1398,7 @@ export async function readDraft(
     text: bodyTextOf(payload, { trim: false }),
     foreign,
     attachments: includeAttachmentBytes
-      ? await draftAttachments(api, draftId, message, true, signal)
+      ? await draftAttachments(api, draftId, message, true)
       : attachmentRefsOf(payload).map((part) => ({
           filename: part.filename,
           mimeType: part.mimeType,
@@ -1398,15 +1423,11 @@ export async function fetchAttachment(
   messageId: string,
   attachmentId: string,
   part: { filename: string; mimeType: string },
-  signal?: AbortSignal,
 ): Promise<MailPart> {
   const message = encodeURIComponent(messageId)
   const attachment = encodeURIComponent(attachmentId)
   const body = await api.get<{ data?: string }>(
     `${BASE}/messages/${message}/attachments/${attachment}`,
-    {},
-    undefined,
-    { signal },
   )
   return {
     filename: part.filename,
@@ -1496,17 +1517,13 @@ async function draftAttachments(
   draftId: string,
   existingMessage?: RawMessage,
   alreadyRead = false,
-  signal?: AbortSignal,
 ): Promise<MailPart[]> {
   const message = alreadyRead
     ? existingMessage
     : (
-        await api.get<{ message?: RawMessage }>(
-          `${BASE}/drafts/${encodeURIComponent(draftId)}`,
-          { format: 'full' },
-          undefined,
-          { signal },
-        )
+        await api.get<{ message?: RawMessage }>(`${BASE}/drafts/${encodeURIComponent(draftId)}`, {
+          format: 'full',
+        })
       ).message
   const refs = attachmentRefsOf(message?.payload)
   return await Promise.all(
@@ -1524,13 +1541,10 @@ async function draftAttachments(
         throw new Error('Gmail draft attachment is missing its content')
       }
       return {
-        ...(await fetchAttachment(
-          api,
-          message.id,
-          ref.attachmentId,
-          { filename: ref.filename, mimeType: ref.mimeType },
-          signal,
-        )),
+        ...(await fetchAttachment(api, message.id, ref.attachmentId, {
+          filename: ref.filename,
+          mimeType: ref.mimeType,
+        })),
         ...(ref.disposition === undefined ? {} : { disposition: ref.disposition }),
         ...(ref.contentId === undefined ? {} : { contentId: ref.contentId }),
       }

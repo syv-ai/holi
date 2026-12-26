@@ -14,7 +14,9 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { registerAgentRoutes } from '../main/claude/routes'
+import type { BridgeRoute } from '../../../main/plugin-api'
 import {
   AGENT_CONFIG_DIR_NAME,
   agentConfigSlug,
@@ -45,6 +47,26 @@ const VAULT = 'owner/repo'
 const OTHER_VAULT = 'owner/other'
 
 describe('ensureAgentConfigDir', () => {
+  it('has a prompt posted to the route that says the session asked', async () => {
+    const configDir = await ensureAgentConfigDir(await tempDir(), VAULT)
+    const { PermissionRequest } = (await settings(configDir)).hooks as {
+      PermissionRequest: { hooks: { command: string }[] }[]
+    }
+    const path = /\$HOLI_BRIDGE_PORT(\/[^?]+)\?/.exec(PermissionRequest[0]!.hooks[0]!.command)![1]!
+    const routes = new Map<string, BridgeRoute>()
+    const onAsked = vi.fn()
+    registerAgentRoutes(
+      { route: (at, route) => (routes.set(at, route), () => {}) },
+      { onTurn: async () => null, onAsked },
+    )
+    const { signal } = new AbortController()
+    const ask = (job: string) =>
+      routes.get(path)!.handle(VAULT, new URLSearchParams({ job }), '', signal)
+    await ask('abc12345')
+    await ask('not a job')
+    expect(onAsked.mock.calls).toEqual([[VAULT, 'abc12345']])
+  })
+
   it("creates the vault's own directory under userData and returns its absolute path", async () => {
     const userData = await tempDir()
     const configDir = await ensureAgentConfigDir(userData, VAULT)
@@ -66,6 +88,30 @@ describe('ensureAgentConfigDir', () => {
   it('seeds the connector opt-out — a second layer under the vault own', async () => {
     const configDir = await ensureAgentConfigDir(await tempDir(), VAULT)
     expect((await settings(configDir)).disableClaudeAiConnectors).toBe(true)
+  })
+
+  it('adds its prompt hook once, beside hooks somebody else put there', async () => {
+    const userData = await tempDir()
+    const configDir = await ensureAgentConfigDir(userData, VAULT)
+    const { PermissionRequest } = (await settings(configDir)).hooks as {
+      PermissionRequest: { hooks: { async?: boolean }[] }[]
+    }
+    const ours = PermissionRequest[0]!
+    expect(ours.hooks[0]!.async).toBe(true)
+
+    const theirs = { hooks: [{ type: 'command', command: 'say hello' }] }
+    const old = { hooks: [{ type: 'command', command: 'curl http://127.0.0.1/turn/ask?old' }] }
+    await writeFile(
+      join(configDir, 'settings.json'),
+      JSON.stringify({ hooks: { Stop: [theirs], PermissionRequest: [old, theirs] } }),
+    )
+    await ensureAgentConfigDir(userData, VAULT)
+    await ensureAgentConfigDir(userData, VAULT)
+
+    expect((await settings(configDir)).hooks).toEqual({
+      Stop: [theirs],
+      PermissionRequest: [theirs, ours],
+    })
   })
 
   it("stamps Claude Code's theme, and re-stamps it on every spawn", async () => {

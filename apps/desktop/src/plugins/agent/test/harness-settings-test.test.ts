@@ -241,6 +241,7 @@ test.each(['leave', 'reconcile', 'shutdown'] as const)(
       root: '/vault',
       pause() {},
       resume() {},
+      syncUnderHold: async () => null,
       drainSync: async () => {},
       commitNow: async () => '',
       repo: { head: async () => '' },

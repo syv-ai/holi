@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { formatMergeConflict, readMergeConflicts, VAULT_SETTING_DEFAULTS } from '@holi/shared'
+import { formatMergeConflict, readMergeConflicts } from '@holi/shared'
 import { resolveMergeConflicts } from '../main/merge-conflicts'
-import { readVaultSettings, type PluginCtx } from '../../../main/plugin-api'
+import { readDefaultAgent, type PluginCtx } from '../../../main/plugin-api'
 import { runMergeAgent } from '../main/merge-agent'
 
 vi.mock('../../../main/plugin-api', () => ({
-  readVaultSettings: vi.fn(async () => ({ agentProvider: 'pi' })),
+  readDefaultAgent: vi.fn(async () => 'pi'),
 }))
 
 const context = { root: '/vault', activationSignal: new AbortController().signal } as PluginCtx
@@ -24,11 +24,7 @@ describe('resolveMergeConflicts', () => {
   })
 
   it('leaves Codex conflicts untouched without launching an agent', async () => {
-    vi.mocked(readVaultSettings).mockResolvedValueOnce({
-      ...VAULT_SETTING_DEFAULTS,
-      warnings: [],
-      agentProvider: 'codex',
-    })
+    vi.mocked(readDefaultAgent).mockResolvedValueOnce('codex')
     const run = vi.fn()
     await expect(
       resolveMergeConflicts(context, formatMergeConflict('local', 'incoming'), run),

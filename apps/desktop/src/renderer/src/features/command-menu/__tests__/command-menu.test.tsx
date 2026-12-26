@@ -17,7 +17,7 @@ vi.mock('@/lib/trpc', () => ({
 }))
 
 beforeEach(() => {
-  search.mockReset()
+  search.mockReset().mockResolvedValue([])
 })
 
 function Live({ split }: { split: () => void }) {

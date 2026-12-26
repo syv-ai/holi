@@ -1,10 +1,24 @@
-import { stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { exactPath } from '@holi/shared/path-safety-node'
 import { parseHoliLink, type VaultEntry } from '@holi/shared'
 
 type HoliLinkCheckResult =
   | { ok: true; remote: string; path: string; kind: 'file' | 'directory'; heading?: string }
   | { ok: false; message: string; detail: string }
+
+async function pathOnDisk(root: string, path: string): Promise<string | null> {
+  const names = path.split('/')
+  const found: string[] = []
+  for (const [i, name] of names.entries()) {
+    const entries = await readdir(join(root, ...found), { withFileTypes: true }).catch(() => [])
+    const entry =
+      entries.find((e) => e.name === name) ?? entries.find((e) => e.name.normalize('NFC') === name)
+    if (entry === undefined || (i < names.length - 1 && !entry.isDirectory())) return null
+    found.push(entry.name)
+  }
+  return found.join('/')
+}
 
 async function checkHoliLink(
   url: string,
@@ -24,7 +38,8 @@ async function checkHoliLink(
       detail: 'Add the vault with Add vault… in the vault menu, then open the link again.',
     }
   }
-  const abs = await exactPath(entry.path, path)
+  const onDisk = await pathOnDisk(entry.path, path)
+  const abs = onDisk === null ? null : await exactPath(entry.path, onDisk)
   const kind =
     abs === null
       ? null
@@ -36,7 +51,7 @@ async function checkHoliLink(
           },
           () => null,
         )
-  if (kind === null) {
+  if (onDisk === null || kind === null) {
     return {
       ok: false,
       message: `${path} is not in ${remote}.`,
@@ -46,7 +61,7 @@ async function checkHoliLink(
   return {
     ok: true,
     remote: entry.remote,
-    path,
+    path: onDisk,
     kind,
     ...(kind === 'file' && heading !== undefined ? { heading } : {}),
   }

@@ -86,7 +86,7 @@ export async function buildProfile(
   await exec(process.execPath, [join(desktop, 'scripts', 'seed-demo.mjs'), clone], { env })
   await git(clone, ['add', '--', ...GRACE_PATHS], ADA, env)
   await git(clone, ['commit', '--quiet', '-m', 'Kickoff notes and Nordlys'], GRACE, env)
-  await git(clone, ['add', '-A'], ADA, env)
+  await git(clone, ['add', '-A', '--', '.', ':(exclude)*.local.*'], ADA, env)
   await git(clone, ['commit', '--quiet', '-m', 'Customers, projects and Holis'], ADA, env)
   await git(clone, ['push', '--quiet', '-u', 'origin', 'main'], ADA, env)
   await git(clone, ['remote', 'set-head', 'origin', '--auto'], ADA, env)

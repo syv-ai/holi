@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { isHiddenPath, numberedPath, TASKS_CLAIM } from '@holi/shared'
 
 import { joinPath } from '@/lib/tree-paths'

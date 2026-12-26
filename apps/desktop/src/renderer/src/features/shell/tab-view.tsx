@@ -1,4 +1,5 @@
 import { useAtomValue } from 'jotai'
+import { isScheduleFilePath } from '@holi/shared'
 import { AppWindowIcon, AstroidIcon, FileTextIcon, SearchIcon } from 'lucide-react'
 
 import { IconStackEmpty } from '@/components/ui/icon-stack-empty'
@@ -139,6 +140,9 @@ export function TabView({
         />
       )
     case 'doc':
+      if (isScheduleFilePath(descriptor.path)) {
+        return <FileView key={tab} path={descriptor.path} visible={visible} focused={focused} />
+      }
       if (/\.md$/i.test(descriptor.path)) {
         return (
           <DocumentView

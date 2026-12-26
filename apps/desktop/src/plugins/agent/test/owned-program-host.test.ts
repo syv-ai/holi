@@ -318,6 +318,7 @@ async function gitVault(parent: string, remote: Remote): Promise<OpenVault> {
     repo,
     pause: () => {},
     resume: () => {},
+    syncUnderHold: async () => null,
     drainSync: async () => {},
     commitNow: async () => repo.commitAll('fixture turn', (await repo.status()).dirtyPaths),
   }
