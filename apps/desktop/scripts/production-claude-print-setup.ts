@@ -62,7 +62,7 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
   const transport = await transportModule.prepareProductionModelTransport({ port: request.port })
   let loader: Awaited<ReturnType<typeof createServer>> | undefined
   const receipts: unknown[] = []
-  let failure: unknown
+  let failure: { error: unknown } | undefined
   try {
     loader = await createServer({
       configFile: false,
@@ -202,18 +202,19 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
       }
     }
   } catch (error) {
-    failure = error
+    failure = { error }
   } finally {
     await loader?.close().catch((error: unknown) => {
-      failure ??= error
+      failure ??= { error }
     })
     const consentRequestCount = transport.requests.length
     await transport.close().catch((error: unknown) => {
-      failure ??= error
+      failure ??= { error }
     })
-    if (consentRequestCount !== 0) failure ??= new Error('Unexpected model requests during setup')
+    if (consentRequestCount !== 0)
+      failure ??= { error: new Error('Unexpected model requests during setup') }
   }
-  if (failure) throw failure
+  if (failure) throw failure.error
   const receipt = {
     outcome: 'complete',
     endpoint: transport.endpoint,
