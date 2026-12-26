@@ -347,7 +347,7 @@ it('persists a Windows managed turn before publishing its outcome or removing it
   })
   const forget = vi.fn()
   const f = await fixture(await temp(), 'managed', {
-    beginManagedTurn: () => ({ end, forget }),
+    beginManagedTurn: () => ({ end, settle: vi.fn(), forget }),
   })
   try {
     const started = await f.jobs.start({

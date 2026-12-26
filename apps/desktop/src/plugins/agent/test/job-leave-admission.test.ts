@@ -111,6 +111,7 @@ it
       end: vi.fn(async () => {
         throw new Error('a non-admitted turn cannot write history')
       }),
+      settle: vi.fn(),
       forget: vi.fn(),
     }
     const provider: JobsProvider = {
@@ -208,6 +209,7 @@ it
         releaseProof()
         await expect(stopping).resolves.toEqual({ ok: true })
         expect(managed.end).not.toHaveBeenCalled()
+        expect(managed.settle).not.toHaveBeenCalled()
         expect(managed.forget).toHaveBeenCalledOnce()
         expect(jobs.sessions()[0]).toMatchObject({ outcome: 'failed', error: 'Stopped.' })
       } else if (phase !== 'registering') await bounded(atGate, 'queued native command', 2000)
