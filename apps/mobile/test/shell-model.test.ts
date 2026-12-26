@@ -739,6 +739,89 @@ describe('mobile shell model', () => {
   const content = (...bytes: number[]) =>
     ({ present: true, bytes: new Uint8Array(bytes), mode: 0o100644, oid: 'e'.repeat(40) }) as const
 
+  const metadata = {
+    message: 'Resolve conflict',
+    author: { name: 'Ada', email: 'ada@example.test' },
+  }
+  async function completionShell() {
+    const { shell, coordinator } = conflictShell()
+    const reviewMerge = async () =>
+      Object.freeze({ mergeId: 'merge-1', entries: {}, omissions: [] })
+    const acknowledgeReviewedMerge = async () => ({
+      acknowledgmentId: 'ack-1',
+      mergeId: 'merge-1',
+      resultTreeOID: 'f'.repeat(40),
+    })
+    const completeMerge = vi.fn(async () => ({
+      outcome: 'completed',
+      branch: 'main',
+      commitOID: '1'.repeat(40),
+      treeOID: 'f'.repeat(40),
+      parentOIDs: ['a'.repeat(40), 'b'.repeat(40)],
+    }))
+    Object.assign(coordinator, { reviewMerge, acknowledgeReviewedMerge, completeMerge })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const review = (await shell.reviewRetainedMerge(inspection))!
+    return { shell, coordinator, completeMerge, inspection, review }
+  }
+  it('holds recovery through completion and clears the conflict only locally', async () => {
+    const { shell, coordinator, completeMerge, inspection, review } = await completionShell()
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    expect(await shell.completeRetainedMerge({ ...review }, metadata)).toBe(false)
+    expect(completeMerge).not.toHaveBeenCalled()
+    const hold = deferred<void>()
+    const finish = completeMerge.getMockImplementation()!
+    completeMerge.mockImplementationOnce(async () => {
+      await hold.promise
+      return finish()
+    })
+    const pending = shell.completeRetainedMerge(review, metadata)
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+    await shell.syncVault()
+    hold.resolve()
+    expect(await pending).toBe(true)
+    expect(completeMerge).toHaveBeenCalledWith('merge-1', 'ack-1', metadata)
+    expect(coordinator.sync).not.toHaveBeenCalled()
+    expect(shell.getState()).toMatchObject({ retainedMerge: undefined, syncStatus: 'unknown' })
+  })
+  it.each(['review', 'refresh', 'sync', 'switch', 'abort', 'dispose'])(
+    'retires completion authority on %s',
+    async (action) => {
+      const { shell, coordinator, completeMerge, inspection, review } = await completionShell()
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+      if (action === 'review') await shell.reviewRetainedMerge(inspection)
+      if (action === 'sync') await shell.syncVault()
+      if (action === 'switch') {
+        await shell.openVault({ remote: 'other/repo', branch: 'main' })
+        await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+      }
+      if (['refresh', 'sync', 'switch'].includes(action))
+        expect(await shell.inspectRetainedMerge()).not.toBeNull()
+      if (action === 'abort') {
+        coordinator.abortMerge.mockRejectedValueOnce(new Error('abort refused'))
+        await expect(shell.abortRetainedMerge(inspection)).rejects.toThrow()
+      }
+      if (action === 'dispose') shell.dispose()
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      expect(completeMerge).not.toHaveBeenCalled()
+    },
+  )
+  it('keeps conflict evidence after completion refusal and permits fresh consent', async () => {
+    const { shell, completeMerge, inspection, review } = await completionShell()
+    completeMerge.mockRejectedValueOnce(new Error('completion refused'))
+    await shell.acknowledgeRetainedMerge(review)
+    await expect(shell.completeRetainedMerge(review, metadata)).rejects.toThrow()
+    expect(shell.getState().retainedMerge?.id).toBe('merge-1')
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+    const freshReview = (await shell.reviewRetainedMerge(inspection))!
+    await shell.acknowledgeRetainedMerge(freshReview)
+    expect(await shell.completeRetainedMerge(freshReview, metadata)).toBe(true)
+  })
+
   it('returns the exact coordinator review and requires its current object for acknowledgment', async () => {
     const { shell, coordinator } = conflictShell()
     const review = Object.freeze({ mergeId: 'merge-1', entries: {}, omissions: ['note.md'] })
@@ -773,7 +856,11 @@ describe('mobile shell model', () => {
     const acknowledgeReviewedMerge = vi
       .fn()
       .mockReturnValueOnce(consent.promise)
-      .mockResolvedValue({ acknowledgmentId: 'ack-2' })
+      .mockResolvedValue({
+        acknowledgmentId: 'ack-2',
+        mergeId: 'merge-1',
+        resultTreeOID: 'f'.repeat(40),
+      })
     Object.assign(coordinator, { reviewMerge, acknowledgeReviewedMerge })
     await shell.restore()
     const inspected = (await shell.inspectRetainedMerge())!
