@@ -108,9 +108,15 @@ export function assertClaudeBackgroundIdentity(report) {
       launch.failure !== undefined ||
       launch.receipt?.drained !== true ||
       launch.receipt.failure !== undefined ||
-      launch.receipt.started === false
+      (launch.receipt.started !== undefined && launch.receipt.started !== true)
     )
       throw new Error('Incomplete native Claude launch cleanup')
+    if (launch.kind === 'containment' || launch.kind === 'version') {
+      for (const exit of [launch.exit, launch.receipt.nativeExit]) {
+        if (exit !== undefined && (exit?.code !== 0 || exit.signal != null))
+          throw new Error('Unsuccessful native Claude probe')
+      }
+    }
   }
   for (const kind of ['containment', 'foreground-supervisor']) {
     if (launches.filter((launch) => launch.kind === kind).length !== 1)
