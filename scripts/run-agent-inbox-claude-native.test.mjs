@@ -28,7 +28,7 @@ const report = () => {
           failures: [],
           identities,
           native: [
-            { kind: 'containment', receipt: { drained: true } },
+            { kind: 'containment', exit: { code: 0, signal: null }, receipt: { drained: true } },
             { kind: 'foreground-supervisor', receipt: { drained: true } },
           ],
           workers: [
@@ -171,7 +171,7 @@ for (const kind of ['foreground-supervisor', 'version', 'setup-consent']) {
     const evidence = report()
     const { native } = evidence.owners[0].diagnostics
     if (kind === 'foreground-supervisor') native.reverse()
-    else native.unshift({ kind, receipt: { drained: true } })
+    else native.unshift({ kind, exit: { code: 0, signal: null }, receipt: { drained: true } })
     assert.throws(() => assertClaudeBackgroundIdentity(evidence))
   })
 }
@@ -182,7 +182,7 @@ test('requires explicit drainage without failure for every native launch includi
   native.splice(
     1,
     0,
-    { kind: 'version', receipt: { drained: true } },
+    { kind: 'version', exit: { code: 0, signal: null }, receipt: { drained: true } },
     { kind: 'setup-consent', receipt: { drained: true } },
   )
   assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
@@ -205,11 +205,28 @@ test('requires explicit drainage without failure for every native launch includi
   }
 })
 
+for (const kind of ['containment', 'version']) {
+  test(`requires an observed exit for the ${kind} probe`, () => {
+    const evidence = report()
+    const { native } = evidence.owners[0].diagnostics
+    const probe = { kind, receipt: { drained: true } }
+    if (kind === 'containment') native[0] = probe
+    else native.splice(1, 0, probe)
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+    probe.receipt.nativeExit = { code: 0, signal: null }
+    assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+  })
+}
+
 test('rejects failed native launch probes but allows supervisor termination during cleanup', () => {
   const evidence = report()
   const { native } = evidence.owners[0].diagnostics
   native[1].exit = { code: null, signal: 15 }
-  native.push({ kind: 'version', receipt: { drained: true, started: true } })
+  native.push({
+    kind: 'version',
+    exit: { code: 0, signal: null },
+    receipt: { drained: true, started: true },
+  })
   for (const probe of [native[0], native[2]]) {
     const success = { code: 0, signal: null }
     const failure = { code: 1, signal: null }

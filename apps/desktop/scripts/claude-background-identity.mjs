@@ -116,6 +116,8 @@ export function assertClaudeBackgroundIdentity(report) {
     )
       throw new Error('Incomplete native Claude launch cleanup')
     if (launch.kind === 'containment' || launch.kind === 'version') {
+      if (launch.exit === undefined && launch.receipt.nativeExit === undefined)
+        throw new Error('Missing native Claude probe exit')
       for (const exit of [launch.exit, launch.receipt.nativeExit]) {
         if (exit !== undefined && (exit?.code !== 0 || exit.signal != null))
           throw new Error('Unsuccessful native Claude probe')
