@@ -58,6 +58,7 @@ export interface PluginHostDeps {
   route(path: string, route: BridgeRoute, remote: string): () => void
   privateRoute?(path: string, handler: PrivateRouteHandler, signal: AbortSignal): PrivateRouteLease
   binDir(remote: string): string | Promise<string>
+  unaskedBinDir(remote: string): Promise<string>
   githubToken(): string | null
   issueSubscriptionDisplayOwner?(input: {
     remote: string
@@ -586,6 +587,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         return lease
       },
       binDir: () => resolvedBinDir,
+      unaskedBinDir: () => deps.unaskedBinDir(remote),
       githubToken: deps.githubToken,
       frameOrigin: (origin) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)

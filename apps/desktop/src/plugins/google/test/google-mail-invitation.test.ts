@@ -761,6 +761,7 @@ async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string
         })
       : null
     const caps = googleCapabilities({
+      sendQuestion: async () => {},
       accounts,
       mailInvitations: createMailInvitationSession(createMailInvitationStore(userData)),
       dataFor: async () => data,

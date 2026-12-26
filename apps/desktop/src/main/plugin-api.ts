@@ -118,6 +118,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   route(path: string, route: BridgeRoute): () => void
   privateRoute(path: string, handler: PrivateRouteHandler): PrivateRouteLease
   binDir(): string
+  unaskedBinDir(): Promise<string>
   githubToken(): string | null
   frameOrigin(origin: string): () => void
   pauseSync(reason: string, options?: SyncHoldOptions): () => void
@@ -230,8 +231,9 @@ export {
   stringParam,
 } from './capabilities/params'
 export { seedFolder } from './vault/seed/folder'
-export { leadsToFile, SeedFileError, updateSeedFile } from './vault/seed/files'
+export { isBehindRefusedLink, leadsToFile, SeedFileError, updateSeedFile } from './vault/seed/files'
 export { mergedFileInUse } from './vault/seed/seed'
+export { shippedStanding } from './vault/seed/update'
 export {
   jsonFileStore,
   JsonFileUnreadableError,

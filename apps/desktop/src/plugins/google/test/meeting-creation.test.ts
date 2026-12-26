@@ -152,6 +152,7 @@ async function rig() {
     registry.register(
       GOOGLE_NAMESPACES,
       googleCapabilities({
+        sendQuestion: async () => {},
         accounts,
         meetings,
         dataFor: async () => null,

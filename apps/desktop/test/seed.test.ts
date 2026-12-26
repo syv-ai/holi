@@ -2264,6 +2264,14 @@ describe('pendingShipped: whether an update exists', () => {
     expect(await pendingShipped(root)).toEqual([SKILL])
   })
 
+  it('is none for a shipped file with Windows line ends', async () => {
+    const root = await tempDir()
+    await ensureSeeded(root)
+    const text = await readFile(join(root, SKILL), 'utf8')
+    await writeFile(join(root, SKILL), text.replaceAll('\n', '\r\n'))
+    expect(await pendingShipped(root)).toEqual([])
+  })
+
   it('names a file that is exactly an older shipped version, with no record', async () => {
     const root = await tempDir()
     await ensureSeeded(root)

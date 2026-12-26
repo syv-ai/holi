@@ -11,6 +11,7 @@ import {
 import { GOOGLE_INFO } from '../info'
 import { disposeGoogleCapabilities, GOOGLE_NAMESPACES, googleCapabilities } from './capabilities'
 import { googleSeed } from './seed'
+import { sendQuestion } from './send-question'
 import { createMeetingCreation } from './meeting-creation'
 import { createPermissionReceipts } from './permission-receipts'
 import { createLocalEventUploads } from './local-event-uploads'
@@ -132,6 +133,7 @@ export const googleMain: MainPlugin = {
       dataFor,
       dataForSession,
       scheduledSends: { ...scheduledSends, sendNow },
+      sendQuestion: sendQuestion(ctx.call),
       mailAttention: attention,
       settings: {
         read: readSettings,

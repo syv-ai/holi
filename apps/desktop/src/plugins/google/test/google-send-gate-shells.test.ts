@@ -232,6 +232,7 @@ function pooled(tasks: readonly (() => Promise<void>)[]): Promise<void> {
 }
 
 const capabilities = googleCapabilities({
+  sendQuestion: async () => {},
   accounts: {} as GoogleAccountsManager,
   dataFor: async () => null,
   settings: {

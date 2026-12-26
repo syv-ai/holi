@@ -139,6 +139,7 @@ function rig(
     openAppDoor: (opener, remote) => capabilities.openAppDoor(opener, remote),
     route: (path, route, remote) => opts.bridge?.route(path, route, remote) ?? (() => {}),
     binDir: () => '/holi/bin',
+    unaskedBinDir: async () => '/holi/bin',
     githubToken: () => null,
     frameOrigin: opts.frameOrigin ?? (() => () => {}),
     notify: opts.notify ?? (() => false),
@@ -2068,6 +2069,7 @@ describe('an owned prefix', () => {
       },
       route: () => () => {},
       binDir: () => '/holi/bin',
+      unaskedBinDir: async () => '/holi/bin',
       githubToken: () => null,
       frameOrigin: () => () => {},
       notify: () => false,
@@ -3396,6 +3398,7 @@ describe('work across vaults', () => {
       },
       route: () => () => {},
       binDir: () => '/holi/bin',
+      unaskedBinDir: async () => '/holi/bin',
       githubToken: () => null,
       frameOrigin: () => () => {},
       background: {

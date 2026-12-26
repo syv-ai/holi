@@ -61,7 +61,7 @@ export interface PtySessionsDeps {
   terminals: Pick<AgentTerminals, 'open' | 'close' | 'paste' | 'list' | 'claim' | 'discard'>
   bracket(id: string, edge: 'begin' | 'end' | 'forget'): unknown | Promise<unknown>
   protectPtyTurn?(id: string): (() => void) | undefined
-  binDir(): string | null
+  binDir(provider: AgentProvider): string | null
   onChange(list: SessionSummary[]): void
   past?: PastStore
   onPast?(list: SessionSummary[]): void
@@ -512,7 +512,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     const target = {
       root: deps.vault.root,
       configDir: config.dir,
-      binDir: fence === undefined ? deps.binDir() : null,
+      binDir: fence === undefined ? deps.binDir(provider) : null,
     }
     let session: Session | null = null
     const signals = createTurnSignals({

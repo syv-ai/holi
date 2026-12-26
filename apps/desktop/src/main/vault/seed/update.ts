@@ -34,8 +34,35 @@ export function stagedPath(rel: string, which: 'shipped' | 'base'): string {
 
 const SHIPPED_HISTORY: Record<string, readonly string[]> = shippedHistory
 
-const everShipped = (rel: string, text: string): boolean =>
-  SHIPPED_HISTORY[rel]?.includes(sha256(text)) ?? false
+const withShippedLineEnds = (text: string): string =>
+  text.replaceAll('\r\n', '\n').replace(/([^\n])$/, '$1\n')
+
+const isSameText = (a: string | null, b: string): boolean =>
+  a !== null && withShippedLineEnds(a) === withShippedLineEnds(b)
+
+const versionOf = (rel: string, text: string): number => {
+  const versions = SHIPPED_HISTORY[rel] ?? []
+  const exact = versions.indexOf(sha256(text))
+  return exact >= 0 ? exact : versions.indexOf(sha256(withShippedLineEnds(text)))
+}
+
+const everShipped = (rel: string, text: string): boolean => versionOf(rel, text) >= 0
+
+const revisionIn = (text: string): number =>
+  Number(/^\/\/ holi-revision: (\d+)\r?$/m.exec(text)?.[1] ?? 0)
+
+export function shippedStanding(
+  rel: string,
+  text: string,
+  since: string,
+): 'not-shipped' | 'newer' | 'before' | 'since' {
+  const versions = SHIPPED_HISTORY[rel] ?? []
+  const from = versions.indexOf(since)
+  if (from < 0) throw new Error(`no version of ${rel} is ${since}`)
+  const at = versionOf(rel, text)
+  if (at < 0) return revisionIn(text) > versions.length ? 'newer' : 'not-shipped'
+  return at < from ? 'before' : 'since'
+}
 
 async function baseFromGit(root: string, rel: string): Promise<string | null> {
   const log = await tryGit(root, ['log', '--format=%H', '--', rel]).catch(() => null)
@@ -95,7 +122,7 @@ export async function updateShipped(
     let change: { as: 'updated' | 'added' | 'merged'; text: string } | null = null
     const pending = await isStaged(root, rel, 'shipped')
 
-    if (onDisk === shipped) report.current.push(rel)
+    if (isSameText(onDisk, shipped)) report.current.push(rel)
     else if (pending && onDisk !== null) {
       await writeSeedFile(root, stagedPath(rel, 'shipped'), shipped)
       await recordSeeded(root, rel, shipped)
@@ -161,7 +188,7 @@ export async function shippedStatus(
       continue
     }
     const onDisk = await readShipped(root, rel, askGit)
-    if (onDisk === shipped) continue
+    if (isSameText(onDisk, shipped)) continue
     const record = state.files[rel]
     if (onDisk === null) {
       if (record === undefined) pending.push(rel)

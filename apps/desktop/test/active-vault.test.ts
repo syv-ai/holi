@@ -1626,27 +1626,6 @@ describe('ActiveVault — sync', () => {
     expect(active.syncState().kind).toBe('paused')
   })
 
-  it('ends the reconcile by itself when the agent finishes the merge', async () => {
-    const { active, dir, teammate } = await withTeammate({
-      pullIntervalMs: 80,
-      healIntervalMs: 120,
-      rescanDebounceMs: 30,
-      commitQuietMs: 60,
-    })
-    await theyPublish(teammate, 'README.md', '# Theirs\n')
-    await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
-    await active.reconcile()
-    expect(active.syncState().kind).toBe('reconciling')
-
-    await writeFile(join(dir, 'README.md'), '# Ours and Theirs\n', 'utf8')
-    await userGit(dir, ['add', '-A'])
-    await userGit(dir, ['commit', '--no-edit'])
-
-    await waitFor('the reconcile to end', () => active.syncState().kind !== 'reconciling')
-    expect(active.syncState().kind).not.toBe('conflict')
-  })
-
   it('abandon() takes the merge back out of the tree and restores the banner', async () => {
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')

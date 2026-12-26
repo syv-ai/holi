@@ -326,6 +326,7 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
     release: (state, signal) => releaseCodexHome(state, person(), signal),
     capabilities: {
       documentContext: true,
+      asksFirst: true,
       turns: { routes: registerCodexRoutes },
       fenced: 'sandbox',
       vaultRun: { holiCommands: false, beyondRules: 'refused', reports: 'last-message' },

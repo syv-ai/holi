@@ -146,6 +146,7 @@ function mailSearch(api: GoogleApi) {
   const session = { accountSub: 'account', getAccessToken: async () => 'at' }
   let linked = true
   const capabilities = googleCapabilities({
+    sendQuestion: async () => {},
     accounts: {
       bindingFor: async () =>
         linked
