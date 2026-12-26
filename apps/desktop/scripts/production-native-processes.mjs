@@ -98,7 +98,7 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
   const list = async ({ binding = false } = {}) => {
     const rows = await listNativeProcesses(
       { executable: ownedExecutable, configVariable: 'CLAUDE_CONFIG_DIR' },
-      { binding: true },
+      { binding },
     )
     if (!binding) return rows
     if (!original) return rows
@@ -117,7 +117,7 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
     const expectedCwd = await realpath(cwd)
     if (!expectedCwd.startsWith(`${ownedRoot}/`))
       throw new Error('Claude workspace escaped its owned production root')
-    const candidates = (await list()).filter(
+    const candidates = (await list({ binding: true })).filter(
       (row) => eligible(row) && row.ppid === ppid && row.cwd === expectedCwd,
     )
     if (candidates.length !== 1) throw new Error('Claude process identity is ambiguous')
@@ -134,7 +134,7 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
       configInfo.uid !== process.getuid()
     )
       throw new Error('Claude config is not an owned directory')
-    const fresh = (await list()).filter((row) => row.pid === candidate.pid)
+    const fresh = (await list({ binding: true })).filter((row) => row.pid === candidate.pid)
     if (fresh.length !== 1 || !sameIdentity(candidate, fresh[0]))
       throw new Error('Claude process identity changed')
     original = { ...candidate }
