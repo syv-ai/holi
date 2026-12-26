@@ -622,6 +622,13 @@ for (const cancelled of [false, true]) {
     const { claudeRequestShape } = requests[0]
     const [user] = claudeRequestShape.userContent
     for (const change of [
+      { stream: false },
+      { stream: 'true' },
+      { stream: undefined },
+      { modelType: 'null' },
+      { modelType: undefined },
+      { maxTokensType: 'string' },
+      { maxTokensType: undefined },
       { messageCount: 2 },
       { roles: ['assistant'] },
       { roles: ['user', 'assistant'] },
