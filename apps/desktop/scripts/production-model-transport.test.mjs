@@ -620,6 +620,29 @@ for (const cancelled of [false, true]) {
     assert.equal(requests[0].bytes, 65536)
     assert(hasProductionClaudeTurnReceipt(receipt))
     const { claudeRequestShape } = requests[0]
+    const [user] = claudeRequestShape.userContent
+    for (const change of [
+      { messageCount: 2 },
+      { roles: ['assistant'] },
+      { roles: ['user', 'assistant'] },
+      { expectedPromptUserIndex: null },
+      { expectedPromptUserIndex: 1 },
+      { userContent: undefined },
+      { userContent: [] },
+      { userContent: [user, user] },
+      { userContent: [null] },
+      { userContent: [{ ...user, exactExpectedPrompt: false }] },
+      { userContent: [{ ...user, containsExpectedPrompt: false }] },
+      { userContent: [{ ...user, exactExpectedPrompt: 1 }] },
+      { userContent: [{ ...user, containsExpectedPrompt: undefined }] },
+    ]) {
+      const request = { ...requests[0], claudeRequestShape: { ...claudeRequestShape, ...change } }
+      assert.equal(
+        hasProductionClaudeTurnReceipt({ ...receipt, requests: [request] }),
+        false,
+        JSON.stringify(change),
+      )
+    }
     for (const key of Object.keys(claudeRequestShape.predicates)) {
       for (const value of key === 'betaRouteAlias' ? [undefined, 'false'] : [undefined, false, 1]) {
         const predicates = { ...claudeRequestShape.predicates, [key]: value }
