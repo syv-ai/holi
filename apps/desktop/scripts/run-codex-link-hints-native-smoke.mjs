@@ -22,6 +22,7 @@ import {
 import { runVaultNavigation } from './codex-link-hints-native-smoke-navigation.mjs'
 
 import { runTranscriptScroll } from './codex-link-hints-native-smoke-scroll.mjs'
+import { runNativeTyping } from './codex-link-hints-native-smoke-typing.mjs'
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
 const [installation, expectedVersion, destination, ...modes] = process.argv.slice(2)
@@ -31,13 +32,16 @@ assert(
       '--active-response-interruption',
       '--vault-navigation-only',
       '--transcript-scroll',
+      '--native-typing',
       '--cancel-when-native-ready',
     ].includes(mode),
   ),
   'Unsupported native acceptance mode',
 )
 const scrollOnly = modes.includes('--transcript-scroll')
-assert(!scrollOnly || modes.length === 1)
+const typingOnly = modes.includes('--native-typing')
+const transcriptOnly = scrollOnly || typingOnly
+assert(!transcriptOnly || modes.length === 1)
 const interruptionOnly = modes.includes('--active-response-interruption')
 const vaultNavigationOnly = modes.includes('--vault-navigation-only')
 assert(!interruptionOnly || !vaultNavigationOnly, 'Select one localized native acceptance mode')
@@ -378,7 +382,7 @@ try {
     )
     return key
   }
-  if (!scrollOnly && !interruptionOnly && !vaultNavigationOnly) {
+  if (!transcriptOnly && !interruptionOnly && !vaultNavigationOnly) {
     await start('success')
     await until(
       (proof) => proof.snapshot.consumed.some((event) => event.admitted),
@@ -1244,23 +1248,29 @@ try {
     await start('success', true)
     await until(
       (current) => current.snapshot.consumed.some((event) => event.admitted),
-      'completed scroll transcript',
+      'completed native transcript',
     )
-    cases.push(
-      ...(await runTranscriptScroll({
-        page,
-        controls,
-        proof,
-        until,
-        hints,
-        cancel,
-        snapshot,
-        observeStage,
-      })),
-    )
+    const scenarios = typingOnly
+      ? [runNativeTyping]
+      : scrollOnly
+        ? [runTranscriptScroll]
+        : [runTranscriptScroll, runNativeTyping]
+    for (const run of scenarios)
+      cases.push(
+        ...(await run({
+          page,
+          controls,
+          proof,
+          until,
+          hints,
+          cancel,
+          snapshot,
+          observeStage,
+        })),
+      )
   }
   const interruptionReceipts = []
-  interruptionScenarios: for (const path of scrollOnly || vaultNavigationOnly
+  interruptionScenarios: for (const path of transcriptOnly || vaultNavigationOnly
     ? []
     : ['surface', 'agents']) {
     for (const theme of ['light', 'dark']) {
@@ -1345,7 +1355,7 @@ try {
       console.log('PI_PROGRESS: native Codex interruption recovered ' + name)
     }
   }
-  if (!scrollOnly && !cancelWhenNativeReady && !vaultNavigationOnly) {
+  if (!transcriptOnly && !cancelWhenNativeReady && !vaultNavigationOnly) {
     validateActiveResponseInterruptionReceipts(interruptionReceipts)
     await writeFile(
       join(evidence, 'active-response-interruption-receipts.json'),
@@ -1360,7 +1370,7 @@ try {
       })),
     )
   }
-  if (!scrollOnly && !interruptionOnly) {
+  if (!transcriptOnly && !interruptionOnly) {
     navigation = await runVaultNavigation({
       page,
       request,
@@ -1618,13 +1628,15 @@ try {
         failure,
         provenance,
         source,
-        suite: scrollOnly
-          ? 'transcript-scroll'
-          : vaultNavigationOnly
-            ? 'vault-navigation'
-            : interruptionOnly
-              ? 'active-response-interruption'
-              : 'complete-native-hints',
+        suite: typingOnly
+          ? 'native-typing'
+          : scrollOnly
+            ? 'transcript-scroll'
+            : vaultNavigationOnly
+              ? 'vault-navigation'
+              : interruptionOnly
+                ? 'active-response-interruption'
+                : 'complete-native-hints',
         cases,
         evidence:
           'Focused Electron fixture using real Codex plus production AgentSurface, AgentsView, SessionTerminal, preload and agentEvents; not full production application',
