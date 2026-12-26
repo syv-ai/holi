@@ -1008,6 +1008,7 @@ describe('sync while a session waits or runs long', () => {
   type Status = 'busy' | 'waiting' | 'shell'
 
   function waitRig(syncUnderHold?: TurnVault['syncUnderHold'], snapshots = false) {
+    const managed = createManagedTurnBrackets()
     const listing = new Map<string, Status>()
     const records: TurnRecord[] = []
     const ended: string[] = []
@@ -1029,6 +1030,7 @@ describe('sync while a session waits or runs long', () => {
         commitNow: async () => null,
         pauseSync: () => () => void resumes++,
         syncUnderHold: sync,
+        claimManagedTurn: managed.claimManagedTurn,
       }),
       turnLogFor: () => ({
         list: async () => records,
@@ -1047,6 +1049,7 @@ describe('sync while a session waits or runs long', () => {
       records,
       ended,
       sync,
+      run: () => managed.begin('job', (id, edge) => coordinator[edge](id)),
       resumes: () => resumes,
       setHead: (sha: string) => (head = sha),
       setReadable: (value: boolean) => (readable = value),
@@ -1057,6 +1060,44 @@ describe('sync while a session waits or runs long', () => {
       pass: (ms: number) => vi.advanceTimersByTimeAsync(ms),
     }
   }
+
+  it.each([1, 2])('keeps both sides of a merge across %i late job takeovers', async (count) => {
+    let finish!: (came: { from: string; to: string }) => void
+    const t = waitRig(() => new Promise((resolve) => (finish = resolve)), true)
+    t.see('a', 'waiting')
+    await t.pass(GRACE)
+    for (let i = 0; i < count; i++) {
+      expect(await t.run().settle(Promise.resolve())).toBe('late')
+    }
+    const next = t.run()
+    await t.pass(0)
+    t.setHead('theirs')
+    finish({ from: 'mine', to: 'theirs' })
+    await t.pass(0)
+    expect(t.records.filter((record) => record.sessionId === 'job')).toEqual([
+      expect.objectContaining({ base: 'base', end: 'mine' }),
+    ])
+    t.setHead('end')
+    expect(await next.end()).toMatchObject({
+      base: 'theirs',
+      end: 'end',
+      incoming: { base: 'mine', end: 'theirs' },
+    })
+    await t.coordinator.end('a')
+  })
+
+  it('records both waiting sessions when leaving after a merge', async () => {
+    const t = waitRig(async () => ({ from: 'base', to: 'theirs' }), true)
+    t.see('a', 'waiting')
+    t.see('b', 'waiting')
+    await t.pass(GRACE)
+    t.setHead('end')
+    t.coordinator.forget('a')
+    t.coordinator.forget('b')
+    await t.coordinator.drain()
+    expect(t.records.map((record) => record.sessionId).sort()).toEqual(['a', 'b'])
+    for (const record of t.records) expect(record).toMatchObject({ base: 'theirs', end: 'end' })
+  })
 
   it('syncs in rounds and keeps the turn open', async () => {
     const t = waitRig()

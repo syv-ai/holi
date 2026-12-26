@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ownedProcessDrain } from '../../../main/plugin-api'
 import { openRepo } from '../../../main/git'
-import { settleVaultForQuit } from '../../../main/shutdown'
+import { settleVaultsForQuit } from '../../../main/shutdown'
 import { openActiveVault, type ActiveVault } from '../../../main/vault/active-vault'
 import {
   cleanupFixtures,
@@ -193,7 +193,10 @@ it("leaves a dropped record's commits to the vault, which waits for them before 
   await coordinator.drain()
   await writeFile(join(vault.root, 'second.md'), 'second\n')
   const closed = vi.fn()
-  const closing = settleVaultForQuit(vault)
+  const closing = settleVaultsForQuit({
+    list: async () => [{ remote: 'fixture/vault' }],
+    get: () => vault,
+  })
     .then(() => vault.close())
     .then(closed)
   await new Promise((resolve) => setImmediate(resolve))

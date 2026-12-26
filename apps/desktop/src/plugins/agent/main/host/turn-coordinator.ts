@@ -118,6 +118,7 @@ interface Turn {
 
 interface RoundMember {
   turn: Turn
+  successor?: Turn
   baseRead: Promise<unknown>
 }
 
@@ -163,7 +164,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     [...pending].flatMap(([promise, owners]) => (holdsTeardown(owners) ? [promise] : []))
 
   function takeSnapshot(root: string): Promise<string | null | undefined> {
-    if (closed || deps.snapshot === undefined) return Promise.resolve(undefined)
+    if (abandoned || deps.snapshot === undefined) return Promise.resolve(undefined)
     let operation: Promise<string | null>
     try {
       operation = deps.snapshot(root)
@@ -212,6 +213,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     turn: Turn,
     end: string | null,
     at: string,
+    splitFrom?: Turn,
   ): Promise<TurnRecord | null> {
     if (abandoned || turn.base === null || end === null || deps.turnLogFor === undefined)
       return null
@@ -233,7 +235,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     }
     const turnLog = deps.turnLogFor(vault.root)
     const next = writing.then(() => {
-      turn.history?.signal?.throwIfAborted()
+      if (!splitFrom?.continued) turn.history?.signal?.throwIfAborted()
       turn.writing = true
       return turnLog.append(record)
     })
@@ -262,7 +264,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     if (abandoned || deps.turnLogFor === undefined || turn.base === null) return null
     turn.history?.signal?.throwIfAborted()
     const snapshot = await takeSnapshot(vault.root)
-    if (closed) return null
+    if (abandoned || (closed && turn.teardownIgnores)) return null
     if (snapshot == null && turn.managed)
       throw new Error(`Could not snapshot the working tree for ${turn.sessionId}.`)
     const end = snapshot ?? (await turn.finalize(() => vault.head()))
@@ -428,15 +430,15 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     { from, to }: { from: string; to: string },
   ): Promise<void> {
     const at = new Date(now()).toISOString()
-    const parts: Turn[] = []
+    const parts: Promise<TurnRecord | null>[] = []
     for (const turn of open) {
       if (turn.base === null || turn.base === to) continue
       const changed = turn.base !== from
-      if (changed) parts.push({ ...turn })
+      if (changed) parts.push(writeRecord(vault, { ...turn }, from, at, turn))
       turn.incoming = { base: changed ? from : (turn.incoming?.base ?? from), end: to, at }
       turn.base = to
     }
-    await Promise.all(parts.map((part) => writeRecord(vault, part, from, at)))
+    await Promise.all(parts)
   }
 
   function managedTurn(turn: Turn): ManagedTurn {
@@ -538,8 +540,11 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         for (const other of others) other.peer ??= turn
         for (const earlier of unrecorded) if (!earlier.recording) unrecorded.delete(earlier)
         const baseRead = turn.finalize(() => readBase(vault, turn, continues, others.length > 0))
-        if (!continues || !round?.members.some((member) => member.turn === continues))
-          round?.members.push({ turn, baseRead })
+        const inherited =
+          continues &&
+          round?.members.find((member) => (member.successor ?? member.turn) === continues)
+        if (inherited) inherited.successor = turn
+        else round?.members.push({ turn, baseRead })
         turn.basePending = track(
           round === null
             ? baseRead
