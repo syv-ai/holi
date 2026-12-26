@@ -221,6 +221,16 @@ export function captureNativeTuiEvidence({
   return capture
 }
 
+function matchesPrefix(receipt, bytes) {
+  const length = Math.min(receipt.bytes, 4096)
+  const prefix = bytes.subarray(0, length)
+  return (
+    prefix.length === length &&
+    prefix.toString('base64') === receipt.prefixBase64 &&
+    digest(prefix) === receipt.prefixSha256
+  )
+}
+
 export function admitNativeTuiEvidence({ receipt, bytes, fixtureReceipt }) {
   const refuse = (reason) => ({ admitted: false, historical: true, reason })
   if (!validCapture(receipt)) return refuse('invalid-receipt')
@@ -230,11 +240,7 @@ export function admitNativeTuiEvidence({ receipt, bytes, fixtureReceipt }) {
     digest(bytes) !== receipt.outputSha256
   )
     return refuse('bytes-mismatch')
-  if (
-    digest(bytes.subarray(0, 4096)) !== receipt.prefixSha256 ||
-    bytes.subarray(0, 4096).toString('base64') !== receipt.prefixBase64
-  )
-    return refuse('prefix-mismatch')
+  if (!matchesPrefix(receipt, bytes)) return refuse('prefix-mismatch')
   const fixture = fixtureReceipt
   const checkpoints = fixture?.ownership?.checkpoints
   if (!validFixture(fixture) || !isDeepStrictEqual(fixture.provenance, receipt.provenance))
@@ -279,5 +285,8 @@ export function validateNativeTuiEvidenceSequence(receipts, ownershipReceipt) {
     return { valid: false, reason: 'non-monotonic-checkpoint' }
   if (a.sessionId !== resumed.sessionId || a.sessionId === b.sessionId)
     return { valid: false, reason: 'session-transition-mismatch' }
+  const prefix = Buffer.from(resumed.prefixBase64, 'base64')
+  if (!receipts.every((receipt) => matchesPrefix(receipt, prefix)))
+    return { valid: false, reason: 'prefix-mismatch' }
   return { valid: true }
 }
