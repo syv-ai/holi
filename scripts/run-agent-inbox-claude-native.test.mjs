@@ -14,6 +14,10 @@ const report = () => ({
       removed: true,
       diagnostics: {
         failures: [],
+        native: [
+          { kind: 'containment', receipt: { drained: true } },
+          { kind: 'foreground-supervisor', receipt: { drained: true } },
+        ],
         workers: [
           { pid: 4322, started: 'Sun Dec  1 11:10:35 2024' },
           { pid: 4321, started: 'Sun Dec  1 11:10:33 2024' },
@@ -119,6 +123,50 @@ for (const event of ['SessionStart', 'UserPromptSubmit']) {
     assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
   })
 }
+
+test('requires one native launch receipt each for containment and the supervisor', () => {
+  const [probe, supervisor] = report().owners[0].diagnostics.native
+  for (const native of [
+    undefined,
+    {},
+    [],
+    [probe],
+    [supervisor],
+    [probe, probe, supervisor],
+    [probe, supervisor, supervisor],
+  ]) {
+    const evidence = report()
+    evidence.owners[0].diagnostics.native = native
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+})
+
+test('requires explicit drainage without failure for every native launch including optional setup', () => {
+  const evidence = report()
+  const { native } = evidence.owners[0].diagnostics
+  native.splice(
+    1,
+    0,
+    { kind: 'version', receipt: { drained: true } },
+    { kind: 'setup-consent', receipt: { drained: true } },
+  )
+  assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+  for (const [index, launch] of native.entries()) {
+    for (const change of [
+      { receipt: undefined },
+      { receipt: { drained: false } },
+      { receipt: { drained: 'true' } },
+      { failure: 'launch failed' },
+      { receipt: { drained: true, failure: 'close failed' } },
+      { receipt: { drained: true, started: false } },
+      { kind: '' },
+    ]) {
+      native[index] = { ...launch, ...change }
+      assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+    }
+    native[index] = launch
+  }
+})
 
 test('requires complete Claude cleanup diagnostics from one drained context', () => {
   for (const corrupt of [
