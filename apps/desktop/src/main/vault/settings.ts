@@ -14,6 +14,7 @@ import {
   type ResolvedVaultSettings,
   SETTINGS_FILE,
   SETTINGS_LOCAL_FILE,
+  UNREADABLE_SETTINGS,
 } from '@holi/shared'
 import { installedInfos } from '../plugin-host/installed'
 import { allWritten, updateSettingsFile } from './settings-file'
@@ -26,19 +27,22 @@ async function readOrNull(abs: string): Promise<string | null> {
   }
 }
 
+async function readAppText(abs: string): Promise<string | null | typeof UNREADABLE_SETTINGS> {
+  try {
+    return await readFile(abs, 'utf8')
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : UNREADABLE_SETTINGS
+  }
+}
+
 export async function readVaultSettings(root: string): Promise<ResolvedVaultSettings> {
-  let localUnreadable = false
   const [app, appLocal, plugins, pluginsLocal] = await Promise.all([
-    readOrNull(join(root, SETTINGS_FILE)),
-    readFile(join(root, SETTINGS_LOCAL_FILE), 'utf8').catch((error: NodeJS.ErrnoException) => {
-      localUnreadable = error.code !== 'ENOENT'
-      return null
-    }),
+    readAppText(join(root, SETTINGS_FILE)),
+    readAppText(join(root, SETTINGS_LOCAL_FILE)),
     readOrNull(join(root, PLUGINS_FILE)),
     readOrNull(join(root, PLUGINS_LOCAL_FILE)),
   ])
-  const resolved = resolveVaultSettings({ app, appLocal, plugins, pluginsLocal }, installedInfos())
-  return localUnreadable ? { ...resolved, localFault: 'unreadable' } : resolved
+  return resolveVaultSettings({ app, appLocal, plugins, pluginsLocal }, installedInfos())
 }
 
 export interface VaultSettingsWrite {

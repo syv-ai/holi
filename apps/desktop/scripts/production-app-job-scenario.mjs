@@ -278,9 +278,8 @@ export async function runProductionJobScenario({
           if (error.code === 'ENOENT') return ''
           throw error
         })
-        const match = /^HOLI-AGENT-1 ([0-9a-f-]{36})\n([0-9a-f-]{36}) native ([0-9a-f]{8})\n$/.exec(
-          text,
-        )
+        const match =
+          /^HOLI-AGENT-1 ([0-9a-f-]{36})\n([0-9a-f-]{36}) native (r[0-9a-f]{12})\n$/.exec(text)
         if (match?.[1] === nonce && match[3] === sessionId) links.push({ nonce, path, text })
       }
       assert.equal(links.length, 1, 'Expected one native Pi ownership link')
@@ -484,7 +483,7 @@ export async function runProductionJobScenario({
           vault.remote,
         )
     assert(started?.ok, `${native.provider} run refused: ${started?.message ?? 'unknown reason'}`)
-    assert.match(started.sessionId, isPi ? /^[0-9a-f]{8}$/ : /^j[0-9a-f]{12}$/)
+    assert.match(started.sessionId, isPi ? /^r[0-9a-f]{12}$/ : /^j[0-9a-f]{12}$/)
     if (isPi) result.launchRequest = { provider: 'pi', tools: 'none', keep: true }
     owned.push({ vault, id: started.sessionId })
     return started.sessionId
@@ -563,7 +562,7 @@ export async function runProductionJobScenario({
       rows.every(
         (row) =>
           row.provider === native.provider &&
-          (isPi ? /^[0-9a-f]{8}$/.test(row.id) : /^j[0-9a-f]{12}$/.test(row.id)),
+          (isPi ? /^r[0-9a-f]{12}$/.test(row.id) : /^j[0-9a-f]{12}$/.test(row.id)),
       ),
     )
     const now = await processes()

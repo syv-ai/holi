@@ -245,6 +245,17 @@ describe('status bar', () => {
     expect(screen.queryByRole('button', { name: /branch/i })).toBeNull()
   })
 
+  test('ends each part of the sync tooltip with one full stop', async () => {
+    syncInfo = { remote: 'o/r', ahead: 0, behind: 0, lastSyncAt: null, lastError: 'It failed.' }
+    const store = createStore()
+    store.set(activeRemoteAtom, 'o/r')
+    shell(store)
+    fireEvent.focus(await screen.findByRole('button', { name: /^Sync:/ }))
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip).toHaveTextContent('It failed.')
+    expect(tooltip.textContent).not.toContain('..')
+  })
+
   test('draws no sync item with no vault open', () => {
     shell()
     expect(screen.queryByText(/↓/)).toBeNull()

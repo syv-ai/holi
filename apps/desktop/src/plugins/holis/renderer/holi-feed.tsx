@@ -100,6 +100,8 @@ function Entry({
                   : 'Changed files'}
               <Churn added={added} removed={removed} />
             </span>
+          ) : run.stopped === true ? (
+            <span>Stopped</span>
           ) : run.failure !== undefined ? (
             <span>Did not finish</span>
           ) : run.report === undefined ? (

@@ -1,9 +1,10 @@
-import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
+import { readDefaultAgent, type EndedRuns, type MainPlugin } from '../../../main/plugin-api'
 import { AUTOMATIONS_INFO } from '../info'
 import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
 import { createScheduler, type HoliContext, type Launched, type SessionSummary } from './scheduler'
 import { schedulesStore } from './store'
+import { readLastTurn } from './last-turn'
 
 type Result = { ok: true } | { ok: false; message: string }
 
@@ -31,7 +32,7 @@ export const automationsMain: MainPlugin = {
     const scheduler = createScheduler({
       activationSignal: ctx.activationSignal,
       store: schedulesStore(ctx.userData, ctx.log),
-      provider: async (root) => (await readVaultSettings(root)).agentProvider,
+      provider: readDefaultAgent,
       googleAccounts: async () => {
         const result = (await ctx.call('google.allAccounts', {})) as {
           accounts: Array<{ sub: string }>
@@ -54,6 +55,8 @@ export const automationsMain: MainPlugin = {
                 ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
               }))) as Launched,
         sessions: () => live,
+        goneRuns: async (ids) => (await ctx.call('agent.goneRuns', { ids })) as string[],
+        stopRuns: async (ids) => (await ctx.call('agent.stopRuns', { ids })) as EndedRuns,
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted
           return (await ctx.call('agent.stop', { id })) as Result
@@ -67,6 +70,7 @@ export const automationsMain: MainPlugin = {
           }),
       },
       emit: ctx.emit,
+      note: (message) => ctx.log('info', message),
       warn: (message) => ctx.log('warn', message),
       holi: {
         context: async (_vault, id) =>
@@ -76,11 +80,7 @@ export const automationsMain: MainPlugin = {
       },
       tell: (event) => ctx.events.emit(event),
       onPowerChange: (listener) => onAutomationPowerChange(powerMonitor, listener),
-      lastTurnAt: async (jobId) => {
-        const turns = (await ctx.call('agent.turns', {})) as { at: string; sessionId?: string }[]
-        const turn = Array.isArray(turns) ? turns.find((t) => t.sessionId === jobId) : undefined
-        return turn === undefined ? null : Date.parse(turn.at)
-      },
+      lastTurn: (jobId) => readLastTurn((name, params) => ctx.call(name, params), jobId),
     })
     ctx.register(SCHEDULE_NAMESPACES, scheduleCapabilities({ scheduler }))
     const unevents = ctx.events.on((event) => scheduler.hear(event))

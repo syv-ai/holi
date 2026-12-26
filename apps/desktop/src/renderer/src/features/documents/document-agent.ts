@@ -19,7 +19,6 @@ import {
   type AgentRunKind,
 } from '@/state/document-runs'
 import type { AgentSessionRow } from '@/state/plugin-types'
-import { loadVaultSettingsAtom } from '@/state/settings'
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 
 import { AGENT_MARKER } from './markdown'
@@ -85,7 +84,6 @@ async function clearMarker(remote: string, path: string): Promise<void> {
 
 export function useDocumentAgent(path: string, focused = true) {
   const remote = useAtomValue(activeRemoteAtom)
-  const loadSettings = useSetAtom(loadVaultSettingsAtom)
   const remoteRef = useRef(remote)
   remoteRef.current = remote
   const runs = useAtomValue(documentRunsAtom)
@@ -237,8 +235,11 @@ export function useDocumentAgent(path: string, focused = true) {
     const { prompt, allow } = promptFor(kind, path, request, passage)
     let provider: AgentProviderId
     try {
-      const settings = await loadSettings()
-      if (settings === null) throw new Error('No vault is open.')
+      const chosen = await agentCapability<{ provider: AgentProviderId }>(
+        remote,
+        'agent.default',
+        {},
+      )
       if (
         remoteRef.current !== remote ||
         store.get(activeRemoteAtom) !== remote ||
@@ -247,7 +248,7 @@ export function useDocumentAgent(path: string, focused = true) {
         update({ status: 'stopped', message: 'The active vault changed before the agent started.' })
         return false
       }
-      provider = settings.agentProvider
+      provider = chosen.provider
     } catch (err) {
       update({
         status: 'failed',
@@ -279,7 +280,9 @@ export function useDocumentAgent(path: string, focused = true) {
               name: `${name}: ${label}`,
               prompt,
               provider,
-              ...(provider === 'claude' ? { model: AGENT_MODEL, allow } : {}),
+              ...(provider === 'claude'
+                ? { model: AGENT_MODEL, allow, permissions: 'unguarded' }
+                : {}),
               system: SYSTEM,
             },
           },

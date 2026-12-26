@@ -9,7 +9,7 @@ import {
 } from '@/plugin-api'
 import { agentCap } from '../agent-cap'
 import { agentsViewAtom, viewTerminalsAtom } from './agents-view'
-import { newSessionProviderAtom, providerLabel, providersAtom } from './providers'
+import { pickedProviderAtom, providerLabel, providersAtom } from './providers'
 import { agentGeometryAtom, agentHistoryAtom } from './sessions'
 import { respawnSessionAtom, type AgentResult } from './send'
 import { toast } from 'sonner'
@@ -80,16 +80,17 @@ export const startViewSessionAtom = atom(
   ): Promise<StartedResult> => {
     const remote = get(activeRemoteAtom)
     if (remote === null) return { ok: false, message: 'No vault is open.' }
-    const provider = args.provider ?? get(newSessionProviderAtom)
+    const named = args.provider ?? get(pickedProviderAtom)
     const prompt = args.prompt?.trim()
     const res = await agentCap.start(remote, {
-      provider,
+      ...(named === null ? {} : { provider: named }),
       ...(prompt ? { prompt, name: prompt } : {}),
       ...(args.resume === undefined ? {} : { resume: args.resume }),
       ...get(agentGeometryAtom),
     })
     if (!res.ok) {
-      toast.error(`Couldn't start ${providerLabel(get(providersAtom), provider)}. ${res.message}`)
+      const what = named === null ? 'the session' : providerLabel(get(providersAtom), named)
+      toast.error(`Couldn't start ${what}. ${res.message}`)
       return res
     }
     set(viewTerminalsAtom, (t) => ({ ...t, [res.sessionId]: res.terminalId }))

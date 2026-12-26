@@ -149,11 +149,10 @@ writing. The way on is Cancel and New app from another row; the draft comes alon
 A row whose folder's path holds a character that does not show, or as a whole starts or ends
 with a space, has no New app in the Files menu until the folder is renamed.
 
-`agent.start` with no agent named now starts the vault's default, for every caller. The
-callers that name none are the agent's service: New app, the skills update, Google's mail
-actions and Start another session. New session, a document's session and an Ask sent to a
-new session still name the agent the renderer read, so two readings of the default remain
-outside this flow.
+`agent.start` with no agent named now starts the vault's default, for every caller, and
+`agent.send` to a new session and `agent.scoped` follow the same rule. The renderer names an
+agent only when a person picked one. A document's Ask AI still names one, read from main as it
+starts, because what it asks for differs by agent.
 
 The request block and the label tell the agent the text is a description. The person is
 still the one the agent works for, and nothing makes a model unable to follow what the
