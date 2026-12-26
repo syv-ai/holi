@@ -574,6 +574,16 @@ test('recognizes painted reply text spanning native OCR lines', () => {
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
+for (const field of ['path', 'theme']) {
+  test(`rejects an array in the account transition ${field}`, () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    receipts[0][field] = [receipts[0][field]]
+    assert.throws(() => validateAccountTransitionReceipts(receipts))
+  })
+}
+
 test('accepts one complete live ownership receipt for each caller and theme', () => {
   const receipts = ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => receipt(path, theme)),

@@ -235,12 +235,12 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
 export function validateAccountTransitionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Transition receipts must be an array')
   const first = receipts[0]?.stages?.[0]
-  const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
   for (const receipt of receipts) {
-    const key = `${receipt?.path}:${receipt?.theme}`
-    if (!expected.has(key) || seen.has(key))
-      throw new Error('Unexpected or duplicate transition receipt')
+    if (!paths.includes(receipt?.path) || !themes.includes(receipt?.theme))
+      throw new Error('Unexpected transition caller or theme')
+    const key = `${receipt.path}:${receipt.theme}`
+    if (seen.has(key)) throw new Error('Duplicate transition receipt')
     if (
       receipt.action !== 'account-a-b-a-fresh-activation' ||
       receipt.status !== 'pass' ||
@@ -274,7 +274,8 @@ export function validateAccountTransitionReceipts(receipts) {
       throw new Error(`Incomplete account transition evidence for ${key}`)
     seen.add(key)
   }
-  if (seen.size !== expected.size) throw new Error('Missing account transition receipt')
+  if (seen.size !== paths.length * themes.length)
+    throw new Error('Missing account transition receipt')
   return receipts
 }
 
