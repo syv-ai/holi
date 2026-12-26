@@ -215,9 +215,16 @@ export async function openActiveVault(args: {
       console.error('[vault] held-back list write failed:', err)
     })
   }
-  await installGitHook(root, maxCommittedFileBytes).catch((err) =>
-    console.error('[vault] pre-commit hook install failed:', err),
-  )
+  async function refreshGitHook(): Promise<void> {
+    try {
+      const hook = await installGitHook(root, maxCommittedFileBytes)
+      if (hook.kind === 'left-alone')
+        console.error(`[vault] pre-commit hook left as it is (${hook.reason})`)
+    } catch (err) {
+      console.error('[vault] pre-commit hook install failed:', err)
+    }
+  }
+  await refreshGitHook()
   await installMergeDrivers(root).catch((err) =>
     console.error('[vault] merge driver install failed:', err),
   )
@@ -228,9 +235,7 @@ export async function openActiveVault(args: {
     const cap = await readMaxCommittedFileBytes(root)
     if (cap !== maxCommittedFileBytes) {
       maxCommittedFileBytes = cap
-      await installGitHook(root, cap).catch((err) =>
-        console.error('[vault] pre-commit hook install failed:', err),
-      )
+      await refreshGitHook()
     }
     return cap
   }
