@@ -1,4 +1,5 @@
 import { createCancellation, type DeviceAuthOptions } from './device-auth'
+import { utf8Decode } from './utf8'
 type ShellSignal = ReturnType<typeof createCancellation>['signal']
 import type { createGitHubCredentials } from './github-credentials'
 import type { VaultSelection } from './vault-selection-registry'
@@ -24,6 +25,10 @@ export type RetainedResolutionEditor = {
   save(): Promise<void>
   detach(): void
 }
+
+type RetainedMergeSideContent =
+  { kind: 'missing' } | { kind: 'text'; text: string } | { kind: 'binary' }
+
 export type ShellState = {
   credentialAvailable: boolean
   credentialError?: string
@@ -61,7 +66,12 @@ export type ShellState = {
   retainedMergeLoading: boolean
   retainedMergeError?: string
   pendingMergeSide?: { path: string; side: RetainedMergeSide }
-  retainedMergeSide?: { path: string; side: RetainedMergeSide; value: RetainedMergeSideRead }
+  retainedMergeSide?: {
+    path: string
+    side: RetainedMergeSide
+    value: RetainedMergeSideRead
+    content: RetainedMergeSideContent
+  }
 }
 export type ShellDependencies = {
   credentials: () => Credentials
@@ -125,6 +135,26 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     JSON.parse(JSON.stringify(merge))
   const copySide = (value: RetainedMergeSideRead): RetainedMergeSideRead =>
     value.present ? { ...value, bytes: new Uint8Array(value.bytes) } : { ...value }
+  const classifySide = (value: RetainedMergeSideRead): RetainedMergeSideContent => {
+    if (!value.present) return { kind: 'missing' }
+    if (value.bytes.includes(0)) return { kind: 'binary' }
+    try {
+      const bytes = value.bytes
+      let text = ''
+      for (let start = 0; start < bytes.length;) {
+        let end = Math.min(start + 16384, bytes.length)
+        while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) {
+          if (--end === start) return { kind: 'binary' }
+        }
+        text += utf8Decode(bytes.subarray(start, end))
+        start = end
+      }
+      return { kind: 'text', text }
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error
+      return { kind: 'binary' }
+    }
+  }
   const getState = (): ShellState => ({
     ...state,
     retainedMerge: state.retainedMerge && copyMerge(state.retainedMerge),
@@ -132,6 +162,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     retainedMergeSide: state.retainedMergeSide && {
       ...state.retainedMergeSide,
       value: copySide(state.retainedMergeSide.value),
+      content: { ...state.retainedMergeSide.content },
     },
     remembered: state.remembered.map((selection) => ({ ...selection })),
     repositories: state.repositories.map((repository) => ({
@@ -576,7 +607,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       state = {
         ...state,
         pendingMergeSide: undefined,
-        retainedMergeSide: { path, side, value: copySide(value) },
+        retainedMergeSide: { path, side, value: copySide(value), content: classifySide(value) },
       }
       emit()
       return request === mergeGeneration ? value : null

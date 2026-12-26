@@ -2013,6 +2013,60 @@ describe('mobile shell model', () => {
     })
   })
 
+  it('preserves multibyte characters across long retained sides', async () => {
+    const { shell, readMergeSide } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const text = 'a' + '🌊'.repeat(10000)
+    readMergeSide.mockResolvedValueOnce({ ...content(), bytes: new TextEncoder().encode(text) })
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide?.content).toEqual({ kind: 'text', text })
+    shell.dispose()
+  })
+
+  it('publishes strict retained-side content classification with exact text and evidence', async () => {
+    const { shell, readMergeSide } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const bomText = '\uFEFFcafé\r\nsecond'
+    const textBytes = new TextEncoder().encode(bomText)
+    const invalidBytes = new Uint8Array([0xc3, 0x28])
+    const nulBytes = new Uint8Array([0x61, 0x00, 0x62])
+    readMergeSide
+      .mockResolvedValueOnce(absent)
+      .mockResolvedValueOnce(content())
+      .mockResolvedValueOnce({ ...content(), bytes: textBytes })
+      .mockResolvedValueOnce({ ...content(), bytes: invalidBytes })
+      .mockResolvedValueOnce({ ...content(), bytes: nulBytes })
+
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide).toMatchObject({ content: { kind: 'missing' } })
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide).toMatchObject({
+      value: { present: true, bytes: new Uint8Array() },
+      content: { kind: 'text', text: '' },
+    })
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide).toMatchObject({
+      value: { bytes: textBytes },
+      content: { kind: 'text', text: bomText },
+    })
+    const snapshot = shell.getState().retainedMergeSide!.content
+    if (snapshot.kind === 'text') snapshot.text = 'changed'
+    expect(shell.getState().retainedMergeSide?.content).toEqual({ kind: 'text', text: bomText })
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide).toMatchObject({
+      value: { bytes: invalidBytes },
+      content: { kind: 'binary' },
+    })
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide).toMatchObject({
+      value: { bytes: nulBytes },
+      content: { kind: 'binary' },
+    })
+    shell.dispose()
+  })
+
   it('discards late inspection failures and side reads after A-B-A activation', async () => {
     const { shell, inspection, inspectMerge, readMergeSide } = conflictShell()
     await shell.restore()
