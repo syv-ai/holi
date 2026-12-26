@@ -178,6 +178,25 @@ test('admits one through thirty-two distinct hooks at the PID boundaries', () =>
 })
 
 const invalidFixtures = {
+  'agents-help sharing the live TUI supervisor': (f) => {
+    const processes = f.cleanup.processes
+    processes.find((p) => p.label === 'agents-help').anchorPid = processes.find(
+      (p) => p.label === 'tui',
+    ).supervisorPid
+  },
+  'the initial listing sharing the live TUI anchor': (f) => {
+    const processes = f.cleanup.processes
+    processes.find((p) => p.label === 'listing-initial').nativePid = processes.find(
+      (p) => p.label === 'tui',
+    ).anchorPid
+  },
+  'a listing retry sharing the live native TUI PID': (f) => {
+    const processes = withListings(12).cleanup.processes.reverse()
+    processes.find((p) => p.label === 'listing-12').supervisorPid = processes.find(
+      (p) => p.label === 'tui',
+    ).nativePid
+    f.cleanup.processes = processes
+  },
   'only the interactive process': (f) => {
     f.cleanup.processes = f.cleanup.processes.filter((p) => p.label === 'tui')
   },
