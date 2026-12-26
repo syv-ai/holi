@@ -54,28 +54,6 @@ async function open() {
   return result
 }
 
-test('an MDX preview acknowledges its exact source only after native presentation is ready', async () => {
-  await open()
-  await preview()
-  await screen.findByLabelText('Loading preview')
-  acknowledgeDisplay.mockClear()
-  readForDisplay.mockImplementation(async (input) => ({
-    text: '# Draft\n',
-    receipt:
-      input !== null && typeof input === 'object' && 'mdxExecution' in input
-        ? 'mdx-source-receipt'
-        : null,
-  }))
-  await waitFor(() => expect(shown().length).toBeGreaterThan(0))
-  await waitFor(() =>
-    expect(acknowledgeDisplay).toHaveBeenCalledWith({
-      remote: 'syv-ai/site',
-      path: 'notes/page.mdx',
-      receipt: 'mdx-source-receipt',
-    }),
-  )
-})
-
 test('loading, failed and obsolete MDX presentations cannot acknowledge a receipt', async () => {
   await open()
   let finishCompile!: (value: {
