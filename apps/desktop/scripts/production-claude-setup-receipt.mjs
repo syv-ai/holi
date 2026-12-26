@@ -31,7 +31,7 @@ function hasNativeConsentEvidence(item) {
     item.inputs.length !== nativeInputs.length
   )
     return false
-  let previousOffset = -1
+  let previousOffset = 0
   for (let index = 0; index < nativeInputs.length; index += 1) {
     const input = item.inputs[index]
     const expected = nativeInputs[index]
@@ -42,11 +42,14 @@ function hasNativeConsentEvidence(item) {
       input.bytes.length !== expected.bytes.length ||
       input.bytes.some((byte, byteIndex) => byte !== expected.bytes[byteIndex]) ||
       !Number.isSafeInteger(input.outputOffset) ||
-      input.outputOffset < 0 ||
-      (index >= 3 && input.outputOffset <= previousOffset)
+      input.outputOffset <= 0 ||
+      input.outputOffset > 262144 ||
+      input.outputOffset < previousOffset ||
+      (index === 3 && input.outputOffset === item.inputs[0].outputOffset) ||
+      (index > 3 && input.outputOffset === previousOffset)
     )
       return false
-    if (index >= 3) previousOffset = input.outputOffset
+    previousOffset = input.outputOffset
   }
   return true
 }

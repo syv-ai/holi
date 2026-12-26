@@ -96,6 +96,9 @@ afterEach(async () =>
 
 test('validates exactly the requested Claude consent receipts', () => {
   const setup = setupReceipt()
+  const receipt = JSON.parse(setup.stdout)
+  receipt.receipts[1].inputs[2].outputOffset = 200
+  setup.stdout = JSON.stringify(receipt)
   const { endpoint, ...expected } = JSON.parse(setup.stdout)
   assert.deepEqual(validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid), expected)
 })
@@ -117,7 +120,17 @@ test('rejects missing, contradictory, replayed and reordered Claude consent evid
   const malformed = [
     (receipt) => delete receipt.receipts[0].consent.apiKeyPromptObserved,
     (receipt) => (receipt.receipts[0].consent.progressedBeyondApiKeyConsent = false),
+    (receipt) => (receipt.receipts[1].inputs[1].outputOffset = 99),
+    (receipt) => (receipt.receipts[1].inputs[2].outputOffset = 201),
+    (receipt) => (receipt.receipts[1].inputs[0].outputOffset = 0),
+    (receipt) => (receipt.receipts[1].inputs[3].outputOffset = 100),
+    (receipt) => (receipt.receipts[1].inputs[6].outputOffset = 262145),
+    (receipt) => delete receipt.receipts[0].inputs,
     (receipt) => receipt.receipts[0].inputs.pop(),
+    (receipt) => receipt.receipts[0].inputs.reverse(),
+    (receipt) => (receipt.receipts[0].inputs[5] = receipt.receipts[0].inputs[3]),
+    (receipt) =>
+      receipt.receipts[1].decisions.unshift({ kind: 'native-api-key-consent', approved: false }),
     (receipt) => (receipt.receipts[0].inputs[4].bytes = [13, 10]),
     (receipt) => (receipt.receipts[0].inputs[5].outputOffset = 300),
     (receipt) => (receipt.receipts[0].inputs[3].delivery = 'delivered-again'),
