@@ -581,8 +581,8 @@ test('Pi RPC views do not build terminals and are not retained by the terminal p
   const store = fixture()
   const leave = agentRenderer.vault!(REMOTE, store)
   await flush()
-  store.set(agentSessionsAtom, [session('pi', '1234abcd'), session('claude', 'abcd1234')])
-  const selection = { owner: 'agent', id: 'session:1234abcd' }
+  store.set(agentSessionsAtom, [session('pi', 'r0123456789ab'), session('claude', 'abcd1234')])
+  const selection = { owner: 'agent', id: 'session:r0123456789ab' }
   render(
     <Provider store={store}>
       <AgentsView selection={selection} />

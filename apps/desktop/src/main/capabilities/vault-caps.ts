@@ -455,6 +455,7 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
       const {
         warnings: _warnings,
         localFault: _localFault,
+        defaultAgentFault: _defaultAgentFault,
         ...settings
       } = await readVaultSettings(ctx.root)
       return settings

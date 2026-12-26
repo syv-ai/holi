@@ -55,12 +55,12 @@ beforeEach(() => {
   cap.files.mockResolvedValue(FILES)
 })
 
-function Shown({ page: Page }: { page: typeof General }): React.JSX.Element | null {
+function Shown({ page: Page }: { page: typeof Soul }): React.JSX.Element | null {
   const holi = useAtomValue(holisAtom)[0]
   return holi === undefined ? null : <Page holi={holi} onError={() => {}} />
 }
 
-function open(first: HoliSummary, page = General) {
+function open(first: HoliSummary, page: typeof Soul = General) {
   const store = createStore()
   store.set(activeRemoteAtom, REMOTE)
   store.set(holisAtom, [first])

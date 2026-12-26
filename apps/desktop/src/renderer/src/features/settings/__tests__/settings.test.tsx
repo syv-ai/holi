@@ -2,6 +2,7 @@ import { Provider, createStore } from 'jotai'
 import { act, useState } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
+  SETTINGS_LOCAL_FILE,
   VAULT_SETTING_DEFAULTS,
   emptyVaultSnapshot,
   type ResolvedVaultSettings,
@@ -11,7 +12,7 @@ import { fireEvent, render, screen, waitFor, within } from '@/test/render'
 import type { RendererPlugin } from '@/plugin-api/types'
 import { installedPluginsAtom } from '@/state/plugins'
 import { openSettingsSectionAtom } from '@/state/settings-section'
-import { vaultSettingsAtom } from '@/state/settings'
+import { agentProviderSettingAtom, vaultSettingsAtom } from '@/state/settings'
 import { vimCodeEditingAtom } from '@/state/preferences'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { closeTab as closeShellTab, entryIds, selectEntry } from '@/state/shell-workspace'
@@ -313,6 +314,26 @@ test('Pi can be the default agent without a warning in Settings', async () => {
   const piRow = within(agents).getByText('Pi').closest('[data-slot="field"]') as HTMLElement
   expect(within(piRow).getByText('Default')).toBeVisible()
   expect(within(agents).queryByRole('alert')).toBeNull()
+})
+
+test('a default agent that cannot be read is no agent in the window, and the Agents card says so', async () => {
+  const store = mount()
+  act(() => store.set(openSettingsSectionAtom, 'general'))
+  await screen.findByRole('heading', { level: 1, name: 'General' })
+  const agents = screen.getByRole('heading', { level: 2, name: 'Agents' }).closest('section')!
+  await within(agents).findByText('Pi')
+  expect(within(agents).queryByRole('alert')).toBeNull()
+  act(() =>
+    store.set(vaultSettingsAtom, {
+      remote: 'mara/notes',
+      settings: {
+        ...SETTINGS,
+        defaultAgentFault: { file: SETTINGS_LOCAL_FILE, reason: 'unreadable' },
+      },
+    }),
+  )
+  expect(within(agents).getByRole('alert')).toBeVisible()
+  expect(store.get(agentProviderSettingAtom)).toBeNull()
 })
 
 test("Open Connections lands on the plugin's own page", async () => {

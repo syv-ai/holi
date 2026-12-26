@@ -3,8 +3,13 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { pluginRunDeny, readAllowList, readPluginAllowList } from '@holi/shared'
-import type { PrivateRouteHandler } from '../../../main/plugin-api'
+import {
+  pluginRunDeny,
+  readAllowList,
+  readPluginAllowList,
+  SETTINGS_LOCAL_FILE,
+} from '@holi/shared'
+import { DefaultAgentUnknownError, type PrivateRouteHandler } from '../../../main/plugin-api'
 import { createCommunityAgentDelegation, type DelegatedRun } from '../main/agent-delegation'
 
 const directories: string[] = []
@@ -24,7 +29,12 @@ function deferred<T>() {
 
 function setup(
   userData: string,
-  options: { provider?: () => Promise<string>; allow?: string[]; unreadable?: number } = {},
+  options: {
+    provider?: () => Promise<string>
+    allow?: string[]
+    unreadable?: number
+    plugin?: () => { pin: unknown } | null
+  } = {},
 ) {
   const routes = new Map<string, PrivateRouteHandler>()
   const disposed: string[] = []
@@ -37,7 +47,8 @@ function setup(
     remote: 'owner/repo',
     snapshot: async (id) => {
       if (unreadable-- > 0) throw new Error('unreadable')
-      return { source: { id }, manifest: {}, pin: {}, allow: options.allow ?? ['Read'] }
+      const plugin = options.plugin === undefined ? { pin: {} } : options.plugin()
+      return plugin && { source: { id }, manifest: {}, ...plugin, allow: options.allow ?? ['Read'] }
     },
     provider: options.provider ?? (async () => 'claude'),
     launch: async (owner, input) => {
@@ -246,6 +257,98 @@ describe('community agent delegation', () => {
     const claude = setup(userData, { allow })
     expect((await claude.delegation.approval('plugin')).approved).toBe(true)
     await claude.delegation.close()
+  })
+
+  it('keeps a grant, and starts nothing on it, while the default agent is unknown', async () => {
+    const unknown = new DefaultAgentUnknownError({
+      file: SETTINGS_LOCAL_FILE,
+      reason: 'unreadable',
+    })
+    let known = true
+    const { delegation, launches, routeCall, routes } = setup(await directory(), {
+      provider: async () => {
+        if (!known) throw unknown
+        return 'codex'
+      },
+    })
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    await delegation.environment('plugin')
+    const running = [...routes.values()][0]!
+    known = false
+    await delegation.reconcile()
+    expect(await delegation.approval('plugin')).toMatchObject({
+      approved: false,
+      error: unknown.message,
+    })
+    expect((await delegation.environment('plugin')).env).toEqual({})
+    const reply = await running(
+      JSON.stringify({ method: 'start', prompt: 'do work' }),
+      new AbortController().signal,
+    )
+    expect(reply.status).toBe(403)
+    expect(launches).toHaveLength(0)
+    known = true
+    await delegation.reconcile()
+    expect((await delegation.approval('plugin')).approved).toBe(true)
+    expect((await routeCall('plugin', { method: 'start', prompt: 'do work' })).status).toBe(200)
+    expect(launches).toMatchObject([{ input: { provider: 'codex' } }])
+    await delegation.close()
+  })
+
+  describe('while the default agent is unknown', () => {
+    const unknown = new DefaultAgentUnknownError({
+      file: SETTINGS_LOCAL_FILE,
+      reason: 'unreadable',
+    })
+
+    it.each([
+      ['off', null],
+      ['changed', { pin: { version: '2' } }],
+    ])('a plugin that is %s loses its access and its runs stop', async (_what, after) => {
+      let known = true
+      let plugin: { pin: unknown } | null = { pin: {} }
+      const userData = await directory()
+      const { delegation, routeCall, stops } = setup(userData, {
+        provider: async () => {
+          if (!known) throw unknown
+          return 'codex'
+        },
+        plugin: () => plugin,
+      })
+      await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+      await routeCall('plugin', { method: 'start', prompt: 'do work' })
+      known = false
+      await delegation.reconcile()
+      expect(stops).toEqual([])
+      expect(await delegation.approval('plugin')).toMatchObject({ approved: false, kept: true })
+      plugin = after
+      await delegation.reconcile()
+      expect(stops).toMatchObject([{ sessionId: 'session-1' }])
+      expect(await storedGrants(userData)).toEqual({})
+      plugin = { pin: {} }
+      known = true
+      expect((await delegation.approval('plugin')).approved).toBe(false)
+      await delegation.close()
+    })
+
+    it('a grant from before a restart is withdrawn once its plugin is off', async () => {
+      const userData = await directory()
+      await storeGrant(userData, 'plugin', ['Read'], 'codex')
+      let on = true
+      const { delegation } = setup(userData, {
+        provider: async () => {
+          throw unknown
+        },
+        plugin: () => (on ? { pin: {} } : null),
+      })
+      expect((await delegation.approval('plugin')).kept).toBe(true)
+      await delegation.reconcile()
+      expect(Object.keys(await storedGrants(userData))).toEqual([grantKey('plugin')])
+      on = false
+      await delegation.reconcile()
+      expect(await storedGrants(userData)).toEqual({})
+      await delegation.close()
+    })
   })
 
   it('honours a grant stored for rules that pass, as the manifest wrote them', async () => {
