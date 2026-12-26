@@ -1,11 +1,13 @@
 import { atom } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
+import { toast } from 'sonner'
 import {
   activeRemoteAtom,
   agentProviderSettingAtom,
   agentSessionRowsAtom,
   agentsSelectionAtom,
   appModeAtom,
+  openPathAtom,
   showAgentSessionAtom,
   type AgentSessionRow,
   type AgentsSessionItem,
@@ -14,7 +16,13 @@ import {
   type PluginEventHandler,
   type PluginStore,
 } from '@/plugin-api'
-import { globToRegExp, HOLI_COLOURS, type HabitDraft, type HoliDraft } from '@holi/shared'
+import {
+  globToRegExp,
+  HOLI_COLOURS,
+  runUnfinished,
+  type HabitDraft,
+  type HoliDraft,
+} from '@holi/shared'
 import { habitsCap } from './habits-cap'
 import { holiCap, type HoliEdits, type HoliRun, type HoliSummary } from './holis-cap'
 
@@ -67,6 +75,20 @@ export const holiStateAtom = atom((get) => {
   return out
 })
 
+export const holiOpenRunsAtom = atom(
+  (get): Readonly<Record<string, { count: number; idle: boolean }>> => {
+    const sessions = get(agentSessionRowsAtom)
+    return Object.fromEntries(
+      get(holisAtom).map((h) => {
+        const open = sessions.filter(
+          (s) => h.jobs?.includes(s.id) && runUnfinished(undefined, s.state),
+        )
+        return [h.path, { count: open.length, idle: open.some((s) => s.state === 'idle') }]
+      }),
+    )
+  },
+)
+
 export const holiAsksAtom = atom((get) => {
   const seen = get(holiSeenAtom)
   return get(holisAtom).flatMap((h) =>
@@ -89,7 +111,8 @@ export const holiSessionItemsAtom = atom((get): AgentsSessionItem[] => {
   const seen = get(holiSeenAtom)
   return get(holisAtom).flatMap((h) =>
     h.runs.slice(0, LISTED_RUNS).map((run): AgentsSessionItem => {
-      const ended = run.report === undefined ? undefined : Date.parse(run.report.at)
+      const endedAt = run.report?.at ?? run.failure?.at
+      const ended = endedAt === undefined ? undefined : Date.parse(endedAt)
       const asks = reportNeedsYou(run, seen[h.id])
       return {
         key: `${HOLIS_OWNER}:${run.jobId}`,
@@ -132,6 +155,11 @@ export const selectedHoliAtom = atom((get) => {
 export const openHoliAtom = atom(null, (_get, set, id: string) => {
   set(appModeAtom, 'agents')
   set(agentsSelectionAtom, { owner: HOLIS_OWNER, id })
+})
+
+export const openHoliFileAtom = atom(null, (_get, set, path: string) => {
+  set(appModeAtom, 'documents')
+  set(openPathAtom, path)
 })
 
 export function sendableFor(
@@ -191,7 +219,7 @@ export const loadHolisAtom = atom(null, async (get, set) => {
   await set(refreshHolisAtom, { remote, reportError: true }).catch(() => {})
 })
 
-function askSoon(ask: () => Promise<void>): () => void {
+export function askSoon(ask: () => Promise<void>): () => void {
   let gone = false
   let timer: ReturnType<typeof setTimeout> | null = null
   const attempt = (n: number): void => {
@@ -246,6 +274,7 @@ export const failed = (err: unknown): { ok: false; message: string } => ({
 })
 
 const approvalRequestAtom = atom<{ holi: HoliSummary; path?: string } | null>(null)
+const approvalRequestVersionAtom = atom(0)
 
 export const pendingApprovalAtom = atom(
   (get) => {
@@ -258,28 +287,43 @@ export const pendingApprovalAtom = atom(
       holi: {
         ...pending.holi,
         provider: current.provider,
-        reachesCommands: current.reachesCommands,
+        agentRun: current.agentRun,
       },
     }
   },
-  (_get, set, pending: { holi: HoliSummary; path?: string } | null) =>
-    set(approvalRequestAtom, pending),
+  (_get, set, pending: { holi: HoliSummary; path?: string } | null) => {
+    set(approvalRequestVersionAtom, (version) => version + 1)
+    set(approvalRequestAtom, pending)
+  },
 )
 
 export const sendToHoliAtom = atom(
   null,
-  async (get, set, args: { holi: HoliSummary; path: string }): Promise<Result> => {
-    const remote = get(activeRemoteAtom)
-    if (remote === null) return noVault
-    if (args.holi.status !== 'approved') {
-      set(pendingApprovalAtom, args)
-      return { ok: true }
+  async (get, set, args: { holi: HoliSummary; path: string }): Promise<void> => {
+    const notSent = (description: string): void => {
+      toast.error(`Couldn’t send the document to ${args.holi.name}.`, { description })
     }
+    const remote = get(activeRemoteAtom)
+    if (remote === null) return notSent(noVault.message)
+    if (args.holi.status !== 'approved') return set(pendingApprovalAtom, args)
+    let session: string
     try {
-      const res = await holiCap.send(remote, { holi: args.holi.id, path: args.path })
-      return await set(showAgentSessionAtom, { session: res.sessionId, live: true })
+      session = (await holiCap.send(remote, { holi: args.holi.id, path: args.path })).sessionId
     } catch (err) {
-      return failed(err)
+      return notSent(failed(err).message)
+    }
+    if (get(activeRemoteAtom) !== remote) return
+    try {
+      const shown = await set(showAgentSessionAtom, { session, live: true })
+      if (!shown.ok) {
+        toast.error(`Couldn’t open the session of ${args.holi.name}.`, {
+          description: shown.message,
+        })
+      }
+    } catch (err) {
+      toast.error(`Couldn’t open the session of ${args.holi.name}.`, {
+        description: failed(err).message,
+      })
     }
   },
 )
@@ -287,20 +331,30 @@ export const sendToHoliAtom = atom(
 export const approvePendingAtom = atom(null, async (get, set): Promise<Result> => {
   const remote = get(activeRemoteAtom)
   const pending = get(pendingApprovalAtom)
+  const version = get(approvalRequestVersionAtom)
   if (remote === null) return noVault
   if (pending === null || pending.holi.fingerprint === undefined) {
     return { ok: false, message: 'This Holi does not parse, so it cannot run.' }
   }
+  const isCurrent = (): boolean =>
+    get(activeRemoteAtom) === remote &&
+    get(approvalRequestVersionAtom) === version &&
+    get(approvalRequestAtom) !== null
   try {
     const approved = await holiCap.approve(remote, {
       holi: pending.holi.id,
       fingerprint: pending.holi.fingerprint,
     })
+    if (!isCurrent()) {
+      return { ok: true }
+    }
     set(pendingApprovalAtom, null)
-    if (pending.path === undefined) return { ok: true }
-    return await set(sendToHoliAtom, { holi: approved, path: pending.path })
+    if (pending.path !== undefined) {
+      await set(sendToHoliAtom, { holi: approved, path: pending.path })
+    }
+    return { ok: true }
   } catch (err) {
-    return failed(err)
+    return isCurrent() ? failed(err) : { ok: true }
   }
 })
 
@@ -348,11 +402,9 @@ export const createHoliAtom = atom(
 
 export const updateHoliAtom = atom(
   null,
-  async (get, _set, args: { holi: string; edits: HoliEdits }): Promise<Result> => {
-    const remote = get(activeRemoteAtom)
-    if (remote === null) return noVault
+  async (_get, _set, args: { remote: string; holi: string; edits: HoliEdits }): Promise<Result> => {
     try {
-      await holiCap.update(remote, args)
+      await holiCap.update(args.remote, { holi: args.holi, edits: args.edits })
       return { ok: true }
     } catch (err) {
       return failed(err)
@@ -361,4 +413,38 @@ export const updateHoliAtom = atom(
 )
 
 export type SettingsSection = 'general' | 'soul' | 'memory'
-export const holiSettingsAtom = atom<{ id: string; section: SettingsSection } | null>(null)
+export const holiSettingsAtom = atom<{
+  remote: string
+  path: string
+  section: SettingsSection
+} | null>(null)
+
+const removalsAtom = atom<ReadonlySet<string>>(new Set<string>())
+
+const removalKey = (remote: string | null, path: string): string => `${remote}\0${path}`
+
+export const holisRemovingAtom = atom((get): ReadonlySet<string> => {
+  const removals = get(removalsAtom)
+  const remote = get(activeRemoteAtom)
+  return new Set(
+    get(holisAtom).flatMap((h) => (removals.has(removalKey(remote, h.path)) ? [h.path] : [])),
+  )
+})
+
+export const removeHoliAtom = atom(null, async (get, set, holi: HoliSummary): Promise<Result> => {
+  const remote = get(activeRemoteAtom)
+  if (remote === null) return noVault
+  const key = removalKey(remote, holi.path)
+  if (get(removalsAtom).has(key)) return { ok: true }
+  set(removalsAtom, (all) => new Set([...all, key]))
+  try {
+    await holiCap.remove(remote, { holi: holi.path, link: holi.link === true })
+    const open = get(holiSettingsAtom)
+    if (open?.remote === remote && open.path === holi.path) set(holiSettingsAtom, null)
+    return { ok: true }
+  } catch (err) {
+    return failed(err)
+  } finally {
+    set(removalsAtom, (all) => new Set([...all].filter((k) => k !== key)))
+  }
+})

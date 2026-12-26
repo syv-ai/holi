@@ -122,6 +122,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   frameOrigin(origin: string): () => void
   pauseSync(reason: string, options?: SyncHoldOptions): () => void
   pauseSyncAndDrain(reason: string, options?: SyncHoldOptions): Promise<() => void>
+  syncUnderHold(hold: () => void, signal: AbortSignal): Promise<{ from: string; to: string } | null>
   commitNow(): Promise<string | null | 'busy'>
   head(): Promise<string | null>
   captureFinalization(): <T>(work: () => Promise<T>) => Promise<T>
@@ -236,6 +237,7 @@ export {
   type JsonFileStore,
 } from './json-file-store'
 export { startMachineClock, type MachineClock } from './machine-clock'
+export { stopRunsOfRemoved, within, type EndedRuns } from './stop-runs'
 export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
 export { execProgram, spawnProgram } from './launch'
 export { spawnOwnedProgram, ownedProcessDrain } from './owned-process'

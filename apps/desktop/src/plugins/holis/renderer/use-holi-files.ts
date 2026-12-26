@@ -13,7 +13,7 @@ export function useFiles(holi: HoliSummary) {
   useEffect(() => {
     if (remote === null) return
     let gone = false
-    void holiCap.files(remote, { holi: holi.id }).then(
+    void holiCap.files(remote, { holi: holi.path }).then(
       (f) => {
         if (!gone) {
           setFiles(f)
@@ -27,6 +27,6 @@ export function useFiles(holi: HoliSummary) {
     return () => {
       gone = true
     }
-  }, [remote, holi.id, epoch, attempt])
+  }, [remote, holi.path, epoch, attempt])
   return { files, error, retry: () => setAttempt((n) => n + 1), remote }
 }

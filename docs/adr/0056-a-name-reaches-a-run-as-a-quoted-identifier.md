@@ -125,4 +125,5 @@ Not changed here:
 
 Changed since, and described in `docs/architecture.md`: `holi schedules list` writes each
 schedule's slug, `name` and error quoted and on one line, and the error for a schedule file
-without `.local.` writes the file's name by this rule.
+without `.local.` writes the file's name by this rule. An automation's
+page shows its file's path as well as its `name`.

@@ -18,11 +18,13 @@ import {
   removeDocFile,
   stringParam,
   VAULT_NOT_OPEN,
+  within,
   withFileLock,
   withFileLocks,
   writableFile,
   writeAtomic,
   type CapabilityContext,
+  type EndedRuns,
   type RangeFile,
 } from '../../../../main/plugin-api'
 import type { ActionResult, AgentSessions, Geometry, OpenResult, StartResult } from './sessions'
@@ -69,6 +71,8 @@ export interface AgentCapabilitiesDeps {
     | 'send'
     | 'message'
     | 'stop'
+    | 'goneRuns'
+    | 'stopRuns'
     | 'respawn'
     | 'duplicate'
   >
@@ -87,7 +91,7 @@ export interface AgentCapabilitiesDeps {
     | 'send'
     | 'stop'
   >
-  jobs: Pick<Jobs, 'sessions' | 'has' | 'start' | 'message' | 'stop' | 'reply'>
+  jobs: Pick<Jobs, 'sessions' | 'has' | 'start' | 'message' | 'stop' | 'reply' | 'firstResult'>
   fenced: Pick<FencedSessions, 'start'>
   defaultProvider(): Promise<ProviderId>
   providers(): readonly AgentProvider[]
@@ -123,6 +127,7 @@ const unknownAgent = (id: ProviderId) => ({
 })
 
 const MAX_MESSAGE = 100_000
+const STOP_WAIT_MS = 20_000
 const TURN_READ_BUDGET = { maxBuffer: 4 * 1024 * 1024, timeout: 10_000 }
 
 function turnPathAllowed(path: string): boolean {
@@ -156,6 +161,13 @@ function providerParam(raw: Record<string, unknown>): ProviderId | undefined {
 }
 
 const idParams = (raw: unknown): { id: string } => ({ id: stringParam(paramsObject(raw), 'id') })
+
+const runParams = (raw: unknown): { ids: string[] } => {
+  const { ids } = paramsObject(raw)
+  if (!Array.isArray(ids) || ids.length > 1000 || ids.some((id) => typeof id !== 'string'))
+    throw new CapabilityError('BAD_REQUEST', 'Expected session ids.')
+  return { ids: ids as string[] }
+}
 
 const rangeParams = (raw: unknown): { base: string; end: string } => {
   const p = paramsObject(raw)
@@ -243,6 +255,23 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
     if (retiredOkay && !deps.sessions.sessions().some((session) => session.id === id))
       return { ok: true }
     return deps.sessions.stop(id)
+  }
+  const held = (id: string): boolean =>
+    [...deps.jobs.sessions(), ...deps.own.sessions(), ...(deps.pi?.sessions() ?? [])].some(
+      (session) => session.id === id,
+    )
+  const claudeRuns = (ids: readonly string[]): string[] =>
+    ids.filter((id) => !held(id) && JOB_ID.test(id))
+  const endedRuns = (ids: readonly string[]): string[] =>
+    ids.filter((id) => !held(id) && !JOB_ID.test(id))
+  const stopHeld = async (id: string): Promise<ActionResult> => {
+    const result = await within(stop(id), STOP_WAIT_MS).catch((error: unknown) => ({
+      ok: false as const,
+      message: error instanceof Error ? error.message : String(error),
+    }))
+    return result === 'late'
+      ? { ok: false, message: 'The agent did not stop the run in time.' }
+      : result
   }
   const closeTabs = createAgentTabClose({
     enabled: () => deps.killAgentSessionWhenClosing?.() ?? false,
@@ -686,10 +715,37 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
 
     'agent.reply': cap({
       doors: ['ui'],
-      params: (raw) => ({ session: stringParam(paramsObject(raw), 'session') }),
-      run: async (ctx, { session }): Promise<{ output: string | null }> => {
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return {
+          session: stringParam(p, 'session'),
+          firstTurn: p.firstTurn === true,
+        }
+      },
+      run: async (
+        ctx,
+        { session, firstTurn },
+      ): Promise<{
+        output: string | null
+        outcome?: 'completed' | 'failed'
+        error?: string
+      }> => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
-        if (deps.jobs.has(session)) return { output: deps.jobs.reply(session) }
+        if (deps.jobs.has(session)) {
+          if (!firstTurn) return { output: deps.jobs.reply(session) }
+          const result = deps.jobs.firstResult?.(session) ?? null
+          return {
+            output: result?.reply ?? null,
+            ...(result === null
+              ? {}
+              : {
+                  outcome: result.outcome,
+                  ...(result.outcome === 'failed' && result.message !== undefined
+                    ? { error: result.message }
+                    : {}),
+                }),
+          }
+        }
         if (!deps.pi?.sessions().some((item) => item.id === session)) {
           throw new CapabilityError('NOT_FOUND', `no Pi run ${session}`)
         }
@@ -707,7 +763,12 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       params: (raw) => {
         const p = paramsObject(raw)
         const session = stringParam(p, 'session')
-        if (!JOB_ID.test(session) && !deps.own.has(session) && !deps.jobs.has(session)) {
+        if (
+          !JOB_ID.test(session) &&
+          !deps.own.has(session) &&
+          !deps.jobs.has(session) &&
+          !deps.pi?.sessions().some((item) => item.id === session)
+        ) {
           throw new CapabilityError('BAD_REQUEST', `not a session id: ${session}`)
         }
         const text = stringParam(p, 'text')
@@ -745,6 +806,44 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       run: async (ctx, { id }): Promise<ActionResult> => {
         if (!live(ctx)) return notOpen
         return stop(id)
+      },
+    }),
+
+    'agent.goneRuns': cap({
+      doors: ['ui'],
+      params: runParams,
+      run: async (ctx, { ids }): Promise<string[]> => {
+        if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
+        const claude = claudeRuns(ids)
+        return [
+          ...endedRuns(ids),
+          ...(claude.length === 0 ? [] : await deps.sessions.goneRuns(claude)),
+        ]
+      },
+    }),
+
+    'agent.stopRuns': cap({
+      doors: ['ui'],
+      params: runParams,
+      run: async (ctx, { ids }): Promise<EndedRuns> => {
+        if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
+        const none = (): EndedRuns => ({ stopped: [], gone: [], failed: [] })
+        const ended = { ...none(), gone: endedRuns(ids) }
+        const claude = claudeRuns(ids)
+        const [rest] = await Promise.all([
+          claude.length === 0 ? none() : deps.sessions.stopRuns(claude),
+          ...ids.filter(held).map(async (id) => {
+            const result = await stopHeld(id)
+            if (result.ok) ended.stopped.push(id)
+            else if (held(id)) ended.failed.push({ id, message: result.message })
+            else ended.gone.push(id)
+          }),
+        ])
+        return {
+          stopped: [...ended.stopped, ...rest.stopped],
+          gone: [...ended.gone, ...rest.gone],
+          failed: [...ended.failed, ...rest.failed],
+        }
       },
     }),
 
@@ -881,34 +980,47 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       writes: true,
       params: (
         raw,
-      ): { path: string; text: string; base?: string } | { path: string; delete: true } => {
+      ):
+        | { path: string; text: string; base?: string }
+        | { path: string; delete: true; base?: string } => {
         const p = paramsObject(raw)
         const path: string = relPath(stringParam(p, 'path'))
-        if (p['delete'] === true) return { path, delete: true }
         const { text, base } = p
-        if (typeof text !== 'string') throw new CapabilityError('BAD_REQUEST', 'text is required')
         if (base !== undefined && typeof base !== 'string') {
           throw new CapabilityError('BAD_REQUEST', 'base must be the text the review showed')
         }
-        return { path, text, ...(base === undefined ? {} : { base }) }
+        const shown = base === undefined ? {} : { base }
+        if (p['delete'] === true) return { path, delete: true, ...shown }
+        if (typeof text !== 'string') throw new CapabilityError('BAD_REQUEST', 'text is required')
+        return { path, text, ...shown }
       },
       run: async (ctx, args): Promise<{ ok: true }> => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
         const rel = relPath(args.path)
         const finalize = deps.captureFinalization?.() ?? (<T>(work: () => Promise<T>) => work())
-        const mutation = async (): Promise<{ ok: true } | { refusal: CapabilityError }> => {
+        const mutation = async (): Promise<{ ok: true } | { refusal: unknown }> => {
           let mutationStarted = false
+          let conflict = false
           try {
+            const { base } = args
+            const abs = await writableFile(ctx, rel)
             if ('delete' in args) {
-              await writableFile(ctx, rel)
-              await withFileLocks(ctx.root, [rel], () => {
+              await withFileLocks(ctx.root, [rel], async () => {
+                const current = await readFile(abs, 'utf8').catch(
+                  (error: NodeJS.ErrnoException) => {
+                    if (error.code === 'ENOENT') return null
+                    throw error
+                  },
+                )
+                if (base !== undefined && current !== null && current !== base) {
+                  conflict = true
+                  return
+                }
                 mutationStarted = true
-                return removeDocFile(ctx.root, rel)
+                await removeDocFile(ctx.root, rel)
               })
             } else {
-              const { text, base } = args
-              const abs = await writableFile(ctx, rel)
-              let conflict = false
+              const { text } = args
               await withFileLock(abs, async () => {
                 const current = await readFile(abs, 'utf8').catch(
                   (error: NodeJS.ErrnoException) => {
@@ -928,19 +1040,19 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
                 mutationStarted = true
                 await writeAtomic(ctx.root, rel, next)
               })
-              if (conflict) {
-                return {
-                  refusal: new CapabilityError(
-                    'CONFLICT',
-                    `${rel} has changed since this turn, where you are changing it. Nothing was written: open the file to see what changed.`,
-                  ),
-                }
+            }
+            if (conflict) {
+              return {
+                refusal: new CapabilityError(
+                  'CONFLICT',
+                  `${rel} has changed since this turn, where you are changing it. Nothing was written: open the file to see what changed.`,
+                ),
               }
             }
             await finalize(() => deps.commitNow().then(() => undefined))
             return { ok: true }
           } catch (error) {
-            if (!mutationStarted && error instanceof CapabilityError) return { refusal: error }
+            if (!mutationStarted) return { refusal: error }
             throw error
           }
         }

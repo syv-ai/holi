@@ -2,14 +2,27 @@
  * After MonoCode's automation editor (MIT, Copyright (c) 2026 Nick; see
  * ../../holis/NOTICE.md).
  */
-import { useAtomValue, useSetAtom } from 'jotai'
+import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { activeRemoteAtom, cn } from '@/plugin-api'
-import { cronOfTrigger, runRuleReasonText } from '@holi/shared'
+import {
+  cronOfTrigger,
+  isWholeIdentifier,
+  quoteExactIdentifier,
+  runRuleReasonText,
+} from '@holi/shared'
 import { HoliPicker } from './holi-picker'
 import { schedulesCap, type ScheduleSummary } from './schedules-cap'
-import { automationsFaultAtom, selectAutomationAtom } from './state'
+import {
+  automationsFaultAtom,
+  automationsRemovingAtom,
+  automationsRunningAtom,
+  DELETING_STOPS_ITS_RUN,
+  removeAutomationAtom,
+  selectAutomationAtom,
+} from './state'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -37,6 +50,7 @@ import { type Draft, same } from './automation-draft'
 import { cronFor, Pill, KINDS, retype, TriggerRow } from './automation-triggers'
 import { EVENTS, eventError, EventRow } from './automation-events'
 import { RunHistory } from './automation-run-history'
+import { UnreadAutomation } from './unread-automation'
 
 const MODELS = [
   { value: 'default', label: 'Default model' },
@@ -61,9 +75,10 @@ function AllowPill({
   allow: string[]
   onChange: (allow: string[]) => void
 }): React.JSX.Element {
-  const [text, setText] = useState(allow.join('\n'))
+  const [edit, setEdit] = useState<{ text: string; rules: string[] } | null>(null)
+  const text = edit?.rules === allow ? edit.text : allow.join('\n')
   return (
-    <Popover onOpenChange={(open) => open && setText(allow.join('\n'))}>
+    <Popover>
       <PopoverTrigger asChild>
         <Button variant="secondary" size="xs">
           <ShieldCheck className="size-3.5" />
@@ -82,15 +97,14 @@ function AllowPill({
           className="min-h-28 font-mono text-xs"
           placeholder={'Bash(holi google read:*)\nEdit(**/task.*.md)'}
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={() =>
-            onChange(
-              text
-                .split('\n')
-                .map((l) => l.trim())
-                .filter((l) => l !== ''),
-            )
-          }
+          onChange={(e) => {
+            const rules = e.target.value
+              .split('\n')
+              .map((l) => l.trim())
+              .filter((l) => l !== '')
+            setEdit({ text: e.target.value, rules })
+            onChange(rules)
+          }}
         />
       </PopoverContent>
     </Popover>
@@ -104,21 +118,42 @@ export function AutomationEditor({
   summary?: ScheduleSummary
   initial: Draft
 }): React.JSX.Element {
+  const store = useStore()
   const remote = useAtomValue(activeRemoteAtom)
+  const running = useAtomValue(automationsRunningAtom)
   const faulted = useAtomValue(automationsFaultAtom) !== null
   const select = useSetAtom(selectAutomationAtom)
-  const [draft, setDraft] = useState<Draft>(initial)
-  const shown = useRef(initial)
+  const [draft, setDraft] = useState(initial)
+  const [baseline, setBaseline] = useState(initial)
+  const [seen, setSeen] = useState(initial)
+  if (!same(seen, initial)) {
+    const keys = new Set([...Object.keys(baseline), ...Object.keys(initial)]) as Set<keyof Draft>
+    const next = { ...initial }
+    for (const key of keys) {
+      if (JSON.stringify(draft[key]) !== JSON.stringify(baseline[key])) {
+        if (draft[key] === undefined) delete next[key]
+        else Object.assign(next, { [key]: draft[key] })
+      }
+    }
+    setSeen(initial)
+    setBaseline(initial)
+    setDraft(next)
+  }
+  const dirty = !same(draft, initial)
+  const remove = useSetAtom(removeAutomationAtom)
+  const leaving = useAtomValue(automationsRemovingAtom).has(summary?.path ?? '')
+  const mounted = useRef(true)
   useEffect(() => {
-    if (same(draft, shown.current)) setDraft(initial)
-    shown.current = initial
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial])
-  const [busy, setBusy] = useState(false)
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  const [applying, setBusy] = useState(false)
+  const busy = applying || leaving
   const [error, setError] = useState<string | null>(null)
   const [advanced, setAdvanced] = useState(false)
   const [removing, setRemoving] = useState(false)
-  const dirty = !same(draft, initial)
   const isNew = summary === undefined
   const triggerErrors = [
     ...draft.triggers.map((t) => cronFor(t).error),
@@ -148,6 +183,17 @@ export function AutomationEditor({
     }
   }
 
+  const leave = (path: string) => {
+    setError(null)
+    void remove(path).catch((err: unknown) => {
+      if (mounted.current) fail(err)
+      else
+        toast.error(`“${draft.name}” was not deleted.`, {
+          description: err instanceof Error ? err.message : String(err),
+        })
+    })
+  }
+
   const save = () =>
     apply(async () => {
       const saved = await schedulesCap.save(remote!, {
@@ -163,15 +209,30 @@ export function AutomationEditor({
           ...(draft.catchUpMinutes === undefined ? {} : { catchUpMinutes: draft.catchUpMinutes }),
         },
       })
-      if (draft.active && saved.status !== 'on' && saved.fingerprint !== undefined) {
+      if (
+        draft.active &&
+        (isNew || draft.active !== baseline.active || summary?.status === 'on') &&
+        saved.status !== 'on' &&
+        saved.fingerprint !== undefined
+      ) {
         await schedulesCap.enable(remote!, {
           schedule: saved.path,
           fingerprint: saved.fingerprint,
         })
-      } else if (!draft.active && saved.status === 'on') {
+      } else if (!draft.active && draft.active !== baseline.active && saved.status === 'on') {
         await schedulesCap.disable(remote!, { schedule: saved.path })
       }
       select(saved.path)
+    })
+
+  const runNow = ({ path, name }: ScheduleSummary) =>
+    apply(async () => {
+      const run = await schedulesCap.run(remote!, { schedule: path })
+      if (run.outcome !== 'skipped' || store.get(activeRemoteAtom) !== remote) return
+      toast.info(`“${name}” was skipped`, {
+        id: `automation-skipped:${path}`,
+        description: run.message,
+      })
     })
 
   const toggle = (on: boolean) => {
@@ -192,6 +253,10 @@ export function AutomationEditor({
     })
   }
 
+  if (summary?.unread !== undefined && !dirty) {
+    return <UnreadAutomation summary={summary} file={summary.unread} />
+  }
+
   const header = (
     <div className="flex shrink-0 flex-col gap-2.5 border-b border-divider">
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-2.5 px-8 pt-5 pb-4">
@@ -210,7 +275,16 @@ export function AutomationEditor({
                 variant="outline"
                 size="sm"
                 disabled={busy}
-                onClick={() => (isNew ? select('list') : setDraft(initial))}
+                onClick={() => {
+                  if (isNew) {
+                    select('list')
+                    return
+                  }
+                  setDraft(initial)
+                  setBaseline(initial)
+                  setSeen(initial)
+                  setError(null)
+                }}
               >
                 {isNew ? 'Cancel' : 'Reset'}
               </Button>
@@ -220,11 +294,7 @@ export function AutomationEditor({
                 variant="outline"
                 size="sm"
                 disabled={busy || faulted || summary.status !== 'on' || dirty}
-                onClick={() =>
-                  void apply(async () => {
-                    await schedulesCap.run(remote!, { schedule: summary.path })
-                  })
-                }
+                onClick={() => void runNow(summary)}
               >
                 <Play className="size-3.5" />
                 Run now
@@ -272,29 +342,41 @@ export function AutomationEditor({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              <span className="min-w-0 font-mono break-all">
+                {isWholeIdentifier(summary.path)
+                  ? summary.path
+                  : quoteExactIdentifier(summary.path)}
+              </span>
             </>
           )}
         </div>
-        {removing && summary !== undefined && (
+        {(removing || leaving) && summary !== undefined && (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+            {running.has(summary.path) && (
+              <p role="note" className="basis-full">
+                {leaving
+                  ? 'Stopping the run. What it already changed stays.'
+                  : DELETING_STOPS_ITS_RUN}
+              </p>
+            )}
             <span className="min-w-0 flex-1 text-muted-foreground">
-              Delete “{summary.name}”? Its file leaves the vault for everyone; git keeps it.
+              Delete “{summary.name}”?{' '}
+              {summary.local
+                ? 'Its file is only on this machine, so deleting it is final.'
+                : 'Its file leaves the vault for everyone; git keeps it.'}
             </span>
-            <Button size="xs" variant="ghost" onClick={() => setRemoving(false)}>
-              Cancel
-            </Button>
+            {!leaving && (
+              <Button size="xs" variant="ghost" onClick={() => setRemoving(false)}>
+                Cancel
+              </Button>
+            )}
             <Button
               size="xs"
               variant="destructive"
               disabled={busy || faulted}
-              onClick={() =>
-                void apply(async () => {
-                  await schedulesCap.remove(remote!, { schedule: summary.path })
-                  select('list')
-                })
-              }
+              onClick={() => leave(summary.path)}
             >
-              Delete
+              {leaving ? 'Deleting…' : 'Delete'}
             </Button>
           </div>
         )}

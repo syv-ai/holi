@@ -8,7 +8,8 @@ import { createCapabilityRegistry } from '../../../main/capabilities/registry'
 import { install } from '../../../main/plugin-host/installed'
 import { noCoreServices } from '../../../main/capabilities/services'
 import { createPluginHost, type OpenVault } from '../../../main/plugin-host/host'
-import type { MainPlugin, PluginCtx } from '../../../main/plugin-api'
+import type { VaultEvent } from '@holi/shared'
+import type { AppCtx, MainPlugin, PluginCtx } from '../../../main/plugin-api'
 import { writePluginSettings } from '../../../main/vault/settings'
 import { createGoogleAccounts, type GoogleAccountsManager } from '../main/accounts'
 import { createClientStore } from '../main/credentials'
@@ -140,6 +141,7 @@ async function rig(activation?: AbortSignal) {
   const roots: Record<string, string> = { [A]: join(dir, 'a'), [B]: join(dir, 'b') }
   await Promise.all(Object.values(roots).map((root) => mkdir(root)))
   const contexts = new Map<string, PluginCtx>()
+  const activity = vi.fn()
   const google: MainPlugin = {
     ...googleMain,
     async activate(ctx) {
@@ -171,6 +173,7 @@ async function rig(activation?: AbortSignal) {
     frameOrigin: () => () => {},
     notify: () => false,
     focused: () => false,
+    activity,
   })
   const capabilities = createCapabilityHost({
     registry,
@@ -185,6 +188,7 @@ async function rig(activation?: AbortSignal) {
     root: roots[remote]!,
     pause: () => {},
     resume: () => {},
+    syncUnderHold: async () => null,
     drainSync: async () => {},
     commitNow: async () => null,
     repo: { head: async () => 'fixture' },
@@ -193,7 +197,7 @@ async function rig(activation?: AbortSignal) {
   stop = () => host.stopAll()
   const call = async (remote: string, name: string, params: unknown = {}) =>
     (await capabilities.dispatch({ remote, name: `google.${name}`, params, door: 'ui' })).value
-  return { host, enter, call, contexts, roots }
+  return { host, enter, call, contexts, roots, activity }
 }
 
 describe('production Google attachments in two explicit vault lifetimes', () => {
@@ -329,6 +333,152 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     await r.host.stop(A)
     expect(draftSignal?.aborted).toBe(true)
     expect(await scheduledSends.list(A)).toEqual([entry])
+  })
+
+  function neverAnswers(unanswered: (url: string) => boolean) {
+    const answered = fetcher.getMockImplementation()!
+    const signals = new Map<string, AbortSignal | null | undefined>()
+    fetcher.mockImplementation((input, init) => {
+      const url = String(input)
+      if (!unanswered(url)) return answered(input, init)
+      signals.set(new URL(url).pathname.split('/').at(-1)!, init?.signal)
+      return new Promise<Response>(() => {})
+    })
+    return {
+      signals,
+      answerAgain: () => {
+        fetcher.mockImplementation(async (input, init) => {
+          const url = String(input)
+          if (url.includes('/labels/INBOX')) return Response.json({ threadsUnread: 4 })
+          if (url.includes('/profile')) return Response.json({ historyId: '10' })
+          return answered(input, init)
+        })
+      },
+    }
+  }
+
+  it.each([
+    ['a token', (url: string) => url.includes('/token'), ['token']],
+    [
+      'a read',
+      (url: string) => !url.includes('/token') && !url.includes('/revoke'),
+      ['INBOX', 'calendarList', 'profile'],
+    ],
+  ])('stops a vault whose polls wait for %s', async (_name, unanswered, waited) => {
+    const google = neverAnswers(unanswered)
+    const r = await rig()
+    const { mailLabels } = await getGoogleOwner(dir, testCredentials)
+    const { sub } = manager.list(A)[0]!
+    await mailLabels.setPreferences(
+      sub,
+      { enabled: ['reply-needed'], automatic: true, boardSync: false },
+      0,
+    )
+    const heard: VaultEvent[] = []
+    const watch = () => {
+      const { events } = r.contexts.get(A)!
+      events.on((event) => {
+        if (event.type === 'upcoming') heard.push(event)
+      })
+      events.emit({
+        type: 'interest',
+        interest: { task: false, calendar: [sub], mail: [{ account: sub, query: 'in:inbox' }] },
+      })
+    }
+    await r.enter(A)
+    watch()
+    const requests = waited.includes('profile') ? 5 : 1
+    await vi.waitFor(() => {
+      expect([...google.signals.keys()].sort()).toEqual(waited)
+      expect(fetcher.mock.calls.filter(([url]) => unanswered(String(url)))).toHaveLength(requests)
+    })
+
+    await r.host.stop(A)
+    expect(r.activity).not.toHaveBeenCalled()
+    expect(heard).toEqual([])
+    const shared = waited.includes('token')
+    expect([...google.signals.values()].every((signal) => signal?.aborted === !shared)).toBe(true)
+
+    if (shared) return
+    google.answerAgain()
+    await r.enter(A)
+    watch()
+    await vi.waitFor(async () => {
+      expect(await r.call(A, 'mailAttention')).toMatchObject({ status: 'fresh', unreadThreads: 4 })
+      expect(heard).toContainEqual(expect.objectContaining({ type: 'upcoming', account: sub }))
+    })
+  })
+
+  it('stops the calendar reminders while they read the agenda', async () => {
+    const google = neverAnswers((url) => url.includes('/calendarList'))
+    const r = await rig()
+    const notify = vi.fn(() => true)
+    const close = await googleMain.background!.start({
+      userData: dir,
+      credentials: testCredentials,
+      vaults: async () => [{ remote: A, root: r.roots[A]! }],
+      notify,
+      navigate: () => {},
+    } as unknown as AppCtx)
+    await vi.waitFor(() => expect(google.signals.size).toBe(1))
+
+    await close()
+    expect(google.signals.get('calendarList')?.aborted).toBe(true)
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('takes back a Send now that has not left when its vault stops, and waits for one that has', async () => {
+    const answered = fetcher.getMockImplementation()!
+    const draft = {
+      id: 'r1',
+      message: { id: 'm-1', payload: { headers: [{ name: 'To', value: 'ada@syv.ai' }] } },
+    }
+    let reads = 0
+    const reading = deferred<void>()
+    const left = deferred<AbortSignal | null | undefined>()
+    const answer = deferred<Response>()
+    fetcher.mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/drafts/send')) {
+        left.resolve(init?.signal)
+        return answer.promise
+      }
+      if (!url.includes('/drafts/r1')) return answered(input, init)
+      reads += 1
+      if (reads !== 2) return Response.json(draft)
+      reading.resolve()
+      return new Promise<Response>(() => {})
+    })
+    const r = await rig()
+    await r.enter(A)
+    const { scheduledSends } = await getGoogleOwner(dir, testCredentials)
+    const entry = await scheduledSends.schedule(A, {
+      connectionId: manager.list(A)[0]!.sub,
+      draftId: 'r1',
+      origin: 'ui',
+      sendAt: Date.now() + 3_600_000,
+    })
+
+    const undispatched = r.call(A, 'sendScheduledNow', { id: entry.id })
+    await reading.promise
+    await r.host.stop(A)
+    expect(await undispatched).toEqual({ outcome: 'stopped' })
+    expect(await scheduledSends.list(A)).toEqual([entry])
+
+    await Promise.all([r.enter(A), r.enter(B)])
+    const dispatched = r.call(A, 'sendScheduledNow', { id: entry.id }).catch(() => null)
+    const signal = await left.promise
+    let stopped = false
+    const stopping = r.host.stop(A).then(() => {
+      stopped = true
+    })
+    await r.host.stop(B)
+    expect(stopped).toBe(false)
+    expect(signal?.aborted).toBe(false)
+    answer.resolve(Response.json({ id: 'm-1' }))
+    await stopping
+    await dispatched
+    expect(await scheduledSends.list(A)).toEqual([])
   })
 
   it('preserves unlinked markers and purges only an owned connection', async () => {
