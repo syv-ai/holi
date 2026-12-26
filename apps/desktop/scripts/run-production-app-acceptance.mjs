@@ -253,9 +253,12 @@ export async function runProductionAppAcceptance({
   cancelWhenNativeReady = false,
   bannerTarget = 'live',
 } = {}) {
-  if (!['live', 'ended-codex'].includes(bannerTarget)) throw new TypeError('unknown banner target')
+  if (!['live', 'ended-codex', 'ended-pi', 'unavailable-pi'].includes(bannerTarget))
+    throw new TypeError('unknown banner target')
   if (bannerTarget === 'ended-codex' && scenario !== 'codex-banner')
     throw new TypeError('ended Codex banner target requires codex-banner scenario')
+  if (['ended-pi', 'unavailable-pi'].includes(bannerTarget) && scenario !== 'pi-inbox-resume')
+    throw new TypeError('Pi resume banner targets require pi-inbox-resume scenario')
   if (
     ![
       'notes',
@@ -1173,7 +1176,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
     ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|claude-print-job|codex-inbox|codex-inbox-competing|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner|pi-rpc-job [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|claude-print-job|codex-inbox|codex-inbox-competing|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner|pi-rpc-job [--cancel-when-native-ready] [--banner-target live|ended-codex|ended-pi|unavailable-pi]]',
     )
     process.exitCode = 2
   } else {
