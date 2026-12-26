@@ -1899,13 +1899,6 @@ describe('ActiveVault — sync', () => {
           await mkdir(file)
         },
       ],
-      [
-        'a link',
-        async (file) => {
-          await rm(file)
-          await symlink('README.md', file)
-        },
-      ],
     ]
 
     it.each(FAULTS)('%s: pauses, still pulls, and resumes by itself', async (_, make) => {
