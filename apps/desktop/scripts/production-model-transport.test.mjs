@@ -604,6 +604,27 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
       stream: true,
       messages: [{ role: 'user', content: 'local background prompt' }],
     }
+    const unknownMetadata = await sendResume(transport.port, {
+      path: '/v1/messages',
+      body: {
+        ...requestBody,
+        system: [{ type: 'privateSystem83' }],
+        messages: [
+          { role: 'privateRole83' },
+          { role: 'assistant', content: 'previous' },
+          { role: 'user', content: [{ type: 'text', text: 'sample' }, { type: 'privateBlock83' }] },
+        ],
+      },
+    })
+    assert.equal(unknownMetadata.status, 400)
+    const refused = transport.requests.at(-1)
+    assert.doesNotMatch(JSON.stringify(refused), /private(Role|Block|System)83/)
+    assert.deepEqual(refused.claudeRequestShape.roles, ['other', 'assistant', 'user'])
+    assert.deepEqual(refused.claudeRequestShape.userContent[0].blocks, [
+      { type: 'text', textLength: 6 },
+      { type: 'other', textLength: null },
+    ])
+    assert.equal(refused.claudeRequestShape.systemBlocks[0].type, 'other')
     const withExtraMessage = await sendResume(transport.port, {
       path: '/v1/messages',
       body: {
