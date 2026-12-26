@@ -465,6 +465,12 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       setRecoveryRunning(false)
     }
   }
+  const dismissRetainedMerge = (inspection: RetainedMergeInspection) => {
+    if (!inspection || inspection !== currentInspection) return false
+    invalidateMergeInspection()
+    emit()
+    return true
+  }
   const abortRetainedMerge = async (inspection: RetainedMergeInspection) => {
     const coordinator = recoveryFor(inspection)
     if (!coordinator) return false
@@ -910,6 +916,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     inspectRetainedMerge,
     readRetainedMergeSide,
     openRetainedMergeResolution,
+    dismissRetainedMerge,
     abortRetainedMerge,
     reviewRetainedMerge,
     acknowledgeRetainedMerge,
