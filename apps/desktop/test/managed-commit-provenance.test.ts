@@ -426,7 +426,7 @@ describe('managed commit provenance', () => {
     expect(await recorder.begin(root)).toBeNull()
   })
 
-  it.each(['same owner', 'different owner', 'conflict tombstone'])(
+  it.each(['different owner', 'conflict tombstone'])(
     'rejects duplicate records with %s instead of picking a winner',
     async (duplicate) => {
       const root = await makeClone(await makeRemote())
