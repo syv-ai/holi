@@ -322,6 +322,10 @@ export async function runProductionInboxScenario({
         result.sessionConversationId = live.conversationId
         const terminal = findTerminal(await cap('terminals'))
         if (!terminal) return null
+        if (terminalId !== terminal.id) {
+          result.cleanup.confirmed = false
+          nativeIdentity = undefined
+        }
         terminalId = terminal.id
         result.terminalId = terminal.id
         return { stopped: false }
@@ -524,15 +528,6 @@ export async function runProductionInboxScenario({
     )
     terminalId = terminal.id
     result.terminalId = terminalId
-    if (native.processBinding && native.provider !== 'claude') {
-      nativeIdentity = await native.processBinding.bind({
-        ppid: inspect.pid,
-        cwd: alpha.clone,
-        ...(native.provider === 'claude' ? {} : { conversation: session.conversationId }),
-        signal,
-      })
-      result.nativeIdentity = nativeIdentity
-    }
     if (native.provider === 'claude') {
       await click('actual Claude session in Sessions sidebar', {
         selector: `[data-agents-sidebar] section[aria-label="Sessions"] button[data-session-card=${JSON.stringify(`agent:${sessionId}`)}]`,
@@ -586,16 +581,17 @@ export async function runProductionInboxScenario({
         ? 'visible native Claude sign-in prompt with focused xterm'
         : 'visible native folder-trust prompt with focused xterm',
     )
-    if (native.provider === 'claude' && native.processBinding) {
+    if (native.processBinding) {
       nativeIdentity = await ui.untilDeadline(
         () =>
           native.processBinding.bind({
             ppid: inspect.pid,
             cwd: alpha.clone,
+            ...(native.provider === 'pi' ? { conversation: session.conversationId } : {}),
             signal,
           }),
         performance.now() + waitMs,
-        'Claude native process identity after observable prompt',
+        'native process identity after observable prompt',
       )
       result.nativeIdentity = nativeIdentity
     }
@@ -855,7 +851,9 @@ export async function runProductionInboxScenario({
       const completionTitle = `Completed ${randomUUID()}`
       const publishCompletionNotice = () =>
         notify(completionTitle, 'Synthetic completed conversation', sessionId)
-      const historyBanner = ['resume-codex', 'unavailable-codex'].includes(bannerTarget)
+      const resumeBanner = bannerTarget === `resume-${native.provider}`
+      const unavailableBanner = bannerTarget === `unavailable-${native.provider}`
+      const historyBanner = resumeBanner || unavailableBanner
       if (historyBanner) assert.equal(await evaluate('document.hasFocus()'), true)
       const noticeStatus = historyBanner
         ? await desktop.verifyNoNotification(publishCompletionNotice, signal)
@@ -879,9 +877,6 @@ export async function runProductionInboxScenario({
       const originalIdentity = nativeIdentity
       const originalTerminal = terminalId
       const originalDrainage = await stop()
-      result.cleanup.confirmed = false
-      result.cleanup.terminalId = undefined
-      result.cleanup.nativeIdentity = undefined
       const originalSessions = await cap('sessions')
       assert.deepEqual(originalSessions, [])
       const archivedConversation = async () => {
@@ -902,10 +897,7 @@ export async function runProductionInboxScenario({
         'Stopped native history did not retain the original session identity',
       )
       await openInbox()
-      nativeIdentity = undefined
-      terminalId = undefined
       const clickHistoryBanner = async () => {
-        assert.equal(native.provider, 'codex')
         await switchVault('alpha', 'beta')
         const bannerTitle = `Banner ${randomUUID()}`
         let bannerNotice
@@ -915,6 +907,10 @@ export async function runProductionInboxScenario({
           appPid: inspect.pid,
           publish: async () => {
             assert.equal(await evaluate('document.hasFocus()'), false)
+            assert.equal(await selectedVault(), 'beta')
+            assert.deepEqual(await allSessions(), [])
+            assert.deepEqual(await allTerminals(), [])
+            assert.deepEqual(await processes(false), [])
             const status = await notify(
               bannerTitle,
               'Synthetic owned native notification',
@@ -930,7 +926,8 @@ export async function runProductionInboxScenario({
           },
           onVisible: async (visible) => {
             assert.equal(await selectedVault(), 'beta')
-            await capture('codex-history-banner-visible-beta')
+            assert.equal(await evaluate('document.hasFocus()'), false)
+            await capture(`${native.provider}-history-banner-visible-beta`)
             result.historyBanner = {
               bannerTarget,
               sessionId,
@@ -956,7 +953,7 @@ export async function runProductionInboxScenario({
         })
         result.historyBanner = { ...result.historyBanner, interaction: physical }
       }
-      if (bannerTarget === 'resume-codex') await clickHistoryBanner()
+      if (resumeBanner) await clickHistoryBanner()
       else await click('saved completed conversation notice', savedRow)
       const resumed = await wait('resumed native session', async () => {
         const sessions = await allSessions()
@@ -973,6 +970,9 @@ export async function runProductionInboxScenario({
       surface = `${pane} [data-session-terminal=${JSON.stringify(terminalId)}]`
       nativeIdentity = undefined
       if (native.provider === 'pi') {
+        await wait('resumed Pi folder-trust selector', async () =>
+          normalize(await rows()).includes('Trust project folder?'),
+        )
         nativeIdentity = await native.processBinding.bind({
           ppid: inspect.pid,
           cwd: alpha.clone,
@@ -1001,9 +1001,6 @@ export async function runProductionInboxScenario({
       await wait('resumed native editor focus', async () => focused())
       assert.equal(await countTabs(), 1)
       if (native.provider === 'pi') {
-        await wait('resumed Pi folder-trust selector', async () =>
-          normalize(await rows()).includes('Trust project folder?'),
-        )
         await key('Escape', 'Escape', 27)
         await wait('resumed Pi editor after trust decision', async () =>
           normalize(await rows()).includes('Use /trust to save a trust decision'),
@@ -1083,7 +1080,7 @@ export async function runProductionInboxScenario({
       assert.equal(native.requests.filter((entry) => entry.generation === 'completed').length, 2)
       assert(native.requests.every((entry) => ['completed', 'refused'].includes(entry.generation)))
       await capture('completed-reopened')
-      if (bannerTarget === 'unavailable-codex') {
+      if (unavailableBanner) {
         await click('close tab before testing unavailable banner', {
           selector: tab + ' button[aria-label^="Close "]',
         })
@@ -1093,7 +1090,7 @@ export async function runProductionInboxScenario({
         )
       }
       await stop()
-      if (bannerTarget === 'unavailable-codex')
+      if (unavailableBanner)
         await wait('original conversation archived after second stop', archivedConversation)
       const renamed = `${completeHistory.path}.acceptance-${randomUUID()}`
       let moved = false
@@ -1118,7 +1115,7 @@ export async function runProductionInboxScenario({
           `window.__productionPriorRefusals = new WeakSet(document.querySelectorAll('[data-sonner-toast]'))`,
         )
         await openInbox()
-        if (bannerTarget === 'unavailable-codex') await clickHistoryBanner()
+        if (unavailableBanner) await clickHistoryBanner()
         else await click('unavailable archived completion notice', savedRow)
         const refusal = await wait('visible unavailable completion refusal', async () => {
           const visible = await evaluate(
@@ -1136,10 +1133,10 @@ export async function runProductionInboxScenario({
         assert.equal(unavailable.sessions.length, 0)
         assert.equal(unavailable.terminals.length, 0)
         assert.equal(unavailable.processes.length, 0)
-        if (bannerTarget === 'unavailable-codex') {
+        if (unavailableBanner) {
           assert.match(refusal, /That native conversation is no longer available./u)
           unavailable.archive = await archivedConversation()
-          assert(unavailable.archive, 'Refusal lost the archived Codex conversation')
+          assert(unavailable.archive, 'Refusal lost the archived native conversation')
           assert.equal(
             await evaluate(
               `document.querySelectorAll('[data-tab-key^="holi:session:agent:session:"]').length`,
