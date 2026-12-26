@@ -1,12 +1,19 @@
 import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
+import { toast } from 'sonner'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
+import { Toaster } from '@/components/ui/sonner'
 import { AutomationEditor } from '../renderer/automation-editor'
-import { automationsFaultAtom } from '../renderer/state'
+import {
+  automationsFaultAtom,
+  lastReadAutomationsAtom,
+  openAutomationAtom,
+  selectAutomationAtom,
+} from '../renderer/state'
 import { draftOf } from '../renderer/automation-draft'
-import type { ScheduleSummary } from '../renderer/schedules-cap'
+import type { RunRecord, ScheduleSummary } from '../renderer/schedules-cap'
 
 const run = vi.hoisted(() => vi.fn())
 const status = vi.hoisted(() => vi.fn())
@@ -39,6 +46,7 @@ const accountA = { sub: 'account-a', email: 'ada@example.com', missingScopes: []
 const accountB = { sub: 'account-b', email: 'grace@example.com', missingScopes: [] }
 
 beforeEach(() => {
+  toast.dismiss()
   run.mockReset()
   status.mockReset().mockResolvedValue({
     account: null,
@@ -70,6 +78,7 @@ function setup(summary = SUMMARY, active = false) {
   const view = render(
     <Provider store={store}>
       <AutomationEditor summary={summary} initial={{ ...draftOf(summary), active }} />
+      <Toaster />
     </Provider>,
   )
   return { store, ...view }
@@ -259,6 +268,79 @@ test('stale account responses do not replace the active vault list or update an 
   })
 })
 
+test('creating an active schedule approves its saved fingerprint', async () => {
+  const user = userEvent.setup()
+  const store = createStore()
+  store.set(activeRemoteAtom, 'syv/vault')
+  render(
+    <Provider store={store}>
+      <AutomationEditor summary={undefined} initial={{ ...draftOf(SUMMARY), active: true }} />
+    </Provider>,
+  )
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.enable' })),
+  )
+})
+
+test('typing a second permission keeps the line break and spaces in the rule', async () => {
+  const user = userEvent.setup()
+  setup()
+  await user.click(screen.getByRole('button', { name: 'No extra rules' }))
+  const field = screen.getByRole('textbox', { name: 'Allowed without asking' })
+  await user.type(field, 'Edit(inbox/**){Enter}Bash(holi google read:*)')
+  expect(field).toHaveValue('Edit(inbox/**)\nBash(holi google read:*)')
+})
+
+test('a refresh updates untouched fields while preserving edits and optional clears', async () => {
+  const user = userEvent.setup()
+  const { rerender, store } = setup({ ...SUMMARY, holi: 'writer' })
+  await user.clear(screen.getByRole('textbox', { name: 'Automation name' }))
+  await user.type(screen.getByRole('textbox', { name: 'Automation name' }), 'My inbox')
+  await user.click(screen.getByRole('button', { name: 'Carried out by writer' }))
+  await user.click(await screen.findByRole('option', { name: /Claude Code as it is/ }))
+  const updated = { ...SUMMARY, holi: 'other', prompt: 'Updated prompt', allow: ['Edit(inbox/**)'] }
+  rerender(
+    <Provider store={store}>
+      <AutomationEditor summary={updated} initial={draftOf(updated)} />
+    </Provider>,
+  )
+  expect(screen.getByRole('textbox', { name: 'Automation name' })).toHaveValue('My inbox')
+  expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue('Updated prompt')
+  await user.click(screen.getByRole('button', { name: /1 allowed/ }))
+  expect(screen.getByRole('textbox', { name: 'Allowed without asking' })).toHaveValue(
+    'Edit(inbox/**)',
+  )
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
+  )
+  expect(savedDraft()).toMatchObject({
+    name: 'My inbox',
+    prompt: 'Updated prompt',
+    allow: ['Edit(inbox/**)'],
+  })
+  expect(savedDraft()).not.toHaveProperty('holi')
+})
+
+test('a refresh that disables a schedule does not infer renewed approval from stale Active', async () => {
+  const user = userEvent.setup()
+  const { rerender, store } = setup({ ...SUMMARY, status: 'on' }, true)
+  await user.type(screen.getByRole('textbox', { name: 'Instructions' }), ' More.')
+  const refreshed = { ...SUMMARY, status: 'changed' as const }
+  rerender(
+    <Provider store={store}>
+      <AutomationEditor summary={refreshed} initial={draftOf(refreshed)} />
+    </Provider>,
+  )
+  expect(screen.getByRole('switch', { name: 'Active on this machine' })).not.toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
+  )
+  expect(run).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.enable' }))
+})
+
 test('a folder fault blocks the immediate Active mutation', async () => {
   const user = userEvent.setup()
   const { store } = setup()
@@ -287,6 +369,45 @@ test('a rejected disable restores Active without losing edits', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('The schedules folder cannot be read.')
   expect(screen.getByRole('switch', { name: 'Active on this machine' })).toBeChecked()
   expect(instructions).toHaveValue('Sort what came in. Keep the receipts.')
+})
+
+const SKIPPED: RunRecord = {
+  at: '2026-10-24T10:00:00Z',
+  trigger: 'manual',
+  outcome: 'skipped',
+  message: 'The reason main gave.',
+}
+
+const toasts = () => document.querySelectorAll('[data-sonner-toast]')
+
+test('a Run now that was skipped says why', async () => {
+  const user = userEvent.setup()
+  setup({ ...SUMMARY, status: 'on' }, true)
+  run.mockResolvedValueOnce(SKIPPED)
+  await user.click(screen.getByRole('button', { name: 'Run now' }))
+  await vi.waitFor(() => expect(toasts()).toHaveLength(1))
+  expect(toasts()[0]).toHaveTextContent(SKIPPED.message!)
+})
+
+test('a skipped run says nothing in the vault opened since', async () => {
+  const user = userEvent.setup()
+  const { store } = setup({ ...SUMMARY, status: 'on' }, true)
+  let answer!: (record: RunRecord) => void
+  run.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+  await user.click(screen.getByRole('button', { name: 'Run now' }))
+  await act(async () => {
+    store.set(activeRemoteAtom, 'other/vault')
+  })
+  await act(async () => answer(SKIPPED))
+  expect(toasts()).toHaveLength(0)
+})
+
+test('its file is on the page, with what does not show written out', () => {
+  const { unmount } = setup()
+  expect(screen.getByText(SUMMARY.path)).toBeInTheDocument()
+  unmount()
+  setup({ ...SUMMARY, status: 'invalid', path: '.holi/schedules/in\u200bbox.local.md' })
+  expect(screen.getByText(/in\\u200bbox/)).toBeInTheDocument()
 })
 
 test('a run events started reads Event, with its cause', async () => {
@@ -354,4 +475,67 @@ test('watching an owned connection does not require missing outgoing scopes', as
   )
   expect(savedDraft().on[0].account).toBe('account-b')
   expect(savedDraft().allow).toEqual(['Bash(holi google read:*)'])
+})
+
+test('an approved automation that waits for the default agent shows on, and turns off', async () => {
+  const { fingerprint: _none, ...rest } = SUMMARY
+  const summary: ScheduleSummary = { ...rest, status: 'invalid', error: 'Unknown', waiting: true }
+  setup(summary, draftOf(summary).active)
+  const active = screen.getByRole('switch', { name: 'Active on this machine' })
+  expect(active).toBeChecked()
+  await userEvent.setup().click(active)
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.disable' })),
+  )
+})
+
+async function deleting() {
+  const user = userEvent.setup()
+  let settle!: { resolve: () => void; reject: (error: Error) => void }
+  const answer = run.getMockImplementation()!
+  run.mockImplementation((input: { name: string }) =>
+    input.name === 'schedules.remove'
+      ? new Promise((resolve, reject) => {
+          settle = { resolve: () => resolve({ ok: true }), reject }
+        })
+      : answer(input),
+  )
+  const view = setup()
+  act(() => {
+    view.store.set(lastReadAutomationsAtom, [SUMMARY])
+    view.store.set(selectAutomationAtom, SUMMARY.path)
+  })
+  await user.click(screen.getByRole('button', { name: 'More' }))
+  await user.click(await screen.findByRole('menuitem', { name: /Delete/ }))
+  await user.click(screen.getByRole('button', { name: /^Delet/ }))
+  return { ...view, settle: () => settle }
+}
+
+test('a delete under way can be neither confirmed again nor cancelled', async () => {
+  const { store, settle } = await deleting()
+  expect(screen.getByRole('button', { name: /^Delet/ })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+  await act(async () => settle().resolve())
+  expect(store.get(openAutomationAtom)).toBe('list')
+})
+
+test('a delete that ends leaves the automation opened meanwhile open', async () => {
+  const { store, settle } = await deleting()
+  act(() => store.set(selectAutomationAtom, 'other'))
+  await act(async () => settle().resolve())
+  expect(store.get(openAutomationAtom)).toBe('other')
+})
+
+test('a refused delete is told where the person is', async () => {
+  const toastError = vi.spyOn(toast, 'error')
+  const here = await deleting()
+  await act(async () => here.settle().reject(new Error('It may still be going.')))
+  expect(screen.getByText('It may still be going.')).toBeInTheDocument()
+  expect(toastError).not.toHaveBeenCalled()
+  here.unmount()
+  const left = await deleting()
+  left.unmount()
+  await act(async () => left.settle().reject(new Error('It may still be going.')))
+  expect(toastError).toHaveBeenCalledTimes(1)
+  toastError.mockRestore()
 })

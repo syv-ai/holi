@@ -1,5 +1,11 @@
-import type { AgentProviderId, VaultRun } from '@holi/shared'
-import { readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
+import {
+  filesDiffer,
+  HOLIS_DIR,
+  type AgentProviderId,
+  type VaultRun,
+  type VaultSnapshot,
+} from '@holi/shared'
+import { readDefaultAgent, type EndedRuns, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
 import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
@@ -10,6 +16,13 @@ export const holisMain: MainPlugin = {
   info: HOLIS_INFO,
   seed: holisSeed,
   async activate(ctx) {
+    let lastScan: VaultSnapshot | null = null
+    ctx.onSnapshot((snapshot) => {
+      const before = lastScan
+      lastScan = snapshot
+      if (before !== null && filesDiffer(before, snapshot, HOLIS_DIR))
+        ctx.emit(ctx.remote, 'holis', null)
+    })
     let draining = false
     let beginDrain!: () => void
     const drainStarted = new Promise<void>((resolve) => {
@@ -27,7 +40,7 @@ export const holisMain: MainPlugin = {
       (await ctx.call('agent.vaultRun', { provider })) as VaultRun | null
     const holis = createHolis({
       store: holisStore(ctx.userData, ctx.log),
-      provider: async (root) => (await readVaultSettings(root)).agentProvider,
+      provider: readDefaultAgent,
       vaultRun,
       launch: async ({ provider, allow, ...args }) =>
         (await (provider === 'codex'
@@ -41,6 +54,18 @@ export const holisMain: MainPlugin = {
               provider,
               ...(provider === 'claude' && allow !== undefined ? { allow } : {}),
             }))) as Launched,
+      stopRuns: async (jobs, holi) => {
+        await ctx.call('schedules.runsStopping', { jobs }).catch(() => {})
+        let stopped: string[] = []
+        try {
+          const ended = (await ctx.call('agent.stopRuns', { ids: jobs })) as EndedRuns
+          stopped = ended.stopped
+          return ended
+        } finally {
+          await ctx.call('schedules.runsStopped', { jobs, stopped, holi }).catch(() => {})
+        }
+      },
+      note: (message) => ctx.log('info', message),
       emit: ctx.emit,
       needsYou: notify,
       presentationLease: ctx.presentationLease,

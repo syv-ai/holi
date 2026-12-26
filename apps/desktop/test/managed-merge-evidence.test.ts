@@ -9,6 +9,7 @@ import {
   makeClone,
   makeRemote,
   plainGit,
+  SUBCOMMAND_SH,
   tmp,
 } from './helpers/git-fixtures'
 
@@ -79,40 +80,32 @@ describe('managed merge evidence', () => {
     expect(records).toEqual([null])
   })
 
-  it.each(['prepare-commit-msg', 'reference-transaction', 'post-commit'] as const)(
-    'fails closed when a %s hook participates in an auto-settled merge',
-    async (name) => {
-      const remote = await makeRemote()
-      const local = await makeClone(remote, 'local')
-      const teammate = await makeClone(remote, 'teammate')
-      await commitFile(local, 'README.md', 'locally modified\n')
-      await plainGit(teammate, ['rm', 'README.md'])
-      await plainGit(teammate, ['commit', '-m', 'delete note'])
-      await plainGit(teammate, ['push', 'origin', 'HEAD:main'])
-      const hook = join(local, '.git/hooks', name)
-      await writeFile(
-        hook,
-        name === 'post-commit'
-          ? "#!/bin/sh\nset -eu\nif [ ! -e .git/post-commit-once ]; then touch .git/post-commit-once; git commit --amend --no-edit >/dev/null; git reflog delete 'HEAD@{1}'; fi\n"
-          : '#!/bin/sh\nexit 0\n',
-      )
-      await chmod(hook, 0o755)
-      const records: Array<string | null> = []
-      expect(
-        (
-          await openRepo(local, {
-            commitProvenance: {
-              begin: () => ({}),
-              record: async (_ticket, _root, oid) => {
-                records.push(oid)
-              },
+  it('fails closed when a hook participates in an auto-settled merge', async () => {
+    const remote = await makeRemote()
+    const local = await makeClone(remote, 'local')
+    const teammate = await makeClone(remote, 'teammate')
+    await commitFile(local, 'README.md', 'locally modified\n')
+    await plainGit(teammate, ['rm', 'README.md'])
+    await plainGit(teammate, ['commit', '-m', 'delete note'])
+    await plainGit(teammate, ['push', 'origin', 'HEAD:main'])
+    await writeFile(join(local, '.git/hooks/reference-transaction'), '#!/bin/sh\nexit 0\n', {
+      mode: 0o755,
+    })
+    const records: Array<string | null> = []
+    expect(
+      (
+        await openRepo(local, {
+          commitProvenance: {
+            begin: () => ({}),
+            record: async (_ticket, _root, oid) => {
+              records.push(oid)
             },
-          }).pull()
-        ).kind,
-      ).toBe('merged')
-      expect(records).toEqual([null])
-    },
-  )
+          },
+        }).pull()
+      ).kind,
+    ).toBe('merged')
+    expect(records).toEqual([null])
+  })
 
   it.each(['reflog', 'object'] as const)(
     'bounds missing merge evidence from the %s probe without retry',
@@ -164,7 +157,7 @@ describe('managed merge evidence', () => {
       const calls = join(dir, 'calls')
       await writeFile(
         script,
-        `#!/bin/sh\nprintf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$1" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in\n  *--no-replace-objects*${probe === 'object' ? '*"cat-file -p"*' : '*rev-parse*'})\n    if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; head -c 2097152 /dev/zero | tr '\\000' x; exit 0; fi\n    ;;\nesac\nexec git "$@"\n`,
+        `#!/bin/sh\n${SUBCOMMAND_SH}printf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$(subcommand "$@")" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in\n  *--no-replace-objects*${probe === 'object' ? '*"cat-file -p"*' : '*rev-parse*'})\n    if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; head -c 2097152 /dev/zero | tr '\\000' x; exit 0; fi\n    ;;\nesac\nexec git "$@"\n`,
       )
       await chmod(script, 0o755)
       const records: Array<string | null> = []
@@ -208,7 +201,7 @@ describe('managed merge evidence', () => {
     const calls = join(dir, 'calls')
     await writeFile(
       script,
-      `#!/bin/sh\nprintf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$1" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then exit 1; fi;; esac\nexec git "$@"\n`,
+      `#!/bin/sh\n${SUBCOMMAND_SH}printf '%s\n' "$*" >> "$EVIDENCE_CALLS"\nif [ "$(subcommand "$@")" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; exit 1; fi;; esac\nexec git "$@"\n`,
     )
     await chmod(script, 0o755)
     const records: Array<string | null> = []
@@ -216,7 +209,11 @@ describe('managed merge evidence', () => {
       (
         await openRepo(local, {
           gitPath: script,
-          env: { EVIDENCE_ROOT: local, EVIDENCE_CALLS: calls },
+          env: {
+            EVIDENCE_ROOT: local,
+            EVIDENCE_CALLS: calls,
+            EVIDENCE_FIRED: join(dir, 'fired'),
+          },
           commitProvenance: {
             begin: () => ({}),
             record: async (_ticket, _root, oid) => {
@@ -227,11 +224,7 @@ describe('managed merge evidence', () => {
       ).kind,
     ).toBe('merged')
     expect(records).toEqual([null])
-    expect(
-      (await readFile(calls, 'utf8'))
-        .split('\n')
-        .some((line) => line.includes('--no-replace-objects rev-parse')),
-    ).toBe(true)
+    await expect(access(join(dir, 'fired'))).resolves.toBeUndefined()
   })
 
   it('bounds a timed-out evidence read without failing the merge', async () => {
@@ -245,7 +238,7 @@ describe('managed merge evidence', () => {
     const script = join(dir, 'git')
     await writeFile(
       script,
-      '#!/bin/sh\nif [ "$1" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; exec sleep 10; fi;; esac\nexec git "$@"\n',
+      `#!/bin/sh\n${SUBCOMMAND_SH}if [ "$(subcommand "$@")" = merge ]; then git "$@"; status=$?; touch "$EVIDENCE_ROOT/.git/merge-landed"; exit "$status"; fi\ncase " $* " in *--no-replace-objects*rev-parse*) if [ -f "$EVIDENCE_ROOT/.git/merge-landed" ]; then touch "$EVIDENCE_FIRED"; exec sleep 10; fi;; esac\nexec git "$@"\n`,
     )
     await chmod(script, 0o755)
     const records: Array<string | null> = []
@@ -342,11 +335,14 @@ describe('managed merge evidence', () => {
     await plainGit(teammate, ['rm', 'README.md'])
     await plainGit(teammate, ['commit', '-m', 'delete note'])
     await plainGit(teammate, ['push', 'origin', 'HEAD:main'])
+    const signer = join(await tmp('holi-signer-'), 'sign.sh')
     await writeFile(
-      join(local, '.git/hooks/prepare-commit-msg'),
-      '#!/bin/sh\n(exec 3>&-; sleep 0.1; printf "settlement refused by hook\\n" >&2) &\nexit 1\n',
+      signer,
+      '#!/bin/sh\ncat >/dev/null\necho "settlement refused by signer" >&2\nexit 1\n',
       { mode: 0o755 },
     )
+    await plainGit(local, ['config', 'commit.gpgSign', 'true'])
+    await plainGit(local, ['config', 'gpg.program', signer])
     const records: Array<string | null> = []
     const error = await openRepo(local, {
       env: {
@@ -363,7 +359,7 @@ describe('managed merge evidence', () => {
       .pull()
       .catch((failure: unknown) => failure)
     expect(error).toBeInstanceOf(Error)
-    expect(error).toMatchObject({ stderr: expect.stringContaining('settlement refused by hook') })
+    expect(error).toMatchObject({ stderr: expect.stringContaining('settlement refused by signer') })
     const diagnostic = String((error as Error).message) + (error as { stderr: string }).stderr
     expect(diagnostic).not.toContain('synthetic-private-trace-value')
     expect(diagnostic).not.toContain('"event":')

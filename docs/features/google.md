@@ -186,6 +186,12 @@ The mail-state and send-consent decisions are recorded in
   its actual host beside **Open email link**; sender-authored links remain available,
   and prose alone cannot add such a link to the card.
 - **Mail automation triggers** use Gmail message-added history per active query/account watch, not thread-page differences or dates. Fresh watches capture a baseline without firing for existing mail; older- or equal-dated additions remain eligible. The added message supplies the sender and outgoing/draft exclusion, while paged Gmail thread search checks the configured query. Label changes and unchanged threads returning to a page do not fire. Bounded work and retained retries can delay evaluation; an expired cursor is reported in Output and is not silently replaced. Watch replacement, interest expiry and app restart establish a new baseline, without closed-app catch-up. This state and recovery policy are separate from unread banners ([ADR 0055](../adr/0055-mail-triggers-use-message-added-history.md)).
+- **Stopping does not wait for a read.** Turning the Google plugin off, removing the vault or
+  quitting cancels what the mail triggers, unread attention, mail classification, calendar
+  reminders and scheduled sends are reading, and their wait for a token
+  ([ADR 0079](../adr/0079-a-google-client-carries-what-cancels-it.md)). Nothing from a cancelled
+  read is kept or reported. A poll or reminder check that another vault still needs goes on, and so
+  does a token refresh, which is stored if Holi keeps running; quitting does not wait for it.
 - **Unread attention:** the Mail sidebar badge is Gmail's exact unread `INBOX`
   thread count, available before Mail opens and shown only while its last count is
   fresh. Main polls once a minute per connected account session; vaults sharing
@@ -321,11 +327,12 @@ The mail-state and send-consent decisions are recorded in
   recovery hold every scheduled send whose time has passed, including one only seconds late,
   without sending it. Quitting Holi with mail scheduled asks nothing: what came due meanwhile is
   held as missed at the next start. Removing the vault, turning the Google plugin off or
-  quitting while a check runs cancels its wait for a token and its draft read, and the message stays
-  scheduled; one that was already due is then held as missed at the next start. A token refresh
-  other work shares goes on, and is stored if Holi keeps running; quitting does not wait for it. A send already
-  handed to the network is never cancelled: stopping waits for its answer, up to its 20 second
-  limit, and records the outcome. Scheduling stores a fingerprint of
+  quitting while a check or Send now runs cancels its wait for a token and its draft read, and the
+  message goes back to scheduled or held; a scheduled one that was already due is then held as
+  missed at the next start. If Holi cannot write that, for example on a full disk, a message already
+  marked as sending is held at the next start as one whose outcome is unknown, though it never left. A
+  send already handed to the network is never cancelled: stopping waits for its answer, up
+  to its 20 second limit, and records the outcome. Scheduling stores a fingerprint of
   the draft (sender, recipients, subject, bodies, thread, attachments), and the draft is read
   again and sent only if it still matches. A changed draft, a draft that is gone from Gmail, any
   change to the Google connection, a send Google refused, a send whose outcome is unknown
@@ -341,7 +348,9 @@ The mail-state and send-consent decisions are recorded in
   doors (`shared/scheduled-send.ts`). A schedule file that cannot be read is set aside under a
   timestamped name and the person is told once, with the drafts still in Gmail Drafts; one
   written by a newer Holi is left alone and nothing is scheduled or sent until Holi is updated.
-  A hold is announced once: the renderer asks main what is held and not yet announced when its
+  A hold is announced once, and the answer to a Send now counts as telling the person. A Send now
+  cut short by a stop is the exception: the window may close before its answer is seen, so a message
+  that is still held afterwards is announced when its vault next starts, even if it was before. The renderer asks main what is held and not yet announced when its
   vault starts and when main signals a new hold (`google.announceHeldScheduled`), and main also
   raises a desktop notification for a new hold, shown only when no Holi window has the focus.
   The toast's Review opens Mail on Scheduled and selects the held message's account when
@@ -451,7 +460,8 @@ classifier state.
 
 Automatic classification is off by default. Enabling it gives general consent to
 use whichever agent is selected in vault settings (`agentProvider`), including after
-a provider change; switching agents does not pause it or require reapproval. Each active vault
+a provider change; switching agents does not pause it or require reapproval. While the default agent
+cannot be read it classifies nothing. Each active vault
 polls Gmail history once a minute; first enablement, automatic-classification or enabled-label changes, and expired or overlarge history establish a fresh cursor rather than scanning old mail. Only new message additions since enablement qualify; sent, draft, spam and trash are excluded. Durable cursor, candidate and attempt records live in `userData/google-mail-label-classifier.json`.
 
 Board-sync changes preserve the cursor, queued arrivals and valid running classifications. A separate classification revision fences only automatic-classification and enabled-label changes; the general revision still protects every preference save. Existing version-1 preferences initialize the classification revision from their saved general revision. The classifier's persisted `preferenceRevision` compares against that classification revision, preserving matching cursors and queued arrivals while still rebaselining mismatches.

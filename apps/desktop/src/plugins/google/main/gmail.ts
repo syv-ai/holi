@@ -1374,16 +1374,11 @@ export async function listDrafts(api: GoogleApi): Promise<DraftSummary[]> {
 export async function readDraft(
   api: GoogleApi,
   draftId: string,
-  {
-    includeAttachmentBytes = true,
-    signal,
-  }: { includeAttachmentBytes?: boolean; signal?: AbortSignal } = {},
+  { includeAttachmentBytes = true }: { includeAttachmentBytes?: boolean } = {},
 ): Promise<DraftBody> {
   const draft = await api.get<{ id?: string; message?: RawMessage }>(
     `${BASE}/drafts/${encodeURIComponent(draftId)}`,
     { format: 'full' },
-    undefined,
-    { signal },
   )
   const message = draft.message
   const payload = message?.payload
@@ -1403,7 +1398,7 @@ export async function readDraft(
     text: bodyTextOf(payload, { trim: false }),
     foreign,
     attachments: includeAttachmentBytes
-      ? await draftAttachments(api, draftId, message, true, signal)
+      ? await draftAttachments(api, draftId, message, true)
       : attachmentRefsOf(payload).map((part) => ({
           filename: part.filename,
           mimeType: part.mimeType,
@@ -1428,15 +1423,11 @@ export async function fetchAttachment(
   messageId: string,
   attachmentId: string,
   part: { filename: string; mimeType: string },
-  signal?: AbortSignal,
 ): Promise<MailPart> {
   const message = encodeURIComponent(messageId)
   const attachment = encodeURIComponent(attachmentId)
   const body = await api.get<{ data?: string }>(
     `${BASE}/messages/${message}/attachments/${attachment}`,
-    {},
-    undefined,
-    { signal },
   )
   return {
     filename: part.filename,
@@ -1526,17 +1517,13 @@ async function draftAttachments(
   draftId: string,
   existingMessage?: RawMessage,
   alreadyRead = false,
-  signal?: AbortSignal,
 ): Promise<MailPart[]> {
   const message = alreadyRead
     ? existingMessage
     : (
-        await api.get<{ message?: RawMessage }>(
-          `${BASE}/drafts/${encodeURIComponent(draftId)}`,
-          { format: 'full' },
-          undefined,
-          { signal },
-        )
+        await api.get<{ message?: RawMessage }>(`${BASE}/drafts/${encodeURIComponent(draftId)}`, {
+          format: 'full',
+        })
       ).message
   const refs = attachmentRefsOf(message?.payload)
   return await Promise.all(
@@ -1554,13 +1541,10 @@ async function draftAttachments(
         throw new Error('Gmail draft attachment is missing its content')
       }
       return {
-        ...(await fetchAttachment(
-          api,
-          message.id,
-          ref.attachmentId,
-          { filename: ref.filename, mimeType: ref.mimeType },
-          signal,
-        )),
+        ...(await fetchAttachment(api, message.id, ref.attachmentId, {
+          filename: ref.filename,
+          mimeType: ref.mimeType,
+        })),
         ...(ref.disposition === undefined ? {} : { disposition: ref.disposition }),
         ...(ref.contentId === undefined ? {} : { contentId: ref.contentId }),
       }

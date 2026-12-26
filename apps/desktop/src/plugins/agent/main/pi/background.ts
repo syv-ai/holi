@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { buildPiEnv } from './env'
 import { vaultSkills } from './skills'
 import type { SessionSummary } from '../claude/listing'
@@ -381,8 +381,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     const cwd = root
     const bin = deps.bin()
     if (bin === null) return { ok: false as const, message: 'Pi is not installed.' }
-    let id = randomUUID().replaceAll('-', '').slice(0, 8)
-    while (jobs.has(id) || retired.has(id)) id = randomUUID().replaceAll('-', '').slice(0, 8)
+    const id = `r${randomBytes(6).toString('hex')}`
     let job!: PiJob
     const refused = (error: unknown) => ({
       ok: false as const,

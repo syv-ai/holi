@@ -88,6 +88,7 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
           timeMax: new Date(at + AHEAD_MS).toISOString(),
         },
         overrides,
+        ctx.activationSignal,
       )
       if (!(await current())) return
       const moments: Moment[] = events
@@ -145,6 +146,7 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
       watch.running = true
       const job = pollOne(watch)
         .catch((error: unknown) => {
+          if (stopped) return
           if (owned(watch)) withdraw(watch)
           log('Google polling ' + watch.account + ': ' + String(error))
         })

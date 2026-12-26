@@ -89,6 +89,7 @@ async function fixture() {
     createAgentSessions({
       provider: {
         id: 'claude',
+        installed: () => true,
         notInstalled: 'missing',
         configure: async () => ({ dir: configDir }),
         terminal: (target, options = {}) =>

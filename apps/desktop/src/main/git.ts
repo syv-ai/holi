@@ -1,6 +1,19 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFile, lstat, mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import {
+  appendFile,
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  rm,
+  rmdir,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -12,6 +25,7 @@ import {
   isSharedMemoryPath,
   shownPathOrNull,
 } from '@holi/shared'
+import { toolPath, withPath } from './bin'
 import { writeMemoryIndex } from './vault/hooks/memory-index'
 import { rawCommitParents, traceHasOnlyManagedBuiltins } from './git-provenance-evidence'
 
@@ -34,6 +48,28 @@ export class GitMissingError extends Error {
     this.name = 'GitMissingError'
   }
 }
+
+export class PullRefusedError extends Error {
+  constructor(
+    reason: string,
+    readonly stderr = '',
+  ) {
+    super(reason)
+    this.name = 'PullRefusedError'
+  }
+}
+
+const GIT_USAGE_ERROR = 129
+
+const MERGE_TREE_RESULT = /([0-9a-f]{64}|[0-9a-f]{40})\0((?:\d{6} [0-9a-f]+ [123]\t[^\0]+\0)*)\0*$/
+
+type ConflictStages = Map<string, Set<string>>
+
+type MergeStep = (
+  command: 'merge' | 'commit' | 'merge-tree' | 'commit-tree',
+  args: string[],
+  config?: string[],
+) => Promise<GitOutcome>
 
 class GitEvidenceCommandError extends Error {
   constructor(readonly code: number) {
@@ -115,6 +151,7 @@ export interface RepoStatus {
   detached: boolean
   unborn: boolean
   syncBlockedReason?: string
+  commitBlockedReason?: string
 }
 
 export type DefaultBranchPreparation =
@@ -122,11 +159,13 @@ export type DefaultBranchPreparation =
 
 export type PullResult =
   | { kind: 'up-to-date' }
-  | { kind: 'merged'; commits: number; from: string; to: string }
+  | { kind: 'merged'; commits: number; from: string; to: string; restored: string[] }
   | {
       kind: 'conflict'
       paths: string[]
       overwrites?: string[]
+      localOnly?: string[]
+      deletedHere?: string[]
     }
 
 type PushResult =
@@ -192,7 +231,7 @@ export interface GitRepo {
   commit(sha: string): Promise<Commit | null>
   changedFiles(sha: string): Promise<string[]>
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
-  pull(): Promise<PullResult>
+  pull(options?: { signal?: AbortSignal }): Promise<PullResult>
   remerge(): Promise<PullResult>
   push(): Promise<PushResult>
   abortMerge(): Promise<void>
@@ -257,7 +296,7 @@ async function tryGitObservedOnce(
   const askpass = await ensureAskpass()
   const token = opts.token?.() ?? ''
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...withPath(process.env, toolPath()),
     GIT_TERMINAL_PROMPT: '0',
     GIT_ASKPASS: askpass,
     HOLI_GIT_TOKEN: token,
@@ -382,14 +421,16 @@ function isMissingObject(stderr: string): boolean {
 
 export async function runGit(cwd: string, args: string[], opts: RunOpts = {}): Promise<string> {
   const result = await tryGit(cwd, args, opts)
-  if (!result.ok) {
-    throw new GitError(
-      `git ${args[0]} failed (${result.code}): ${result.stderr.split('\n')[0] ?? ''}`,
-      result.code,
-      result.stderr,
-    )
-  }
+  if (!result.ok) throw commandFailed(args[0], result)
   return result.stdout.trim()
+}
+
+function commandFailed(command: string | undefined, { code, stderr }: GitOutcome): GitError {
+  return new GitError(
+    `git ${command} failed (${code}): ${stderr.split('\n')[0] ?? ''}`,
+    code,
+    stderr,
+  )
 }
 
 function isIndexLockFailure(outcome: { ok: boolean; stderr: string }): boolean {
@@ -450,7 +491,7 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
   const askpass = await ensureAskpass()
   const token = opts.token?.() ?? ''
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...withPath(process.env, toolPath()),
     GIT_TERMINAL_PROMPT: '0',
     GIT_ASKPASS: askpass,
     HOLI_GIT_TOKEN: token,
@@ -534,12 +575,30 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
   })
 }
 
-function isPrivateCommitPath(path: string): boolean {
+export function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
 
+async function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let stop = (): void => {}
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason)
+    if (signal.aborted) stop()
+    else signal.addEventListener('abort', stop, { once: true })
+  })
+  try {
+    return await Promise.race([work, aborted])
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
+}
+
+const isPrivateInAnyCase = (path: string): boolean => isPrivateCommitPath(path.toLowerCase())
+
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
+  const takenAwayFile = join(root, '.git', 'holi-taken-away.json')
+  let takenAway: Promise<string[]> | null = null
 
   async function identityArgs(): Promise<string[]> {
     const configured = await runGit(root, ['config', '--get', 'user.email'], opts).catch(() => '')
@@ -548,12 +607,12 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`]
   }
 
-  async function pull(): Promise<PullResult> {
-    return mergeRemote({ abortOnConflict: true })
+  async function pull({ signal }: { signal?: AbortSignal } = {}): Promise<PullResult> {
+    return mergeRemote(mergeThenMove, signal)
   }
 
   async function remerge(): Promise<PullResult> {
-    return mergeRemote({ abortOnConflict: false })
+    return mergeRemote(mergeInTree)
   }
 
   async function operationBlocked(): Promise<boolean> {
@@ -588,6 +647,29 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       (await operationBlocked())
     )
       throw new BranchRefusedError('Local saves require the cached verified default branch.')
+  }
+
+  async function ignoreFileProblem(): Promise<string | null> {
+    const file = join(root, '.gitignore')
+    try {
+      const entry = await lstat(file)
+      if (entry.isSymbolicLink()) return '.gitignore is a link, which git does not follow'
+      if (!entry.isFile()) return '.gitignore is not a file'
+      await (await open(file)).close()
+      return null
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      return '.gitignore cannot be opened'
+    }
+  }
+
+  function uncommittedReason(problem: string): string {
+    return `${problem}, so changes stay uncommitted until .gitignore is a readable file with your ignore rules`
+  }
+
+  async function requireUsableIgnoreFile(): Promise<void> {
+    const problem = await ignoreFileProblem()
+    if (problem !== null) throw new BranchRefusedError(uncommittedReason(problem))
   }
 
   const bootstrapConfig = 'holi.emptyRemoteBootstrap'
@@ -728,11 +810,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return { branch: verified.branch, oid: headOid ?? '', remoteOid: verified.oid ?? '' }
   }
 
-  async function mergeRemote({
-    abortOnConflict,
-  }: {
-    abortOnConflict: boolean
-  }): Promise<PullResult> {
+  async function mergeRemote(
+    bringIn: (
+      branch: string,
+      runStep: MergeStep,
+      before: string,
+    ) => Promise<PullResult | { restored: string[] }>,
+    signal?: AbortSignal,
+  ): Promise<PullResult> {
     const recorder = deps.commitProvenance
     let ticket: unknown = null
     if (recorder !== undefined) {
@@ -757,8 +842,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       }
     }
     try {
-      await runGit(root, ['fetch', 'origin'], opts)
-      const verified = await requireDefaultBranch()
+      await putBackTaken()
+      await unstageLocalFiles()
+      const fetching = runGit(root, ['fetch', 'origin'], opts).then(requireDefaultBranch)
+      const verified = await (signal === undefined ? fetching : unlessAborted(fetching, signal))
       const target = `origin/${verified.branch}`
 
       const before = await runGit(root, ['rev-parse', 'HEAD'], opts)
@@ -783,57 +870,20 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
       const mergeOpts: RunOpts =
         marker === null ? opts : { ...opts, env: { ...opts.env, GIT_REFLOG_ACTION: marker } }
-      const mergeObservation =
-        marker === null
-          ? null
-          : await tryGitObserved(root, ['merge', '--no-edit', target], mergeOpts)
-      const merge =
-        mergeObservation?.outcome ?? (await tryGit(root, ['merge', '--no-edit', target], mergeOpts))
-      const mergeTraceComplete =
-        mergeObservation !== null &&
-        mergeObservation.complete &&
-        traceHasOnlyManagedBuiltins(mergeObservation.trace, 'merge', merge.code)
-      let settlementTraceComplete = true
-      if (!merge.ok) {
-        if (!(await isMerging())) {
-          return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(target) }
-        }
-        const paths = await settleOneAnswerConflicts().catch(async (err: unknown) => {
-          if (abortOnConflict) await abortMerge()
-          throw err
-        })
-        if (paths.length > 0) {
-          if (abortOnConflict) await abortMerge()
-          return { kind: 'conflict', paths }
-        }
-        const settleArgs = [...(await identityArgs()), 'commit', '--no-verify', '--no-edit']
-        const settlementObservation =
-          marker === null ? null : await tryGitObserved(root, settleArgs, mergeOpts)
-        const settleCommit =
-          settlementObservation?.outcome ?? (await tryGit(root, settleArgs, mergeOpts))
-        settlementTraceComplete =
-          settlementObservation !== null &&
-          settlementObservation.complete &&
-          traceHasOnlyManagedBuiltins(settlementObservation.trace, 'commit', settleCommit.code)
-        if (!settleCommit.ok) {
-          throw new GitError(
-            `git ${settleArgs[0]} failed (${settleCommit.code}): ${settleCommit.stderr.split('\n')[0] ?? ''}`,
-            settleCommit.code,
-            settleCommit.stderr,
-          )
-        }
-        if (!mergeTraceComplete || !settlementTraceComplete) {
-          console.error('[git] merge execution observation unavailable')
-        }
+      let traceComplete = true
+      const runStep: MergeStep = async (command, args, config = []) => {
+        const argv = [...config, command, ...args]
+        if (marker === null) return tryGit(root, argv, mergeOpts)
+        const { outcome, trace, complete } = await tryGitObserved(root, argv, mergeOpts)
+        traceComplete &&= complete && traceHasOnlyManagedBuiltins(trace, command, outcome.code)
+        return outcome
       }
+      const brought = await bringIn(verified.branch, runStep, before)
+      if ('kind' in brought) return brought
+      if (!traceComplete) console.error('[git] merge execution observation unavailable')
 
       const after = await runGit(root, ['rev-parse', 'HEAD'], opts)
-      if (
-        marker !== null &&
-        beforeReflog !== null &&
-        mergeTraceComplete &&
-        settlementTraceComplete
-      ) {
+      if (marker !== null && beforeReflog !== null && traceComplete) {
         try {
           evidenceDeadline = Date.now() + 1000
           const evidence = boundedMergeEvidence
@@ -884,10 +934,348 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         commits: Number(await runGit(root, ['rev-list', '--count', `${before}..${after}`], opts)),
         from: before,
         to: after,
+        restored: brought.restored,
       }
     } finally {
       await finishProvenance(null)
     }
+  }
+
+  async function mergeThenMove(
+    branch: string,
+    runStep: MergeStep,
+    before: string,
+  ): Promise<PullResult | { restored: string[] }> {
+    const target = `origin/${branch}`
+    const incoming = await runGit(root, ['rev-parse', target], opts)
+    const bothSides = `${before}...${incoming}`
+    const nothingMoved = async () =>
+      (await currentBranch()) === branch &&
+      (await runGit(root, ['rev-parse', 'HEAD', target], opts)) === `${before}\n${incoming}`
+
+    const shared = await tryGit(root, ['merge-base', before, incoming], opts)
+    if (shared.code === 1)
+      throw new PullRefusedError(
+        'cannot pull: the vault on this computer and the repository on GitHub have no history in common',
+      )
+    if (!shared.ok) throw commandFailed('merge-base', shared)
+    let next = incoming
+    if (shared.stdout.trim() !== before) {
+      const arriving = await arrivingIn(bothSides)
+      const { tree, conflicts } = await mergeTrees(
+        [before, incoming],
+        directoryRenamesFor(arriving),
+        runStep,
+      )
+      if (conflicts.length > 0) {
+        if (!(await nothingMoved())) return { kind: 'conflict', paths: [] }
+        const { localOnly, deletedHere, deleted } = await lostToMerge(arriving)
+        const overwrites = (await dirtyIncoming(bothSides)).filter(
+          (path) => !(deleted.has(path) && isPrivateInAnyCase(path)),
+        )
+        const inTheWay = overwrites.length + localOnly.length + deletedHere.length > 0
+        return {
+          kind: 'conflict',
+          paths: conflicts,
+          ...(inTheWay ? { overwrites, localOnly, deletedHere } : {}),
+        }
+      }
+      next = await commitTree(
+        [tree, '-p', before, '-p', incoming, '-m', `Merge remote-tracking branch '${target}'`],
+        runStep,
+      )
+    }
+
+    const range = `${before}..${next}`
+    const arriving = await arrivingIn(range)
+    const lost = await lostToMerge(arriving)
+    const alreadyHere = await localFilesAlreadyHere(next, arriving)
+    const localOnly = lost.localOnly.filter((path) => !alreadyHere.has(path))
+    const { deletedHere, restored } = lost
+    if (localOnly.length + deletedHere.length > 0)
+      return { kind: 'conflict', paths: [], localOnly, deletedHere }
+    const keepsIgnored = !lost.replaces || (await ignoreFileProblem()) !== null
+    const changing = await listPaths(['diff', '--name-only', '--no-renames', '-z', range])
+    if (!(await nothingMoved())) return { kind: 'conflict', paths: [] }
+    if (alreadyHere.size > 0) {
+      const input = [...alreadyHere.values()].join('\0')
+      await runGit(root, ['update-index', '-z', '--index-info'], { ...opts, input })
+    }
+    const moved = await runStep(
+      'merge',
+      ['--ff-only', ...(keepsIgnored ? ['--no-overwrite-ignore'] : []), next],
+      ['-c', 'merge.autoStash=false'],
+    )
+    if (moved.ok) return { restored }
+    takenAway = Promise.resolve(changing.filter((path) => !lost.deleted.has(path)))
+    await unstage([...alreadyHere.keys()])
+    await putBackTaken()
+    if (moved.code === GIT_USAGE_ERROR) throw commandFailed('merge', moved)
+    if (isIndexLockFailure(moved)) return { kind: 'conflict', paths: [] }
+    const sameNow = await localFilesAlreadyHere(next, arriving)
+    const overwrites = (await dirtyIncoming(range)).filter((path) => !sameNow.has(path))
+    return { kind: 'conflict', paths: [], overwrites }
+  }
+
+  async function localFilesAlreadyHere(
+    commit: string,
+    arriving: string[],
+  ): Promise<Map<string, string>> {
+    const local = arriving.filter(isPrivateInAnyCase)
+    const found = new Map<string, string>()
+    if (local.length === 0) return found
+    const tree = ['--literal-pathspecs', 'ls-tree', '-z', commit, '--', ...local]
+    for (const entry of await listPaths(tree)) {
+      const tab = entry.indexOf('\t')
+      const path = entry.slice(tab + 1)
+      const hash = ['hash-object', `--path=${path}`, '--', join(root, path)]
+      const here = await tryGit(root, hash, opts)
+      if (here.ok && here.stdout.trim() === entry.slice(0, tab).split(' ')[2])
+        found.set(path, entry)
+    }
+    return found
+  }
+
+  function filesTakenAway(): Promise<string[]> {
+    takenAway ??= readTakenAway().catch((error) => {
+      takenAway = null
+      throw error
+    })
+    return takenAway
+  }
+
+  async function readTakenAway(): Promise<string[]> {
+    try {
+      const names: unknown = JSON.parse(await readFile(takenAwayFile, 'utf8'))
+      if (Array.isArray(names) && names.every((name) => typeof name === 'string')) return names
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ENOENT' || code === 'ENOTDIR') return []
+    }
+    console.error(
+      '[git] the list of files to put back is unreadable; every missing file is put back',
+    )
+    const missing = await missingFromHead()
+    if (missing.length === 0) await keepTakenAway(missing)
+    return missing
+  }
+
+  async function keepTakenAway(names: string[]): Promise<void> {
+    takenAway = Promise.resolve(names)
+    const kept =
+      names.length === 0
+        ? rm(takenAwayFile, { recursive: true, force: true })
+        : writeFile(takenAwayFile, JSON.stringify(names))
+    await kept.catch((error) => console.error('[git] the files to put back were not kept:', error))
+  }
+
+  async function missingFromHead(): Promise<string[]> {
+    return listPaths(['diff', '--name-only', '--no-renames', '--diff-filter=D', '-z', 'HEAD'])
+  }
+
+  async function putBackTaken(): Promise<void> {
+    const taken = new Set(await filesTakenAway())
+    if (taken.size === 0) return
+    const stillMissing = async () => (await missingFromHead()).filter((path) => taken.has(path))
+    const missing = await stillMissing()
+    if (missing.length > 0 && !(await operationBlocked())) {
+      await unstage(missing)
+      await copyFromIndex(missing).catch((error) => console.error('[git] put back failed:', error))
+    }
+    await keepTakenAway(missing.length === 0 ? [] : await stillMissing())
+    const reason = await takenAwayReason()
+    if (reason !== null) throw new PullRefusedError(reason)
+  }
+
+  async function unstageLocalFiles(): Promise<void> {
+    const staged = await listPaths([
+      'diff',
+      '--cached',
+      '--name-only',
+      '--no-renames',
+      '--diff-filter=d',
+      '-z',
+    ])
+    const local = staged.filter(isPrivateInAnyCase)
+    if (local.length > 0 && !(await operationBlocked())) await unstage(local)
+  }
+
+  async function unstage(paths: string[]): Promise<void> {
+    if (paths.length === 0) return
+    const args = ['reset', '-q', '--pathspec-from-file=-', '--pathspec-file-nul', 'HEAD']
+    await tryGit(root, ['--literal-pathspecs', ...args], { ...opts, input: paths.join('\0') })
+  }
+
+  async function copyFromIndex(paths: string[]): Promise<void> {
+    const scratch = await mkdtemp(join(tmpdir(), 'holi-put-back-'))
+    try {
+      const written = await tryGit(
+        root,
+        ['checkout-index', '-z', '--stdin', `--prefix=${scratch}/`],
+        { ...opts, input: paths.join('\0') },
+      )
+      for (const path of written.ok ? paths : []) {
+        await rmdir(join(root, path)).catch(() => {})
+        if ((await inThePlaceOf(path)) !== null) continue
+        await cp(join(scratch, path), join(root, path), {
+          force: false,
+          mode: constants.COPYFILE_EXCL,
+          recursive: true,
+          verbatimSymlinks: true,
+        }).catch((error) => console.error('[git] a file could not be put back:', error))
+      }
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
+  }
+
+  async function inThePlaceOf(path: string): Promise<string | null> {
+    const parts = path.split('/')
+    for (let depth = 1; depth <= parts.length; depth++) {
+      const place = parts.slice(0, depth).join('/')
+      const entry = await lstat(join(root, place)).catch(() => null)
+      if (entry === null) return null
+      if (depth === parts.length) return entry.isDirectory() ? `${place}/` : null
+      if (!entry.isDirectory()) return place
+    }
+    return null
+  }
+
+  async function takenAwayReason(): Promise<string | null> {
+    const taken = await filesTakenAway()
+    if (taken.length === 0) return null
+    const places = (await Promise.all(taken.map(inThePlaceOf))).filter((place) => place !== null)
+    const advice =
+      places.length === 0
+        ? ''
+        : `. In their place now: ${[...new Set(places)].join(', ')}. Move that out of the vault to go on`
+    return `a pull stopped halfway and could not put these files back, so changes stay uncommitted until it can: ${taken.join(', ')}${advice}`
+  }
+
+  async function requireNothingTakenAway(): Promise<void> {
+    const reason = await takenAwayReason()
+    if (reason !== null) throw new BranchRefusedError(reason)
+  }
+
+  function directoryRenamesFor(arriving: string[]): string[] {
+    return arriving.some(isPrivateInAnyCase) ? ['-c', 'merge.directoryRenames=false'] : []
+  }
+
+  async function mergeTrees(
+    sides: [string, string],
+    config: string[],
+    runStep: MergeStep,
+  ): Promise<{ tree: string; conflicts: string[] }> {
+    const args = ['--write-tree', '-z', '--no-messages', ...sides]
+    const merged = await runStep('merge-tree', args, config)
+    if (merged.code === GIT_USAGE_ERROR)
+      throw new PullRefusedError(
+        'Git 2.38 or newer is needed to merge. Update git on this computer to resume sync',
+      )
+    const result = MERGE_TREE_RESULT.exec(merged.stdout)
+    if (merged.code > 1 || result === null) throw mergeFailed('merge-tree', merged)
+    const [, tree = '', entries = ''] = result
+    return settleInTree(tree, stagesByPath(entries))
+  }
+
+  function mergeFailed(command: string, outcome: GitOutcome): PullRefusedError {
+    const { message, stderr } = commandFailed(command, outcome)
+    return new PullRefusedError(`cannot merge: ${message}`, stderr)
+  }
+
+  async function commitTree(args: string[], runStep: MergeStep): Promise<string> {
+    const signs = await tryGit(root, ['config', '--type=bool', '--get', 'commit.gpgSign'], opts)
+    const signing = signs.stdout.trim() === 'true' ? ['-S'] : []
+    const commit = await runStep('commit-tree', [...signing, ...args], await identityArgs())
+    if (!commit.ok) throw mergeFailed('commit-tree', commit)
+    return commit.stdout.trim()
+  }
+
+  async function settleInTree(
+    tree: string,
+    stages: ConflictStages,
+  ): Promise<{ tree: string; conflicts: string[] }> {
+    const conflicts: string[] = []
+    for (const [path, s] of stages) {
+      if (!keepsChangeOverDelete(path, s) || !(await isBlobIn(tree, path))) conflicts.push(path)
+    }
+    const memories = conflicts.filter(isSharedMemoryPath)
+    if (!conflicts.includes(MEMORY_INDEX) || memories.some((path) => path !== MEMORY_INDEX))
+      return { tree, conflicts }
+    return {
+      tree: await withMemoryIndex(tree),
+      conflicts: conflicts.filter((path) => path !== MEMORY_INDEX),
+    }
+  }
+
+  async function isBlobIn(tree: string, path: string): Promise<boolean> {
+    const args = ['--literal-pathspecs', 'ls-tree', '-z', tree, '--', path]
+    return (await runGit(root, args, opts)).split(' ')[1] === 'blob'
+  }
+
+  async function withMemoryIndex(tree: string): Promise<string> {
+    const scratch = await mkdtemp(join(tmpdir(), 'holi-merge-'))
+    try {
+      const files = join(scratch, 'files')
+      const git = (args: string[], input?: string) =>
+        runGit(root, args, {
+          ...opts,
+          env: { ...opts.env, GIT_INDEX_FILE: join(scratch, 'index') },
+          input,
+        })
+      await git(['read-tree', tree])
+      const memories = await git(['ls-files', '-z', '--', dirname(MEMORY_INDEX)])
+      await git(['checkout-index', '-z', '--stdin', `--prefix=${files}/`], memories)
+      await writeMemoryIndex(files)
+      const blob = await git([
+        'hash-object',
+        '-w',
+        `--path=${MEMORY_INDEX}`,
+        join(files, MEMORY_INDEX),
+      ])
+      await git([
+        'update-index',
+        '--add',
+        '--replace',
+        '--cacheinfo',
+        `100644,${blob},${MEMORY_INDEX}`,
+      ])
+      return await git(['write-tree'])
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
+  }
+
+  async function mergeInTree(
+    branch: string,
+    runStep: MergeStep,
+  ): Promise<PullResult | { restored: string[] }> {
+    const target = `origin/${branch}`
+    const range = `HEAD...${target}`
+    const arriving = await arrivingIn(range).catch(() => null)
+    if (arriving === null) return { kind: 'conflict', paths: [] }
+    const { localOnly, deletedHere, restored } = await lostToMerge(arriving)
+    if (localOnly.length + deletedHere.length > 0)
+      return { kind: 'conflict', paths: [], localOnly, deletedHere }
+
+    const merge = await runStep(
+      'merge',
+      [
+        '--no-edit',
+        ...((await ignoreFileProblem()) === null ? [] : ['--ff-only', '--no-overwrite-ignore']),
+        target,
+      ],
+      ['-c', 'merge.autoStash=false', ...directoryRenamesFor(arriving)],
+    )
+    if (merge.code === GIT_USAGE_ERROR) throw commandFailed('merge', merge)
+    if (merge.ok) return { restored }
+    if (!(await isMerging()))
+      return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(range) }
+    const paths = await settleOneAnswerConflicts()
+    if (paths.length > 0) return { kind: 'conflict', paths }
+    const settled = await runStep('commit', ['--no-verify', '--no-edit'], await identityArgs())
+    if (!settled.ok) throw commandFailed('commit', settled)
+    return { restored }
   }
 
   async function settleOneAnswerConflicts(): Promise<string[]> {
@@ -933,22 +1321,98 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return s !== null && (s.isFile() || s.isSymbolicLink())
   }
 
-  async function dirtyIncoming(target: string): Promise<string[]> {
-    const raw = await runGit(
-      root,
-      ['diff', '--name-only', '--no-renames', '-z', `HEAD...${target}`],
-      opts,
-    ).catch(() => '')
-    const incoming = new Set(raw.split('\0').filter((p) => p !== ''))
+  async function listPaths(args: string[]): Promise<string[]> {
+    const result = await tryGit(root, args, opts)
+    if (!result.ok) throw new GitError('Cannot list merge paths', result.code, result.stderr)
+    return result.stdout.split('\0').filter((path) => path !== '')
+  }
+
+  async function arrivingIn(range: string): Promise<string[]> {
+    return listPaths(['diff', '--name-only', '--no-renames', '--diff-filter=d', '-z', range])
+  }
+
+  async function lostToMerge(arriving: string[]): Promise<{
+    localOnly: string[]
+    deletedHere: string[]
+    restored: string[]
+    deleted: Set<string>
+    replaces: boolean
+  }> {
+    const deleted = new Set(await missingFromHead())
+    const restored = arriving.filter((path) => deleted.has(path) && isPrivateInAnyCase(path))
+    const deletedHere = arriving.filter((path) => deleted.has(path) && !isPrivateInAnyCase(path))
+    const inTheWay = await untrackedInTheWay(arriving)
+    const localOnly = inTheWay.filter(isPrivateInAnyCase)
+    return { localOnly, deletedHere, restored, deleted, replaces: inTheWay.length > 0 }
+  }
+
+  async function untrackedInTheWay(arriving: string[]): Promise<string[]> {
+    const found = new Set<string>()
+    const kinds = new Map<string, 'folder' | 'file' | 'nothing'>()
+    const kindOf = async (path: string) => {
+      const kind =
+        kinds.get(path) ??
+        (await lstat(join(root, path)).then(
+          (entry) => (entry.isDirectory() ? 'folder' : 'file'),
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return 'nothing'
+            throw error
+          },
+        ))
+      kinds.set(path, kind)
+      return kind
+    }
+    for (const path of arriving) {
+      const parts = path.split('/')
+      for (let depth = 1; depth <= parts.length; depth++) {
+        const place = parts.slice(0, depth).join('/')
+        const kind = await kindOf(place)
+        if (kind === 'nothing') break
+        if (kind === 'file') {
+          found.add(place)
+          break
+        }
+        if (depth < parts.length) continue
+        for (const file of await filesUnder(place)) found.add(file)
+      }
+    }
+    if (found.size === 0) return []
+    const fold = await pathFolder()
+    const tracked = new Set((await listPaths(['ls-files', '-z'])).map(fold))
+    return [...found].filter((path) => !tracked.has(fold(path)))
+  }
+
+  async function filesUnder(folder: string): Promise<string[]> {
+    const entries = await readdir(join(root, folder), { withFileTypes: true })
+    const nested = entries.map((entry) => {
+      const path = `${folder}/${entry.name}`
+      return entry.isDirectory() ? filesUnder(path) : [path]
+    })
+    return (await Promise.all(nested)).flat()
+  }
+
+  async function pathFolder(): Promise<(path: string) => string> {
+    const args = ['config', '--type=bool', '--get', 'core.ignoreCase']
+    const ignoresCase = (await tryGit(root, args, opts)).stdout.trim() === 'true'
+    return ignoresCase ? (path) => path.normalize('NFC').toLowerCase() : (path) => path
+  }
+
+  async function dirtyIncoming(range: string): Promise<string[]> {
+    const fold = await pathFolder()
+    const changed = ['diff', '--name-only', '--no-renames', '-z', range]
+    const incoming = new Set((await listPaths(changed).catch(() => [])).map(fold))
     const dirty = await status()
       .then((s) => s.dirtyPaths)
       .catch(() => [])
-    return dirty.filter((p) => incoming.has(p))
+    return dirty.filter((p) => incoming.has(fold(p)))
   }
 
-  async function unmergedStages(): Promise<Map<string, Set<string>>> {
-    const unmerged = await runGit(root, ['ls-files', '-u', '-z'], opts).catch(() => '')
-    const stages = new Map<string, Set<string>>()
+  async function unmergedStages(): Promise<ConflictStages> {
+    return stagesByPath(await runGit(root, ['ls-files', '-u', '-z'], opts).catch(() => ''))
+  }
+
+  function stagesByPath(unmerged: string): ConflictStages {
+    const stages: ConflictStages = new Map()
     for (const entry of unmerged.split('\0').filter((e) => e !== '')) {
       const tab = entry.indexOf('\t')
       const path = entry.slice(tab + 1)
@@ -1646,6 +2110,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function commitAll(message: string, paths: string[]): Promise<string | null> {
     if (paths.length === 0) return null
     await requireLocalDefaultBranch()
+    await requireUsableIgnoreFile()
+    await requireNothingTakenAway()
     const staged = (await runGit(root, ['diff', '--cached', '--name-only', '-z'], opts))
       .split('\0')
       .filter(Boolean)
@@ -1675,6 +2141,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function commitFileNoVerify(path: string): Promise<string | null> {
     await requireLocalDefaultBranch()
+    await requireNothingTakenAway()
     if (isPrivateCommitPath(path))
       throw new BranchRefusedError('Local or secret files cannot be committed by Holi.')
     const staged = (await runGit(root, ['diff', '--cached', '--name-only', '-z'], opts))
@@ -1782,6 +2249,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
     const cachedDefault = await cachedDefaultBranch()
     const operationBlockedNow = await operationBlocked()
+    const ignoreProblem = await ignoreFileProblem()
+    const commitBlockedReason =
+      (await takenAwayReason()) ??
+      (ignoreProblem === null ? undefined : uncommittedReason(ignoreProblem))
     return {
       branch,
       defaultBranch: cachedDefault,
@@ -1799,6 +2270,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           : operationBlockedNow
             ? { syncBlockedReason: 'Finish or abort the in-progress Git operation before syncing.' }
             : {}),
+      ...(commitBlockedReason === undefined ? {} : { commitBlockedReason }),
     }
   }
 
