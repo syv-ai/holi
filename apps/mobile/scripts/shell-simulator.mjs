@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -38,6 +49,59 @@ export function validateNativeFocus(observations, targets) {
     if (cursor === targets.length) return targets
   }
   assert.fail(`Missing authentic assistive-technology focus: ${targets.slice(cursor).join(', ')}`)
+}
+
+async function recordSimulatorVideo({ simulator, video, signal }) {
+  const child = spawn('xcrun', ['simctl', 'io', simulator, 'recordVideo', '--codec=h264', video], {
+    detached: true,
+    stdio: 'ignore',
+  })
+  const closed = new Promise((resolve) => {
+    child.once('error', (error) => resolve({ error }))
+    child.once('close', (code, signal) => resolve({ code, signal }))
+  })
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        process.kill(-child.pid, 'SIGINT')
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error
+      }
+    }
+    let timeout
+    const result = await Promise.race([
+      closed,
+      new Promise((resolve) => {
+        timeout = setTimeout(() => resolve(null), 10_000)
+      }),
+    ])
+    clearTimeout(timeout)
+    if (!result) {
+      try {
+        process.kill(-child.pid, 'SIGTERM')
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error
+      }
+      throw new Error('Owned simulator video recorder did not stop')
+    }
+    if (result.error) throw result.error
+    assert.equal(result.code, 0, 'Owned simulator video recorder failed')
+    assert.ok((await stat(video)).size > 0, 'Owned simulator video is empty')
+  }
+  const started = Date.now()
+  while (Date.now() - started < 5000) {
+    if (child.exitCode !== null || child.signalCode !== null)
+      throw new Error('Owned simulator video recorder exited before the UI phase')
+    try {
+      await stat(video)
+      return stop
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    await sleep(50, undefined, { signal })
+  }
+  await stop()
+  throw new Error('Owned simulator video recorder did not create its artifact')
 }
 
 export async function finalizeShellResources({ cleanup, resources, device, fixture, buildRoot }) {
@@ -150,6 +214,7 @@ async function runShellSimulator() {
         const missingEndpoint = await fixture.addRemote('fixture/missing')
         const cancelEndpoint = await fixture.addRemote('fixture/cancel')
         const partialEndpoint = await fixture.addRemote('fixture/partial')
+        const shellSyncEndpoint = await fixture.addRemote('fixture/shell')
         fixture.setTransport('fixture/partial', 'partial')
         const app = await buildCredentialApp({
           root: buildRoot,
@@ -223,6 +288,7 @@ async function runShellSimulator() {
               'fixture/missing': missingEndpoint,
               'fixture/cancel': cancelEndpoint,
               'fixture/partial': partialEndpoint,
+              'fixture/shell': shellSyncEndpoint,
             },
           }),
           { mode: 0o600 },
@@ -248,6 +314,7 @@ async function runShellSimulator() {
           GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
         }
         await writeFile(join(shellFixture, 'README.md'), 'Disposable offline shell fixture.\n')
+        await writeFile(join(shellFixture, 'main.md'), 'main branch bytes\n')
         await writeFile(join(shellFixture, 'selected.md'), 'Shell copy of the selected note.\n')
         await mkdir(join(shellFixture, 'Projects'), { recursive: true })
         await mkdir(join(shellFixture, 'Empty'), { recursive: true })
@@ -328,6 +395,7 @@ async function runShellSimulator() {
           '.env',
           'node_modules/Ignored.md',
           'README.md',
+          'main.md',
           'selected.md',
           '.gitignore',
         ]
@@ -366,15 +434,11 @@ async function runShellSimulator() {
           env: gitEnv,
           drainProcessGroup: true,
         })
-        await command(
-          'git',
-          ['remote', 'add', '-t', 'main', 'origin', 'https://github.com/fixture/shell.git'],
-          {
-            cwd: shellFixture,
-            env: gitEnv,
-            drainProcessGroup: true,
-          },
-        )
+        await command('git', ['remote', 'add', '-t', 'main', 'origin', shellSyncEndpoint], {
+          cwd: shellFixture,
+          env: gitEnv,
+          drainProcessGroup: true,
+        })
         await command('git', ['add', '.'], {
           cwd: shellFixture,
           env: gitEnv,
@@ -385,7 +449,17 @@ async function runShellSimulator() {
           env: gitEnv,
           drainProcessGroup: true,
         })
-        await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], {
+        await command('git', ['fetch', 'origin', 'main'], {
+          cwd: shellFixture,
+          env: gitEnv,
+          drainProcessGroup: true,
+        })
+        await command(
+          'git',
+          ['merge', '--allow-unrelated-histories', '-s', 'ours', '--no-edit', 'FETCH_HEAD'],
+          { cwd: shellFixture, env: gitEnv, drainProcessGroup: true },
+        )
+        await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD^2'], {
           cwd: shellFixture,
           env: gitEnv,
           drainProcessGroup: true,
@@ -496,6 +570,46 @@ async function runShellSimulator() {
         let offlineSnapshot
         let offlineRequestCount
         const phases = [
+          {
+            name: 'phase-17a-mobile-sync-offline-restart',
+            tests: ['testOfflineEditSurvivesRestartAsPendingSync'],
+            before: async () => fixture.setTransport('fixture/shell', 'drop'),
+            after: async () => {
+              assert.equal(
+                await readFile(join(shellFixture, 'selected.md'), 'utf8'),
+                'Shell copy of the selected note.\n Offline sync draft',
+              )
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/main:main.md'),
+                'main branch bytes',
+              )
+              await receipt('mobile-sync-offline-restart.json', {
+                localEditRetained: true,
+                remoteUnchanged: true,
+                sourceHead: provenance.sourceHead,
+              })
+            },
+          },
+          {
+            name: 'phase-17b-mobile-sync-reconnect-explicit',
+            tests: ['testReconnectRequiresExplicitSyncAndPublishesSelectedNote'],
+            before: async () => fixture.setTransport('fixture/shell', 'normal'),
+            after: async () => {
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/main:selected.md'),
+                'Shell copy of the selected note.\n Offline sync draft',
+              )
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/main:main.md'),
+                'main branch bytes',
+              )
+              await receipt('mobile-sync-explicit-publication.json', {
+                selectedNote: 'selected.md',
+                exactBytesPublished: true,
+                mainBranchNoteUnchanged: true,
+              })
+            },
+          },
           {
             name: 'phase-0-default-launch',
             tests: ['testDefaultLaunchIsShell'],
@@ -1226,6 +1340,11 @@ async function runShellSimulator() {
             selectedNames.has('phase-4-native-acquisition-cancellation'),
             'Cancellation retry requires phase 4',
           )
+        if (selectedNames.has('phase-17b-mobile-sync-reconnect-explicit'))
+          assert.ok(
+            selectedNames.has('phase-17a-mobile-sync-offline-restart'),
+            'Explicit sync retry requires the offline restart phase',
+          )
         if (
           [...selectedNames].some(
             (name) =>
@@ -1251,6 +1370,10 @@ async function runShellSimulator() {
           await phase.before?.()
           const resultBundle = join(privateArtifacts, `${phase.name}.xcresult`)
           let phaseError
+          const video = join(artifacts, `${phase.name}.mp4`)
+          const stopVideo = phase.name.startsWith('phase-17')
+            ? await recordSimulatorVideo({ simulator, video, signal })
+            : undefined
           try {
             await command(
               'xcodebuild',
@@ -1285,6 +1408,8 @@ async function runShellSimulator() {
             )
           } catch (error) {
             phaseError = error
+          } finally {
+            await stopVideo?.()
           }
           if (
             phase.name === 'phase-15-native-note-summary' ||
@@ -1355,6 +1480,7 @@ async function runShellSimulator() {
             status: 'passed',
             requestedTests,
             captures,
+            ...(phase.name.startsWith('phase-17') ? { video } : {}),
           })
         }
       },
