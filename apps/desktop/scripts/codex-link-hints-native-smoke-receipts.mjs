@@ -122,10 +122,11 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const prompt = `Recovery ${receipt?.path}-${receipt?.theme}`
     const escape = receipt?.escape
     const modifiers = escape?.modifiers
-    const recognizedText = (strings, expectedText) => {
-      const normalize = (text) => text.toLowerCase().replace(/[\s\p{P}]/gu, '')
-      return normalize(strings.join(' ')).includes(normalize(expectedText))
-    }
+    const normalize = (text) => text.toLowerCase().replace(/[\s\p{P}]/gu, '')
+    const firstVisibleStage = (expectedText) =>
+      stagesForReceipt.findIndex((stage) =>
+        normalize(stage.recognized.join(' ')).includes(normalize(expectedText)),
+      )
     if (
       !expected.has(key) ||
       seen.has(key) ||
@@ -179,9 +180,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !isNonemptyString(receipt?.recovery?.prompt) ||
       receipt.recovery.prompt !== prompt ||
       receipt.recovery.receivedPrompt !== prompt ||
-      !recognizedText(stagesForReceipt[0].recognized, 'Held-open synthetic response.') ||
-      !recognizedText(stagesForReceipt[1].recognized, 'Conversation interrupted') ||
-      !recognizedText(stagesForReceipt[2].recognized, 'Allow this tool? Yes No. command example')
+      firstVisibleStage('Held-open synthetic response.') !== 0 ||
+      firstVisibleStage('Conversation interrupted') !== 1 ||
+      firstVisibleStage('Allow this tool? Yes No. command example') !== 2
     )
       throw new Error(`Incomplete active-response interruption evidence for ${key}`)
     seen.add(key)
