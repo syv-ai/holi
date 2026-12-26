@@ -1,3 +1,4 @@
+import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 const LAUNCH_KINDS = new Set(['containment', 'version', 'setup-consent', 'foreground-supervisor'])
@@ -44,13 +45,14 @@ function workerGenerations(entries, snapshot = false) {
   return generations
 }
 
-function assertHookWorkers(observations, workers) {
+function assertHookWorkers(observations, workers, vault) {
   const pids = new Set(workers.map((worker) => worker.pid))
   for (const entry of observations) {
     if (
       (entry?.event !== 'SessionStart' && entry?.event !== 'UserPromptSubmit') ||
       typeof entry.sessionId !== 'string' ||
       !HOOK_SESSION_ID.test(entry.sessionId) ||
+      entry.cwd !== vault ||
       !pids.has(entry.pid)
     )
       throw new Error('Invalid Claude hook or missing worker')
@@ -105,6 +107,17 @@ export function assertClaudeBackgroundIdentity(report) {
     !Array.isArray(diagnostics.workers)
   )
     throw new Error('Incomplete Claude worker cleanup diagnostics')
+  const directory = report.context.directory
+  if (
+    typeof directory !== 'string' ||
+    directory !== owner.directory ||
+    directory.includes('\0') ||
+    !posix.isAbsolute(directory) ||
+    directory === '/' ||
+    posix.resolve(directory) !== directory
+  )
+    throw new Error('Invalid Claude context directory')
+  const vault = posix.join(directory, 'vault')
   const launches = diagnostics.native
   if (!Array.isArray(launches)) throw new Error('Missing native Claude launches')
   if (launches[0]?.kind !== 'containment')
@@ -146,7 +159,7 @@ export function assertClaudeBackgroundIdentity(report) {
       )
   }
   const observed = workerGenerations(workers, true)
-  assertHookWorkers(observations, workers)
+  assertHookWorkers(observations, workers, vault)
   for (const generation of workerGenerations(owners, true)) {
     if (!observed.has(generation)) throw new Error('Missing Claude worker generation')
   }
@@ -156,7 +169,7 @@ export function assertClaudeBackgroundIdentity(report) {
     !isDeepStrictEqual(diagnostics.identities.slice(0, observations.length), observations)
   )
     throw new Error('Claude hook history changed at cleanup')
-  assertHookWorkers(diagnostics.identities, diagnostics.workers)
+  assertHookWorkers(diagnostics.identities, diagnostics.workers, vault)
   const isMarker = (entry) =>
     entry.event === 'UserPromptSubmit' && entry.prompt === 'HOLI_942_OWNED_INPUT'
   if (
