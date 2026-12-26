@@ -173,7 +173,6 @@ export function DriveFilesDialog({
             )}
           </DialogDescription>
         </DialogHeader>
-        {}
         <DialogBody className="h-72">
           {confirming ? (
             <>

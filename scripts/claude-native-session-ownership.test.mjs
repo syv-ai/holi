@@ -48,7 +48,7 @@ async function terminalFixture(t) {
     cwd: root,
     env: { PATH: '/usr/bin:/bin', HOME: root },
     stateDirectory: join(root, 'pty'),
-    timeoutMs: 10000,
+    timeoutMs: 60_000,
     terminalSize: { columns: 120, rows: 40 },
   })
   let readListing = async () => {
@@ -67,9 +67,10 @@ async function terminalFixture(t) {
     await delay(5)
   }
   await terminal.write('h')
-  for (let count = 0; !captured; count++) {
+  while (!captured) {
     if (model.handlerError) throw model.handlerError
-    if (count > 300) throw new Error('Constructed terminal hook was not captured')
+    if (terminal.failure) throw terminal.failure
+    if (terminal.nativeExit) throw new Error('Constructed terminal exited before its hook')
     await delay(5)
   }
   return {

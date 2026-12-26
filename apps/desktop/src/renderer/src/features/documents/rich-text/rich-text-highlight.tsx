@@ -90,7 +90,6 @@ export function RichTextHighlightPopover({ editor, state }: RichTextHighlightPop
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip>
-        {}
         <TooltipTrigger asChild>
           <span className="flex">
             <PopoverTrigger asChild>

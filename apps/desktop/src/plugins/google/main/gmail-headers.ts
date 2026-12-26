@@ -5,10 +5,10 @@ export interface MailAddress {
 
 export function parseAddress(value: string | null): MailAddress {
   if (value === null) return { name: '', email: '' }
-  const match = /^\s*(?:"((?:[^"\\]|\\[\s\S])*)"|([^"<]*?))\s*<([^<>]+)>\s*$/.exec(value)
+  const match = /^(?:\s*"((?:[^"\\]|\\[\s\S])*)"\s*|([^"<]*))<([^<>]+)>\s*$/.exec(value)
   if (match !== null) {
     const email = match[3]!.trim().toLowerCase()
-    const name = (match[1] ?? match[2] ?? '').replace(/\\([\s\S])/g, '$1').trim()
+    const name = (match[1] ?? match[2]!.trim()).replace(/\\([\s\S])/g, '$1').trim()
     return { name: name === '' ? email : name, email }
   }
   const bare = value.trim()
@@ -122,7 +122,7 @@ export function parseHeaderParameters(
   if (!main) return null
   const parameters = new Map<string, string>()
   for (const entry of parts) {
-    const match = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+)\s*=\s*(.*)$/.exec(entry)
+    const match = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+)\s*=\s*(?!\s)(.*)$/.exec(entry)
     if (!match || !match[2]) return null
     const name = match[1]!.toLowerCase()
     const raw = match[2]!
@@ -168,7 +168,7 @@ export function normalizeMessageIds(value: string, strictAngles = false): string
     }
   }
   if (comments !== 0 || escaped || quoted) return null
-  const text = strictAngles ? clean.replace(/^[\t ]+|[\t ]+$/g, '') : clean.trim()
+  const text = strictAngles ? clean.replace(/^[\t ]+|(?<![\t ])[\t ]+$/g, '') : clean.trim()
   if (text === '') return []
   const ids = text.match(/<[^<>]+>/g) ?? []
   const gap = strictAngles ? /^[\t ]*$/ : /^\s*$/

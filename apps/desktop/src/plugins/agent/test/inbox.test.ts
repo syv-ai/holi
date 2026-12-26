@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { jsonFileStore, VAULT_NOT_OPEN, type CapabilityContext } from '../../../main/plugin-api'
+import { stateFileStore, VAULT_NOT_OPEN, type CapabilityContext } from '../../../main/plugin-api'
 import type { SessionSummary } from '../main/claude/listing'
 import { inboxCapabilities } from '../main/inbox/capabilities'
 import { createInbox } from '../main/inbox/inbox'
@@ -264,9 +264,16 @@ describe('holi agent notify', () => {
     }
   }
 
+  it('keeps the session target on a notice without a document path', async () => {
+    const notice = { title: 'T', line: 'L', session: '0a1b2c3d' }
+    expect((await notify(notice, true)).raised).toEqual([notice])
+    const other = { ...notice, session: 'ffff0000' }
+    expect((await notify(other, true)).raised).toEqual([other])
+  })
+
   it('accepts every generated Holi session id and keeps the target through persistence and click', async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-inbox-'))
-    const store = jsonFileStore(join(root, INBOX_FILE), parseInbox)
+    const store = stateFileStore(root, INBOX_FILE, parseInbox)
     const clicked: InboxEntry[] = []
     const callbacks: Array<(() => void) | undefined> = []
     let clock = T0
@@ -309,7 +316,7 @@ describe('holi agent notify', () => {
       expect(
         (
           await createInbox({
-            store: jsonFileStore(join(root, INBOX_FILE), parseInbox),
+            store: stateFileStore(root, INBOX_FILE, parseInbox),
             notify: () => false,
             changed: () => {},
           }).view()

@@ -137,7 +137,6 @@ export function LogSearch({
                 <ListFilterIcon aria-hidden="true" />
               </InputGroupButton>
             </PopoverTrigger>
-            {}
             <PopoverContent
               align="end"
               aria-label="Filters"

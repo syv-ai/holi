@@ -49,14 +49,12 @@ export function ThreadMenu({
   }, [visible])
   return (
     <ContextMenu open={open} onOpenChange={setOpen}>
-      {}
       <ContextMenuTrigger asChild>
         <div>{children}</div>
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem onSelect={onOpen}>Open</ContextMenuItem>
 
-        {}
         <ContextMenuItem onSelect={() => actions.setRead(thread.id, thread.unread)}>
           {thread.unread ? 'Mark read' : 'Mark unread'}
         </ContextMenuItem>
@@ -69,7 +67,6 @@ export function ThreadMenu({
         <ContextMenuSeparator />
 
         <ContextMenuItem onSelect={() => actions.archive(thread.id)}>Archive</ContextMenuItem>
-        {}
         <ContextMenuItem variant="destructive" onSelect={() => actions.trash(thread.id)}>
           Move to trash
         </ContextMenuItem>
@@ -81,7 +78,6 @@ export function ThreadMenu({
             Link to task
           </ContextMenuItem>
         )}
-        {}
         {thread.unsubscribeUrl !== null && (
           <ContextMenuItem onSelect={() => actions.openExternal(thread.unsubscribeUrl!)}>
             Unsubscribe

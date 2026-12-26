@@ -75,7 +75,6 @@ export function SuggestionField<T>({
         if (!next) setDismissed(true)
       }}
     >
-      {}
       <PopoverAnchor
         asChild
         role="combobox"

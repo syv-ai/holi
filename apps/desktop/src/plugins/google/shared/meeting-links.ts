@@ -55,7 +55,7 @@ export function teamsShortMeetingUrl(value: unknown): boolean {
 export function conferenceUrlIn(text: string | null | undefined): string | null {
   for (const [, candidate] of text?.matchAll(/(?:^|[\s"'<>=([{])(https:\/\/[^\s"'<>]+)/gi) ?? []) {
     const link = providerConferenceUrl(
-      candidate?.replace(/&amp;/gi, '&').replace(/[.,;:)\]}]+$/, ''),
+      candidate?.replace(/&amp;/gi, '&').replace(/(?<![.,;:)\]}])[.,;:)\]}]+$/, ''),
     )
     if (link) return link
   }

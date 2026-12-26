@@ -105,7 +105,18 @@ const menuIconRule = {
     'an icon in a menu row. A context or ⋯ menu row is its label alone; only an avatar, a mark or a shortcut belongs in one.',
 }
 
-const GATE = [...colourRules, ...motionRules, titleRule, ...typeRules, ...textRules, menuIconRule]
+const GATE = [
+  ...colourRules,
+  ...motionRules,
+  titleRule,
+  ...typeRules,
+  ...textRules,
+  menuIconRule,
+  {
+    selector: 'JSXEmptyExpression',
+    message: 'Remove the empty JSX expression. It renders nothing.',
+  },
+]
 
 const elements = [
   ...RENDERER_ROOTS.flatMap((root) => [
@@ -156,6 +167,12 @@ const external = {
       disallow: ['@radix-ui/*', 'radix-ui', 'radix-ui/*', '@base-ui/react', '@base-ui/react/*'],
       message:
         'Radix (radix-ui, @radix-ui/*) and Base UI (@base-ui/react) are imported only inside components/ui. Use the installed component, or add one with the shadcn CLI, so every overlay and control behaves the same.',
+    },
+    {
+      from: ['composites', 'features', 'editor', 'state', 'hooks', 'plugin-api', 'plugins'],
+      disallow: ['sonner'],
+      message:
+        'sonner is imported only by lib/toast and components/ui/sonner. Import toast from @/lib/toast (core) or @/plugin-api (plugins), so an error stays until it is closed.',
     },
   ],
 }

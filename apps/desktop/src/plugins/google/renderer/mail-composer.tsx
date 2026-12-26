@@ -1070,7 +1070,6 @@ export function MailComposer({
       {confirmingDiscard && (
         <div className="flex items-center gap-2 text-xs" role="alert">
           <span className="min-w-0 flex-1">Discard this draft?</span>
-          {}
           <Button
             size="sm"
             variant="destructive"

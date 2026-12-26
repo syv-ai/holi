@@ -1,7 +1,7 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ArrowLeft, Sparkles, X } from 'lucide-react'
 import { useState } from 'react'
-import { useHasCapability } from '@/plugin-api'
+import { useHasCapability, toast } from '@/plugin-api'
 import { useAgentRun } from '../agent-run-cap'
 import { createHoliAtom, holisAtom, holiWizardAtom } from '../state'
 import { initialDraft, stepProblem, toHabit, toHoliDraft, type WizardDraft } from './draft'
@@ -15,7 +15,6 @@ import { WhoStep } from './who-step'
 import { WizardRail, type RailStep } from './wizard-rail'
 import { Button } from '@/components/ui/button'
 import { Frame, FramePanel } from '@/components/ui/frame'
-import { toast } from 'sonner'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 
 type StepId = 'what' | 'work' | 'who' | 'does' | 'may' | 'habit' | 'review'
@@ -152,7 +151,6 @@ function Wizard({
                 Back
               </Button>
             ) : null}
-            {}
             <DialogClose asChild>
               <Button variant="ghost" size="icon-sm" aria-label="Close">
                 <X />
@@ -175,7 +173,6 @@ function Wizard({
             className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
           >
             <div className="flex flex-1 flex-col px-10 py-12">
-              {}
               <div
                 key={meta.id}
                 className="mx-auto flex w-full max-w-lg flex-1 flex-col motion-in-rise"

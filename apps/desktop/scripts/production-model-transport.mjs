@@ -238,7 +238,13 @@ function streamingResponse(response, fixture, responseId) {
   return responseId
 }
 
-export async function prepareProductionModelTransport({ port, completion, completionFixture }) {
+export async function prepareProductionModelTransport({
+  port,
+  completion: requestedCompletion,
+  completionFixture,
+  signal,
+}) {
+  const completion = structuredClone(requestedCompletion)
   if (completion !== undefined && completionFixture !== undefined)
     throw new TypeError('completion and completionFixture are mutually exclusive')
   if (
@@ -680,10 +686,13 @@ export async function prepareProductionModelTransport({ port, completion, comple
     socket.once('close', () => sockets.delete(socket))
   })
   try {
+    signal?.throwIfAborted()
     await new Promise((resolve, reject) =>
       server.listen(port, '127.0.0.1', resolve).once('error', reject),
     )
+    signal?.throwIfAborted()
   } catch (error) {
+    if (server.listening) await new Promise((resolve) => server.close(resolve))
     throw error
   }
   server.unref()

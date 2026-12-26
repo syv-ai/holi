@@ -1,6 +1,5 @@
-import { readFile } from 'node:fs/promises'
 import { normalizeText, vaultRelPath, type Normalizer } from '@holi/shared'
-import { absPathFor, writeAtomic } from '../vault-files'
+import { readForChange, writeAtomic } from '../vault-files'
 import { scratchpadContentPaths } from '../scratchpad'
 import type { StagedChanges } from './staged'
 import type { TransformResult } from './relink'
@@ -17,8 +16,9 @@ export async function normalizeMd(
   for (const path of [...new Set(targets)].sort()) {
     if (!path.endsWith('.md') || protectedPaths.has(path)) continue
     const rel = vaultRelPath(path)
-    const text = await readFile(absPathFor(root, rel), 'utf8').catch(() => null)
-    if (text === null) continue
+    const bytes = await readForChange(root, rel).catch(() => null)
+    if (bytes === null) continue
+    const text = bytes.toString('utf8')
 
     const next = normalizeText(text, path, normalizers)
     if (next === text) continue

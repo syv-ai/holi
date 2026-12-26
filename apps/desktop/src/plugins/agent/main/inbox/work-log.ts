@@ -1,6 +1,5 @@
-import { appendFile, mkdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
 import { DAY_MS, formatDate, localDate, parseDate } from '@holi/shared'
+import { appendStateFile } from '../../../../main/plugin-api'
 
 export const WORK_LOG_DIR = '.holi/state/log'
 
@@ -13,10 +12,8 @@ function workLogLine(at: Date, text: string): string {
   return `- ${pad(at.getHours())}:${pad(at.getMinutes())} ${text.replace(/\s*\n\s*/g, ' ').trim()}\n`
 }
 
-export async function appendWorkLog(root: string, at: Date, text: string): Promise<void> {
-  const path = join(root, workLogPath(at))
-  await mkdir(dirname(path), { recursive: true })
-  await appendFile(path, workLogLine(at, text), 'utf8')
+export function appendWorkLog(root: string, at: Date, text: string): Promise<boolean> {
+  return appendStateFile(root, workLogPath(at), workLogLine(at, text))
 }
 
 export function staleWorkLogs(names: string[], today: string, keep: number): string[] {

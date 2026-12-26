@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { withPtyOwnership, type PtyProcess } from '../main/host/pty'
 import { terminalCommand } from '../main/claude/cli'
+import { JOB_ENV } from '../../../main/plugin-api'
 import { createAgentTerminals } from '../main/host/terminals'
 import { delimiter } from 'node:path'
 
@@ -253,6 +254,17 @@ describe('agent terminals', () => {
     await expect(terminals.closeAll()).rejects.toBe(cause)
     expect(terminals.open(on('same-session')).ok).toBe(false)
     expect(emit.mock.calls.filter(([, name]) => name === 'pty-exit')).toHaveLength(1)
+  })
+
+  it('names no job for Claude Code, whatever job Holi itself was started in', () => {
+    const before = process.env[JOB_ENV]
+    process.env[JOB_ENV] = 'ffff0000'
+    try {
+      expect(on().command?.env[JOB_ENV]).toBeUndefined()
+    } finally {
+      if (before === undefined) delete process.env[JOB_ENV]
+      else process.env[JOB_ENV] = before
+    }
   })
 
   it('opens the list, or one session, in the vault on its config dir', () => {

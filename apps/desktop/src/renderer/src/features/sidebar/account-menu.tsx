@@ -186,7 +186,6 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
       <DropdownMenuGroup>
         <DropdownMenuLabel>Account</DropdownMenuLabel>
         <DropdownMenuItem onSelect={() => openSection('account')}>Profile</DropdownMenuItem>
-        {}
         <DropdownMenuItem onSelect={() => openSection('appearance')}>Preferences</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openSettings()}>
           Settings
@@ -201,7 +200,6 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
       <DropdownMenuSeparator />
 
       <DropdownMenuGroup>
-        {}
         <DropdownMenuItem
           onSelect={(event) => event.preventDefault()}
           className="cursor-default focus:bg-transparent!"
@@ -279,7 +277,6 @@ export function AccountMenu({ collapsed = false }: { collapsed?: boolean }) {
 
   return (
     <SidebarMenu>
-      {}
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

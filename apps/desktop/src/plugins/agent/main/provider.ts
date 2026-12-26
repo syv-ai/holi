@@ -112,6 +112,7 @@ interface ProviderCapabilities {
   fenced?: 'sandbox' | 'folder'
   turns?: { routes(server: RouteServer, deps: TurnRouteDeps): () => void }
   documentContext?: boolean
+  asksFirst?: true
   vaultRun?: VaultRun
   status?: {
     contextPercent(status: unknown): number | null
@@ -125,6 +126,7 @@ export interface AgentProvider {
   notInstalled: string
   installed(): boolean
   configure(vault: VaultRef): Promise<{ dir: string } | null>
+  refresh?(vault: VaultRef): Promise<void>
   namesConversation?: boolean
   terminal(target: VaultCliTarget, opts?: TerminalOpts): TerminalCommand | null
   canResume?(command: TerminalCommand, cwd: string, conversationId: string): Promise<boolean>

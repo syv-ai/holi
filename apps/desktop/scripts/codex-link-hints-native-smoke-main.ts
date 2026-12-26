@@ -22,6 +22,7 @@ const helper = process.env.HOLI_1192_HELPER!
 const node = process.env.HOLI_1192_NODE!
 assert(root && evidence && bin && helper && node, 'Native fixture admission missing')
 const primaryRemote = 'fixture/codex-links'
+const assistantText = 'https://example.invalid/fixture\nAllow this tool? Yes No. command example'
 const allowedRemotes = new Set([primaryRemote, 'fixture/codex-links-other'])
 const bridge = createBridgeServer()
 const abort = new AbortController()
@@ -389,6 +390,7 @@ const present = async (input: { remote: string }) => {
 const start = async (input: {
   cols: number
   rows: number
+  transcript?: boolean
   mode: 'success' | 'approval' | 'held'
   remote?: string
 }) => {
@@ -420,7 +422,11 @@ const start = async (input: {
       bridge,
       remote,
       mode: input.mode,
-      assistantText: 'https://example.invalid/fixture\nAllow this tool? Yes No. command example',
+      assistantText: input.transcript
+        ? Array.from({ length: 72 }, (_, i) => 'SCROLL-ROW-' + String(i + 1).padStart(3, '0')).join(
+            '\n',
+          ) + '\nhttps://example.invalid/fixture'
+        : assistantText,
       onOwned: (owner) => owners.push(owner),
       startOwnedPty: async (options) => {
         const argv = options.args as string[]

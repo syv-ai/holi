@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import { AppWindowIcon, ArchiveIcon, PlusIcon, SettingsIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { IconStackEmpty } from '@/components/ui/icon-stack-empty'
 import { Toggle } from '@/components/ui/toggle'

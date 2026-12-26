@@ -81,7 +81,11 @@ opens files or folders.
 Code skill (`SKILL.md` and what it references). Turning the plugin on in a vault copies each to
 `.claude/skills/<folder name>/` (with the pin for a release, as it is for a folder install), and a
 newer pin writes them again. Links inside a skill folder are followed when they stay inside the
-plugin's folder, so it can share references with its own skills, and refused when they leave it. `holi community path <id>` prints a running plugin's folder on this machine, so a skill can
+plugin's folder, so it can share references with its own skills, and refused when they leave it.
+Where git checks a link out as a small file holding its path (Windows by default, or
+`core.symlinks=false`), a release's links are still followed, read against the release's own git
+objects ([ADR 0039](../adr/0039-release-link-placeholders.md)); a folder install's are not
+yet, and reach the vault as those small files. `holi community path <id>` prints a running plugin's folder on this machine, so a skill can
 run the plugin's own tools; it only reads, so it is allowed without asking.
 
 **Commands for the vault's agent.** A manifest's `bin` maps command names to executable files in
@@ -101,7 +105,12 @@ vault opens, when setup finishes, on install, pin, unpin and remove, and wheneve
 plugins settings change on disk (the settings tab's own write, a pull, a hand edit), which main
 hears through the vault's snapshots (`onSnapshot` on a plugin's context), window or not; turning the
 community plugin itself off empties it. A rebuild that fails is logged and never fails the step that
-asked for it, and the row says so. So nothing stale stays callable while the vault is open; while it
+asked for it, and the row says so. When `.holi/state` or `.holi` is a link, the folder is not
+rebuilt or emptied, the row says why, and the folder leaves the agent's `PATH`, both in the
+environment Holi starts a session with and in the vault's Claude Code settings, which the next vault
+snapshot brings up to date. New sessions start without it. A
+link at the folder's own path stays off the `PATH` too, until the next rebuild puts a real folder
+in its place. So nothing stale stays callable while the vault is open; while it
 is closed, the folder stays as Holi left it. Its path never changes, so a running session sees the
 change at once. It reaches a
 session through its supervisor's environment, as `holi` does, so a supervisor started before this

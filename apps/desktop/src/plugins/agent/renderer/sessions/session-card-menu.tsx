@@ -1,7 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { EllipsisIcon, XIcon } from 'lucide-react'
 import { useRef } from 'react'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
   ContextMenu,
@@ -19,7 +18,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
-import { openTabAtom } from '@/plugin-api'
+import { openTabAtom, toast } from '@/plugin-api'
 import { isPiRun } from '../lib/pi-run'
 import {
   duplicateSessionAtom,
@@ -321,7 +320,6 @@ export function CardWithMenu({
           <ContextMenuActions actions={actions} />
         </ContextMenuContent>
       </ContextMenu>
-      {}
       <div className="absolute end-1.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 opacity-0 motion-respond focus-within:opacity-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100 has-data-[state=open]:opacity-100">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

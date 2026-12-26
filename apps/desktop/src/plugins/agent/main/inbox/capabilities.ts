@@ -40,10 +40,11 @@ export const inboxCapabilities = (deps: InboxCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())
   const trackMutation = <T>(work: () => Promise<T>): Promise<T> =>
     deps.trackMutation?.(work) ?? work()
-  const logQuietly = (root: string, text: string): Promise<void> =>
-    appendWorkLog(root, now(), text).catch((err: unknown) =>
+  const logQuietly = async (root: string, text: string): Promise<void> => {
+    await appendWorkLog(root, now(), text).catch((err: unknown) =>
       console.error(`[agent] ${workLogPath(now())}:`, err),
     )
+  }
 
   return {
     'agent.notify': cap({
@@ -94,7 +95,11 @@ export const inboxCapabilities = (deps: InboxCapabilitiesDeps) => {
       run: async (ctx, { line }): Promise<string> => {
         return trackMutation(async () => {
           const at = now()
-          await appendWorkLog(ctx.root, at, line)
+          if (!(await appendWorkLog(ctx.root, at, line)))
+            throw new CapabilityError(
+              'FORBIDDEN',
+              `${workLogPath(at)} is a link, or is in a linked folder, so nothing was logged.`,
+            )
           return workLogPath(at)
         })
       },

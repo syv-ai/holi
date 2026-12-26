@@ -1,9 +1,11 @@
 import { join } from 'node:path'
-import { PLUGIN_COMMANDS_DIR, RUN_ASK_RULES, type RunPermissions } from '@holi/shared'
+import { PLUGIN_COMMANDS_DIR, RUN_ASK_RULES, vaultRelPath, type RunPermissions } from '@holi/shared'
 import {
   delimiterFor,
   execProgram,
+  isLinkedSync,
   isRunnable,
+  JOB_ENV,
   nodeFallbackDir,
   resolveBin,
   toolPath,
@@ -17,8 +19,11 @@ export interface AgentEnvOpts {
   binDir?: string | null
   commandsDir?: string | null
   configDir?: string | null
+  job?: string
   platform?: NodeJS.Platform
 }
+
+const HOLI_OWNED_ENV = new Set(['HOLI_BIN', JOB_ENV])
 
 export function buildAgentEnv(
   base: NodeJS.ProcessEnv,
@@ -42,14 +47,14 @@ export function buildAgentEnv(
   delete env.HOLI_BRIDGE_TOKEN
   for (const key of Object.keys(env)) {
     if (
-      key === 'HOLI_BIN' ||
-      ((opts.platform ?? process.platform) === 'win32' && key.toUpperCase() === 'HOLI_BIN')
+      HOLI_OWNED_ENV.has((opts.platform ?? process.platform) === 'win32' ? key.toUpperCase() : key)
     )
       delete env[key]
   }
   delete env.CLAUDE_CONFIG_DIR
   if (opts.configDir) env.CLAUDE_CONFIG_DIR = opts.configDir
   if (opts.binDir) env.HOLI_BIN = join(opts.binDir, 'holi')
+  if (opts.job) env[JOB_ENV] = opts.job
   const platform = opts.platform ?? process.platform
   return withPath(
     env,
@@ -72,8 +77,8 @@ export function bindAgentBinEnv(
 ): Record<string, string> {
   const env = { ...base }
   for (const key of Object.keys(env)) {
-    if (key === 'HOLI_BIN' || (platform === 'win32' && key.toUpperCase() === 'HOLI_BIN'))
-      delete env[key]
+    const normalized = platform === 'win32' ? key.toUpperCase() : key
+    if (normalized === 'HOLI_BIN' || normalized === JOB_ENV) delete env[key]
   }
   if (!binDir) return env
   env.HOLI_BIN = join(binDir, 'holi')
@@ -204,11 +209,17 @@ function promptArgs(prompt: string | undefined): string[] {
   return prompt ? ['--', prompt] : []
 }
 
+export function pluginCommandsDir(root: string): string | null {
+  return isLinkedSync(root, vaultRelPath(PLUGIN_COMMANDS_DIR))
+    ? null
+    : join(root, PLUGIN_COMMANDS_DIR)
+}
+
 function cliEnv(base: NodeJS.ProcessEnv, target: VaultCliTarget): Record<string, string> {
   return buildAgentEnv(base, {
     configDir: target.configDir,
     binDir: target.binDir,
-    commandsDir: join(target.root, PLUGIN_COMMANDS_DIR),
+    commandsDir: pluginCommandsDir(target.root),
   })
 }
 

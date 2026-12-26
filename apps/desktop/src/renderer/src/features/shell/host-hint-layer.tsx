@@ -596,7 +596,7 @@ export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
   if (!enabled) return null
   return createPortal(
     <>
-      <Kbd data-host-hint-presentation aria-hidden="true" className="invisible absolute">
+      <Kbd data-host-hint-presentation aria-hidden="true" className="invisible fixed top-0 left-0">
         a
       </Kbd>
       {session ? (

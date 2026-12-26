@@ -188,7 +188,6 @@ export function JoinPicker({ submitting, error, onPick, onBack }: Props) {
                         className="w-full justify-start font-normal text-foreground"
                         onClick={() => onPick(repo.remote)}
                       >
-                        {}
                         <span className="min-w-0 flex-1 truncate ps-6 text-start">
                           {repo.remote.split('/')[1]}
                         </span>

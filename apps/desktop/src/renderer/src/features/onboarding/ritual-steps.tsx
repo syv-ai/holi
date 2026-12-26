@@ -42,7 +42,6 @@ export function RitualSteps({
         aria-valuetext={`Step ${Math.min(Math.max(at, 1), steps.length)} of ${steps.length}: ${STEP_TITLES[current] ?? ''}`}
         className="w-full max-w-md"
       >
-        {}
         <StepperNav>
           {steps.map((act, i) => {
             const step = i + 1

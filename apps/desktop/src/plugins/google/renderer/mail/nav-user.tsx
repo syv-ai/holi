@@ -39,7 +39,6 @@ export function NavUser({ onManage, visible }: { onManage: () => void; visible: 
         </Button>
       </DropdownMenuTrigger>
 
-      {}
       <DropdownMenuContent
         side="bottom"
         align="start"

@@ -11,6 +11,7 @@ on:
       - 'apps/desktop/scripts/production-app-codex.mjs'
       - 'apps/desktop/scripts/production-app-profile.mjs'
       - 'apps/desktop/scripts/production-native-processes.mjs'
+      - 'apps/desktop/scripts/production-toasts.mjs'
       - 'apps/desktop/scripts/production-navigation-delay.mjs'
       - 'apps/desktop/scripts/run-production-app-acceptance.mjs'
       - 'apps/desktop/scripts/contained-production-app.mjs'

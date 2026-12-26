@@ -223,6 +223,7 @@ describe('mail attention', () => {
     registry.register(
       GOOGLE_NAMESPACES,
       googleCapabilities({
+        sendQuestion: async () => {},
         accounts: { sessionFor: async () => session } as unknown as GoogleAccountsManager,
         dataFor: async () => data,
         dataForSession: () => data,

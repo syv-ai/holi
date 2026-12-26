@@ -143,7 +143,6 @@ export function AppHeader({
         />
       )}
 
-      {}
       {openId !== null && (
         <div
           role="toolbar"
@@ -299,7 +298,6 @@ export function AppHeader({
               <DropdownMenuSeparator />
 
               <DropdownMenuGroup>
-                {}
                 {row?.unsubscribeUrl != null && (
                   <DropdownMenuItem onSelect={() => openExternal(row.unsubscribeUrl!)}>
                     Open the sender’s unsubscribe page

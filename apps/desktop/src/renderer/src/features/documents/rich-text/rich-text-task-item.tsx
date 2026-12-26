@@ -19,7 +19,6 @@ function TaskItemView({ node, editor, updateAttributes }: ReactNodeViewProps) {
 
   return (
     <NodeViewWrapper className="flex items-start gap-2.5">
-      {}
       <span
         data-task-toggle=""
         contentEditable={false}

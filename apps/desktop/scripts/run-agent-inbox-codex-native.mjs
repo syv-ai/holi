@@ -24,6 +24,7 @@ import {
   reviewedPiRelease,
 } from '../../../scripts/pi-native-tui-provenance.mjs'
 import { claudeNativeTuiProvenance } from '../../../scripts/claude-native-tui-provenance.mjs'
+import { assertClaudeBackgroundIdentity } from './claude-background-identity.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repository = resolve(desktop, '../..')
@@ -391,8 +392,6 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
     if (!identityVerified || !ownersDrained)
       throw new Error('Native inbox identity or owner cleanup proof is incomplete')
     if (provider === 'claude') {
-      const job = identity.nativeJob
-      const worker = identity.nativeWorker
       const requiredChecks = [
         'native-claude-signin-identity',
         'native-claude-background-identity',
@@ -403,16 +402,9 @@ export async function runNativeAgentInbox(evidenceArg, provider = 'codex', mode 
         'native-claude-ended-signin-refused',
         'native-claude-background-respawn',
       ]
-      if (
-        identity.nativeConversation !== true ||
-        typeof job !== 'string' ||
-        worker?.job !== job ||
-        worker?.conversationId !== identity.conversationId ||
-        !Number.isSafeInteger(worker?.pid) ||
-        worker.pid <= 1 ||
-        !requiredChecks.every((name) => report.checks?.includes(name))
-      )
-        throw new Error('Native Claude conversation or job/worker ownership proof is incomplete')
+      assertClaudeBackgroundIdentity(report)
+      if (!requiredChecks.every((name) => report.checks?.includes(name)))
+        throw new Error('Native Claude scenario checks are incomplete')
     }
     result.ok = true
   } catch (caught) {
