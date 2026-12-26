@@ -14,6 +14,16 @@ const report = () => ({
     nativeJob: 'a1b2c3d4',
     conversationId,
     nativeWorker: { job: 'a1b2c3d4', conversationId, pid: 4321 },
+    processOwners: [
+      { pid: 4322, started: 'Sun Dec  1 11:10:35 2024', present: true },
+      { pid: 4321, started: 'Sun Dec  1 11:10:33 2024', present: false },
+    ],
+  },
+  context: {
+    identities: [
+      { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4322 },
+      { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4321 },
+    ],
   },
 })
 
@@ -21,8 +31,33 @@ test('accepts a distinct canonical Claude background conversation with matching 
   assert.doesNotThrow(() => assertClaudeBackgroundIdentity(report()))
 })
 
+test('requires a single SessionStart matching the initial worker, job and conversation together', () => {
+  for (const mismatch of [
+    { event: 'UserPromptSubmit' },
+    { job: 'ffffffff' },
+    { sessionId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' },
+    { pid: 4323 },
+  ]) {
+    const evidence = report()
+    Object.assign(evidence.context.identities[1], mismatch)
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+})
+
+test('requires a recorded process start for the initial worker even after respawn', () => {
+  for (const started of [undefined, 123, '   ']) {
+    const evidence = report()
+    evidence.identity.processOwners[1].started = started
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+})
+
 test('rejects malformed or contradictory Claude background identity evidence', () => {
   const malformed = [
+    (value) => delete value.context,
+    (value) => (value.context.identities = []),
+    (value) => delete value.identity.processOwners,
+    (value) => value.identity.processOwners.pop(),
     (value) => (value.identity.nativeConversation = false),
     (value) => (value.identity.sessionId = 'A1B2C3D4'),
     (value) => (value.identity.sessionId = conversationId),
