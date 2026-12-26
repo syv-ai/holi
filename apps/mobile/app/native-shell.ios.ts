@@ -98,6 +98,7 @@ export function createProductionMobileShell() {
     },
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
     notesFor: (selection) => createNotesBrowser(storageFor(selection.remote)),
+    syncFor: draftsFor,
   }
   const summary = createNoteAssistance({
     availability: foundationModelsAvailability,
