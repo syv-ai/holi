@@ -35,10 +35,18 @@ const receipt = (path, theme) => ({
   ),
 })
 
-const pointerMatrix = () =>
+const pointerMatrix = (identity = {}) =>
   ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => {
-      const native = { pid: 123, ppid: 1, pgid: 123, start: 'start', command: 'pi', alive: true }
+      const native = {
+        pid: 123,
+        ppid: 1,
+        pgid: 123,
+        start: 'start',
+        command: 'pi',
+        alive: true,
+        ...identity,
+      }
       const displayed = {
         path,
         theme,
@@ -78,21 +86,27 @@ const pointerMatrix = () =>
             observations: [{ ...pointer }],
             opened: modifier === 'meta' ? ['https://example.invalid/fixture'] : [],
             callbackCount: modifier === 'meta' ? 1 : 0,
-            writesBefore: [{ id: displayed.terminalId, data: 'earlier native input' }],
-            writes: [{ id: displayed.terminalId, data: 'earlier native input' }],
+            writesBefore: ['earlier native input'],
+            writes: ['earlier native input'],
           }
         }),
       }
     }),
   )
 
+for (const [name, identity] of [
+  ['self-parenting process', { ppid: 123 }],
+  ['oversized pid', { pid: 0x80000000 }],
+  ['oversized ppid', { ppid: 0x80000000 }],
+  ['oversized pgid', { pgid: 0x80000000 }],
+]) {
+  test(`rejects a consistent ${name} across all pointer receipts`, () => {
+    assert.throws(() => validatePointerActivationReceipts(pointerMatrix(identity)))
+  })
+}
+
 test('accepts trusted passive and Cmd-click receipts for both Pi terminal surfaces', () => {
-  const receipts = pointerMatrix()
-  for (const receipt of receipts)
-    for (const activation of receipt.activations) {
-      activation.writesBefore = ['earlier native input']
-      activation.writes = ['earlier native input']
-    }
+  const receipts = pointerMatrix().reverse()
   const validated = validatePointerActivationReceipts(receipts)
   assert.equal(validated.length, receipts.length)
   assert.deepEqual(validated[0].activations[0].writes, [

@@ -105,10 +105,18 @@ test('requires a nonblank string terminal ID even when all account stages agree'
   }
 })
 
-const pointerMatrix = () =>
+const pointerMatrix = (identity = {}) =>
   ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => {
-      const native = { pid: 123, ppid: 1, pgid: 123, start: 'start', command: 'codex', alive: true }
+      const native = {
+        pid: 123,
+        ppid: 1,
+        pgid: 123,
+        start: 'start',
+        command: 'codex',
+        alive: true,
+        ...identity,
+      }
       const displayed = {
         path,
         theme,
@@ -157,8 +165,19 @@ const pointerMatrix = () =>
     }),
   )
 
+for (const [name, identity] of [
+  ['self-parenting process', { ppid: 123 }],
+  ['oversized pid', { pid: 0x80000000 }],
+  ['oversized ppid', { ppid: 0x80000000 }],
+  ['oversized pgid', { pgid: 0x80000000 }],
+]) {
+  test(`rejects a consistent ${name} across all pointer receipts`, () => {
+    assert.throws(() => validatePointerActivationReceipts(pointerMatrix(identity)))
+  })
+}
+
 test('accepts passive and Cmd-click receipts across the displayed surface matrix', () => {
-  const receipts = pointerMatrix()
+  const receipts = pointerMatrix().reverse()
   assert.equal(validatePointerActivationReceipts(receipts), receipts)
 })
 
