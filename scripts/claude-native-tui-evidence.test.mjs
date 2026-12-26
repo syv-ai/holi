@@ -38,6 +38,21 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+for (const processId of [1, 2, 0x7fffffff, 0x80000000]) {
+  test(`checks native checkpoint PID ${processId} at capture creation`, () => {
+    for (const capture of captures) {
+      const bytes = output.subarray(0, capture.bytes)
+      const checkpoint = { ...capture.checkpoint, processId }
+      const input = { ...capture, bytes, checkpoint }
+      if (processId === 1 || processId === 0x80000000) {
+        assert.throws(() => captureNativeTuiEvidence(input), TypeError)
+      } else {
+        assert.equal(captureNativeTuiEvidence(input).checkpoint.processId, processId)
+      }
+    }
+  })
+}
+
 for (const sessionId of ['other', ' ', captures[1].sessionId.toUpperCase()]) {
   test(`refuses a consistent but invalid native session ID: ${JSON.stringify(sessionId)}`, () => {
     const snapshots = structuredClone(captures)

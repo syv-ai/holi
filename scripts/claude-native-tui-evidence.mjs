@@ -30,7 +30,7 @@ function validCheckpoint(checkpoint) {
     checkpointStages.includes(checkpoint.stage) &&
     isNativeSessionId(checkpoint.sessionId) &&
     nonempty(checkpoint.terminal) &&
-    positive(checkpoint.processId) &&
+    validPid(checkpoint.processId) &&
     Number.isSafeInteger(checkpoint.generation) &&
     checkpoint.generation >= 0 &&
     positive(checkpoint.outputEpoch) &&
@@ -187,7 +187,6 @@ function validCapture(receipt) {
     receipt.checkpoint.terminal === receipt.ptyId &&
     receipt.checkpoint.generation === receipt.generation &&
     receipt.checkpoint.outputEpoch === receipt.outputEpoch &&
-    positive(receipt.checkpoint.processId) &&
     validProvenance(receipt.provenance) &&
     hash(receipt.outputSha256) &&
     hash(receipt.prefixSha256) &&
