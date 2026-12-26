@@ -242,7 +242,7 @@ export function HoliView({ id }: { id: string }): React.JSX.Element {
         >
           <span className="min-w-0 flex-1 text-muted-foreground">
             {holi.status === 'invalid'
-              ? `It does not read: ${runRuleReasonText(holi.error ?? 'unknown error')}`
+              ? `${holi.provider === undefined ? '' : 'It does not read: '}${runRuleReasonText(holi.error ?? 'unknown error')}`
               : holi.status === 'changed'
                 ? 'Its soul or rules changed since this machine approved it. Sends wait until you look again.'
                 : 'Not approved on this machine yet. Approve what it says now, and sends run without asking again.'}

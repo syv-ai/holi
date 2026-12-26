@@ -76,7 +76,7 @@ export function HoliSettingsDialog(): React.JSX.Element | null {
                 </p>
               )}
               <div hidden={open.section !== 'general'}>
-                <General holi={holi} onError={setError} />
+                <General key={holi.path} holi={holi} />
               </div>
               <div hidden={open.section !== 'soul'} className="min-h-0 flex-1">
                 <Soul holi={holi} onError={setError} />

@@ -25,6 +25,7 @@ import {
   isSharedMemoryPath,
   shownPathOrNull,
 } from '@holi/shared'
+import { toolPath, withPath } from './bin'
 import { writeMemoryIndex } from './vault/hooks/memory-index'
 import { rawCommitParents, traceHasOnlyManagedBuiltins } from './git-provenance-evidence'
 
@@ -230,7 +231,7 @@ export interface GitRepo {
   commit(sha: string): Promise<Commit | null>
   changedFiles(sha: string): Promise<string[]>
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
-  pull(): Promise<PullResult>
+  pull(options?: { signal?: AbortSignal }): Promise<PullResult>
   remerge(): Promise<PullResult>
   push(): Promise<PushResult>
   abortMerge(): Promise<void>
@@ -295,7 +296,7 @@ async function tryGitObservedOnce(
   const askpass = await ensureAskpass()
   const token = opts.token?.() ?? ''
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...withPath(process.env, toolPath()),
     GIT_TERMINAL_PROMPT: '0',
     GIT_ASKPASS: askpass,
     HOLI_GIT_TOKEN: token,
@@ -490,7 +491,7 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
   const askpass = await ensureAskpass()
   const token = opts.token?.() ?? ''
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...withPath(process.env, toolPath()),
     GIT_TERMINAL_PROMPT: '0',
     GIT_ASKPASS: askpass,
     HOLI_GIT_TOKEN: token,
@@ -578,6 +579,20 @@ export function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
 
+async function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let stop = (): void => {}
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason)
+    if (signal.aborted) stop()
+    else signal.addEventListener('abort', stop, { once: true })
+  })
+  try {
+    return await Promise.race([work, aborted])
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
+}
+
 const isPrivateInAnyCase = (path: string): boolean => isPrivateCommitPath(path.toLowerCase())
 
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
@@ -592,8 +607,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`]
   }
 
-  async function pull(): Promise<PullResult> {
-    return mergeRemote(mergeThenMove)
+  async function pull({ signal }: { signal?: AbortSignal } = {}): Promise<PullResult> {
+    return mergeRemote(mergeThenMove, signal)
   }
 
   async function remerge(): Promise<PullResult> {
@@ -801,6 +816,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       runStep: MergeStep,
       before: string,
     ) => Promise<PullResult | { restored: string[] }>,
+    signal?: AbortSignal,
   ): Promise<PullResult> {
     const recorder = deps.commitProvenance
     let ticket: unknown = null
@@ -828,8 +844,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     try {
       await putBackTaken()
       await unstageLocalFiles()
-      await runGit(root, ['fetch', 'origin'], opts)
-      const verified = await requireDefaultBranch()
+      const fetching = runGit(root, ['fetch', 'origin'], opts).then(requireDefaultBranch)
+      const verified = await (signal === undefined ? fetching : unlessAborted(fetching, signal))
       const target = `origin/${verified.branch}`
 
       const before = await runGit(root, ['rev-parse', 'HEAD'], opts)

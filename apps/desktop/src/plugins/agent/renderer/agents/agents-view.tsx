@@ -24,6 +24,7 @@ import {
   useNow,
 } from '@/plugin-api'
 import { agentCap } from '../agent-cap'
+import { isPiRun } from '../lib/pi-run'
 import { SessionTerminal } from '../session-terminal'
 import { inboxCountAtom } from '../state/agents-status'
 import { inboxAtom } from '../state/inbox'
@@ -122,7 +123,7 @@ function HomeView(): React.JSX.Element {
     <IconStackEmpty
       icon={TerminalSquare}
       title="No session here"
-      description={`Start one and it opens in its terminal, in ${providerLabel(providers, provider)}. Use the sidebar's + to choose an agent.`}
+      description={`Start one and it opens in its terminal, in ${provider === null ? 'your default agent' : providerLabel(providers, provider)}. Use the sidebar's + to choose an agent.`}
       action={{ label: 'New session', icon: SquarePen, onClick: () => void create() }}
       secondary={
         historyEnabled
@@ -389,7 +390,7 @@ export function AgentsView({
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-agents-main={view.kind}>
       {view.kind === 'session' && !missing ? (
-        sessions.find((s) => s.id === view.id)?.provider === 'pi' && view.id.length === 8 ? (
+        isPiRun(sessions.find((s) => s.id === view.id)?.provider, view.id) ? (
           <PiRunView key={view.id} session={sessions.find((s) => s.id === view.id)!} />
         ) : (
           <SessionView key={view.id} id={view.id} visible={visible} />

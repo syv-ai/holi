@@ -759,6 +759,13 @@ and does not apply the memory rules to Pi. See [agent memory](features/agent-mem
 [ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md) and
 [ADR 0071](adr/0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
 
+Deleting an automation (`schedules.remove`) or removing a Holi (`holis.remove`), both on the UI
+door only, first stops every recorded run without a known end (`agent.stopRuns`), and deletes
+nothing when the agent answers that one may still be live. The scheduler takes a run that is missing
+from the session list as ended only when the agent says that it is gone (`agent.goneRuns`). Main decides which runs those are; the question on screen only says
+that there is one. See
+[ADR 0086](adr/0086-removing-an-automation-or-a-holi-stops-its-runs.md).
+
 A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
 takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
 refused when the vault's agent is Claude Code, and elsewhere taken unbound unless the latest run

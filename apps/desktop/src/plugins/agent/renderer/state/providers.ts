@@ -15,7 +15,6 @@ interface AgentProviderInfo {
   background: boolean
   jobs: boolean
   resumePicker: boolean
-  documentContext: boolean
 }
 
 export type ProvidersState =
@@ -38,7 +37,7 @@ export const loadProvidersAtom = atom(null, async (get, set) => {
 export const pickedProviderAtom = atom<AgentProviderId | null>(null)
 
 export const newSessionProviderAtom = atom(
-  (get): AgentProviderId => get(pickedProviderAtom) ?? get(agentProviderSettingAtom),
+  (get): AgentProviderId | null => get(pickedProviderAtom) ?? get(agentProviderSettingAtom),
 )
 
 const BUILT_IN_LABELS: Readonly<Record<string, string>> = {
@@ -56,7 +55,7 @@ export const defaultMissingAtom = atom((get): boolean => {
   if (get(pickedProviderAtom) !== null) return false
   const providers = get(providersAtom)
   const id = get(agentProviderSettingAtom)
-  return providers.kind === 'ready' && !providers.providers.some((p) => p.id === id)
+  return id !== null && providers.kind === 'ready' && !providers.providers.some((p) => p.id === id)
 })
 
 export const providerEvents: Readonly<Record<string, PluginEventHandler>> = {

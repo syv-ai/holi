@@ -1,7 +1,9 @@
-import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { VAULT_SETTING_DEFAULTS, vaultRelPath } from '@holi/shared'
 import { shellJobId, shellReadBridgeEnv } from '../bridge/env-file'
+import { runGit } from '../git'
+import { placeHook, type GitHookInstall } from './git-hook'
 import { writeAtomic } from './vault-files'
 
 /** @public */
@@ -43,20 +45,21 @@ export async function writeHeldBackFile(root: string, files: HeldBackFile[]): Pr
   await writeAtomic(root, vaultRelPath(HELD_BACK_FILE), `${JSON.stringify({ paths })}\n`)
 }
 
+const LIMIT_CONFIG = 'holi.maxCommittedFileBytes'
+
 export async function installGitHook(
   root: string,
   threshold: number,
   platform: NodeJS.Platform = process.platform,
-): Promise<void> {
-  const hooksDir = join(root, '.git', 'hooks')
-  await mkdir(hooksDir, { recursive: true })
+): Promise<GitHookInstall> {
   const jobId =
     platform === 'win32'
       ? `${shellJobId(platform)}\n  case "$job" in\n    ???????? ) case "$job" in *[!0-9a-f]* ) job= ;; esac ;;\n    *) job= ;;\n  esac\n  [ -n "$job" ] && job="&job=$job"`
       : `job=\n  [ -n "\${CLAUDE_JOB_DIR:-}" ] && job="&job=\${CLAUDE_JOB_DIR##*/}"`
-  const script = `#!/bin/sh
+  const script = (runFirst: string) => `#!/bin/sh
 # Holi large-file guard (auto-generated; set maxCommittedFileBytes in .holi/settings/app.yaml).
-limit=${threshold}
+${runFirst}limit=${threshold}
+limit=$(git config --local --int --get ${LIMIT_CONFIG} 2>/dev/null || echo "$limit")
 offenders=$(git diff --cached --name-only --diff-filter=AM | while IFS= read -r f; do
   [ -f "$f" ] || continue
   size=$(wc -c < "$f" | tr -d ' ')
@@ -94,7 +97,6 @@ if [ -n "$HOLI_BRIDGE_PORT" ] && [ -n "$HOLI_BRIDGE_TOKEN" ]; then
 fi
 exit 0
 `
-  const hookPath = join(hooksDir, 'pre-commit')
-  await writeFile(hookPath, script, 'utf8')
-  await chmod(hookPath, 0o755)
+  await runGit(root, ['config', '--local', '--replace-all', LIMIT_CONFIG, String(threshold)])
+  return placeHook(root, platform, script)
 }
