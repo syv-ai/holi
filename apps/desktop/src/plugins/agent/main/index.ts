@@ -1,19 +1,27 @@
 import { randomUUID } from 'node:crypto'
 import { copyFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
+  cap,
   jsonFileStore,
+  nodeFallbackDir,
+  readDefaultAgent,
   readVaultSettings,
   resolveBin,
   runGit,
   type MainPlugin,
 } from '../../../main/plugin-api'
 import { AGENT_INFO } from '../info'
+import { agentConfigDir } from './claude/config-dir'
+import { claudeDoctor } from './claude/doctor'
+import { wiredHook, wiredHookParams } from './claude/wired-hook'
 import { claudeProvider } from './claude'
 import { resolveClaudeBin } from './claude/cli'
 import { claudeSeed } from './claude/seed'
 import { codexProvider, resolveCodexBin } from './codex'
 import { piCommand, piProvider } from './pi'
+import { askFirstFor, type AskFirst } from './pi/ask-first'
 import { createPiBackground } from './pi/background'
 import { harnessCapabilities } from './harness/capabilities'
 import { isIntegration, parseHarnessFile } from './harness/record'
@@ -88,9 +96,17 @@ export const agentMain: MainPlugin = {
         codex: (current, bin) =>
           withPreset(codexProvider({ resolveBin: bin, env: () => current().env ?? {} }), current),
         pi: (current, bin) =>
-          withPreset(piProvider({ resolveBin: bin, env: () => current().env ?? {} }), current),
+          withPreset(
+            piProvider({
+              resolveBin: bin,
+              env: () => current().env ?? {},
+              askFirst: (session) => askFirst(session),
+            }),
+            current,
+          ),
       },
     })
+    let askFirst: (session: string) => AskFirst | undefined = () => undefined
     let started: ReturnType<typeof createAgentSessions> | undefined
     const ownedWork = new Set<Promise<unknown>>()
     const ownedFailures: unknown[] = []
@@ -158,10 +174,24 @@ export const agentMain: MainPlugin = {
       activationOwners.push(unmemory, () => memorySync)
       const providers = (): ReturnType<typeof harnesses.providers> => harnesses.providers()
       const claude = providers().find(hasBackground)!
-      await installSignalCommand(ctx.binDir()).catch((err: unknown) =>
-        console.error('[agent] holi-signal:', err),
-      )
+      const unaskedBinDir = await ctx.unaskedBinDir()
       assertActive()
+      for (const dir of [ctx.binDir(), unaskedBinDir]) {
+        await installSignalCommand(dir).catch((err: unknown) =>
+          console.error('[agent] holi-signal:', err),
+        )
+      }
+      assertActive()
+      askFirst = (session) => {
+        try {
+          return askFirstFor(ctx, unaskedBinDir, () =>
+            own.some(({ id, closed }) => id === session && closed !== true),
+          )
+        } catch (error) {
+          console.error('[agent] pi question:', error)
+          return undefined
+        }
+      }
       const terminals = createAgentTerminals({
         activationSignal: ctx.activationSignal,
         emit(remote, name, payload, deliveryGuard) {
@@ -243,7 +273,7 @@ export const agentMain: MainPlugin = {
       const pi = createPiBackground({
         bin: piRuns.bin,
         env: piRuns.env,
-        binDir: ctx.binDir,
+        binDir: () => unaskedBinDir,
         activationSignal: ctx.activationSignal,
         ...(ownership && { allocateOwnership: (id, proof) => ownership.allocate('pi', id, proof) }),
         bracket: (id, edge) => sessions.bracket(id, edge),
@@ -271,7 +301,7 @@ export const agentMain: MainPlugin = {
         terminals,
         bracket: (id, edge) => sessions.bracket(id, edge),
         protectPtyTurn: sessions.protectPtyTurn,
-        binDir: ctx.binDir,
+        binDir: (provider) => (provider.capabilities.asksFirst ? ctx.binDir() : unaskedBinDir),
         onChange: (list) => {
           own = list
           pushSessions()
@@ -328,6 +358,10 @@ export const agentMain: MainPlugin = {
       const unproviders = harnesses.subscribe(() => ctx.emit(ctx.remote, 'providers', null))
       activationOwners.push(() => unproviders())
       assertActive()
+      const acceptsSettings = claudeDoctor({
+        resolveBin: () => harnesses.resolve('claude'),
+        nodeDir: () => nodeFallbackDir(ctx.binDir()),
+      })
       ctx.register(AGENT_NAMESPACES, {
         'agent.merge': {
           doors: ['ui'],
@@ -345,6 +379,20 @@ export const agentMain: MainPlugin = {
           },
           run: (_capabilityCtx, { text }) => resolveMergeConflicts(ctx, text),
         },
+        'agent.wiredHook': cap({
+          doors: ['ui'],
+          params: wiredHookParams,
+          run: (_capabilityCtx, hook) =>
+            wiredHook(
+              ctx.root,
+              {
+                holi: agentConfigDir(ctx.userData, ctx.remote),
+                person: process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'),
+              },
+              hook,
+              (file, text) => probes.run(() => acceptsSettings(file, text)),
+            ),
+        }),
         ...agentCapabilities({
           sessions: started,
           own: ptySessions,
@@ -358,7 +406,7 @@ export const agentMain: MainPlugin = {
           trackMutation,
           captureFinalization: () => ctx.captureFinalization(),
           pi,
-          defaultProvider: async () => (await readVaultSettings(ctx.root)).agentProvider,
+          defaultProvider: () => readDefaultAgent(ctx.root),
           agentHistoryEnabled: async () => (await readVaultSettings(ctx.root)).agentHistory,
           killAgentSessionWhenClosing: async () =>
             (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing,
@@ -457,6 +505,9 @@ export const agentMain: MainPlugin = {
                 return ctx.activationSignal.aborted ? null : tree
               })(),
             ),
+          onAsked: (remote, id) => {
+            if (!ctx.activationSignal.aborted) sessions.noteAsked(remote, id)
+          },
           onStatus: (remote, id, status) => {
             if (!ctx.activationSignal.aborted) sessions.noteStatus(remote, id, status)
           },

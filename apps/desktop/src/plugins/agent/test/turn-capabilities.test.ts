@@ -343,10 +343,26 @@ describe('agent.revert', () => {
     const repo = openRepo(root)
     await commitFile(root, 'new-note.md', 'the agent made this\n')
     const before = (await repo.head())!
-    await run('agent.revert', { path: 'new-note.md', delete: true })
+    await expect(
+      run('agent.revert', { path: 'new-note.md', delete: true, base: 'what the agent made\n' }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(await repo.head()).toBe(before)
+    await run('agent.revert', { path: 'new-note.md', delete: true, base: 'the agent made this\n' })
     await expect(readFile(join(root, 'new-note.md'), 'utf8')).rejects.toThrow()
     expect(await repo.head()).not.toBe(before)
     expect(await plainGit(root, ['ls-files', 'new-note.md'])).toBe('')
+  })
+
+  it('counts a file that is already gone as deleted', async () => {
+    const { run, root } = await rig()
+    const repo = openRepo(root)
+    await commitFile(root, 'gone.md', 'the agent made this\n')
+    await rm(join(root, 'gone.md'))
+    await expect(
+      run('agent.revert', { path: 'gone.md', delete: true, base: 'the agent made this\n' }),
+    ).resolves.toEqual({ ok: true })
+    expect((await repo.status()).dirtyPaths).toEqual([])
+    expect(await plainGit(root, ['ls-files', 'gone.md'])).toBe('')
   })
 
   it('keeps what changed on disk since the turn, merged with what was kept', async () => {

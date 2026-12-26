@@ -4,6 +4,7 @@ import type { RendererPlugin, SurfaceTabLook } from '@/plugin-api'
 import { AGENT_INFO } from '../info'
 import { AgentSurface } from './agent-surface'
 import { agentIndicator } from './lib/notices'
+import { isPiRun } from './lib/pi-run'
 import { AGENT_SERVICE } from './service'
 import { SessionActions } from './session-actions'
 import { AgentsView } from './agents/agents-view'
@@ -31,11 +32,7 @@ import {
   providersAtom,
 } from './state/providers'
 import { startConversationViewAtom } from './state/session-view'
-import {
-  cleanupDocumentSessionAtom,
-  documentSessionAvailableAtom,
-  startDocumentSessionAtom,
-} from './state/document-session'
+import { cleanupDocumentSessionAtom, startDocumentSessionAtom } from './state/document-session'
 import { TurnReview } from './turn-review'
 import { AgentStatusItem } from './sessions/agent-status-item'
 import { closeAgentWindowTabs } from './state/tab-close'
@@ -82,10 +79,7 @@ export const agentRenderer: RendererPlugin = {
     main: AgentsView,
     keepsSelectionMounted: (selection) => {
       const view = agentsViewOf(selection)
-      return (
-        view.kind === 'session' &&
-        !(view.id.length === 8 && sessionInVault?.(view.id)?.provider === 'pi')
-      )
+      return view.kind === 'session' && !isPiRun(sessionInVault?.(view.id)?.provider, view.id)
     },
     status: agentsStatusAtom,
     tabLook: sessionTabLookAtom,
@@ -114,7 +108,6 @@ export const agentRenderer: RendererPlugin = {
   },
   agentsSlot: { start: startConversationViewAtom },
   documentSession: {
-    available: documentSessionAvailableAtom,
     start: startDocumentSessionAtom,
     cleanup: cleanupDocumentSessionAtom,
   },

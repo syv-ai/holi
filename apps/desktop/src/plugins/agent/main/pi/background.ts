@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { buildPiEnv } from './env'
 import { vaultSkills } from './skills'
 import type { SessionSummary } from '../claude/listing'
@@ -381,8 +381,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     const cwd = root
     const bin = deps.bin()
     if (bin === null) return { ok: false as const, message: 'Pi is not installed.' }
-    let id = randomUUID().replaceAll('-', '').slice(0, 8)
-    while (jobs.has(id) || retired.has(id)) id = randomUUID().replaceAll('-', '').slice(0, 8)
+    const id = `r${randomBytes(6).toString('hex')}`
     let job!: PiJob
     const refused = (error: unknown) => ({
       ok: false as const,
@@ -392,7 +391,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     try {
       if (invalidated) return { ok: false as const, message: 'No vault is open.' }
       const binDir = deps.binDir?.()
-      env = buildPiEnv(deps.env?.(binDir) ?? process.env, { binDir })
+      env = buildPiEnv(deps.env?.(binDir) ?? process.env, { binDir, job: id })
     } catch (error) {
       return refused(error)
     }
@@ -549,6 +548,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
       root = nextRoot
     },
     sessions,
+    ran: (id: string): boolean => jobs.has(id) || retired.has(id),
     async stopOwned(id: string) {
       if (retired.get(id) === remote) return { ok: true as const }
       const job = jobs.get(id)

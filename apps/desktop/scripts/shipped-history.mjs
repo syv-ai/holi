@@ -25,7 +25,7 @@ function current() {
       if (entry.isDirectory()) walk(path)
       else if (entry.name !== '.DS_Store') {
         const match = /(?:^|\/)vault\/shipped\/(.+)$/.exec(relative(src, path).split(sep).join('/'))
-        if (match) files.set(match[1], readFileSync(path))
+        if (match) files.set(match[1], path)
       }
     }
   }
@@ -90,7 +90,17 @@ if (process.argv.includes('--from-git')) {
   const hashes = hashBlobs([...new Set([...blobs.values()].flat())])
   for (const [rel, ids] of blobs) for (const id of ids) add(rel, hashes.get(id))
 }
-for (const [rel, bytes] of files) add(rel, sha256(bytes))
+for (const [rel, path] of files) {
+  const text = readFileSync(path, 'utf8')
+  const versions = (history[rel] ??= [])
+  if (versions.includes(sha256(text))) continue
+  const stamped = text.replace(
+    /^\/\/ holi-revision: \d+$/m,
+    `// holi-revision: ${versions.length + 1}`,
+  )
+  if (stamped !== text) writeFileSync(path, stamped)
+  add(rel, sha256(stamped))
+}
 
 const sorted = Object.fromEntries(
   Object.keys(history)

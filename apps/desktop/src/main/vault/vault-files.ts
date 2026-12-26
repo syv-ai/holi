@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { constants, renameSync } from 'node:fs'
 import {
+  chmod,
   lstat,
   mkdir,
   open,
@@ -8,7 +9,6 @@ import {
   readdir,
   rename,
   rm,
-  stat,
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join, posix, relative, sep, win32 } from 'node:path'
@@ -62,7 +62,10 @@ export async function isLinked(root: string, rel: VaultRelPath): Promise<boolean
   let path = root
   for (const segment of rel.split('/')) {
     path = join(path, segment)
-    const info = await lstat(path).catch(() => null)
+    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
     if (info === null) return false
     if (info.isSymbolicLink()) return true
   }
@@ -183,8 +186,13 @@ export async function writeAtomic(
   let tempMayExist = false
   try {
     await assertCurrent?.()
+    const mode = await lstat(abs).then(
+      (replaced) => (replaced.isFile() ? replaced.mode & 0o777 : undefined),
+      () => undefined,
+    )
     tempMayExist = true
-    await writeFile(tmp, data)
+    await writeFile(tmp, data, { mode })
+    if (mode !== undefined) await chmod(tmp, mode).catch(() => {})
     await assertCurrent?.()
     if (assertUnchanged === undefined) await rename(tmp, abs)
     else {
@@ -243,7 +251,10 @@ export async function carryFolder(
     if (entries === null) return
     await mkdir(dest, { recursive: true })
     for (const e of entries) {
-      const taken = await stat(join(dest, e.name)).catch(() => null)
+      const taken = await lstat(join(dest, e.name)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
       if (taken === null) await rename(join(src, e.name), join(dest, e.name))
       else if (e.isDirectory() && taken.isDirectory())
         await carry(join(src, e.name), join(dest, e.name))
@@ -258,8 +269,11 @@ export async function moveDocFile(
   from: VaultRelPath,
   to: VaultRelPath,
 ): Promise<void> {
+  await refuseLinked(root, to)
   const dest = absPathFor(root, to)
   await mkdir(dirname(dest), { recursive: true })
+  await refuseLinked(root, from)
+  await refuseLinked(root, to)
   await rename(absPathFor(root, from), dest)
 }
 

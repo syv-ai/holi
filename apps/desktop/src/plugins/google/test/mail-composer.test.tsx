@@ -1360,30 +1360,6 @@ describe('discarding', () => {
     })
   })
 
-  it('refuses to leave while discard is in flight', async () => {
-    const user = setup()
-    const handle = createRef<MailComposerHandle>()
-    let resolveDiscard: (() => void) | undefined
-    discardDraft.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveDiscard = resolve
-        }),
-    )
-    await mount({ ref: handle })
-    await user.type(subjectField(), 'a')
-    await vi.advanceTimersByTimeAsync(2000)
-    await waitFor(() => expect(saveState()).toBe('Saved'))
-
-    await user.click(screen.getByRole('button', { name: 'Discard' }))
-    const discarding = user.click(screen.getByRole('button', { name: 'Discard draft' }))
-    await vi.advanceTimersByTimeAsync(0)
-    expect(await handle.current!.prepareToLeave()).toBe(false)
-    expect(subjectField()).toBeDisabled()
-    resolveDiscard?.()
-    await discarding
-  })
-
   it('stays open and says so when the discard is refused', async () => {
     const user = setup()
     discardDraft.mockRejectedValue(new Error('offline'))

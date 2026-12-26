@@ -20,6 +20,20 @@ async function vault(files: Record<string, string>): Promise<string> {
 }
 
 describe('copyNotes', () => {
+  it('rejects a linked destination before copying any file', async () => {
+    const root = await vault({ 'a.md': 'A' })
+    const outside = await vault({})
+    await symlink(outside, join(root, 'alias'))
+    await expect(
+      copyNotes(root, [
+        { from: 'a.md', to: 'first.md' },
+        { from: 'a.md', to: 'alias/out.md' },
+      ]),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(await readdir(outside)).toEqual([])
+    expect(await readdir(root)).not.toContain('first.md')
+  })
+
   it('duplicates content verbatim and does NOT rewrite links (copies point at the originals)', async () => {
     const root = await vault({ 'a.md': 'body with [[other.md]]' })
     await copyNotes(root, [{ from: 'a.md', to: 'a copy.md' }])

@@ -1,6 +1,6 @@
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useEffect } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { trpc } from '@/lib/trpc'
 import { commitAuthorsEpochAtom, historyEpochsAtom, openedRemoteAtom } from '@/state/vaults'
@@ -24,7 +24,9 @@ export function useActivityFeedSync(): void {
     trpc.history.feed
       .query()
       .then((entries) => {
-        if (live) store.set(activityFeedAtom, { remote, entries, failed: false })
+        if (!live) return
+        if (store.get(activityFeedAtom).failed) toast.dismiss('activity-feed')
+        store.set(activityFeedAtom, { remote, entries, failed: false })
       })
       .catch((err: unknown) => {
         if (!live) return

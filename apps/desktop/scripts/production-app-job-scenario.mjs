@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
 import { listNativeProcesses } from './production-native-processes.mjs'
+import { closeToasts } from './production-toasts.mjs'
 
 const waitMs = 30_000
 const maxImageBytes = 4 * 1024 * 1024
@@ -278,9 +279,8 @@ export async function runProductionJobScenario({
           if (error.code === 'ENOENT') return ''
           throw error
         })
-        const match = /^HOLI-AGENT-1 ([0-9a-f-]{36})\n([0-9a-f-]{36}) native ([0-9a-f]{8})\n$/.exec(
-          text,
-        )
+        const match =
+          /^HOLI-AGENT-1 ([0-9a-f-]{36})\n([0-9a-f-]{36}) native (r[0-9a-f]{12})\n$/.exec(text)
         if (match?.[1] === nonce && match[3] === sessionId) links.push({ nonce, path, text })
       }
       assert.equal(links.length, 1, 'Expected one native Pi ownership link')
@@ -484,7 +484,7 @@ export async function runProductionJobScenario({
           vault.remote,
         )
     assert(started?.ok, `${native.provider} run refused: ${started?.message ?? 'unknown reason'}`)
-    assert.match(started.sessionId, isPi ? /^[0-9a-f]{8}$/ : /^j[0-9a-f]{12}$/)
+    assert.match(started.sessionId, isPi ? /^r[0-9a-f]{12}$/ : /^j[0-9a-f]{12}$/)
     if (isPi) result.launchRequest = { provider: 'pi', tools: 'none', keep: true }
     owned.push({ vault, id: started.sessionId })
     return started.sessionId
@@ -563,7 +563,7 @@ export async function runProductionJobScenario({
       rows.every(
         (row) =>
           row.provider === native.provider &&
-          (isPi ? /^[0-9a-f]{8}$/.test(row.id) : /^j[0-9a-f]{12}$/.test(row.id)),
+          (isPi ? /^r[0-9a-f]{12}$/.test(row.id) : /^j[0-9a-f]{12}$/.test(row.id)),
       ),
     )
     const now = await processes()
@@ -666,11 +666,7 @@ export async function runProductionJobScenario({
     result.jobs[0].completed = alphaCompleted
     if (isPi) await checkNoTerminal(alpha, alphaNativeBeforeClick)
     else await wait('alpha native process drainage', async () => (await processes()).length === 0)
-    await wait('active refusal toast dismissed', () =>
-      evaluate(
-        `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes(${JSON.stringify(refusalText)}))`,
-      ),
-    )
+    await wait('active refusal toast closed', () => closeToasts(evaluate, refusalText))
     assert.equal(native.pendingCompletionCount, 0)
     const completedTitle = `Alpha completed job ${randomUUID()}`
     assert.match(await notify(alpha, alphaId, completedTitle), /^(notified|added to the inbox)$/)
@@ -686,11 +682,7 @@ export async function runProductionJobScenario({
     )
     await capture('alpha-completed-job-refusal')
     await checkNoTerminal(alpha, alphaBaseline)
-    await wait('completed refusal toast dismissed', () =>
-      evaluate(
-        `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes(${JSON.stringify(refusalText)}))`,
-      ),
-    )
+    await wait('completed refusal toast closed', () => closeToasts(evaluate, refusalText))
     await switchVault('alpha', 'beta')
     const betaTitleFromAlpha = `Banner ${randomUUID()}`
     result.crossVault = {
@@ -786,11 +778,7 @@ export async function runProductionJobScenario({
         },
         signal,
       })
-      await wait('banner refusal toast dismissed', () =>
-        evaluate(
-          `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes(${JSON.stringify(refusalText)}))`,
-        ),
-      )
+      await wait('banner refusal toast closed', () => closeToasts(evaluate, refusalText))
       assert.deepEqual(await terminals(alpha.remote), [])
       await capture('alpha-cross-vault-refusal')
       if (isPi) await checkNoTerminal(alpha, [alphaNative])

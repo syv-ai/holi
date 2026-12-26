@@ -20,7 +20,7 @@ export function useAgentRun(): AgentRun {
   const [run, setRun] = useState<AgentRun>(undefined)
   useEffect(() => {
     setRun(undefined)
-    if (remote === null) return
+    if (remote === null || provider === null) return
     let gone = false
     const stopAsking = askSoon(async () => {
       const answer = await agentRunCap.vaultRun(remote, { provider })

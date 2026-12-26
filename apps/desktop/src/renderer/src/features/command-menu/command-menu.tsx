@@ -36,7 +36,7 @@ import {
   UserIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { FileType, getFileType } from '@/components/ui/file-type'
 import { Button } from '@/components/ui/button'

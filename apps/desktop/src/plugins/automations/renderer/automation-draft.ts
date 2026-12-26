@@ -30,7 +30,7 @@ function blankDraft(holi?: string): Draft {
 export function draftOf(s: ScheduleSummary): Draft {
   return {
     name: s.name,
-    active: s.status === 'on',
+    active: s.status === 'on' || s.waiting === true,
     triggers: (s.crons ?? []).map(triggerOfCron),
     on: s.on ?? [],
     ...(s.holi === undefined ? {} : { holi: s.holi }),

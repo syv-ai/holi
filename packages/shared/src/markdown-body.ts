@@ -56,8 +56,11 @@ function replaceBody(rawBody: string, nextText: string, fallbackEnding: string):
   return pieces.map(({ value }) => value).join('')
 }
 
-export function markdownBody(source: string): MarkdownBodyProjection {
-  const head = splitHead(source)
+export function markdownBody(
+  source: string,
+  scope: 'body' | 'source' = 'body',
+): MarkdownBodyProjection {
+  const head = scope === 'body' ? splitHead(source) : source.startsWith('\ufeff') ? '\ufeff' : ''
   const rawBody = source.slice(head.length)
   const text = nativeText(rawBody)
   const ending = /\r\n|\r|\n/.exec(source)?.[0] ?? '\n'

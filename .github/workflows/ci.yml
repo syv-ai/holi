@@ -125,8 +125,13 @@ jobs:
           git config --global user.email "ci@holi.invalid"
           git config --global init.defaultBranch main
 
-      - name: Test
-        run: node scripts/ci-test-runner.mjs "$RUNNER_TEMP/holi-test-diagnostics" pnpm test --maxWorkers=2
+      - name: Test scripts
+        id: script-tests
+        run: node scripts/ci-test-runner.mjs "$RUNNER_TEMP/holi-test-diagnostics/scripts" pnpm test:scripts
+
+      - name: Test workspaces
+        if: ${{ !cancelled() && steps.script-tests.outcome != 'skipped' }}
+        run: node scripts/ci-test-runner.mjs "$RUNNER_TEMP/holi-test-diagnostics/workspaces" pnpm test:workspaces --maxWorkers=2
 
       - name: Upload test runner diagnostics
         if: always()

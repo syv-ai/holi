@@ -1,8 +1,6 @@
 import { atom } from 'jotai'
 import type { AskResult } from '@/plugin-api'
 import {
-  activeRemoteAtom,
-  agentProviderSettingAtom,
   captureDocumentSessionAtom,
   openDocumentSessionAtom,
   confirmDocumentSessionCleanupAtom,
@@ -10,7 +8,6 @@ import {
 import { agentCap } from '../agent-cap'
 import { focusSessionTerminal } from '../lib/session-terminals'
 import { agentGeometryAtom } from './sessions'
-import { providersAtom } from './providers'
 import { viewTerminalsAtom } from './agents-view'
 
 export const cleanupDocumentSessionAtom = atom(
@@ -24,18 +21,6 @@ export const cleanupDocumentSessionAtom = atom(
 
 const pendingAtom = atom<ReadonlyMap<string, Promise<AskResult>>>(new Map())
 
-export const documentSessionAvailableAtom = atom((get) => {
-  const provider = get(agentProviderSettingAtom)
-  const providers = get(providersAtom)
-  return (
-    get(activeRemoteAtom) !== null &&
-    providers.kind === 'ready' &&
-    providers.providers.some(
-      (item) => item.id === provider && item.installed && item.documentContext,
-    )
-  )
-})
-
 export const startDocumentSessionAtom = atom(
   null,
   async (get, set, args: { path: string }): Promise<AskResult> => {
@@ -47,17 +32,7 @@ export const startDocumentSessionAtom = atom(
     const existing = pending.get(key)
     if (existing) return existing
     const operation = (async (): Promise<AskResult> => {
-      const provider = get(agentProviderSettingAtom)
-      const providers = get(providersAtom)
-      if (
-        providers.kind !== 'ready' ||
-        !providers.providers.some(
-          (item) => item.id === provider && item.installed && item.documentContext,
-        )
-      )
-        return { ok: false, message: 'The default agent does not support document context.' }
       const result = await agentCap.start(target.remote, {
-        provider,
         documentPath: target.path,
         ...get(agentGeometryAtom),
       })

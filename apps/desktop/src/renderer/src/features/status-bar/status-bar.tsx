@@ -183,10 +183,11 @@ function SyncItems() {
   const pending = state.kind === 'unsynced' || info.ahead > 0 || info.behind > 0
   const tooltip = [
     `Sync: ${label.text}`,
-    info.lastError === null ? null : info.lastError.split('\n')[0],
+    info.lastError === null || info.lastError === label.text ? null : info.lastError.split('\n')[0],
     view.click === 'sync' ? 'Click to sync now' : 'Click to open the output',
   ]
-    .filter((line) => line !== null)
+    .filter((line) => line !== null && line !== undefined)
+    .map((line) => line.replace(/\.\s*$/, ''))
     .join('. ')
 
   return (

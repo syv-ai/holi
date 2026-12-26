@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { communityPluginsSignature } from '@holi/shared'
 import {
   installedInfos,
-  readVaultSettings,
+  readDefaultAgent,
   remoteUrl,
   type MainPlugin,
 } from '../../../main/plugin-api'
@@ -69,7 +69,7 @@ export const communityMain: MainPlugin = {
         if (ctx.activationSignal.aborted) return null
         return { source: install.source, manifest, pin: row.pin, allow: row.agent.allow }
       },
-      provider: async (root) => (await readVaultSettings(root)).agentProvider,
+      provider: readDefaultAgent,
       launch: async (_owner, run) =>
         (await ctx.call(run.provider === 'codex' ? 'agent.job' : 'agent.launch', {
           ...run,

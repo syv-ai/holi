@@ -158,18 +158,32 @@ export async function prepareProductionClaude({
     installation,
     baselineSha256,
   })
+  signal?.throwIfAborted()
   const config = join(
     await realpath(profile.profile),
     'agent-config',
     'holi-production-alpha-1741b2e0',
   )
+  signal?.throwIfAborted()
   const processBinding = await prepareClaudeProcessBinding({
     root,
     executable: staged.executable,
     profile: profile.profile,
     config,
   })
-  const transport = await prepareProductionModelTransport({ port, completion, completionFixture })
+  signal?.throwIfAborted()
+  const transport = await prepareProductionModelTransport({
+    port,
+    completion,
+    completionFixture,
+    signal,
+  })
+  try {
+    signal?.throwIfAborted()
+  } catch (error) {
+    await transport.close()
+    throw error
+  }
   const fixtureEnv = {
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
