@@ -255,8 +255,12 @@ exposing a receipt or error. Only explicit completion with the same review objec
 use the resulting receipt. The shell never restores this authority from an inspection
 or after restart. A new review, inspection refresh, sync, vault switch, disposal or
 settlement attempt retires it. Recovery operations block each other, sync and vault
-switches until the coordinator settles. Dismissing an inspection during the busy
-notification prevents abort and completion. Detaching the editor at that point
+switches until the coordinator settles. Abort and completion accept a confirmation
+signal. A pre-cancelled attempt leaves the editor and consent intact. Once admitted,
+the attempt revokes both. Dismissing the inspection or cancelling confirmation during
+the busy notification prevents dispatch. After dispatch, cancelling confirmation
+cannot undo the mutation or hide its outcome. Detaching the editor during the busy
+notification
 prevents opening or saving it. The shell checks attachment again after the idle
 notification before returning an editor or reporting an open failure. A detached or
 replaced request returns null even if opening failed. Detachment does not cancel work

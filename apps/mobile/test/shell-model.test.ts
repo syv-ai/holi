@@ -924,6 +924,74 @@ describe('mobile shell model', () => {
     expect(await shell.inspectRetainedMerge()).toEqual(inspection)
   })
 
+  it.each(['abort', 'completion'] as const)(
+    'consumes consent without dispatch when %s is cancelled while becoming busy',
+    async (operation) => {
+      const { shell, coordinator, inspection, review, publish, completeMerge } =
+        await completionShell()
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+      const settle = (signal: AbortSignal) =>
+        operation === 'abort'
+          ? shell.abortRetainedMerge(inspection, signal)
+          : shell.completeRetainedMerge(review, metadata, signal)
+      const view = new AbortController()
+      publish.mockImplementation((state) => {
+        if (state.recoveryRunning) view.abort()
+      })
+      expect(await settle(view.signal)).toBe(false)
+      expect(shell.getState().recoveryRunning).toBe(false)
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      expect(coordinator.abortMerge).not.toHaveBeenCalled()
+      expect(completeMerge).not.toHaveBeenCalled()
+      expect(await shell.reviewRetainedMerge(inspection)).not.toBeNull()
+      shell.dispose()
+    },
+  )
+
+  it('preserves acknowledged consent when either settlement is pre-cancelled', async () => {
+    const { shell, review, inspection } = await completionShell()
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    const view = new AbortController()
+    view.abort()
+    expect(await shell.abortRetainedMerge(inspection, view.signal)).toBe(false)
+    expect(await shell.completeRetainedMerge(review, metadata, view.signal)).toBe(false)
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(true)
+    shell.dispose()
+  })
+
+  it('keeps the editor until an abort attempt is admitted', async () => {
+    const { shell, inspection, open, publish } = await resolutionShell()
+    const editor = (await open())!
+    const view = new AbortController()
+    view.abort()
+    expect(await shell.abortRetainedMerge(inspection, view.signal)).toBe(false)
+    editor.change('still attached')
+    const next = new AbortController()
+    publish.mockImplementation((state) => {
+      if (state.recoveryRunning) next.abort()
+    })
+    expect(await shell.abortRetainedMerge(inspection, next.signal)).toBe(false)
+    expect(() => editor.getState()).toThrow('Resolution editor is detached')
+    shell.dispose()
+  })
+
+  it('reports a dispatched abort refusal even after confirmation detaches', async () => {
+    const { shell, coordinator, inspection } = await completionShell()
+    const gate = deferred<void>()
+    coordinator.abortMerge.mockReturnValueOnce(gate.promise)
+    const view = new AbortController()
+    const pending = shell.abortRetainedMerge(inspection, view.signal)
+    view.abort()
+    expect(shell.getState().recoveryRunning).toBe(true)
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    const refusal = new Error('newer work')
+    gate.reject(refusal)
+    await expect(pending).rejects.toBe(refusal)
+    expect(shell.getState().recoveryRunning).toBe(false)
+    expect(await shell.reviewRetainedMerge(inspection)).not.toBeNull()
+    shell.dispose()
+  })
+
   it('does not dispatch settlement after the busy notification dismisses its inspection', async () => {
     const { shell, coordinator, publish } = conflictShell()
     await shell.restore()
@@ -959,7 +1027,9 @@ describe('mobile shell model', () => {
       await hold.promise
       return finish()
     })
-    const pending = shell.completeRetainedMerge(review, metadata)
+    const view = new AbortController()
+    const pending = shell.completeRetainedMerge(review, metadata, view.signal)
+    view.abort()
     expect(shell.getState().recoveryRunning).toBe(true)
     expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
     expect(await shell.abortRetainedMerge(inspection)).toBe(false)
