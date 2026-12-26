@@ -225,8 +225,7 @@ test('requires a reserved Claude consent port matching the receipt endpoint', ()
   }
 })
 
-test('validates Claude consent paths and port before setup creates directories', async (t) => {
-  const parent = await temporaryRoot()
+async function loadClaudeSetup(t) {
   const { createServer } = await import('vite')
   const loader = await createServer({
     root: import.meta.dirname,
@@ -239,6 +238,51 @@ test('validates Claude consent paths and port before setup creates directories',
   const { runProductionClaudePrintSetup } = await loader.ssrLoadModule(
     '/production-claude-print-setup.ts',
   )
+  return runProductionClaudePrintSetup
+}
+
+test('stops setup after a drained PTY failure without writing consent evidence', async (t) => {
+  const parent = await temporaryRoot()
+  for (const [file, code] of Object.entries({
+    'apps/desktop/scripts/production-model-transport.mjs':
+      'export const prepareProductionModelTransport=async()=>({requests:[],endpoint:"http://127.0.0.1:42143",close:async()=>{}})',
+    'apps/desktop/src/plugins/agent/main/claude/config-dir.ts':
+      'import {mkdir} from "node:fs/promises";export async function ensureAgentConfigDir(base,remote){const dir=base+"/"+remote;await mkdir(dir,{recursive:true});return dir}',
+    'scripts/pi-native-tui-process.mjs':
+      'export async function startOwnedPty(){const close=Promise.resolve({drained:true,supervisorPid:11,anchorPid:12,nativePid:13,nativeExit:{code:0,signal:null},failure:""});return {output:Buffer.alloc(10),close:()=>close,write:async()=>{}}}',
+    'scripts/claude-native-tui-fixture.mjs':
+      'export const consentToSyntheticWorkspace=async()=>({confirmed:true,apiKeyApproved:true})',
+  })) {
+    const path = join(parent, file)
+    await mkdir(resolve(path, '..'), { recursive: true })
+    await writeFile(path, code)
+  }
+  const root = join(parent, 'runtime')
+  const evidence = join(parent, 'evidence')
+  const request = JSON.parse(JSON.stringify(consentRequest), (_, field) =>
+    typeof field === 'string' ? field.replace(runtime, root) : field,
+  )
+  const runSetup = await loadClaudeSetup(t)
+  await assert.rejects(
+    runSetup({ ...request, repository: parent, executable: join(parent, 'unused'), evidence }),
+    /Claude setup PTY failed/,
+  )
+  assert.deepEqual((await readdir(evidence)).sort(), [
+    'alpha-failed.json',
+    'alpha-transcript.base64',
+  ])
+  const failed = JSON.parse(await readFile(join(evidence, 'alpha-failed.json'), 'utf8'))
+  assert.equal(failed.ownership.failure, '')
+  assert.equal(
+    await readFile(join(evidence, 'alpha-transcript.base64'), 'utf8'),
+    Buffer.alloc(10).toString('base64'),
+  )
+  await assert.rejects(access(request.beta.clone), { code: 'ENOENT' })
+})
+
+test('validates Claude consent paths and port before setup creates directories', async (t) => {
+  const parent = await temporaryRoot()
+  const runProductionClaudePrintSetup = await loadClaudeSetup(t)
   for (const suffix of ['\0other', '\ud800', '\udc00', '�', '🌍']) {
     const root = join(parent, 'runtime' + suffix)
     const relocate = (value) =>

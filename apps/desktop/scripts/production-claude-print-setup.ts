@@ -145,7 +145,6 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
       })
       const inputs: unknown[] = []
       const decisions: unknown[] = []
-      let receipt: unknown
       try {
         const consent = await consentToSyntheticWorkspace({
           tui,
@@ -161,7 +160,8 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
         })
         assert(transport.requests.length === 0, 'Model traffic occurred during consent')
         const consentOutputBytes = tui.output.length
-        receipt = await tui.close()
+        const receipt = await tui.close()
+        if (Object.hasOwn(receipt, 'failure')) throw new Error('Claude setup PTY failed')
         const transcript = Buffer.from(tui.output).toString('base64')
         const result = {
           label,
@@ -180,7 +180,7 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
         await writeFile(join(evidence, `${label}-transcript.base64`), transcript, { mode: 0o600 })
         receipts.push(result)
       } catch (error) {
-        receipt = await tui
+        const receipt = await tui
           .close()
           .catch((closeError: unknown) => ({ cleanupError: String(closeError) }))
         await writeFile(
