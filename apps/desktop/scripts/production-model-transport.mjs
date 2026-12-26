@@ -381,12 +381,12 @@ export async function prepareProductionModelTransport({
             ? [expected?.prompt]
             : [completion.turns[0].prompt, completion.turns[0].reply, expected?.prompt]
         if (claude) {
-          const boundedType = (value) =>
-            typeof value === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(value) ? value : 'other'
+          const diagnosticRole = (role) =>
+            ['user', 'assistant', 'system'].includes(role) ? role : 'other'
           const blocks = (value) =>
             Array.isArray(value)
               ? value.slice(0, 64).map((block) => ({
-                  type: boundedType(block?.type),
+                  type: block?.type === 'text' ? 'text' : 'other',
                   textLength: typeof block?.text === 'string' ? block.text.length : null,
                 }))
               : null
@@ -403,7 +403,7 @@ export async function prepareProductionModelTransport({
             modelType: body?.model === null ? 'null' : typeof body?.model,
             maxTokensType: body?.max_tokens === null ? 'null' : typeof body?.max_tokens,
             roles: Array.isArray(conversation)
-              ? conversation.slice(0, 32).map((item) => boundedType(item?.role))
+              ? conversation.slice(0, 32).map((item) => diagnosticRole(item?.role))
               : null,
             messageCount: Array.isArray(conversation) ? conversation.length : null,
             userContent: userItems.map((item) => ({
