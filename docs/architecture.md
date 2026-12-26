@@ -206,11 +206,13 @@ active remote, branch and retained merge identity; selection changes and sync in
 in-flight evidence. These reads do not flush drafts or commit changes. The shell model
 requires the current inspection object for review or explicit abort. Review returns the
 coordinator's exact inventory and omissions. A separate acknowledgment consumes that
-review once, even on refusal. A new review, inspection refresh, sync, vault switch or
-abort retires the previous review. Recovery operations block each other, sync and vault
-switches until the coordinator settles. Acknowledgment neither completes nor publishes
-the merge. Abort refusal preserves the inspection; successful abort clears the conflict
-without claiming synchronization. The coordinator's
+review once, even on refusal. Only explicit completion with the same review object can
+use the resulting receipt. The shell never restores this authority from an inspection
+or after restart. A new review, inspection refresh, sync, vault switch, disposal or
+settlement attempt retires it. Recovery operations block each other, sync and vault
+switches until the coordinator settles. Refused completion or abort preserves the
+inspection but requires fresh review before completion. Success clears the conflict
+locally without pushing or claiming synchronization. The coordinator's
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
 base, ours and theirs stages are present and same-path regular text, and working bytes
 match ours or an exactly verified body publication. It checks each immutable stage and
