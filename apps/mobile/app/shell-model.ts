@@ -112,7 +112,13 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   let currentInspection: RetainedMergeInspection | undefined
   let resolutionGeneration = 0
   let currentReview: RetainedMergeReview | undefined
+  let reviewGeneration = 0
   let acknowledgedReview: { review: RetainedMergeReview; acknowledgmentId: string } | undefined
+  const invalidateReview = () => {
+    ++reviewGeneration
+    currentReview = undefined
+    acknowledgedReview = undefined
+  }
   const switchBusy = () =>
     openingVault || state.acquisitionLoading || state.syncRunning || state.recoveryRunning
   const copyMerge = (merge: RetainedMergeInspection): RetainedMergeInspection =>
@@ -197,8 +203,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   const invalidateMergeInspection = () => {
     revokeResolutionEditor()
     currentInspection = undefined
-    currentReview = undefined
-    acknowledgedReview = undefined
+    invalidateReview()
     mergeGeneration++
     state = {
       ...state,
@@ -362,22 +367,33 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       return null
     return deps.syncFor?.(selection)
   }
-  const reviewRetainedMerge = async (inspection: RetainedMergeInspection) => {
+  const reviewRetainedMerge = async (inspection: RetainedMergeInspection, signal?: ShellSignal) => {
     const coordinator = recoveryFor(inspection)
-    if (!coordinator) return null
+    if (!coordinator || signal?.aborted) return null
     const mergeId = inspection.id
-    currentReview = undefined
-    acknowledgedReview = undefined
+    invalidateReview()
+    const request = reviewGeneration
+    const attached = () =>
+      !disposed &&
+      !signal?.aborted &&
+      request === reviewGeneration &&
+      inspection === currentInspection
+    let review: RetainedMergeReview | undefined
+    let failure: { error: unknown } | undefined
     try {
       setRecoveryRunning(true)
-      if (disposed || inspection !== currentInspection) return null
-      const review = await coordinator.reviewMerge(mergeId)
-      if (disposed || inspection !== currentInspection || review.mergeId !== mergeId) return null
-      currentReview = review
+      if (!attached()) return null
+      review = await coordinator.reviewMerge(mergeId)
+    } catch (error) {
+      failure = { error }
     } finally {
       setRecoveryRunning(false)
     }
-    return currentReview ?? null
+    if (!attached()) return null
+    if (failure) throw failure.error
+    if (review?.mergeId !== mergeId) return null
+    currentReview = review
+    return review
   }
   const acknowledgeRetainedMerge = async (review: RetainedMergeReview) => {
     if (!currentReview || review !== currentReview || review.mergeId !== currentInspection?.id)
@@ -403,8 +419,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const settleRetainedMerge = async (operation: () => Promise<unknown>) => {
     const inspection = currentInspection
-    currentReview = undefined
-    acknowledgedReview = undefined
+    invalidateReview()
     ++mergeGeneration
     state = { ...state, pendingMergeSide: undefined }
     revokeResolutionEditor()
@@ -466,8 +481,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         change(source) {
           assertAttached()
           if (switchBusy()) throw new Error('Recovery operation in progress')
-          currentReview = undefined
-          acknowledgedReview = undefined
+          invalidateReview()
           handle.change(source)
         },
         async save() {
