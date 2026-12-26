@@ -1,4 +1,5 @@
 import {
+  ICONS_FILE,
   PLUGINS_FILE,
   PLUGINS_LOCAL_FILE,
   SETTINGS_FILE,
@@ -7,14 +8,26 @@ import {
   THEME_LOCAL_FILE,
   parseSettingsText,
   parseVaultTheme,
+  withIcon,
 } from '@holi/shared'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ensureSeeded } from '../src/main/vault/seed/seed'
 import { writeVaultSettings } from '../src/main/vault/settings'
+import { updateSettingsFile } from '../src/main/vault/settings-file'
 import { resetVaultTheme, writeVaultTheme } from '../src/main/vault/theme'
 import { createDeliveredLog } from '../src/plugins/tasks/main/reminders/delivered-log'
 
@@ -172,6 +185,35 @@ describe('a settings file Holi cannot read', () => {
     const saved = parseSettingsText(await textOf(file))
     expect(saved.keep).toBe('me')
     expect(Object.keys(saved)).toHaveLength(2)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('a settings file behind a link', () => {
+  const writers: Writer[] = [
+    ...yamlWriters,
+    ...themeWriters.filter(({ name }) => name !== 'a theme reset'),
+    {
+      name: 'an icon',
+      file: ICONS_FILE,
+      write: () => updateSettingsFile(root, ICONS_FILE, (text) => withIcon(text, 'a.md', '🌱')),
+    },
+  ]
+
+  it.each(
+    writers.flatMap((writer) => [
+      { ...writer, link: writer.file, target: 'elsewhere' },
+      { ...writer, link: '.holi/settings', target: `elsewhere/${basename(writer.file)}` },
+    ]),
+  )('is left as it is by $name when $link is a link', async ({ link, target, ...writer }) => {
+    const text = writer.file.endsWith('.css') ? `${HALF_TYPED_CSS}}\n` : 'keep: me\n'
+    await mkdir(dirname(at(target)), { recursive: true })
+    await writeFile(at(target), text)
+    await rm(at(link), { recursive: true, force: true })
+    await symlink(at('elsewhere'), at(link))
+    const refusal = await attempt(writer.write)
+    expect(refusal).toEqual(refusalOf(writer, 'linked'))
+    expect(await textOf(target)).toBe(text)
+    expect((await lstat(at(link))).isSymbolicLink()).toBe(true)
   })
 })
 
@@ -355,19 +397,6 @@ describe('writes to one settings file at the same time', () => {
       reason: 'unreadable',
     })
     expect(await readFile(at(SETTINGS_FILE))).toEqual(bytes)
-  })
-
-  it('refuses a settings symlink without changing its target', async () => {
-    const outside = join(root, 'outside.yaml')
-    await writeFile(outside, 'dailyNotes: true\n')
-    await symlink(outside, at(SETTINGS_FILE))
-    await expect(
-      writeVaultSettings(root, { committed: { dailyNotes: false } }),
-    ).rejects.toMatchObject({
-      file: SETTINGS_FILE,
-      reason: 'unreadable',
-    })
-    expect(await textOf('outside.yaml')).toBe('dailyNotes: true\n')
   })
 
   it('keeps every theme token set at once', async () => {
