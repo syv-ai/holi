@@ -672,6 +672,14 @@ test('Claude completion is one strictly scoped local Messages turn', async () =>
       stream: true,
       messages: [{ role: 'user', content: 'local background prompt' }],
     }
+    for (const messages of [[], [{ role: 'system', content: 'context' }]]) {
+      const empty = await sendResume(transport.port, {
+        path: '/v1/messages',
+        body: { ...requestBody, messages },
+      })
+      assert.equal(empty.status, 400)
+      assert.equal(transport.requests.at(-1).claudeRequestShape.predicates.exactPrompt, false)
+    }
     const unknownMetadata = await sendResume(transport.port, {
       path: '/v1/messages',
       body: {
@@ -800,6 +808,12 @@ test('Claude completion is withheld until explicitly released and cannot be repl
     assert.equal(transport.completedCount, 1)
     assert.equal(transport.validationOutcome, 'complete')
     assert.equal((await sendResume(transport.port, { path: '/v1/messages', body })).status, 400)
+    body.messages[0].content = 'undefined'
+    assert.equal((await sendResume(transport.port, { path: '/v1/messages', body })).status, 400)
+    assert.equal(
+      transport.requests.at(-1).claudeRequestShape.userContent[0].containsExpectedPrompt,
+      false,
+    )
     body.messages[0].content = 'extra prompt'
     assert.equal((await sendResume(transport.port, { path: '/v1/messages', body })).status, 400)
   } finally {
@@ -838,6 +852,11 @@ test('Claude accepts one trailing native text context and the exact beta route a
       'native answer',
     )
     assert.equal(transport.requests[0].claudeRequestShape.predicates.betaRouteAlias, true)
+    assert.equal(transport.requests[0].claudeRequestShape.predicates.exactPrompt, true)
+    assert.equal(
+      transport.requests[0].claudeRequestShape.userContent[0].containsExpectedPrompt,
+      true,
+    )
   } finally {
     await transport.close()
   }

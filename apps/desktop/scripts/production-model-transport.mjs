@@ -416,6 +416,7 @@ export async function prepareProductionModelTransport({
               blocks: blocks(item.content),
               exactExpectedPrompt: textOf(item.content) === expectedPrompt,
               containsExpectedPrompt:
+                expectedPrompt !== undefined &&
                 typeof textOf(item.content) === 'string' &&
                 textOf(item.content).includes(expectedPrompt),
             })),
@@ -448,8 +449,9 @@ export async function prepareProductionModelTransport({
                       )),
                 ),
               exactPrompt:
-                Array.isArray(conversation) &&
-                conversation.every((item, index) => textOf(item?.content) === expectedText[index]),
+                expectedPrompt !== undefined &&
+                conversation?.length === 1 &&
+                textOf(conversation[0]?.content) === expectedPrompt,
               systemShape:
                 body?.system === undefined ||
                 typeof body.system === 'string' ||
