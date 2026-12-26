@@ -18,7 +18,7 @@ const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
-  const contexts = new Set()
+  const launchCounts = new Map()
   const policies = new Set()
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
@@ -177,13 +177,18 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     )
       throw new Error(`Incomplete active-response interruption evidence for ${key}`)
     const policy = posix.normalize(argv[1])
-    if (contexts.has(launch.contextIndex) || policies.has(policy))
+    if (launchCounts.has(launch.contextIndex) || policies.has(policy))
       throw new Error('Reused Pi interruption context')
-    contexts.add(launch.contextIndex)
+    launchCounts.set(launch.contextIndex, receipt.held.launchCount)
     policies.add(policy)
     seen.add(key)
   }
   if (seen.size !== expected.size) throw new Error('Missing active-response interruption receipt')
+  const ordered = [...launchCounts].sort(([a], [b]) => a - b)
+  for (let i = 1; i < ordered.length; i++) {
+    if (ordered[i][1] - ordered[i - 1][1] < 2)
+      throw new Error('Inconsistent Pi interruption launch count')
+  }
   return receipts
 }
 

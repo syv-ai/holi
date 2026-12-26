@@ -216,6 +216,18 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
 
+for (const increment of [-1, 0, 1, 2]) {
+  test(`checks a Pi launch count change of ${increment} between interruption cases`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[3]
+    for (const stage of [held, interrupted, recovery])
+      stage.launchCount = receipts[1].held.launchCount + increment
+    const validate = () => validateActiveResponseInterruptionReceipts(receipts)
+    if (increment === 2) assert.doesNotThrow(validate)
+    else assert.throws(validate, /launch count/)
+  })
+}
+
 test('rejects a Pi context slot reused across interruption cases', () => {
   const receipts = interruptionMatrix()
   const { held, interrupted, recovery } = receipts[3]
