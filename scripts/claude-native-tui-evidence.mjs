@@ -44,6 +44,24 @@ function validNativeExit(exit) {
     : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
 }
 
+function completeProcessCoverage(processes) {
+  const required = new Set([
+    'containment',
+    'version',
+    'help',
+    'tui',
+    'agents-help',
+    'listing-initial',
+  ])
+  const listings = processes.length - required.size
+  if (listings < checkpointStages.length || listings > 12) return false
+  for (let i = 1; i <= listings; i++) required.add('listing-' + i)
+  for (const process of processes) {
+    if (!required.delete(process?.label)) return false
+  }
+  return required.size === 0
+}
+
 function validFixture(fixture) {
   const { firstPrompt, cancellation, recovery } = fixture?.postConsent ?? {}
   const cleanup = fixture?.cleanup
@@ -79,7 +97,7 @@ function validFixture(fixture) {
     cleanup.listener.port > 65535 ||
     Object.hasOwn(cleanup, 'error') ||
     !Array.isArray(cleanup.processes) ||
-    cleanup.processes.length === 0 ||
+    !completeProcessCoverage(cleanup.processes) ||
     cleanup.processes.some(
       (process) =>
         !process ||
@@ -115,15 +133,14 @@ function validFixture(fixture) {
   )
     return false
   const [a, b, resumed] = checkpoints
-  const tui = cleanup.processes.filter((process) => process.label === 'tui')
+  const tui = cleanup.processes.find((process) => process.label === 'tui')
   return (
     firstPrompt.outputOffset <= cancellation.outputOffset &&
     cancellation.outputOffset < recovery.outputOffset &&
     recovery.outputOffset <= a.outputEpoch &&
-    tui.length === 1 &&
     checkpoints.every(
       (checkpoint, index) =>
-        checkpoint.processId === tui[0].nativePid &&
+        checkpoint.processId === tui.nativePid &&
         checkpoint.terminal === a.terminal &&
         checkpoint.outputEpoch <= fixture.output.bytes &&
         isDeepStrictEqual(checkpoint, fixture.navigation[['first', 'second', 'resumed'][index]]),

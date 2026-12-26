@@ -46,7 +46,51 @@ test('admits a nonzero byte exit and a closed listener at the upper port limit',
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
 })
 
+function withListings(count) {
+  const fixture = structuredClone(fixtureReceipt)
+  const processes = fixture.cleanup.processes
+  const first = processes.find((p) => p.label === 'listing-1')
+  for (let i = 4; i <= count; i++) {
+    processes.push({
+      ...first,
+      label: 'listing-' + i,
+      supervisorPid: 20000 + i * 3,
+      anchorPid: 20001 + i * 3,
+      nativePid: 20002 + i * 3,
+    })
+  }
+  return fixture
+}
+
+test('admits reordered cleanup through the final allowed listing retry', () => {
+  const fixture = withListings(12)
+  fixture.cleanup.processes.reverse()
+  for (const capture of captures) assert.equal(admit(capture, fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+})
+
 const invalidFixtures = {
+  'only the interactive process': (f) => {
+    f.cleanup.processes = f.cleanup.processes.filter((p) => p.label === 'tui')
+  },
+  'a missing containment probe': (f) => {
+    f.cleanup.processes = f.cleanup.processes.filter((p) => p.label !== 'containment')
+  },
+  'a duplicate discovery process': (f) => {
+    f.cleanup.processes.find((p) => p.label === 'help').label = 'agents-help'
+  },
+  'an unknown process instead of initial discovery': (f) => {
+    f.cleanup.processes.find((p) => p.label === 'listing-initial').label = 'other'
+  },
+  'too few ownership listings': (f) => {
+    f.cleanup.processes = f.cleanup.processes.filter((p) => p.label !== 'listing-3')
+  },
+  'a gap in listing retries': (f) => {
+    f.cleanup.processes.find((p) => p.label === 'listing-2').label = 'listing-4'
+  },
+  'more than twelve listings': (f) => {
+    f.cleanup.processes = withListings(13).cleanup.processes
+  },
   'a wildcard listener': (f) => {
     f.cleanup.listener.host = '0.0.0.0'
   },
