@@ -528,15 +528,6 @@ export async function runProductionInboxScenario({
     )
     terminalId = terminal.id
     result.terminalId = terminalId
-    if (native.processBinding && native.provider !== 'claude') {
-      nativeIdentity = await native.processBinding.bind({
-        ppid: inspect.pid,
-        cwd: alpha.clone,
-        ...(native.provider === 'claude' ? {} : { conversation: session.conversationId }),
-        signal,
-      })
-      result.nativeIdentity = nativeIdentity
-    }
     if (native.provider === 'claude') {
       await click('actual Claude session in Sessions sidebar', {
         selector: `[data-agents-sidebar] section[aria-label="Sessions"] button[data-session-card=${JSON.stringify(`agent:${sessionId}`)}]`,
@@ -590,16 +581,17 @@ export async function runProductionInboxScenario({
         ? 'visible native Claude sign-in prompt with focused xterm'
         : 'visible native folder-trust prompt with focused xterm',
     )
-    if (native.provider === 'claude' && native.processBinding) {
+    if (native.processBinding) {
       nativeIdentity = await ui.untilDeadline(
         () =>
           native.processBinding.bind({
             ppid: inspect.pid,
             cwd: alpha.clone,
+            ...(native.provider === 'pi' ? { conversation: session.conversationId } : {}),
             signal,
           }),
         performance.now() + waitMs,
-        'Claude native process identity after observable prompt',
+        'native process identity after observable prompt',
       )
       result.nativeIdentity = nativeIdentity
     }
@@ -978,6 +970,9 @@ export async function runProductionInboxScenario({
       surface = `${pane} [data-session-terminal=${JSON.stringify(terminalId)}]`
       nativeIdentity = undefined
       if (native.provider === 'pi') {
+        await wait('resumed Pi folder-trust selector', async () =>
+          normalize(await rows()).includes('Trust project folder?'),
+        )
         nativeIdentity = await native.processBinding.bind({
           ppid: inspect.pid,
           cwd: alpha.clone,
@@ -1006,9 +1001,6 @@ export async function runProductionInboxScenario({
       await wait('resumed native editor focus', async () => focused())
       assert.equal(await countTabs(), 1)
       if (native.provider === 'pi') {
-        await wait('resumed Pi folder-trust selector', async () =>
-          normalize(await rows()).includes('Trust project folder?'),
-        )
         await key('Escape', 'Escape', 27)
         await wait('resumed Pi editor after trust decision', async () =>
           normalize(await rows()).includes('Use /trust to save a trust decision'),
