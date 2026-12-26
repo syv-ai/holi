@@ -1984,7 +1984,7 @@ NSDictionary *HGIReadRetainedMergeSide(HoliNativeGit *native, NSString *root, NS
       if (rc) { HGIFailure(readError,@"Recorded merge object is unavailable"); return nil; }
       if (git_blob_rawsize(blob) > 16 * 1024 * 1024) { git_blob_free(blob); HGIFailure(readError,@"Recorded merge side exceeds the byte budget"); return nil; }
       NSData *data = [NSData dataWithBytes:git_blob_rawcontent(blob) length:git_blob_rawsize(blob)];
-      NSDictionary *result = @{ @"present":@YES, @"bytes":[data base64EncodedStringWithOptions:0],
+      NSDictionary *result = @{ @"present":@YES, @"path":entry[@"path"], @"bytes":[data base64EncodedStringWithOptions:0],
         @"mode":entry[@"mode"], @"oid":entry[@"oid"] };
       git_blob_free(blob);
       return result;
