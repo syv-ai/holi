@@ -108,7 +108,6 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   let recoveryRunning = false
   let disposed = false
   let currentInspection: RetainedMergeInspection | undefined
-  const inspectionAuthority = new WeakMap<object, { generation: number; fingerprint: string }>()
   let currentResolutionEditor: RetainedResolutionEditor | undefined
   let resolutionGeneration = 0
   let currentReview: RetainedMergeReview | undefined
@@ -310,13 +309,8 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         retainedMerge: merge ? copyMerge(merge) : undefined,
         retainedMergeLoading: false,
       }
-      currentInspection = merge ? copyMerge(merge) : undefined
-      const inspected = currentInspection ? copyMerge(currentInspection) : null
-      if (inspected) {
-        const authority = { generation: request, fingerprint: JSON.stringify(inspected) }
-        inspectionAuthority.set(inspected, authority)
-        if (currentInspection) inspectionAuthority.set(currentInspection, authority)
-      }
+      const inspected = merge ? copyMerge(merge) : null
+      currentInspection = inspected ?? undefined
       emit()
       return inspected
     } catch {
@@ -331,20 +325,6 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       return null
     }
   }
-  const inspectionIsCurrent = (inspection: RetainedMergeInspection | undefined) => {
-    if (!inspection) return false
-    const authority = inspectionAuthority.get(inspection)
-    return (
-      !!authority &&
-      authority.generation === mergeGeneration &&
-      authority.fingerprint === JSON.stringify(inspection) &&
-      !!currentInspection &&
-      JSON.stringify(currentInspection) === authority.fingerprint &&
-      inspection.id === state.retainedMerge?.id &&
-      !!state.vault &&
-      selectionKey(inspection) === selectionKey(state.vault)
-    )
-  }
   const recoveryFor = (inspection: RetainedMergeInspection | undefined) => {
     const selection = state.vault
     if (
@@ -352,7 +332,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       disposed ||
       state.vaultLoading ||
       switchBusy() ||
-      !inspectionIsCurrent(inspection)
+      !inspection ||
+      inspection !== currentInspection ||
+      inspection.id !== state.retainedMerge?.id ||
+      selectionKey(inspection) !== selectionKey(selection)
     )
       return null
     return deps.syncFor?.(selection)
@@ -366,7 +349,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     recoveryRunning = true
     try {
       const review = await coordinator.reviewMerge(mergeId)
-      if (disposed || !inspectionIsCurrent(inspection) || review.mergeId !== mergeId) return null
+      if (disposed || inspection !== currentInspection || review.mergeId !== mergeId) return null
       currentReview = review
       return review
     } finally {
@@ -401,8 +384,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     acknowledgedReview = undefined
     recoveryRunning = true
     ++mergeGeneration
-    const authority = currentInspection && inspectionAuthority.get(currentInspection)
-    if (authority) authority.generation = mergeGeneration
+    revokeResolutionEditor()
     try {
       await operation()
       if (disposed) return false
@@ -434,16 +416,16 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   ): Promise<RetainedResolutionEditor | null> => {
     const coordinator = recoveryFor(inspection)
     if (!coordinator) return null
-    const conflict = inspection.conflicts.find(
+    const conflict = state.retainedMerge?.conflicts.find(
       (item) => item.base?.path === path && item.ours?.path === path && item.theirs?.path === path,
     )
     if (!conflict) return null
     revokeResolutionEditor()
     const request = resolutionGeneration
-    const mergeId = currentInspection?.id
+    const mergeId = inspection.id
     recoveryRunning = true
     try {
-      const handle = await coordinator.openResolution(mergeId!, path)
+      const handle = await coordinator.openResolution(mergeId, path)
       if (
         disposed ||
         request !== resolutionGeneration ||
@@ -468,12 +450,14 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         },
         change(source) {
           assertAttached()
+          if (switchBusy()) throw new Error('Recovery operation in progress')
           currentReview = undefined
           acknowledgedReview = undefined
           handle.change(source)
         },
         async save() {
           assertAttached()
+          if (switchBusy()) throw new Error('Recovery operation in progress')
           recoveryRunning = true
           try {
             await handle.flush()
@@ -518,14 +502,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
     try {
       const value = await deps.syncFor(selection).readMergeSide(merge.id, path, side)
-      if (
-        disposed ||
-        request !== mergeGeneration ||
-        !currentInspection ||
-        currentInspection.id !== merge.id ||
-        state.retainedMerge?.id !== merge.id
-      )
-        return null
+      if (disposed || request !== mergeGeneration) return null
       state = { ...state, retainedMergeSide: { path, side, value: copySide(value) } }
       emit()
       return value
