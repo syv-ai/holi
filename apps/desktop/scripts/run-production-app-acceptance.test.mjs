@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { Readable } from 'node:stream'
 import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { constants, tmpdir } from 'node:os'
@@ -259,7 +259,35 @@ test('rejects setup when transport cleanup rejects with false after both vaults'
   await checkConsentFailure(t, 'cleanup', (reason) => reason === false)
 })
 
-async function checkConsentFailure(t, scenario, expectedError) {
+test('standalone setup emits completion only after both vaults and cleanup succeed', async () => {
+  for (const scenario of ['consent', 'cleanup', 'success']) {
+    const request = await consentFixture(scenario)
+    const child = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, 'production-claude-print-setup.ts')],
+      {
+        input: JSON.stringify(request),
+        encoding: 'utf8',
+        timeout: 15000,
+      },
+    )
+    assert.ifError(child.error)
+    if (scenario !== 'success') {
+      assert.equal(child.status, 1, child.stderr)
+      assert.equal(child.stdout, '')
+      continue
+    }
+    assert.equal(child.status, 0, child.stderr)
+    const receipt = JSON.parse(child.stdout)
+    assert.equal(receipt.outcome, 'complete')
+    assert.deepEqual(
+      receipt.receipts.map(({ label }) => label),
+      ['alpha', 'beta'],
+    )
+  }
+})
+
+async function consentFixture(scenario) {
   const parent = await temporaryRoot()
   for (const [file, code] of Object.entries({
     'apps/desktop/scripts/production-model-transport.mjs': `export const requests=[];export const prepareProductionModelTransport=async()=>({requests,endpoint:"http://127.0.0.1:42143",close:async()=>{
@@ -291,11 +319,14 @@ async function checkConsentFailure(t, scenario, expectedError) {
   const request = JSON.parse(JSON.stringify(consentRequest), (_, field) =>
     typeof field === 'string' ? field.replace(runtime, root) : field,
   )
+  return { ...request, repository: parent, executable: join(parent, 'unused'), evidence }
+}
+
+async function checkConsentFailure(t, scenario, expectedError) {
+  const request = await consentFixture(scenario)
+  const { evidence } = request
   const runSetup = await loadClaudeSetup(t)
-  await assert.rejects(
-    runSetup({ ...request, repository: parent, executable: join(parent, 'unused'), evidence }),
-    expectedError,
-  )
+  await assert.rejects(runSetup(request), expectedError)
   if (scenario === 'cleanup') {
     await access(join(evidence, 'beta-consent.json'))
     return
