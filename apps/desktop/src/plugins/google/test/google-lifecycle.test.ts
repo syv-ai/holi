@@ -158,10 +158,8 @@ async function rig(activation?: AbortSignal) {
   }
   install([{ info: { id: 'agent', label: 'Agent', default: true, builtIn: true } }, google])
   const registry = createCapabilityRegistry()
-  const activity = vi.fn()
   const host = createPluginHost({
     plugins: [google],
-    activity,
     registry,
     userData: dir,
     credentials: testCredentials,
