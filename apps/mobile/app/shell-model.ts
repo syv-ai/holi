@@ -143,7 +143,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       let text = ''
       for (let start = 0; start < bytes.length;) {
         let end = Math.min(start + 16384, bytes.length)
-        while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) {
+        while (end < bytes.length && (bytes[end]! & 0xc0) === 0x80) {
           if (--end === start) return { kind: 'binary' }
         }
         text += utf8Decode(bytes.subarray(start, end))
