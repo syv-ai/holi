@@ -162,6 +162,7 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
         const consentOutputBytes = tui.output.length
         const receipt = await tui.close()
         if (Object.hasOwn(receipt, 'failure')) throw new Error('Claude setup PTY failed')
+        assert(transport.requests.length === 0, 'Model traffic occurred during consent')
         const transcript = Buffer.from(tui.output).toString('base64')
         const result = {
           label,
