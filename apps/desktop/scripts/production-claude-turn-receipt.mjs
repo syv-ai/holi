@@ -1,0 +1,20 @@
+export function hasProductionClaudeTurnReceipt({
+  requests,
+  completedCount,
+  pendingCompletionCount,
+  validationOutcome,
+  cancelled,
+}) {
+  if (!Array.isArray(requests) || requests.length !== 1) return false
+  const [request] = requests
+  return (
+    request?.method === 'POST' &&
+    request.path === '/v1/messages' &&
+    request.completion === 'complete' &&
+    request.admitted === true &&
+    pendingCompletionCount === 0 &&
+    request.generation === (cancelled ? 'cancelled' : 'completed') &&
+    completedCount === (cancelled ? 0 : 1) &&
+    validationOutcome === (cancelled ? 'incomplete' : 'complete')
+  )
+}
