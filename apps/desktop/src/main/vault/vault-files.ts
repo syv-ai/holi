@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { constants, lstatSync, renameSync } from 'node:fs'
 import {
+  chmod,
   lstat,
   mkdir,
   open,
@@ -8,7 +9,6 @@ import {
   readdir,
   rename,
   rm,
-  stat,
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join, posix, relative, sep, win32 } from 'node:path'
@@ -62,7 +62,10 @@ export async function linkOnTheWay(root: string, rel: VaultRelPath): Promise<str
   let path = ''
   for (const segment of rel.split('/')) {
     path = path === '' ? segment : `${path}/${segment}`
-    const info = await lstat(join(root, path)).catch(() => null)
+    const info = await lstat(join(root, path)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
     if (info === null) return null
     if (info.isSymbolicLink()) return path
   }
@@ -79,8 +82,8 @@ export function isLinkedSync(root: string, rel: VaultRelPath): boolean {
     path = join(path, segment)
     try {
       if (lstatSync(path).isSymbolicLink()) return true
-    } catch {
-      return false
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ENOENT'
     }
   }
   return false
@@ -192,7 +195,7 @@ export async function writeAtomic(
   data: string | Uint8Array,
   assertCurrent?: () => void | Promise<void>,
   assertUnchanged?: () => void,
-  mode = 0o666,
+  requestedMode?: number,
 ): Promise<void> {
   const abs = absPathFor(root, rel)
   const tmp = tmpPathIn(dirname(abs))
@@ -201,8 +204,15 @@ export async function writeAtomic(
   let tempMayExist = false
   try {
     await assertCurrent?.()
+    const mode =
+      requestedMode ??
+      (await lstat(abs).then(
+        (replaced) => (replaced.isFile() ? replaced.mode & 0o777 : undefined),
+        () => undefined,
+      ))
     tempMayExist = true
     await writeFile(tmp, data, { mode })
+    if (mode !== undefined) await chmod(tmp, mode).catch(() => {})
     await assertCurrent?.()
     if (assertUnchanged === undefined) await rename(tmp, abs)
     else {
@@ -261,7 +271,10 @@ export async function carryFolder(
     if (entries === null) return
     await mkdir(dest, { recursive: true })
     for (const e of entries) {
-      const taken = await stat(join(dest, e.name)).catch(() => null)
+      const taken = await lstat(join(dest, e.name)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
       if (taken === null) await rename(join(src, e.name), join(dest, e.name))
       else if (e.isDirectory() && taken.isDirectory())
         await carry(join(src, e.name), join(dest, e.name))
@@ -276,8 +289,11 @@ export async function moveDocFile(
   from: VaultRelPath,
   to: VaultRelPath,
 ): Promise<void> {
+  await refuseLinked(root, to)
   const dest = absPathFor(root, to)
   await mkdir(dirname(dest), { recursive: true })
+  await refuseLinked(root, from)
+  await refuseLinked(root, to)
   await rename(absPathFor(root, from), dest)
 }
 

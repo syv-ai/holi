@@ -58,6 +58,7 @@ import { listContacts } from './people'
 import { GoogleReconnectRequiredError } from './session'
 import { meetingParams, type MeetingCreation } from './meeting-creation'
 import type { AgentConfirmation, ScheduledSends } from './scheduled-send'
+import type { Outgoing, SendQuestion } from './send-question'
 import type { HeldScheduledNotice, ScheduledSend } from '../shared/scheduled-send'
 import { cleanSearchSnippet } from './mail-text'
 import { fenceEvents, fenceThread, fenceThreads } from './untrusted'
@@ -145,6 +146,7 @@ export interface GoogleCapabilityDeps {
   dataFor(remote: string): Promise<GoogleData | null>
   dataForSession?(session: GoogleSession): GoogleData
   scheduledSends?: ScheduledSends
+  sendQuestion: SendQuestion
   settings: GoogleSettingsStore
   mailAttention?: {
     snapshot(): MailAttentionSnapshot
@@ -812,6 +814,8 @@ export function disposeGoogleCapabilities(capabilities: object): void {
   capabilityDisposers.get(capabilities)?.()
 }
 
+type OutgoingOf<P> = Outgoing | null | ((params: P) => Outgoing | null)
+
 export function googleCapabilities(deps: GoogleCapabilityDeps) {
   let connectFlow: LoopbackFlow | null = null
   let connectRemote: string | null = null
@@ -879,7 +883,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   }
 
   function accountCap<P extends object, R, const D extends readonly Door[]>(
-    definition: Capability<P, R> & { doors: D },
+    { outgoing, ...definition }: Capability<P, R> & { doors: D; outgoing: OutgoingOf<P> },
     readOnly = false,
   ) {
     return cap<P & AccountChoice, R, D>({
@@ -912,6 +916,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
         cliRequests.set(scoped, { ...owned, assertCurrent })
         assertCurrent()
+        const goesOut = typeof outgoing === 'function' ? outgoing(input as P) : outgoing
+        if (goesOut !== null) {
+          await deps.sendQuestion(ctx, goesOut)
+          assertCurrent()
+        }
         const result = await definition.run(scoped, input as P)
         if (readOnly) assertCurrent()
         return result
@@ -1364,6 +1373,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
 
     'google.agenda': accountCap(
       {
+        outgoing: null,
         doors: ['ui', 'cli', 'app'],
         appGrant: 'calendar',
         cli: {
@@ -1424,6 +1434,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
 
     'google.search': accountCap(
       {
+        outgoing: null,
         doors: ['ui', 'cli', 'app'],
         appGrant: 'mail',
         cli: {
@@ -1644,6 +1655,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
 
     'google.read': accountCap(
       {
+        outgoing: null,
         doors: ['cli'],
         cli: {
           args: ['id'],
@@ -1664,6 +1676,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     ),
 
     'google.mark-read': accountCap({
+      outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], flags: ['unread'], summary: 'mark a thread read (--unread: unread)' },
       params: (raw) => {
@@ -1827,6 +1840,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.star': accountCap({
+      outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], flags: ['off'], summary: 'star a thread (--off: unstar)' },
       params: (raw) => {
@@ -1856,6 +1870,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.archive': accountCap({
+      outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'archive a thread: out of the inbox, still in All Mail' },
       params: idParams,
@@ -1867,6 +1882,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.trash': accountCap({
+      outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: "move a thread to Gmail's trash (recoverable for 30 days)" },
       params: idParams,
@@ -1963,6 +1979,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.draft-read': accountCap({
+      outgoing: null,
       doors: ['cli'],
       cli: { args: ['id'], summary: 'read a draft as plain text' },
       params: (raw) => idParams(paramsObject(raw)),
@@ -2048,6 +2065,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.draft': accountCap({
+      outgoing: null,
       doors: ['cli'],
       cli: {
         args: [],
@@ -2095,6 +2113,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.send': accountCap({
+      outgoing: 'send',
       doors: ['ui', 'cli'],
       cli: {
         args: [],
@@ -2241,6 +2260,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.reply': accountCap({
+      outgoing: 'reply',
       doors: ['cli'],
       cli: {
         args: ['thread'],
@@ -2515,6 +2535,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.schedule': accountCap({
+      outgoing: null,
       doors: ['ui', 'cli'],
       cli: {
         args: [],
@@ -2539,6 +2560,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.reschedule': accountCap({
+      outgoing: null,
       doors: ['ui', 'cli'],
       cli: {
         args: ['id'],
@@ -2561,6 +2583,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.unschedule': accountCap({
+      outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'delete an event nobody else is invited to' },
       params: idParams,
@@ -2571,6 +2594,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.respond': accountCap({
+      outgoing: 'respond',
       doors: ['cli', 'ui'],
       cli: {
         args: ['id'],
@@ -2608,6 +2632,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.api': accountCap({
+      outgoing: ({ kind }) => (kind === 'reaches-others' ? 'api' : null),
       doors: ['cli'],
       cli: {
         args: ['method', 'path'],

@@ -1,10 +1,11 @@
 import { join } from 'node:path'
-import { PLUGIN_COMMANDS_DIR, vaultRelPath } from '@holi/shared'
+import { PLUGIN_COMMANDS_DIR, RUN_ASK_RULES, vaultRelPath, type RunPermissions } from '@holi/shared'
 import {
   delimiterFor,
   execProgram,
   isLinkedSync,
   isRunnable,
+  JOB_ENV,
   nodeFallbackDir,
   resolveBin,
   toolPath,
@@ -18,8 +19,11 @@ export interface AgentEnvOpts {
   binDir?: string | null
   commandsDir?: string | null
   configDir?: string | null
+  job?: string
   platform?: NodeJS.Platform
 }
+
+const HOLI_OWNED_ENV = new Set(['HOLI_BIN', JOB_ENV])
 
 export function buildAgentEnv(
   base: NodeJS.ProcessEnv,
@@ -43,14 +47,14 @@ export function buildAgentEnv(
   delete env.HOLI_BRIDGE_TOKEN
   for (const key of Object.keys(env)) {
     if (
-      key === 'HOLI_BIN' ||
-      ((opts.platform ?? process.platform) === 'win32' && key.toUpperCase() === 'HOLI_BIN')
+      HOLI_OWNED_ENV.has((opts.platform ?? process.platform) === 'win32' ? key.toUpperCase() : key)
     )
       delete env[key]
   }
   delete env.CLAUDE_CONFIG_DIR
   if (opts.configDir) env.CLAUDE_CONFIG_DIR = opts.configDir
   if (opts.binDir) env.HOLI_BIN = join(opts.binDir, 'holi')
+  if (opts.job) env[JOB_ENV] = opts.job
   const platform = opts.platform ?? process.platform
   return withPath(
     env,
@@ -73,8 +77,8 @@ export function bindAgentBinEnv(
 ): Record<string, string> {
   const env = { ...base }
   for (const key of Object.keys(env)) {
-    if (key === 'HOLI_BIN' || (platform === 'win32' && key.toUpperCase() === 'HOLI_BIN'))
-      delete env[key]
+    const normalized = platform === 'win32' ? key.toUpperCase() : key
+    if (normalized === 'HOLI_BIN' || normalized === JOB_ENV) delete env[key]
   }
   if (!binDir) return env
   env.HOLI_BIN = join(binDir, 'holi')
@@ -163,6 +167,7 @@ interface StartBgOptions {
   deny?: readonly string[]
   appendSystemPrompt?: string
   mcpConfig?: string
+  permissions?: RunPermissions
 }
 
 const MAX_NAME = 60
@@ -190,6 +195,14 @@ export function parseBackgrounded(stdout: string, retained = false): string | nu
     id = candidate
   }
   return id
+}
+
+const ASK_RULE_ARGS = ['--settings', JSON.stringify({ permissions: { ask: RUN_ASK_RULES } })]
+
+const PERMISSION_ARGS: Record<RunPermissions, readonly string[]> = {
+  asking: ['--permission-mode', 'default', ...ASK_RULE_ARGS],
+  guarded: ASK_RULE_ARGS,
+  unguarded: [],
 }
 
 function promptArgs(prompt: string | undefined): string[] {
@@ -424,13 +437,26 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
     stop: (target, id) => action(target, ['stop', id]),
     respawn: (target, id) => action(target, ['respawn', id]),
     rm: (target, id) => action(target, ['rm', id]),
-    startBg(target, { name, prompt, model, allow = [], deny = [], appendSystemPrompt, mcpConfig }) {
+    startBg(
+      target,
+      {
+        name,
+        prompt,
+        model,
+        allow = [],
+        deny = [],
+        appendSystemPrompt,
+        mcpConfig,
+        permissions = 'unguarded',
+      },
+    ) {
       const label = sessionName(name)
       return start(target, [
         '--bg',
         ...(model === undefined ? [] : ['--model', model]),
         ...(appendSystemPrompt === undefined ? [] : ['--append-system-prompt', appendSystemPrompt]),
         ...(mcpConfig === undefined ? [] : [`--mcp-config=${mcpConfig}`]),
+        ...PERMISSION_ARGS[permissions],
         ...allow.map((rule) => `--allowedTools=${rule}`),
         ...deny.map((rule) => `--disallowedTools=${rule}`),
         ...(label === null

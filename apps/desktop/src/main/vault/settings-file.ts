@@ -30,7 +30,7 @@ const READABLE = {
 
 type SettingsFile = keyof typeof READABLE
 
-type SettingsFileFault = 'unparseable' | 'unreadable'
+type SettingsFileFault = 'linked' | 'unparseable' | 'unreadable'
 
 const deletingIt = (file: SettingsFile) =>
   isLocalOnlyPath(file)
@@ -38,6 +38,8 @@ const deletingIt = (file: SettingsFile) =>
     : 'delete it, which resets everything it sets for everyone who uses this vault'
 
 const FAULT_MESSAGE: Record<SettingsFileFault, (file: SettingsFile) => string> = {
+  linked: (file) =>
+    `${file} is a link or is in a linked folder, and Holi changes settings only in files that are in the vault themselves, so nothing was saved. Put a regular file or folder in place of the link and try again, or make the change by hand.`,
   unparseable: (file) =>
     `${file} has a mistake in it that Holi cannot read past, so nothing was saved and the file is as you left it. Correct it by hand, or ${deletingIt(file)}. Then try again.`,
   unreadable: (file) =>
@@ -61,10 +63,12 @@ function readForUpdate(root: string, file: SettingsFile): { text: string; bytes:
     const canonicalRoot = realpathSync(root)
     const relParent = dirname(file)
     const canonicalParent = exactPathSync(root, relParent)
-    if (canonicalParent !== join(canonicalRoot, relParent)) throw new Error('linked parent')
+    if (canonicalParent !== join(canonicalRoot, relParent))
+      throw new SettingsFileFaultError(file, 'linked')
     const abs = join(canonicalParent, file.slice(relParent.length + 1))
     try {
       const target = lstatSync(abs)
+      if (target.isSymbolicLink()) throw new SettingsFileFaultError(file, 'linked')
       if (!target.isFile() || exactPathSync(root, file) !== abs) throw new Error('unsafe target')
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
@@ -79,6 +83,7 @@ function readForUpdate(root: string, file: SettingsFile): { text: string; bytes:
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if (error instanceof SettingsFileFaultError) throw error
     throw new SettingsFileFaultError(file, 'unreadable', error)
   }
 }

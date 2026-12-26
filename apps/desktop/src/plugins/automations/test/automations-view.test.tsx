@@ -175,7 +175,7 @@ test('a rule being typed stays when its file stops being readable', async () => 
   const user = userEvent.setup()
   answers.list = FIXED
   const { store } = open('.holi/schedules/inbox.local.md')
-  await user.click(await screen.findByRole('button', { name: 'Asks for everything' }))
+  await user.click(await screen.findByRole('button', { name: 'No extra rules' }))
   await user.type(screen.getByRole('textbox', { name: 'Allowed without asking' }), 'Read')
 
   for (const answer of [FIXED, UNREAD]) {

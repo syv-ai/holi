@@ -57,6 +57,7 @@ export interface TurnRouteDeps {
     pending: number | null,
     pid?: number,
   ): void | Promise<string | null>
+  onAsked?(remote: string, id: string): void
   onStatus?(remote: string, id: string, status: unknown): void
   onConversation?(
     remote: string,
@@ -111,6 +112,7 @@ interface ProviderCapabilities {
   fenced?: 'sandbox' | 'folder'
   turns?: { routes(server: RouteServer, deps: TurnRouteDeps): () => void }
   documentContext?: boolean
+  asksFirst?: true
   vaultRun?: VaultRun
   status?: {
     contextPercent(status: unknown): number | null

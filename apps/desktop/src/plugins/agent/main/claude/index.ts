@@ -69,6 +69,7 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
     seed: claudeSeed,
     capabilities: {
       documentContext: true,
+      asksFirst: true,
       jobs: {
         command(run) {
           const configDir = configs.get(run.root)?.dir

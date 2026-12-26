@@ -8,7 +8,7 @@ const LINK_MODE = '120000'
 export interface StagedChanges {
   added: string[]
   modified: string[]
-  renamed: { from: string; to: string }[]
+  renamed: { from: string; to: string; linked?: true }[]
   deleted: string[]
 }
 
@@ -31,7 +31,8 @@ export async function stagedChanges(root: string): Promise<StagedChanges> {
       const from = fields[i + 1]
       const to = fields[i + 2]
       i += 2
-      if (from !== undefined && to !== undefined) changes.renamed.push({ from, to })
+      if (from !== undefined && to !== undefined)
+        changes.renamed.push(mode === LINK_MODE ? { from, to, linked: true } : { from, to })
       continue
     }
 

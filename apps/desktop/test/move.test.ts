@@ -25,6 +25,42 @@ async function vault(files: Record<string, string>): Promise<string> {
 const read = (root: string, rel: string) => readFile(join(root, rel), 'utf8')
 
 describe('moveNotes', () => {
+  it('does not overwrite an intermediate source when the last write fails', async () => {
+    const root = await vault({ 'a.md': 'A', 'b.md': 'B', 'folder/other.md': 'C' })
+    await expect(
+      moveNotes(
+        root,
+        [
+          { from: 'a.md', to: 'b.md' },
+          { from: 'b.md', to: 'folder' },
+        ],
+        { share: true },
+      ),
+    ).rejects.toThrow()
+    expect(await read(root, 'b.md')).toBe('B')
+    expect(await read(root, 'a.md')).toBe('A')
+  })
+
+  it('keeps the source when writing the destination fails', async () => {
+    const root = await vault({ 'a.md': 'A', 'folder/other.md': 'B' })
+    await expect(
+      moveNotes(root, [{ from: 'a.md', to: 'folder' }], { share: true }),
+    ).rejects.toThrow()
+    expect(await read(root, 'a.md')).toBe('A')
+  })
+
+  it('rejects a linked destination even with sharing consent', async () => {
+    const root = await vault({ 'a.md': 'A' })
+    const outside = join(root, 'other')
+    await mkdir(outside)
+    await symlink(outside, join(root, 'alias'))
+    await expect(
+      moveNotes(root, [{ from: 'a.md', to: 'alias/out.md' }], { share: true }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(await read(root, 'a.md')).toBe('A')
+    await expect(read(outside, 'out.md')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('refuses a note reached through a link, and moves nothing', async () => {
     const root = await vault({ 'a.md': 'A', 'real/note.md': 'note' })
     await symlink(join(root, 'real/note.md'), join(root, 'linked.md'))

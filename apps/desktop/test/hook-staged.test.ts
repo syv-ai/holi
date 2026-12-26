@@ -122,7 +122,7 @@ describe('stagedChanges', () => {
     expect(await stagedChanges(repo)).toEqual({
       added: [],
       modified: [],
-      renamed: [{ from: 'old.md', to: 'new.md' }],
+      renamed: [{ from: 'old.md', to: 'new.md', linked: true }],
       deleted: [],
     })
   })

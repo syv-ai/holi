@@ -52,6 +52,7 @@ The plugin boundary and capability rationale is recorded in
   the card, so c-card-7 keeps its composition.
 - **Archive** is `archived: true` in the app's `app.yaml`, written by main (`apps.archive`, UI
   door) with every other line and comment of the file kept; Unarchive removes the key. An
+  `app.yaml` that is a symbolic link, or sits under a linked folder, is refused and left as it is. An
   archived app leaves the surface's `instances`, so the Apps grid, the nav menu's Apps group and ⌘K
   no longer list it, and the Apps page lists it under an **Archived** toggle
   in its header, where its menu says Unarchive. It is still a finished app: the tree shows its

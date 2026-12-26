@@ -1,6 +1,6 @@
 import { atom, createStore } from 'jotai'
 import { flushAllBuffers, registerBuffer } from '@/lib/buffer-registry'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { tabKey } from '@/state/tab-descriptor'
 import { afterEach, describe, expect, it, vi } from 'vitest'

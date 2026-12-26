@@ -21,7 +21,7 @@ export interface InboxCapabilitiesDeps {
 
 const MAX_TITLE = 120
 const MAX_LINE = 400
-const NOTIFY_SESSION_ID = /^(?:[0-9a-f]{8}|[pj][0-9a-f]{12})$/
+const NOTIFY_SESSION_ID = /^(?:[0-9a-f]{8}|[pjr][0-9a-f]{12})$/
 
 function bounded(raw: Record<string, unknown>, key: string, max: number): string {
   const value = stringParam(raw, key).trim()
