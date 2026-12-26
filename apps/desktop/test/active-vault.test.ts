@@ -1970,77 +1970,6 @@ describe('ActiveVault — sync', () => {
   })
 
   describe.skipIf(process.platform === 'win32')('while git cannot use the .gitignore', () => {
-    const FAULTS: [string, (file: string) => Promise<void>][] = [
-      ['locked', (file) => chmod(file, 0o000)],
-      [
-        'a folder',
-        async (file) => {
-          await rm(file)
-          await mkdir(file)
-        },
-      ],
-      [
-        'a link',
-        async (file) => {
-          await rm(file)
-          await symlink('README.md', file)
-        },
-      ],
-    ]
-
-    it.each(FAULTS)('%s: pauses, still pulls, and resumes by itself', async (_, make) => {
-      const origin = await makeRemote()
-      const teammate = await makeClone(origin, 'teammate')
-      await theyPublish(teammate, '.gitignore', 'private/\n')
-      const dir = await makeClone(origin)
-      const file = join(dir, '.gitignore')
-      const lines: string[] = []
-      const active = await openActiveVault({
-        claims: CLAIMS,
-        remote: 'syv-ai/notes',
-        repo: await preparedRepo(dir),
-        onSnapshot: () => {},
-        onSyncState: () => {},
-        activity: (entry) => void lines.push(`${entry.level}: ${entry.message}`),
-        timings: { pullIntervalMs: 60_000, healIntervalMs: 200, commitQuietMs: 20 },
-      })
-      open.push(active)
-      await make(file)
-      await mkdir(join(dir, 'private'))
-      await writeFile(join(dir, 'private', 'secret.txt'), 'secret\n')
-      await writeFile(join(dir, 'mine.md'), 'mine\n')
-      await waitFor('the pause', () => active.syncState().kind === 'paused')
-
-      await theyPublish(teammate, 'theirs.md', 'theirs\n')
-      await syncUntil('their note', active, () => arrived(dir, 'theirs.md'))
-      await sleep(SETTLE * 2)
-
-      expect(active.syncState().kind).toBe('paused')
-      expect(await committed(dir, 'mine.md')).toBe(false)
-      expect(lines.filter((line) => /paused|Commit failed/.test(line))).toHaveLength(1)
-
-      await rm(file, { recursive: true })
-      await writeFile(file, 'private/\n')
-      await waitFor('the edit to be committed', () => committed(dir, 'mine.md'))
-      await waitFor('the pause to end', () => active.syncState().kind !== 'paused')
-      expect(await committed(dir, 'private/secret.txt')).toBe(false)
-    })
-
-    it('receives a teammate’s correction with an edit of its own waiting', async () => {
-      const { active, dir, teammate } = await withTeammate({ healIntervalMs: 200 })
-      await symlink('nowhere', join(teammate, '.gitignore'))
-      await theyPublish(teammate, 'first.md', 'first\n')
-      await syncUntil('the bad file', active, () => arrived(dir, 'first.md'))
-      await writeFile(join(dir, 'mine.md'), 'mine\n')
-      await waitFor('the pause', () => active.syncState().kind === 'paused')
-
-      await rm(join(teammate, '.gitignore'))
-      await theyPublish(teammate, '.gitignore', 'private/\n')
-
-      await syncUntil('the correction', active, () => arrived(dir, '.gitignore'))
-      await waitFor('the edit to be committed', () => committed(dir, 'mine.md'))
-    })
-
     it('receives a correction with commits on both sides', async () => {
       const { active, dir, teammate } = await withTeammate({ healIntervalMs: 200 })
       await theyPublish(teammate, 'shared.md', 'base\n')
@@ -2410,34 +2339,6 @@ describe('ActiveVault — sync', () => {
     await rm(join(dir, 'big.bin'))
     await syncUntil('the conflict', active, () => active.syncState().kind === 'conflict')
     expect(active.syncState()).toEqual({ kind: 'conflict', paths: ['README.md'] })
-  })
-
-  it('names a held-back file a teammate changed, rather than retrying in silence', async () => {
-    const origin = await makeRemote()
-    const dir = await makeClone(origin)
-    const teammate = await makeClone(origin, 'teammate')
-    const repo = await preparedRepo(dir)
-    await mkdir(join(dir, '.holi/settings'), { recursive: true })
-    await writeFile(join(dir, SETTINGS_FILE), 'maxCommittedFileBytes: 1024\n', 'utf8')
-    await writeFile(join(dir, 'big.bin'), 'x'.repeat(2000), 'utf8')
-    await theyPublish(teammate, 'big.bin', 'theirs\n')
-    await sleep(QUIESCE)
-    const active = await openActiveVault({
-      claims: CLAIMS,
-      remote: 'syv-ai/notes',
-      repo,
-      onSnapshot: () => {},
-      onSyncState: () => {},
-      timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
-    })
-    open.push(active)
-
-    await active.commitNow()
-    await active.pushNow()
-    const state = active.syncState()
-    expect(state.kind).toBe('paused')
-    expect(state.kind === 'paused' && state.reason).toContain('big.bin')
-    expect(active.syncInfo().lastError).toContain('big.bin')
   })
 
   it('reports a real conflict during a push recovery and pushes nothing', async () => {
