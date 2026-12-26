@@ -6,6 +6,7 @@ export function assertClaudeBackgroundIdentity(report) {
   const job = identity?.nativeJob
   const conversationId = identity?.conversationId
   const worker = identity?.nativeWorker
+  const resumed = identity?.resumed
   const observations = report?.context?.identities
   const owners = identity?.processOwners
   const workers = report?.context?.workers
@@ -19,9 +20,9 @@ export function assertClaudeBackgroundIdentity(report) {
     conversationId === identity.sessionId ||
     worker?.job !== job ||
     worker?.conversationId !== conversationId ||
-    !Number.isInteger(worker?.pid) ||
-    worker.pid < 2 ||
-    worker.pid > 0x7fffffff ||
+    resumed?.id !== job ||
+    resumed.sessionId !== conversationId ||
+    resumed.pid === worker.pid ||
     !Array.isArray(observations) ||
     !observations.some(
       (entry) =>
@@ -32,12 +33,18 @@ export function assertClaudeBackgroundIdentity(report) {
     ) ||
     !Array.isArray(owners) ||
     !Array.isArray(workers) ||
-    !owners.some(
-      (owner) =>
-        owner?.pid === worker.pid &&
-        typeof owner.started === 'string' &&
-        owner.started.trim() &&
-        workers.some((entry) => entry?.pid === worker.pid && entry.started === owner.started),
+    ![worker.pid, resumed.pid].every(
+      (pid) =>
+        Number.isInteger(pid) &&
+        pid >= 2 &&
+        pid <= 0x7fffffff &&
+        owners.some(
+          (owner) =>
+            owner?.pid === pid &&
+            typeof owner.started === 'string' &&
+            owner.started.trim() &&
+            workers.some((entry) => entry?.pid === pid && entry.started === owner.started),
+        ),
     )
   )
     throw new Error('Native Claude conversation or job/worker ownership proof is incomplete')

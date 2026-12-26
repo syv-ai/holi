@@ -14,6 +14,7 @@ const report = () => ({
     nativeJob: 'a1b2c3d4',
     conversationId,
     nativeWorker: { job: 'a1b2c3d4', conversationId, pid: 4321 },
+    resumed: { id: 'a1b2c3d4', sessionId: conversationId, pid: 4322 },
     processOwners: [
       { pid: 4322, started: 'Sun Dec  1 11:10:35 2024', present: true },
       { pid: 4321, started: 'Sun Dec  1 11:10:33 2024', present: false },
@@ -33,6 +34,38 @@ const report = () => ({
 
 test('accepts a distinct canonical Claude background conversation with matching ownership', () => {
   assert.doesNotThrow(() => assertClaudeBackgroundIdentity(report()))
+})
+
+test('requires a new worker for the same Claude job and conversation after respawn', () => {
+  for (const mismatch of [
+    { id: 'ffffffff' },
+    { sessionId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' },
+    { pid: 4321 },
+    { pid: undefined },
+  ]) {
+    const evidence = report()
+    Object.assign(evidence.identity.resumed, mismatch)
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+})
+
+test('requires a valid replacement generation shared by both process snapshots', () => {
+  for (const corrupt of [
+    (value) => delete value.identity.resumed,
+    (value) => value.identity.processOwners.shift(),
+    (value) => value.context.workers.pop(),
+    (value) => (value.context.workers[1].started = value.context.workers[0].started),
+    (value) => (value.identity.processOwners[0].started = value.context.workers[1].started = ' '),
+  ]) {
+    const evidence = report()
+    corrupt(evidence)
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+  for (const pid of [1, 1.5, 0x80000000]) {
+    const { identity, context } = report()
+    identity.resumed.pid = identity.processOwners[0].pid = context.workers[1].pid = pid
+    assert.throws(() => assertClaudeBackgroundIdentity({ identity, context }))
+  }
 })
 
 test('requires the initial worker PID and start stamp together in the context snapshot', () => {
