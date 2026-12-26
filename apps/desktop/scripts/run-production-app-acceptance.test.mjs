@@ -163,6 +163,20 @@ test('validates exactly the requested Claude consent receipts', () => {
 })
 
 for (const vault of ['alpha', 'beta']) {
+  test(`rejects Claude consent with a recorded error for ${vault}`, () => {
+    const setup = setupReceipt()
+    const receipt = JSON.parse(setup.stdout)
+    const item = receipt.receipts.find(({ label }) => label === vault)
+    for (const error of ['consent failed', '', null]) {
+      item.error = error
+      setup.stdout = JSON.stringify(receipt)
+      assert.throws(
+        () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+        /receipt was not valid/,
+      )
+    }
+  })
+
   test(`checks each readiness query byte boundary for ${vault}`, () => {
     const setup = setupReceipt()
     const receipt = JSON.parse(setup.stdout)
