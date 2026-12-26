@@ -129,10 +129,9 @@ function validFixture(fixture) {
     !Array.isArray(fixture.ownership.targets) ||
     fixture.ownership.targets.length !== 0 ||
     !Array.isArray(checkpoints) ||
-    checkpoints.length !== 3 ||
-    checkpoints.some(
-      (checkpoint, index) =>
-        !validCheckpoint(checkpoint) || checkpoint.stage !== checkpointStages[index],
+    checkpoints.length !== checkpointStages.length ||
+    checkpointStages.some(
+      (stage, index) => !validCheckpoint(checkpoints[index]) || checkpoints[index].stage !== stage,
     ) ||
     !positive(fixture.output?.bytes) ||
     fixture.output.bytes > maximumBytes ||
@@ -249,7 +248,7 @@ export function validateNativeTuiEvidenceSequence(receipts, ownershipReceipt) {
   if (
     !Array.isArray(receipts) ||
     receipts.length !== stages.length ||
-    receipts.some((receipt, index) => !validCapture(receipt) || receipt.stage !== stages[index])
+    stages.some((stage, index) => !validCapture(receipts[index]) || receipts[index].stage !== stage)
   )
     return { valid: false, reason: 'checkpoint-sequence' }
   const [a, b, resumed] = receipts
