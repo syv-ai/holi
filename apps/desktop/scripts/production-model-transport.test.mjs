@@ -27,7 +27,9 @@ const body = (overrides = {}) => ({
 })
 
 function send(port, { path = '/v1/responses', value = body(), encoded = false } = {}) {
-  const bytes = Buffer.from(typeof value === 'string' ? value : JSON.stringify(value))
+  const bytes = Buffer.from(
+    typeof value === 'string' || Buffer.isBuffer(value) ? value : JSON.stringify(value),
+  )
   const payload = encoded ? gzipSync(bytes) : bytes
   return fetch(`http://127.0.0.1:${port}${path}`, {
     method: 'POST',
@@ -276,6 +278,20 @@ test('fixture diagnostics distinguish input refusals without exposing request da
     assert.equal((await send(transport.port, { value: body({ stream: false }) })).status, 503)
     assert.equal(transport.requests.at(-1).refusal, 'input-shape')
     assert.equal(transport.requests.at(-1).inputRefusal, 'stream')
+  } finally {
+    await transport.close()
+  }
+})
+
+test('malformed UTF-8 inside gzip does not spend the Responses budget', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const value = Buffer.from(JSON.stringify(body()))
+    value[value.indexOf('Follow')] = 0xff
+    assert.equal((await send(transport.port, { value, encoded: true })).status, 503)
+    assert.equal(transport.requests[0].refusal, 'encoding')
+    assert.equal((await send(transport.port)).status, 200)
+    assert.equal((await send(transport.port)).status, 200)
   } finally {
     await transport.close()
   }
@@ -583,6 +599,31 @@ test('held Claude duplicate and disconnected clients cannot complete or retain a
     }
     assert.equal(transport.pendingCompletionCount, 0)
     await assert.rejects(transport.releaseNextCompletion(), /No pending completion/)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('Claude refuses malformed UTF-8 but accepts a literal replacement character on retry', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: { provider: 'claude', turns: [{ prompt: 'allowed', reply: 'answer' }] },
+  })
+  const path = '/v1/messages'
+  const value = {
+    model: 'claude-fixture',
+    max_tokens: 32,
+    stream: true,
+    system: 'private-context-�界',
+    messages: [{ role: 'user', content: 'allowed' }],
+  }
+  try {
+    const malformed = Buffer.from(JSON.stringify(value))
+    malformed[malformed.indexOf('界')] = 0xff
+    const refused = await send(transport.port, { path, value: malformed })
+    assert.equal(refused.status, 400)
+    assert(!JSON.stringify([refused, transport.requests]).includes('private-context'))
+    assert.equal((await send(transport.port, { path, value })).status, 200)
   } finally {
     await transport.close()
   }
