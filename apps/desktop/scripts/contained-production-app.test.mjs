@@ -27,8 +27,8 @@ async function launchFixture(
     probeFailure,
     receiptResetError,
     applicationOutput,
-    proofMutation,
-    probeMutation,
+    corruptProbe,
+    corruptReceipt,
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'holi-contained-launch-'))
@@ -112,9 +112,10 @@ async function launchFixture(
                 denials,
                 grandchild,
               }
-              proofMutation?.(result)
               request = { nonce, port: Number(port), result }
-              return { status: 0, stdout: JSON.stringify(result) }
+              const probeResult = structuredClone(result)
+              corruptProbe?.(probeResult)
+              return { status: 0, stdout: JSON.stringify(probeResult) }
             },
           }
         },
@@ -141,9 +142,11 @@ async function launchFixture(
         })
       }
       for (const receipt of [request.result, request.result.grandchild]) {
+        const reportedReceipt = structuredClone(receipt)
+        corruptReceipt?.(reportedReceipt, receipt.role)
         await new Promise((resolve, reject) => {
           const socket = connect(request.port, '127.0.0.1', () => {
-            socket.end(JSON.stringify({ ...receipt, nonce: request.nonce }))
+            socket.end(JSON.stringify({ ...reportedReceipt, nonce: request.nonce }))
           })
           t.after(() => socket.destroy())
           socket.setTimeout(1000, () => socket.destroy(new Error('receipt exchange timed out')))
@@ -155,7 +158,7 @@ async function launchFixture(
               assert.deepEqual(JSON.parse(response), {
                 nonce: request.nonce,
                 role: receipt.role,
-                pid: receipt.pid,
+                pid: reportedReceipt.pid,
               })
               resolve()
             } catch (error) {
@@ -165,7 +168,6 @@ async function launchFixture(
         })
       }
       if (receiptResetError) throw receiptResetError
-      probeMutation?.(proof)
       return proof
     },
     async resume() {
@@ -273,29 +275,57 @@ test(
   },
 )
 
+for (const source of ['probe', 'receipt']) {
+  for (const role of ['child', 'grandchild']) {
+    for (const corruption of ['duplicate', 'wrong host', 'wrong port']) {
+      test(
+        `refuses ${source} ${role} ${corruption} denials before resume and drains`,
+        nativeGate,
+        async (t) => {
+          const corrupt = (item) => {
+            const denial = item.denials[0]
+            item.denials[1] =
+              corruption === 'duplicate'
+                ? { ...denial }
+                : corruption === 'wrong host'
+                  ? { ...denial, host: '198.51.100.1' }
+                  : { ...item.denials[1], port: 81 }
+          }
+          const fixture = await launchFixture(t, {
+            ...(source === 'probe'
+              ? {
+                  corruptProbe(result) {
+                    corrupt(role === 'child' ? result : result.grandchild)
+                  },
+                }
+              : {
+                  corruptReceipt(receipt, receiptRole) {
+                    if (receiptRole === role) corrupt(receipt)
+                  },
+                }),
+          })
+          await assert.rejects(fixture.launch(), /containment proof invalid/)
+          assert.equal(fixture.effects.includes('persist'), false)
+          assertStoppedBeforeDetach(fixture.effects)
+        },
+      )
+    }
+  }
+}
+
 test(
-  'refuses mismatched denial targets and duplicate or unsafe descendant identities',
+  'refuses reused or unsafe descendant identities even when both reports agree',
   nativeGate,
   async (t) => {
-    for (const proofMutation of [
-      (proof) => {
-        proof.grandchild.denials[0] = proof.grandchild.denials[1]
-      },
-      (proof) => {
-        delete proof.denials[0].allowed
-      },
-      (proof) => {
-        proof.denials[1].port = 81
-      },
-      (proof) => {
-        proof.grandchild.pid = proof.pid
-        proof.grandchild.ppid = proof.pid
-      },
-      (proof) => {
-        proof.grandchild.pid = Number.MAX_SAFE_INTEGER + 1
-      },
-    ]) {
-      const fixture = await launchFixture(t, { proofMutation })
+    for (const invalidPid of [0, Number.MAX_SAFE_INTEGER + 1, null]) {
+      const fixture = await launchFixture(t, {
+        corruptProbe(result) {
+          result.grandchild.pid = invalidPid ?? result.pid
+        },
+        corruptReceipt(receipt, role) {
+          if (role === 'grandchild') receipt.pid = invalidPid ?? receipt.ppid
+        },
+      })
       await assert.rejects(fixture.launch(), /containment proof invalid/)
       assert.equal(fixture.effects.includes('persist'), false)
       assertStoppedBeforeDetach(fixture.effects)
@@ -304,12 +334,12 @@ test(
 )
 
 test(
-  'refuses inspector denial evidence that differs from loopback receipts',
+  'refuses conflicting policy codes for the same descendant and destination',
   nativeGate,
   async (t) => {
     const fixture = await launchFixture(t, {
-      probeMutation(proof) {
-        proof.grandchild.denials[0].code = 'EACCES'
+      corruptProbe(result) {
+        result.grandchild.denials[0].code = 'EACCES'
       },
     })
     await assert.rejects(fixture.launch(), /containment proof invalid/)
