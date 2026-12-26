@@ -86,7 +86,7 @@ describe('automation and Holi activation contexts', () => {
           `report ${fact}`,
         )
         expect(report.status).toBe(200)
-        const remembered = await machineCall(remote, 'holis', 'remember', definition.id, fact)
+        const remembered = await runCall(remote, job, 'holis', 'remember', definition.id, fact)
         expect(remembered.status).toBe(200)
       }),
     )
@@ -341,7 +341,7 @@ describe('retained asynchronous launches', () => {
 })
 
 it('waits for disposer authority on a dependent-only disable and leaves populated sibling inboxes intact', async () => {
-  const { enter, call, machineCall, roots, reconcileSettings } = await rig(
+  const { enter, call, machineCall, runCall, roots, reconcileSettings } = await rig(
     undefined,
     undefined,
     true,
@@ -349,7 +349,18 @@ it('waits for disposer authority on a dependent-only disable and leaves populate
   )
   await enter(A)
   await enter(B)
-  await call(A, 'holis.create', { name: 'Scout' })
+  const scout = (await call(A, 'holis.create', { name: 'Scout' })) as {
+    id: string
+    fingerprint: string
+  }
+  await call(A, 'holis.approve', { holi: scout.id, fingerprint: scout.fingerprint })
+  adapters.run.mockImplementation(async (_bin, args) =>
+    args.includes('--bg') ? 'backgrounded · feed1234 · Scout' : '[]',
+  )
+  await writeVaultNote(roots[A], 'A')
+  const sent = (await call(A, 'holis.send', { holi: scout.id, path: 'note.md' })) as {
+    sessionId: string
+  }
   for (const remote of [A, B] as const) {
     const saved = (await call(remote, 'schedules.save', {
       draft: { name: 'Inbox', crons: ['0 * * * *'], prompt: 'Read notes.' },
@@ -367,7 +378,7 @@ it('waits for disposer authority on a dependent-only disable and leaves populate
     entered: enteredWrite.resolve,
     wait: releaseWrite.promise,
   })
-  const memory = machineCall(A, 'holis', 'remember', 'scout', 'drained A fact')
+  const memory = runCall(A, sent.sessionId, 'holis', 'remember', 'scout', 'drained A fact')
   await Promise.race([
     enteredWrite.promise,
     memory.then((result) => {

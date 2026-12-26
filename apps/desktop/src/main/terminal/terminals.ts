@@ -1,5 +1,6 @@
 import { defaultShell, shellTitle } from './default-shell'
 import { delimiterFor, readPath, withPath } from '../bin'
+import { JOB_ENV } from '../bridge/env-file'
 import { defaultProbePid, type PidState } from '../process-group'
 import { defaultSpawnPty, nativeLoadHint, signalPty, type PtyProcess, type SpawnPty } from './pty'
 import { defaultIntegrationDir, shellLaunch } from './shell-integration'
@@ -63,7 +64,12 @@ const POLL_MIN_INTERVAL_MS = 2_000
 
 const REPLAY_BYTES = 256 * 1024
 
-const DROP_ENV = /^(ELECTRON_RUN_AS_NODE|ELECTRON_NO_ATTACH_CONSOLE|ELECTRON_ENABLE_LOGGING)$/
+const DROP_ENV = new Set([
+  'ELECTRON_RUN_AS_NODE',
+  'ELECTRON_NO_ATTACH_CONSOLE',
+  'ELECTRON_ENABLE_LOGGING',
+  JOB_ENV,
+])
 
 /** @public */
 export function shellEnv(
@@ -73,7 +79,8 @@ export function shellEnv(
 ): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(base)) {
-    if (value !== undefined && !DROP_ENV.test(key)) env[key] = value
+    const normalized = platform === 'win32' ? key.toUpperCase() : key
+    if (value !== undefined && !DROP_ENV.has(key) && normalized !== JOB_ENV) env[key] = value
   }
   env.TERM = 'xterm-256color'
   env.COLORTERM = 'truecolor'

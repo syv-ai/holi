@@ -2,6 +2,7 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveBundledWindowsNode } from '../windows-node-runtime'
+import { JOB_ENV } from './env-file'
 
 const CLIENT = String.raw`'use strict';
 const fs = require('node:fs');
@@ -73,9 +74,10 @@ function request(endpoint, fields) {
   if (!endpoint) fail('Holi is not running (CLI endpoint descriptor is missing or unsafe).');
   const cwd = fs.realpathSync(process.cwd());
   const fields = [...process.argv.slice(2).map(value => ['argv', value]), ['cwd', cwd], ['runFormat', 'json']];
-  const jobPath = (process.env.CLAUDE_JOB_DIR || '').replace(/\\/g, '/');
-  const job = jobPath.slice(jobPath.lastIndexOf('/') + 1);
-  if (/^[0-9a-f]{8}$/.test(job) && jobPath && !jobPath.endsWith('/')) fields.push(['job', job]);
+  const ownJob = process.env[JOB_ENV] || '';
+  const jobPath = ownJob ? '' : (process.env.CLAUDE_JOB_DIR || '').replace(/\\/g, '/');
+  const job = ownJob || jobPath.slice(jobPath.lastIndexOf('/') + 1);
+  if (/^[0-9a-f]{8}$/.test(job) && (ownJob || (jobPath && !jobPath.endsWith('/')))) fields.push(['job', job]);
   let response;
   try {
     response = await request(endpoint, fields);
@@ -128,6 +130,14 @@ function request(endpoint, fields) {
 })().catch(() => fail('could not reach the running Holi app.'));
 `
 
+/** @public */
+export function windowsClient(descriptor: string, scoped: boolean): string {
+  const filled = { DESCRIPTOR: descriptor, SCOPED: scoped, JOB_ENV }
+  return CLIENT.replace(/DESCRIPTOR|SCOPED|JOB_ENV/g, (placeholder) =>
+    JSON.stringify(filled[placeholder as keyof typeof filled]),
+  )
+}
+
 export async function installWindowsCli(
   userDataDir: string,
   binding?: { descriptorPath: string; binDir: string },
@@ -151,10 +161,9 @@ export async function installWindowsCli(
     join(bin, 'holi-runtime.txt'),
     Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(runtime, 'utf16le')]),
   )
-  const client = CLIENT.replace(/DESCRIPTOR|SCOPED/g, (placeholder) =>
-    placeholder === 'DESCRIPTOR' ? JSON.stringify(descriptor) : JSON.stringify(!!binding),
-  )
-  await writeFile(join(bin, 'holi-client.cjs'), client, { mode: 0o600 })
+  await writeFile(join(bin, 'holi-client.cjs'), windowsClient(descriptor, !!binding), {
+    mode: 0o600,
+  })
   await writeFile(join(bin, 'holi'), `#!/bin/sh\nexec "$(dirname "$0")/holi.exe" "$@"\n`, {
     mode: 0o755,
   })

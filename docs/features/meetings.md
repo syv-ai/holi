@@ -206,9 +206,10 @@ verbs, accepted only from that meeting's scribe:
 | `holi meeting group`   | Writes one group (JSON as the argument or on stdin); prints it as saved, and what it kept |
 | `holi meeting context` | Prints the profile, the groups, the person's tasks and the last segment number            |
 
-A verb knows its session from `$CLAUDE_JOB_DIR`, and inside a session a different `--session` is
+A verb knows its session from `HOLI_JOB`, which Holi sets for a run it starts on Pi, and otherwise
+from `$CLAUDE_JOB_DIR`, and inside a session a different `--session` is
 refused. Identity is still cooperative, like all `holi` session verbs: a process that can run commands
-in the vault can set that variable, as it can already message any session with `holi agent message`.
+in the vault can set either variable, as it can already message any session with `holi agent message`.
 
 **Groups.** A `Topic` is `{id, title, summary, keywords, lines, start, end, open, decisions,
 questions, suggestions, people?, editedAt?, edited?, stale?, joinedTo?}` (`shared/meeting.ts`): `summary` 2–4 bullets,
