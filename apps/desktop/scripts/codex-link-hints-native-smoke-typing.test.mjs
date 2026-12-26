@@ -17,6 +17,7 @@ const receipt = () => {
       remote: owner.remote,
       data,
       applied: true,
+      presentationEpoch: 1,
     })),
     ...Array(5)
       .fill(null)
@@ -26,6 +27,7 @@ const receipt = () => {
         remote: owner.remote,
         data: '\x7f',
         applied: true,
+        presentationEpoch: 1,
       })),
   ]
   const events = (keys) =>
@@ -33,6 +35,8 @@ const receipt = () => {
   const stage = (label, screen, keyEvents, count) => ({
     label,
     screen,
+    recognized: screen,
+    binding: { ...owner, live: true, epoch: 1, leaseId: 'presentation-1', attachmentEpoch: 1 },
     keyEvents: events(keyEvents),
     overlays: 0,
     overlaySeen: false,
@@ -51,9 +55,14 @@ const receipt = () => {
     theme: 'light',
     vim: false,
     stages: [
-      stage('initial', [''], [], 0),
-      stage('typed', ['fjord'], [...'fjord'], 5),
-      stage('erased', [''], [...'fjord', ...Array(5).fill('Backspace')], 10),
+      stage('initial', ['› Ask Codex to do anything'], [], 0),
+      stage('typed', ['› fjord'], [...'fjord'], 5),
+      stage(
+        'erased',
+        ['› Ask Codex to do anything'],
+        [...'fjord', ...Array(5).fill('Backspace')],
+        10,
+      ),
     ],
   }
 }
@@ -65,12 +74,16 @@ test('accepts trusted native typing and erasure with stable ownership and no hin
 for (const [reason, change] of [
   ['preference ignored', (v) => (v.stages[1].vim = true)],
   ['native replacement', (v) => (v.stages[1].native = { pid: 13, alive: true })],
+  ['frozen paint', (v) => (v.stages[1].recognized = v.stages[0].recognized)],
+  ['partial erasure', (v) => (v.stages[2].screen = ['› f'])],
+  ['stale attachment', (v) => v.stages[1].binding.attachmentEpoch++],
+  ['stale write', (v) => v.stages[2].writes.at(-1).presentationEpoch++],
   ['untrusted key', (value) => (value.stages[1].keyEvents[0].trusted = false)],
   ['wrong native target', (value) => (value.stages[1].keyEvents[0].terminalId = 'other')],
   ['visible overlay', (value) => (value.stages[1].overlays = 1)],
   ['transient overlay', (value) => (value.stages[1].overlaySeen = true)],
-  ['draft did not paint', (value) => (value.stages[1].screen = [''])],
-  ['draft did not erase', (value) => (value.stages[2].screen = ['fjord'])],
+  ['draft did not paint', (value) => (value.stages[1].screen = ['› Ask Codex to do anything'])],
+  ['draft did not erase', (value) => (value.stages[2].screen = ['› fjord'])],
   [
     'leaked link activation',
     (value) => (value.stages[2].opened = ['https://example.invalid/fixture']),

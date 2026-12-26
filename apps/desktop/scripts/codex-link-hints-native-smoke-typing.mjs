@@ -2,6 +2,12 @@ import assert from 'node:assert/strict'
 import { replay } from './codex-link-hints-native-smoke-scroll.mjs'
 
 const text = 'fjord'
+const placeholder = 'Ask Codex to do anything'
+function binding(current) {
+  const { mirror, ...owner } = current.presentation
+  assert.equal(current.presentationEpoch, owner.epoch)
+  return owner
+}
 const keys = [...text, ...Array(text.length).fill('Backspace')]
 
 export async function runNativeTyping({
@@ -17,7 +23,7 @@ export async function runNativeTyping({
   const cases = []
   for (const path of ['surface', 'agents'])
     for (const theme of ['light', 'dark']) {
-      let first
+      let previous
       for (const vim of [false, true]) {
         await controls({ path, theme, vim })
         if (path === 'agents')
@@ -77,6 +83,7 @@ export async function runNativeTyping({
           const overlaySeen = await page.evaluate(() => window.__codexTypingHintSeen)
           const record = {
             ...observed,
+            binding: binding(current),
             label,
             screen,
             keyEvents: renderer.keyEvents.slice(beforeKeys),
@@ -111,9 +118,18 @@ export async function runNativeTyping({
         )
         await capture('erased')
         await page.evaluate(() => window.__codexTypingHintObserver.disconnect())
-        first ??= stages[0]
-        for (const field of ['native', 'owner', 'generation', 'requests', 'opened'])
-          assert.deepEqual(stages[0][field], first[field])
+        if (previous)
+          for (const field of [
+            'native',
+            'owner',
+            'generation',
+            'requests',
+            'opened',
+            'writes',
+            'binding',
+          ])
+            assert.deepEqual(stages[0][field], previous[field])
+        previous = stages.at(-1)
         const receipt = { path, theme, vim, stages }
         validateNativeTyping(receipt)
         cases.push(receipt)
@@ -123,6 +139,21 @@ export async function runNativeTyping({
         baseline = current
       })
       assert(hintKey)
+      assert.deepEqual(binding(baseline), previous.binding)
+      assert.deepEqual(baseline.opened, previous.opened)
+      assert.equal(baseline.modelRequests.length, previous.requestCount)
+      assert.deepEqual(baseline.writes.slice(0, previous.writes.length), previous.writes)
+      const focus = baseline.writes.slice(previous.writes.length)
+      if (focus.length) {
+        assert.equal(focus.length, 1)
+        const [w] = focus
+        assert.equal(w.data, '\x1b[O')
+        assert(
+          w.applied &&
+            w.id === previous.owner.terminalId &&
+            w.presentationEpoch === previous.binding.epoch,
+        )
+      }
       await snapshot('typing-' + path + '-' + theme + '-hints')
       assert(
         await page.locator('[data-host-hints]').count(),
@@ -130,6 +161,7 @@ export async function runNativeTyping({
       )
       await cancel()
       const cancelled = await proof()
+      assert.deepEqual(binding(cancelled), previous.binding)
       assert.deepEqual(cancelled.writes, baseline.writes, 'Hint cancellation leaked native input')
       assert.deepEqual(cancelled.opened, baseline.opened, 'Hint cancellation activated a link')
       assert.deepEqual(
@@ -152,7 +184,12 @@ export function validateNativeTyping({ path, theme, vim, stages }) {
     ['initial', 'typed', 'erased'],
   )
   const [initial, typed, erased] = stages
-  const { owner, presentation } = initial
+  const { owner, presentation, binding } = initial
+  assert(binding.live && binding.leaseId && binding.epoch > 0 && binding.attachmentEpoch > 0)
+  for (const field of ['remote', 'terminalId', 'sessionId'])
+    assert.equal(binding[field], owner[field])
+  const row = initial.screen.indexOf('› ' + placeholder)
+  assert(row >= 0)
   assert(
     presentation.visible && initial.native.alive && initial.generation && initial.stream.completed,
   )
@@ -164,6 +201,7 @@ export function validateNativeTyping({ path, theme, vim, stages }) {
     assert.equal(stage.vim, vim)
     for (const field of [
       'presentation',
+      'binding',
       'owner',
       'generation',
       'native',
@@ -174,7 +212,11 @@ export function validateNativeTyping({ path, theme, vim, stages }) {
       assert.deepEqual(stage[field], initial[field])
     assert.equal(stage.overlays, 0)
     assert.equal(stage.overlaySeen, false)
-    assert(stage.screen.every((line) => !line.includes('fjord') || stage.label === 'typed'))
+    const draft = stage === typed
+    assert.equal(stage.screen[row], '› ' + (draft ? text : placeholder))
+    const paint = stage.recognized.join(' ').toLowerCase()
+    assert.equal(paint.includes(text), draft)
+    assert.equal(paint.includes(placeholder.toLowerCase()), !draft)
     assert.deepEqual(
       stage.keyEvents.map((event) => event.key),
       stage.label === 'initial' ? [] : stage.label === 'typed' ? [...text] : keys,
@@ -186,8 +228,7 @@ export function validateNativeTyping({ path, theme, vim, stages }) {
       ),
     )
   }
-  assert(typed.screen.some((line) => line.includes('fjord')))
-  assert(!erased.screen.some((line) => line.includes('fjord')))
+  assert.deepEqual(erased.writes.slice(0, initial.writes.length), initial.writes)
   const accepted = erased.writes.slice(initial.writes.length)
   assert.deepEqual(typed.writes, [...initial.writes, ...accepted.slice(0, text.length)])
   assert.deepEqual(
@@ -198,6 +239,7 @@ export function validateNativeTyping({ path, theme, vim, stages }) {
     accepted.every(
       (write) =>
         write.applied &&
+        write.presentationEpoch === binding.epoch &&
         write.id === owner.terminalId &&
         write.sessionId === owner.sessionId &&
         write.remote === owner.remote,
