@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { loadLoginPath } from '../../../main/bin'
+import { loadLoginPath, VAULT_PLUGIN_COMMANDS_DIR } from '../../../main/bin'
 import { installNodeFallback } from '../../../main/bridge/node-fallback'
 import { buildAgentEnv } from '../main/claude/cli'
 
@@ -75,17 +75,19 @@ describe('the agent finds node from a Dock-launched Holi', () => {
 
   it('finds what the login shell’s PATH has, as a terminal would', async () => {
     const dir = await tempDir()
+    const commands = join(dir, VAULT_PLUGIN_COMMANDS_DIR)
     await writeFile(join(dir, 'holi-login-tool'), '#!/bin/sh\necho login-tool\n')
     await chmod(join(dir, 'holi-login-tool'), 0o755)
     await loadLoginPath({ SHELL: '/bin/zsh' }, async (shell, args) => {
       expect([shell, args[0]]).toEqual(['/bin/zsh', '-ilc'])
-      return `welcome back\n__HOLI_LOGIN_PATH__/usr/bin:${dir}__HOLI_LOGIN_PATH__`
+      return `welcome back\n__HOLI_LOGIN_PATH__/usr/bin:${commands}:${dir}__HOLI_LOGIN_PATH__`
     })
     const { env, binDir } = await finderEnv()
     const path = env.PATH!.split(':')
     expect(sh(env, 'holi-login-tool')).toBe('login-tool')
     expect(path[0]).toBe(binDir)
     expect(path).toContain(dir)
+    expect(path).not.toContain(commands)
     expect(path.indexOf(dir)).toBeLessThan(path.indexOf(join(binDir, 'fallback')))
   })
 

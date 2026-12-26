@@ -44,11 +44,24 @@ export function pathKey(env: NodeJS.ProcessEnv, platform: Platform = process.pla
 
 export const VAULT_PLUGIN_COMMANDS_DIR = '.holi/state/commands.local.d'
 
-export const pluginCommandsDir = (binDir: string): string =>
-  join(dirname(binDir), 'plugin-commands')
+const VAULT_CLI_DIR = 'vault-cli'
+const PLUGIN_COMMANDS_DIR = 'plugin-commands'
 
-const PLUGIN_COMMANDS_FOLDER =
-  /(^|\/)(\.holi\/state\/commands\.local\.d|vault-cli\/[^/]+\/[^/]+\/plugin-commands)\/?$/i
+export const vaultCliSegments = (remote: string): string[] => [
+  VAULT_CLI_DIR,
+  ...remote
+    .toLowerCase()
+    .split('/')
+    .map((segment) => Buffer.from(segment, 'utf8').toString('hex')),
+]
+
+export const pluginCommandsDir = (binDir: string): string =>
+  join(dirname(binDir), PLUGIN_COMMANDS_DIR)
+
+const PLUGIN_COMMANDS_FOLDER = new RegExp(
+  `(^|/)(${VAULT_PLUGIN_COMMANDS_DIR.replaceAll('.', '\\.')}|${VAULT_CLI_DIR}/[^/]+/[^/]+/${PLUGIN_COMMANDS_DIR})/?$`,
+  'i',
+)
 
 const isPluginCommandsFolder = (dir: string, platform: Platform): boolean =>
   PLUGIN_COMMANDS_FOLDER.test(pathFor(platform).normalize(dir).replaceAll('\\', '/'))

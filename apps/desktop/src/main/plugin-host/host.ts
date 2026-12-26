@@ -994,6 +994,17 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     state.holds = null
   }
 
+  async function clearOff({ remote, root }: LiveVault, want: ReadonlySet<string>): Promise<void> {
+    for (const { info, whenOff } of deps.plugins) {
+      if (whenOff === undefined || want.has(info.id)) continue
+      try {
+        await whenOff({ remote, root, binDir: await deps.binDir(remote) })
+      } catch (err) {
+        console.error(`[plugins] ${info.id} was not cleared:`, err)
+      }
+    }
+  }
+
   async function reconcileNow(
     vault: OpenVault,
     why: 'open' | 'settings' | 'snapshot',
@@ -1025,7 +1036,8 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     )
       return
     const wantKey = [...want].sort().join(' ')
-    if (why !== 'snapshot' || wantKey !== state.lastWant) {
+    const settled = why === 'snapshot' && wantKey === state.lastWant
+    if (!settled) {
       state.failed.clear()
       void queuedBackground(syncBackgroundNow)
     }
@@ -1035,6 +1047,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       state.started = state.started.filter((x) => x !== s)
       await stopDuringReconcile(s, state)
     }
+    if (!settled) await clearOff(vault, want)
     if (state.closed || state.configuration !== configuration || state.generation !== activation)
       return
     state.parked = false

@@ -1,6 +1,7 @@
 import { lstat, mkdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { isRemote } from '@holi/shared'
+import { vaultCliSegments } from '../bin'
 import { installHoliCli } from './cli'
 import { publishCliEndpoint, type CliEndpoint } from './cli-endpoint'
 import { installNodeFallback } from './node-fallback'
@@ -35,12 +36,8 @@ export function createVaultCliInstallations(
   async function prepare(remote: string) {
     const port = bridge.port()
     if (port === null) throw new Error('vault CLI bridge is not listening')
-    const segments = remote
-      .toLowerCase()
-      .split('/')
-      .map((segment) => Buffer.from(segment, 'utf8').toString('hex'))
     let dir = userDataDir
-    for (const segment of ['vault-cli', ...segments]) {
+    for (const segment of vaultCliSegments(remote)) {
       dir = join(dir, segment)
       await privateDirectory(dir)
     }

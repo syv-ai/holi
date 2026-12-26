@@ -26,8 +26,15 @@ A plugin's commands are this machine's, not the vault's; Holi keeps them in its 
 folder per vault, `plugin-commands` beside the vault's `holi` command. It stays last on the `PATH`,
 for the same sessions as before.
 
-Holi no longer uses the folder in the vault, and leaves plugin command folders out of a `PATH` it
-inherits. It removes from the old folder only links it recognises as its own, and leaves the rest.
+Holi no longer uses the folder in the vault, and leaves plugin command folders out of the `PATH` it
+passes on to the agents, terminals and plugins it starts. From the old folder it removes links into
+its own plugin store and links to exactly an installed plugin's command of the same name, and leaves
+the rest.
+
+The folder outlives the vault's clone, so what it holds is settled when the vault opens: with
+community plugins off, Holi empties it before it starts any session. Emptying it when a vault is removed
+was the alternative. It would miss plugins turned off while Holi was closed, which the opening covers
+too.
 
 ## Consequences
 
@@ -35,5 +42,7 @@ inherits. It removes from the old folder only links it recognises as its own, an
 - A session that was running when Holi was updated can miss the commands until it is started again.
 - Two vaults open at once keep separate commands, and a vault's files say nothing about what is
   linked on a machine.
+- A link a person made in the old folder into Holi's plugin store is removed with Holi's own.
+- A removed vault's folder of links stays in the data folder until the vault is added again.
 - A link in the old folder that Holi cannot recognise, such as one to a plugin folder that has since
   been moved, stays there unused.

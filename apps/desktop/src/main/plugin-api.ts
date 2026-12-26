@@ -182,6 +182,7 @@ export interface MainPlugin {
   claims?: readonly SnapshotClaim[]
   transforms?: readonly Transform[]
   activate?(ctx: PluginCtx): Disposer | Promise<Disposer>
+  whenOff?(vault: LiveVault & { binDir: string }): Promise<void>
   background?: {
     start(ctx: AppCtx): Disposer | Promise<Disposer>
   }

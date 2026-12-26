@@ -171,6 +171,15 @@ function deferred<T = void>() {
   return { promise, resolve }
 }
 
+const openVaultAt = (vault: { root: string; remote: string }): OpenVault => ({
+  ...vault,
+  pause() {},
+  resume() {},
+  drainSync: async () => {},
+  commitNow: async () => null,
+  repo: { head: async () => null },
+})
+
 async function hostedRaceHarness() {
   const base = await mkdtemp(join(tmpdir(), 'holi-community-host-race-'))
   roots.push(base)
@@ -249,15 +258,7 @@ async function hostedRaceHarness() {
         (target === a ? '  setup-sample: true\n' : ''),
     )
     await writeFile(join(target.root, 'page.md'), '# Page\n')
-    const vault: OpenVault = {
-      ...target,
-      pause() {},
-      resume() {},
-      drainSync: async () => {},
-      commitNow: async () => null,
-      repo: { head: async () => null },
-    }
-    await host.reconcile(vault, 'open')
+    await host.reconcile(openVaultAt(target), 'open')
   }
   const folder = await serverFixture(base)
   await call(a.remote, 'community.installFolder', { folder })
@@ -362,6 +363,22 @@ describe('production community activation races', () => {
     const [a, b] = h.activations
     await waitFor(() => !existsSync(old(a!.root)), 'the old folder is still there')
     await vi.waitFor(async () => expect(await readdir(old(b!.root))).toEqual(['mine']))
+  })
+
+  test('a vault opened with community plugins off has no commands from before', async () => {
+    const { b, host, contexts } = await hostedRaceHarness()
+    const link = join(pluginApi.pluginCommandsDir(contexts.get(b.remote)!.binDir()), commandName)
+    await vi.waitFor(() => readlink(link))
+    await host.stop(b.remote)
+    await rm(b.root, { recursive: true })
+    expect(await readlink(link)).toContain('sample')
+    await mkdir(join(b.root, '.holi/settings'), { recursive: true })
+    await writeFile(
+      join(b.root, '.holi/settings/plugins.yaml'),
+      'plugins:\n  community: false\n  sample: true\n',
+    )
+    await host.reconcile(openVaultAt(b), 'open')
+    await expect(readlink(link)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   test('waits for resistant child exit before removing its install and command links', async () => {

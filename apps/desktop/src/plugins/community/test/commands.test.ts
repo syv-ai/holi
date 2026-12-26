@@ -6,12 +6,13 @@ import {
   mkdtemp,
   readdir,
   realpath,
+  rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { VAULT_PLUGIN_COMMANDS_DIR } from '../../../main/plugin-api'
 import {
@@ -202,16 +203,20 @@ describe.skipIf(process.platform === 'win32')('removeVaultCommands', () => {
   test('removes the links Holi made, and the folder once it is empty', async () => {
     const release = await plugin('dash/abc', { 'bin/dashctl': 0o755 })
     const folder = join(dir, 'my checkout')
+    const next = `${old()}.next`
     await mkdir(folder)
     await writeFile(join(folder, 'tool.sh'), '#!/bin/sh\n', { mode: 0o755 })
     await mkdir(old(), { recursive: true })
     await symlink(join(release, 'bin/dashctl'), old('dashctl'))
     await symlink(join(store(), 'gone/abc/x'), old('gone'))
     await symlink(await realpath(join(folder, 'tool.sh')), old('ghx'))
+    await mkdir(next)
+    await symlink(join(release, 'bin/dashctl'), join(next, 'dashctl'))
     await removeVaultCommands(vault, store(), async () => [
       { id: 'gh', bin: { ghx: 'tool.sh' }, codeDir: folder },
     ])
     expect(existsSync(old())).toBe(false)
+    expect(existsSync(next)).toBe(false)
     expect(existsSync(join(release, 'bin/dashctl'))).toBe(true)
     expect(existsSync(join(folder, 'tool.sh'))).toBe(true)
   })
@@ -225,6 +230,8 @@ describe.skipIf(process.platform === 'win32')('removeVaultCommands', () => {
     await symlink(join(store(), '../checkout/tool.sh'), old('elsewhere'))
     await symlink(`${store()}/../checkout/tool.sh`, old('dotted'))
     await symlink(join(release, 'bin/dashctl'), old('dashctl'))
+    await writeFile(join(dir, 'my-tool'), '#!/bin/sh\n', { mode: 0o755 })
+    await symlink(join(dir, 'my-tool'), old('ghx'))
     await removeVaultCommands(vault, store(), async () => [
       { id: 'gh', bin: { ghx: 'tool.sh' }, codeDir: folder },
     ])
@@ -232,9 +239,61 @@ describe.skipIf(process.platform === 'win32')('removeVaultCommands', () => {
       'dotted',
       'elsewhere',
       'folder',
+      'ghx',
       'renamed',
       'script',
     ])
+  })
+
+  test('goes on after a link it cannot remove', async () => {
+    const release = await plugin('dash/abc', { 'bin/dashctl': 0o755 })
+    const next = `${old()}.next`
+    for (const folder of [old(), next]) {
+      await mkdir(folder, { recursive: true })
+      await symlink(join(release, 'bin/dashctl'), join(folder, 'dashctl'))
+    }
+    await chmod(old(), 0o555)
+    try {
+      await expect(removeVaultCommands(vault, store(), async () => [])).rejects.toThrow()
+      expect(await readdir(old())).toEqual(['dashctl'])
+      expect(existsSync(next)).toBe(false)
+    } finally {
+      await chmod(old(), 0o755)
+    }
+  })
+
+  test.each(['file', 'link', 'nothing'] as const)(
+    'stays in the vault when its state folder becomes a link meanwhile (%s there)',
+    async (there) => {
+      const folder = await plugin('../checkout', { 'tool.sh': 0o755 })
+      const target = await realpath(join(folder, 'tool.sh'))
+      const elsewhere = join(dir, 'elsewhere')
+      const commandsThere = join(elsewhere, basename(VAULT_PLUGIN_COMMANDS_DIR))
+      await mkdir(commandsThere, { recursive: true })
+      if (there === 'file') await writeFile(join(commandsThere, 'ghx'), 'mine')
+      if (there === 'link') await symlink(target, join(commandsThere, 'ghx'))
+      await mkdir(old(), { recursive: true })
+      await symlink(target, old('ghx'))
+      const state = dirname(join(vault, VAULT_PLUGIN_COMMANDS_DIR))
+      await removeVaultCommands(vault, store(), async () => {
+        await rename(state, `${state}-moved`)
+        await symlink(elsewhere, state)
+        return [{ id: 'gh', bin: { ghx: 'tool.sh' }, codeDir: folder }]
+      })
+      expect(await readdir(commandsThere)).toEqual(there === 'nothing' ? [] : ['ghx'])
+    },
+  )
+
+  test('leaves an entry that is no longer the link it read', async () => {
+    const folder = await plugin('../checkout', { 'tool.sh': 0o755 })
+    await mkdir(old(), { recursive: true })
+    await symlink(await realpath(join(folder, 'tool.sh')), old('ghx'))
+    await removeVaultCommands(vault, store(), async () => {
+      await rm(old('ghx'))
+      await writeFile(old('ghx'), 'mine')
+      return [{ id: 'gh', bin: { ghx: 'tool.sh' }, codeDir: folder }]
+    })
+    expect(await readdir(old())).toEqual(['ghx'])
   })
 
   test.each([

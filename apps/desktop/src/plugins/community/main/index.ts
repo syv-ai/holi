@@ -26,6 +26,7 @@ import {
   unlinkWhenOff,
 } from './capabilities'
 import { createChecks } from './checks'
+import { unlinkCommands } from './commands'
 import { pluginsDir } from './store'
 import { assertInstallLaunchable, communityOwner } from './owner'
 import { createCommunityAgentDelegation, type AgentDelegationDeps } from './agent-delegation'
@@ -42,6 +43,9 @@ export const communityMain: MainPlugin = {
     fragments: {
       '.claude/settings.json': [{ permissions: { allow: ['Bash(holi community path:*)'] } }],
     },
+  },
+  whenOff: async ({ root, binDir }) => {
+    await unlinkCommands(root, pluginCommandsDir(binDir))
   },
   activate(ctx) {
     const owner = communityOwner({ userData: ctx.userData })

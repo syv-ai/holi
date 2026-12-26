@@ -356,6 +356,7 @@ it.skipIf(process.platform === 'win32')(
 it("gives each vault's Claude sessions that vault's plugin commands, last", async () => {
   const { enter, call, bins, userData } = await fixture()
   hostileInheritedEnv(userData)
+  const lastOnPath = new Set<string>()
   for (const remote of [A, B] as const) {
     await enter(remote)
     const before = adapters.pty.length
@@ -366,6 +367,8 @@ it("gives each vault's Claude sessions that vault's plugin commands, last", asyn
     for (const each of [env, stored.env]) {
       binding(each, bins[remote])
       expect(each.PATH.split(delimiter).at(-1)).toBe(pluginCommandsDir(bins[remote]))
+      lastOnPath.add(each.PATH.split(delimiter).at(-1))
     }
   }
+  expect(lastOnPath.size).toBe(2)
 })

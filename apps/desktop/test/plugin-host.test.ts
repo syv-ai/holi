@@ -214,6 +214,45 @@ function rig(
 const turn = (root: string, on: boolean) =>
   writeVaultSettings(root, { committed: { plugins: { fake: on } } })
 
+describe('a plugin that is off', () => {
+  it('is cleared before the others start, and a failure holds none of them back', async () => {
+    const root = await tempDir()
+    const log: string[] = []
+    const off = (id: string, whenOff: () => void): MainPlugin => ({
+      info: { id, label: id, default: false },
+      whenOff: async (vault) => {
+        log.push(`${id} ${vault.remote} ${vault.binDir}`)
+        whenOff()
+      },
+    })
+    const { enter, reconcile } = rig({
+      plugins: [
+        {
+          info: { id: 'on', label: 'On', default: true },
+          activate: () => {
+            log.push('on starts')
+            return () => {}
+          },
+          whenOff: async () => void log.push('on cleared'),
+        },
+        off('broken', () => {
+          throw new Error('cannot clear')
+        }),
+        off('other', () => {}),
+      ],
+    })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await enter(openVault('o/r', root))
+      expect(log).toEqual(['broken o/r /holi/bin', 'other o/r /holi/bin', 'on starts'])
+      await reconcile('snapshot')
+      expect(log).toHaveLength(3)
+    } finally {
+      logged.mockRestore()
+    }
+  })
+})
+
 describe('quit coordination with plugin shutdown', () => {
   it('does not reactivate stopped lifetimes when a later shutdown step fails', async () => {
     const root = await tempDir()

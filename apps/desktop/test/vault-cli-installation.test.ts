@@ -12,9 +12,10 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
+import { pluginCommandsDir, readPath } from '../src/main/bin'
 import { installHoliCli } from '../src/main/bridge/cli'
 import { publishCliEndpoint } from '../src/main/bridge/cli-endpoint'
 import { createCliTargetResolver } from '../src/main/bridge/cli-target'
@@ -105,6 +106,9 @@ it('binds a generated vault CLI despite cwd changes and refuses foreign selector
     expect(sameBin).toBe(binDir)
     const otherBin = await installations.forRemote('owner/b')
     expect(otherBin).not.toBe(binDir)
+    const commandDirs = [binDir, otherBin].map(pluginCommandsDir)
+    expect(new Set(commandDirs).size).toBe(2)
+    expect(readPath({ PATH: [...commandDirs, binDir].join(delimiter) })).toBe(binDir)
     const scoped = join(binDir, 'holi')
     const descriptor = join(dirname(binDir), 'cli-endpoint.json')
     const original = await readFile(descriptor, 'utf8')

@@ -1,4 +1,4 @@
-import { constants } from 'node:fs'
+import { constants, readlinkSync, unlinkSync } from 'node:fs'
 import {
   access,
   mkdir,
@@ -10,7 +10,6 @@ import {
   rmdir,
   stat,
   symlink,
-  unlink,
 } from 'node:fs/promises'
 import { delimiter, join, normalize, relative, sep } from 'node:path'
 import { vaultRelPath } from '@holi/shared'
@@ -151,6 +150,20 @@ export function unlinkCommands(root: string, dir: string): Promise<LinkedCommand
   return linkCommands(root, dir, [], '')
 }
 
+function linkTarget(path: string): string | null {
+  try {
+    return readlinkSync(path)
+  } catch {
+    return null
+  }
+}
+
+async function removeIfEmpty(dir: string): Promise<void> {
+  await rmdir(dir).catch((error: NodeJS.ErrnoException) => {
+    if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code ?? '')) throw error
+  })
+}
+
 export async function removeVaultCommands(
   root: string,
   storeDir: string,
@@ -167,17 +180,26 @@ export async function removeVaultCommands(
     }
     return false
   }
+  const failures: unknown[] = []
+  const attempt = (work: () => Promise<void>) => work().catch((err) => void failures.push(err))
   for (const folder of [VAULT_PLUGIN_COMMANDS_DIR, `${VAULT_PLUGIN_COMMANDS_DIR}.next`]) {
-    if (await isLinked(root, vaultRelPath(folder))) continue
+    const linked = () => isLinked(root, vaultRelPath(folder))
+    if (await linked()) continue
     const dir = join(root, folder)
     const names = await readdir(dir).catch(() => null)
     if (names === null) continue
     for (const name of names) {
-      const target = await readlink(join(dir, name)).catch(() => null)
-      if (target !== null && (await linkedByHoli(name, target))) await unlink(join(dir, name))
+      const path = join(dir, name)
+      const target = await readlink(path).catch(() => null)
+      if (target === null) continue
+      await attempt(async () => {
+        if (!(await linkedByHoli(name, target)) || (await linked())) return
+        if (linkTarget(path) === target) unlinkSync(path)
+      })
     }
-    await rmdir(dir).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error
+    await attempt(async () => {
+      if (!(await linked())) await removeIfEmpty(dir)
     })
   }
+  if (failures.length > 0) throw new AggregateError(failures, 'some links were not removed')
 }

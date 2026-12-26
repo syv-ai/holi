@@ -606,6 +606,9 @@ everything, newest first, when Holi leaves the vault or quits: each disposer, th
 it registered. Until both are done the plugin is still served (`serving`): its
 capabilities answer and its events reach the renderer, though turning it off wrote the
 setting first, so what it finishes on the way out (a meeting's last audio) still lands.
+A plugin that is off in the vault can clear what it left on this machine
+(`MainPlugin.whenOff`): at the open and when what runs changes, before any plugin starts; a
+failure is logged and holds nothing back.
 A plugin that throws as it starts is reported with its message
 (`settings.pluginFailures`) and tried again on the next write or open, never on a bare
 change. One kind of work outlives the open vault: a plugin's work across every

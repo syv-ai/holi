@@ -93,13 +93,12 @@ command (`pluginCommandsDir`). A plugin's commands are this machine's, not the v
 folder, so a plugin that runs in one adds nothing to the other.
 
 The `PATH` of the vault's Claude Code sessions, in a terminal and in the background, ends with that
-folder: last, after the
-machine's own, so a plugin adds a command but never stands in for one the machine has, and never
-for `holi`, which no plugin may name. Codex, Pi, other agents, Claude's jobs without tools and the
-terminal panel do not get it, and neither does an agent started outside Holi; there
-`holi community path <id>` still says where a running plugin is while Holi runs. A plugin commands
-folder that Holi itself inherited on its `PATH`, of any vault, is left out of every environment it
-builds (`readPath`).
+folder: last, after the machine's own, so a plugin adds a command but never stands in for one the
+machine has, and never for `holi`, which no plugin may name. Codex, Pi, other agents, Claude's jobs
+without tools and the terminal panel do not get it, and neither does an agent started outside Holi.
+Those of them that have the `holi` command can ask `holi community path <id>` where a running plugin
+is. A plugin commands folder that Holi itself inherited on its `PATH`, of any vault, is left out for
+every agent, terminal and plugin it starts (`readPath`).
 
 A name already on the agent's `PATH`, or already taken by
 another running plugin (the first by id keeps it), is refused rather than linked unreached; the
@@ -112,19 +111,24 @@ commands refused, never the others'. The folder is rebuilt whole, one rebuild at
 vault opens, when setup finishes, on install, pin, unpin and remove, and whenever a pin or the
 plugins settings change on disk (the settings tab's own write, a pull, a hand edit), which main
 hears through the vault's snapshots (`onSnapshot` on a plugin's context), window or not; turning the
-community plugin itself off empties it. A rebuild that fails is logged and never fails the step that
-asked for it, and the row says so. So nothing stale stays callable while the vault is open; while it
-is closed, the folder stays as Holi left it. Its path never changes, so a running session sees the
+community plugin itself off empties it. A vault that opens with community plugins off has its folder
+emptied before Holi starts any plugin or session there (`whenOff`), so commands from an earlier time,
+or from before the vault was removed and added again, do not come back. A rebuild that fails is
+logged and never fails the step that asked for it, and the row says so. While a vault is closed, or
+removed from this machine, the folder stays as Holi left it. In a vault that opens with community plugins on, it holds what was there last until the first
+rebuild is done, shortly after the opening. Its path never changes, so a running session sees the
 change at once. A session gets the folder from the environment Holi starts it with and from the
 `PATH` in the vault's Claude Code settings (`userData/agent-config`), which every opening of the
-vault writes again. The consent dialog lists the commands; a call to one still asks
-for permission like any other command, until the person allows it.
+vault writes again, unless the file is not valid JSON; then it is left alone. The consent dialog
+lists the commands; a call to one still asks for permission like any other command, until the person allows it.
 
 Earlier versions kept the links in the vault, in `.holi/state/commands.local.d/`. Holi no longer
 uses that folder. When the vault opens with community plugins on, and at each later refresh, it
-removes the links there that it made itself (into its own plugin store, or to exactly the command
-file of a plugin installed from a folder) and then the folder if it is empty
-(`removeVaultCommands`). Anything else stays, and a linked folder is not entered. A session that was
+removes two kinds of link there: any link into its own plugin store, whatever its name, and a link
+with the name of an installed plugin's command that leads to exactly that command's file. Then it
+removes the folder if it is empty (`removeVaultCommands`). Anything else stays, and a linked folder is
+not entered; Holi looks again right before each removal. A link it cannot remove is logged and the
+rest still go. A session that was
 already running when Holi was updated can therefore lose the plugin commands until it is started
 again.
 
