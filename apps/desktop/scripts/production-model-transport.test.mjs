@@ -385,9 +385,12 @@ test('completion interfaces cannot be combined, including Claude and a job fixtu
   )
 })
 
-test('rejects missing completion turns even when the sequence has the required length', async () => {
+test('rejects malformed hold flags and missing turns in otherwise valid completion sequences', async () => {
   const turn = { prompt: 'prompt', reply: 'answer' }
   for (const completion of [
+    { provider: 'claude', hold: 'true', turns: [turn] },
+    { provider: 'codex', hold: null, turns: [turn, turn] },
+    { provider: 'pi', hold: 0, turns: [turn, turn] },
     { provider: 'claude', turns: new Array(1) },
     { provider: 'pi', hold: true, turns: new Array(1) },
     { provider: 'codex', turns: new Array(1).concat(turn) },
