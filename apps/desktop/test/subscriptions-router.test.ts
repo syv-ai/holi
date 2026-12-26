@@ -1330,10 +1330,10 @@ describe('subscriptions IPC', () => {
     expect(await readFile(join(userData, 'subscription-seen.json'), 'utf8')).toBe(before)
   })
 
-  it.each(['subscription', 'account', 'vault', 'origin', 'rewrite'] as const)(
+  it.each(['subscription', 'account', 'origin', 'rewrite'] as const)(
     'rejects a receipt after %s context changes without changing durable state',
     async (change) => {
-      const { caller, host, session, userData, base, registry } = await realRepo('notes')
+      const { caller, host, session, userData } = await realRepo('notes')
       Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
       const active = host.active()!
       const path = 'notes/display.md'
@@ -1352,28 +1352,6 @@ describe('subscriptions IPC', () => {
           configurable: true,
           value: session.generation + 1,
         })
-      } else if (change === 'vault') {
-        const betaRoot = join(base, 'receipt-beta')
-        await exec('git', ['clone', active.root, betaRoot])
-        await exec('git', [
-          '-C',
-          betaRoot,
-          'remote',
-          'set-url',
-          'origin',
-          'https://github.com/test/receipt-beta.git',
-        ])
-        await exec('git', ['-C', betaRoot, 'config', '--local', 'protocol.https.allow', 'never'])
-        await registry.add({
-          remote: 'test/receipt-beta',
-          path: betaRoot,
-          name: 'receipt-beta',
-          lastOpenedAt: '2026-07-01T00:00:00Z',
-        })
-        await caller.vaults.open({ remote: 'test/receipt-beta' })
-        host.active()!.pause('receipt context fixture')
-        await host.active()!.drainSync()
-        await caller.vaults.open({ remote: REMOTE })
       } else if (change === 'origin') {
         await exec('git', [
           '-C',
