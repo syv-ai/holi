@@ -1097,18 +1097,56 @@ export function createNoteDrafts(options: {
     }
     return enqueue(async () => {
       throwIfAcquisitionCancelled(signal)
-      const checkpoint = await checkpointQueued(captured)
+      let checkpoint: Awaited<ReturnType<typeof checkpointQueued>>
+      try {
+        checkpoint = await checkpointQueued(captured)
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error('Local checkpoint failed'), {
+          syncFailure: 'local',
+        })
+      }
       throwIfAcquisitionCancelled(signal)
-      await options.fetchWorkingCopy!({ signal })
+      try {
+        await options.fetchWorkingCopy!({ signal })
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error('Fetch failed'), {
+          syncFailure: 'transport',
+        })
+      }
       throwIfAcquisitionCancelled(signal)
-      const merge = await options.integrateFetched!(captured)
+      let merge: WorkingCopyStatus['merge']
+      try {
+        merge = await options.integrateFetched!(captured)
+      } catch (error) {
+        const refusal =
+          typeof error === 'object' && error !== null && 'refusal' in error
+            ? (error as { refusal?: { code?: string } }).refusal
+            : undefined
+        throw Object.assign(error instanceof Error ? error : new Error('Integration failed'), {
+          syncFailure: refusal?.code === 'retained-merge' ? 'conflict' : 'local',
+        })
+      }
       if (merge)
         throw Object.assign(new Error('A retained merge is active'), {
+          syncFailure: 'conflict',
           refusal: { code: 'retained-merge', message: 'A retained merge is active' },
         })
       throwIfAcquisitionCancelled(signal)
-      await options.publishWorkingCopy!(captured, { signal })
-      const status = await options.workingCopyStatus!()
+      try {
+        await options.publishWorkingCopy!(captured, { signal })
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error('Push failed'), {
+          syncFailure: 'transport',
+        })
+      }
+      let status: WorkingCopyStatus
+      try {
+        status = await options.workingCopyStatus!()
+      } catch (error) {
+        throw Object.assign(error instanceof Error ? error : new Error('Status unavailable'), {
+          syncFailure: 'local',
+        })
+      }
       const pending = hasPendingDrafts() || status.changes.length > 0 || status.merge !== null
       return { checkpoint, pending }
     })
@@ -1167,6 +1205,8 @@ export function createNoteDrafts(options: {
     })
   }
   return {
+    hasPendingDrafts,
+    workingCopyStatus: options.workingCopyStatus,
     checkpoint,
     publish,
     integrateFetched,

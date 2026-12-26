@@ -634,4 +634,60 @@ describe('mobile shell model', () => {
     retry.shell.cancel()
     await retrying
   })
+
+  it('retains sync ownership until cancellation settles', async () => {
+    const completion = deferred<never>()
+    const openVault = vi.fn(async (selection: { remote: string; branch: string }) => selection)
+    const coordinator = {
+      hasPendingDrafts: () => false,
+      workingCopyStatus: async () => ({ changes: [], merge: null }),
+      sync: (_metadata: unknown, options: { signal: AbortSignal }) => {
+        options.signal.addEventListener('abort', () => {})
+        return completion.promise
+      },
+    }
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      openVault,
+      syncFor: () =>
+        coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
+    })
+    await shell.restore()
+    await vi.waitFor(() => expect(shell.getState().syncStatus).toBe('complete'))
+    const syncing = shell.syncVault()
+    expect(shell.getState().syncRunning).toBe(true)
+    shell.cancelSync()
+    expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+    expect(openVault).not.toHaveBeenCalled()
+    completion.reject(new AcquisitionCancelled())
+    await syncing
+    expect(shell.getState()).toMatchObject({ syncRunning: false, syncStatus: 'cancelled' })
+    shell.dispose()
+  })
+
+  it('observes pending local work and syncs only after an explicit settings action', async () => {
+    let pending = true
+    let syncCalls = 0
+    const coordinator = {
+      hasPendingDrafts: () => pending,
+      workingCopyStatus: async () => ({ changes: [], merge: null }),
+      sync: async () => {
+        syncCalls++
+        pending = false
+        return { pending: false }
+      },
+    }
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      syncFor: () =>
+        coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
+    })
+    await shell.restore()
+    await vi.waitFor(() => expect(shell.getState().syncStatus).toBe('pending'))
+    expect(syncCalls).toBe(0)
+    shell.showSettings()
+    await vi.waitFor(() => expect(shell.getState().syncStatus).toBe('pending'))
+    await shell.syncVault()
+    expect(syncCalls).toBe(1)
+    expect(shell.getState().syncStatus).toBe('complete')
+    shell.dispose()
+  })
 })

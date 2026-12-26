@@ -28,6 +28,8 @@ export type ShellState = {
   acquisitionLoading: boolean
   acquisitionCancelling: boolean
   acquisitionError?: string
+  syncStatus: 'unknown' | 'pending' | 'syncing' | 'offline' | 'cancelled' | 'conflict' | 'complete'
+  syncRunning: boolean
 }
 export type ShellDependencies = {
   credentials: () => Credentials
@@ -40,6 +42,7 @@ export type ShellDependencies = {
   listBranches(remote: string, signal: ShellSignal): Promise<string[]>
   acquireVault(selection: VaultSelection, signal: ShellSignal): Promise<VaultSelection>
   notesFor(selection: VaultSelection): import('./notes-browser').NotesBrowser
+  syncFor?(selection: VaultSelection): ReturnType<typeof import('./note-drafts').createNoteDrafts>
 }
 
 export function createMobileShell(deps: ShellDependencies, publish: (state: ShellState) => void) {
@@ -56,6 +59,8 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     discoveryLoading: false,
     acquisitionLoading: false,
     acquisitionCancelling: false,
+    syncStatus: 'unknown',
+    syncRunning: false,
   }
   let generation = 0
   let restoreGeneration = 0
@@ -65,8 +70,11 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   let discoveryController: ReturnType<typeof createCancellation> | undefined
   let acquisitionController: ReturnType<typeof createCancellation> | undefined
   let acquisitionPromise: Promise<void> | undefined
+  let syncController: ReturnType<typeof createCancellation> | undefined
+  let syncPromise: Promise<void> | undefined
+  let syncGeneration = 0
   let disposed = false
-  const switchBusy = () => openingVault || state.acquisitionLoading
+  const switchBusy = () => openingVault || state.acquisitionLoading || state.syncRunning
   const emit = () => {
     if (!disposed)
       publish({
@@ -88,12 +96,120 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     state = { ...state, auth: 'idle', code: undefined, verificationUri: undefined }
     return generation
   }
+  const selectionKey = (selection: VaultSelection) =>
+    JSON.stringify([selection.remote.toLowerCase(), selection.branch])
+  const observeSync = async (selection: VaultSelection) => {
+    const request = ++syncGeneration
+    const key = selectionKey(selection)
+    state = { ...state, syncStatus: 'unknown', syncRunning: false }
+    emit()
+    try {
+      const coordinator = deps.syncFor?.(selection)
+      if (!coordinator) return
+      const status = await coordinator.workingCopyStatus?.()
+      const pending =
+        coordinator.hasPendingDrafts() ||
+        !!status?.merge ||
+        !!status?.changes.length ||
+        ('ahead' in (status ?? {}) && Number((status as { ahead?: unknown }).ahead) > 0)
+      if (
+        request !== syncGeneration ||
+        disposed ||
+        !state.vault ||
+        selectionKey(state.vault) !== key
+      )
+        return
+      state = { ...state, syncStatus: pending ? 'pending' : 'complete' }
+    } catch {
+      if (
+        request === syncGeneration &&
+        !disposed &&
+        state.vault &&
+        selectionKey(state.vault) === key
+      )
+        state = { ...state, syncStatus: 'pending' }
+    }
+    emit()
+  }
   const activateVault = (vault: VaultSelection) => {
     const sameVault = state.vault?.remote === vault.remote && state.vault.branch === vault.branch
     const browser = sameVault && state.browser ? state.browser : deps.notesFor(vault)
     const previous = state.browser
     state = { ...state, vault, browser, screen: 'notes', vaultLoading: false }
     if (previous !== browser) previous?.dispose()
+    void observeSync(vault)
+  }
+  const syncVault = async () => {
+    const selection = state.vault
+    if (!selection || state.syncRunning || !deps.syncFor) return
+    const key = selectionKey(selection)
+    const coordinator = deps.syncFor(selection)
+    const controller = (syncController = createCancellation())
+    const request = ++syncGeneration
+    state = { ...state, syncRunning: true, syncStatus: 'syncing' }
+    emit()
+    const promise = coordinator
+      .sync(
+        {
+          message: 'Sync mobile vault',
+          author: { name: 'Holi Mobile', email: 'mobile@localhost' },
+        },
+        { signal: controller.signal },
+      )
+      .then(async (result) => {
+        if (
+          request !== syncGeneration ||
+          disposed ||
+          !state.vault ||
+          selectionKey(state.vault) !== key
+        )
+          return
+        const status = await coordinator.workingCopyStatus?.()
+        const pending =
+          result.pending ||
+          coordinator.hasPendingDrafts() ||
+          !!status?.merge ||
+          !!status?.changes.length ||
+          ('ahead' in (status ?? {}) && Number((status as { ahead?: unknown }).ahead) > 0)
+        state = { ...state, syncStatus: pending ? 'pending' : 'complete' }
+      })
+      .catch((error: unknown) => {
+        if (
+          request !== syncGeneration ||
+          disposed ||
+          !state.vault ||
+          selectionKey(state.vault) !== key
+        )
+          return
+        const failure =
+          typeof error === 'object' && error !== null && 'syncFailure' in error
+            ? (error as { syncFailure?: string }).syncFailure
+            : undefined
+        state = {
+          ...state,
+          syncStatus: isAcquisitionCancelled(error)
+            ? 'cancelled'
+            : failure === 'conflict'
+              ? 'conflict'
+              : failure === 'transport'
+                ? 'offline'
+                : 'pending',
+        }
+      })
+      .finally(() => {
+        if (syncController === controller) syncController = undefined
+        if (request === syncGeneration && !disposed) {
+          state = { ...state, syncRunning: false }
+          emit()
+        }
+        if (syncPromise === promise) syncPromise = undefined
+      })
+    syncPromise = promise
+    await promise
+  }
+  const cancelSync = () => {
+    if (!syncController) return
+    syncController.abort()
   }
   const restore = async () => {
     if (switchBusy()) return
@@ -284,6 +400,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       emit()
       await acquisitionPromise
     }
+    if (syncController) {
+      syncController.abort()
+      await syncPromise
+    }
     invalidate()
     try {
       const credentials = activeCredentials ?? deps.credentials()
@@ -462,6 +582,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     invalidateDiscovery()
     state = { ...state, screen: 'settings' }
     emit()
+    if (state.vault) void observeSync(state.vault)
   }
   const closeSecondary = () => {
     if (state.screen === 'settings' || state.screen === 'vaults') closePicker()
@@ -476,6 +597,8 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     chooseBranch,
     acquireVault,
     cancelAcquisition,
+    syncVault,
+    cancelSync,
     backToRepositories,
     closePicker,
     signIn,
@@ -500,6 +623,8 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       invalidateDiscovery()
       ++restoreGeneration
       if (acquisitionController) acquisitionController.abort()
+      if (syncController) syncController.abort()
+      ++syncGeneration
       state.browser?.dispose()
       state = { ...state, browser: null }
       invalidate()

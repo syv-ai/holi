@@ -110,6 +110,7 @@ it('retains a conflicting integration and never publishes over it', async () => 
     baseOID: 'base',
   }))
   await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
+    syncFailure: 'conflict',
     refusal: { code: 'retained-merge' },
   })
   expect(f.calls).not.toContain('publish')
@@ -150,7 +151,29 @@ it('reports pending worktree changes and preserves observer failures after publi
   f.setStatus(async () => {
     throw new Error('observer failed')
   })
-  await expect(f.drafts.sync(metadata)).rejects.toThrow('observer failed')
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
+    message: 'observer failed',
+    syncFailure: 'local',
+  })
+})
+
+it('classifies fetch and publication failures as transport failures', async () => {
+  const f = await fixture()
+  f.setFetch(async () => {
+    throw new Error('fetch unavailable')
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
+    message: 'fetch unavailable',
+    syncFailure: 'transport',
+  })
+  f.setFetch(async () => {})
+  f.setPublish(async () => {
+    throw new Error('push unavailable')
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
+    message: 'push unavailable',
+    syncFailure: 'transport',
+  })
 })
 
 it('rejects invalid metadata before checkpoint or network effects', async () => {

@@ -110,7 +110,13 @@ are native pages above the current browser page, so Back returns to the same pag
 replacing vault identity resets browser navigation. A cancelled iOS edge swipe leaves
 the current page and its pending note read intact. Committed departure cancels the read,
 and a vault switch disposes the old browser. Collections refresh their metadata on return
-without replacing their lists. The note page offers explicit on-device summaries of the
+without replacing their lists. Settings exposes explicit sync, retry and cancellation for
+the selected remote and branch. It observes retained drafts and working-copy state locally,
+including after restore, but never starts sync automatically. Sync uses the same note-draft
+coordinator queue for checkpoint, fetch, integration, publication and final status; cancellation
+keeps that operation owned until native work settles. Transport failures, retained conflicts,
+local pending work and full completion remain distinct, and sync does not resolve conflicts.
+The note page offers explicit on-device summaries of the
 unsaved body and explanations of a selected passage. Explanation captures the current
 native selection and unsaved editor body at invocation, validates their match, and sends
 only the selected text as data. Both use the shared bounded one-shot request lifetime and
