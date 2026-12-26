@@ -2,7 +2,7 @@ import { createServer } from 'vite'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { assertProductionClaudeWorkspaces } from './production-claude-setup-receipt.mjs'
+import { assertProductionClaudeSetupRequest } from './production-claude-setup-receipt.mjs'
 import { readBoundedJson } from './read-bounded-json.mjs'
 
 const fixtureKey = 'synthetic-local-fixture-not-a-credential'
@@ -36,7 +36,7 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
   ])
     assert(typeof path === 'string' && path.length > 0, 'Setup paths are required')
   assert(isAbsolute(request.repository), 'Repository path must be absolute')
-  assertProductionClaudeWorkspaces(request)
+  assertProductionClaudeSetupRequest(request)
   const repository = await realpath(request.repository)
   const desktop = join(repository, 'apps/desktop')
   const evidence = resolve(request.evidence)
