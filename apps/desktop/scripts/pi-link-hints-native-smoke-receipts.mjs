@@ -65,7 +65,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       Number.isSafeInteger(stage.launch?.contextIndex) &&
       stage.launch.contextIndex >= 0 &&
       Array.isArray(stage.launch?.argv) &&
-      stage.launch.argv.length > 0 &&
+      stage.launch.argv.includes('--model') &&
       stage.launch.argv.every((arg) => typeof arg === 'string') &&
       stage.launchCount === stagesForReceipt[0]?.launchCount
     const sameIdentity = (stage) =>
@@ -108,6 +108,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !Array.isArray(launch?.argv) ||
       !Number.isSafeInteger(launch?.contextIndex) ||
       !Number.isSafeInteger(stagesForReceipt[0]?.launchCount) ||
+      stagesForReceipt[0].launchCount < 1 ||
       !validStage(stagesForReceipt[0], 1, 1, false, false) ||
       !validStage(stagesForReceipt[1], 1, 1, true, false) ||
       !validStage(stagesForReceipt[2], 2, 2, true, true) ||

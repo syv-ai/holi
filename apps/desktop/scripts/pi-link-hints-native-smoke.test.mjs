@@ -126,14 +126,14 @@ const interruptionReceipt = (path, theme) => {
     terminalId: 'terminal',
   }
   const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'pi', alive: true }
-  const launch = { pid: 123, contextIndex: 0, argv: ['pi', '--fixture'] }
+  const launch = { pid: 123, contextIndex: 0, argv: ['pi', '--model', 'fixture'] }
   const baseline = [{ id: 'terminal', data: 'prompt' }]
   const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
   const stage = (stream, requestCount, writes, recognized) => ({
     owner: structuredClone(owner),
     native: structuredClone(native),
     launch: structuredClone(launch),
-    launchCount: 1,
+    launchCount: 3,
     stream,
     requestCount,
     opened: [],
@@ -185,6 +185,22 @@ const interruptionMatrix = () =>
 test('accepts complete active-response interruption and recovery matrix', () => {
   const receipts = interruptionMatrix()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+})
+
+for (const count of [0, -1]) {
+  test(`rejects a stable launch count of ${count} during interruption`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery]) stage.launchCount = count
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
+test('rejects a non-model launch retained throughout interruption', () => {
+  const receipts = interruptionMatrix()
+  const { held, interrupted, recovery } = receipts[0]
+  for (const stage of [held, interrupted, recovery]) stage.launch.argv = ['pi', '--version']
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
 })
 
 test('rejects interruption evidence that could mistake completion or stale recovery for success', () => {
@@ -249,7 +265,7 @@ test('rejects interruption evidence that could mistake completion or stale recov
       r.recovery.launch.argv = ['other']
     },
     (r) => {
-      r.recovery.launchCount = 2
+      r.recovery.launchCount = 4
     },
     (r) => {
       r.interrupted.opened = ['https://example.invalid']
