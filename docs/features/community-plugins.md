@@ -321,7 +321,10 @@ and `chart-no-axes-combined`. The label is one non-empty line, at most 80 charac
 `agent.allow` declares the static rules a plugin requests for its background runs. It grants
 nothing by itself. Settings asks separately to let the plugin choose prompts, spend agent usage
 and send vault data to the configured provider. This approval is required for development folders
-too; installation consent never implies delegation consent. Native permission prompts remain.
+too; installation consent never implies delegation consent. Native permission prompts remain: on
+Claude Code these rules add to existing permissions. File tools ask before writing what steers
+agents even when an allow rule covers it, unless a stronger rule denies the write
+([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
 Claude Code receives these allow rules, Codex receives its existing job permission rules, and Pi
 does not enforce these declarations as tool restrictions; its approval dialog says so.
 
@@ -354,7 +357,10 @@ credentials does not keep running once a retained grant becomes available again.
 
 A machine-private grant in `userData/plugin-agent-consent.json` is bound to the vault, installation,
 manifest and pin snapshot, declaration and configured provider. A changed identity requires approval
-again. Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
+again. While Holi cannot read which agent is the default
+([agent sessions](agent-sessions.md)), the grant is kept and gives no access: no route, no new run.
+A plugin that is turned off, removed or changed meanwhile still loses its grant, and its runs stop.
+**Revoke agent access** stays in Settings. Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
 run-launch member in preload, the iframe or its hint bridge. This is a trusted-code approval, not an operating-system
 sandbox: community processes already run with the person's machine permissions.
 
@@ -375,7 +381,8 @@ select a vault, another plugin, provider or additional permissions. Prompts are 
 most 100,000 characters; names are one line of at most 100. Results belong in vault files; this
 API does not promise a provider-independent transcript. Runs appear in Holi's ordinary agent
 sessions with a `[community:<id>]` name prefix. Explicit agent completion outcomes update their
-records; an absent session is not treated as proof of physical teardown.
+records; an absent session is not treated as proof of physical teardown. A run that waits for the
+person's answer at Needs you still has the state `running`, so declare every rule the prompt needs.
 
 The private credential is bound to that exact serve generation. It cannot authenticate the CLI or
 another plugin's route. Browser Origin requests and preflights are refused. Credentials are not

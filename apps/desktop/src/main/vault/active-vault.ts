@@ -9,7 +9,7 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
-import { isIndexLockError, openRepo } from '../git'
+import { PullRefusedError, isIndexLockError, isPrivateCommitPath, openRepo } from '../git'
 import { errorText, type ActivityWrite } from '../activity/log'
 import {
   installGitHook,
@@ -90,6 +90,10 @@ export interface ActiveVault {
   pause(reason: string): void
   drainSync(): Promise<void>
   resume(): void
+  syncUnderHold(
+    still: () => boolean,
+    signal: AbortSignal,
+  ): Promise<{ from: string; to: string } | null>
   retry(): Promise<void>
   reconcile(): Promise<{ paths: string[] }>
   abandon(): Promise<void>
@@ -216,9 +220,16 @@ export async function openActiveVault(args: {
     })
     if (!written) heldBackWritten = null
   }
-  await installGitHook(root, maxCommittedFileBytes).catch((err) =>
-    console.error('[vault] pre-commit hook install failed:', err),
-  )
+  async function refreshGitHook(): Promise<void> {
+    try {
+      const hook = await installGitHook(root, maxCommittedFileBytes)
+      if (hook.kind === 'left-alone')
+        console.error(`[vault] pre-commit hook left as it is (${hook.reason})`)
+    } catch (err) {
+      console.error('[vault] pre-commit hook install failed:', err)
+    }
+  }
+  await refreshGitHook()
   await installMergeDrivers(root).catch((err) =>
     console.error('[vault] merge driver install failed:', err),
   )
@@ -229,9 +240,7 @@ export async function openActiveVault(args: {
     const cap = await readMaxCommittedFileBytes(root)
     if (cap !== maxCommittedFileBytes) {
       maxCommittedFileBytes = cap
-      await installGitHook(root, cap).catch((err) =>
-        console.error('[vault] pre-commit hook install failed:', err),
-      )
+      await refreshGitHook()
     }
     return cap
   }
@@ -249,6 +258,7 @@ export async function openActiveVault(args: {
   let commitTimer: NodeJS.Timeout | null = null
   let pushTimer: NodeJS.Timeout | null = null
   let manualPause: string | null = null
+  const notPaused = (): boolean => manualPause === null
   let syncing: 'pulling' | null = null
   let pullInFlight = false
   let pushInFlight = false
@@ -444,8 +454,12 @@ export async function openActiveVault(args: {
     setState(next)
   }
 
-  async function maybeCommit(duringPull = false, duringDelivery = false): Promise<string | null> {
-    if (closed || manualPause !== null || (deliveryVerifying && !duringDelivery)) return null
+  async function maybeCommit(
+    duringPull = false,
+    duringDelivery = false,
+    may = notPaused,
+  ): Promise<string | null> {
+    if (closed || !may() || (deliveryVerifying && !duringDelivery)) return null
     if ((!duringPull && pullInFlight) || (committing && !duringPull)) {
       scheduleCommit()
       return null
@@ -482,7 +496,7 @@ export async function openActiveVault(args: {
         return null
       }
       const latest = await args.repo.status()
-      if (commitBlocked(latest) || manualPause !== null) {
+      if (commitBlocked(latest) || !may()) {
         setState(computeState(latest))
         return null
       }
@@ -531,13 +545,13 @@ export async function openActiveVault(args: {
     return args.repo.status().catch(() => null)
   }
 
-  async function maybePull(): Promise<PullResult | null> {
+  async function maybePull(may = notPaused, signal?: AbortSignal): Promise<PullResult | null> {
     if (
       closed ||
       pullInFlight ||
       committing ||
       deliveryVerifying ||
-      manualPause !== null ||
+      !may() ||
       conflictPaths !== null
     ) {
       return null
@@ -547,7 +561,7 @@ export async function openActiveVault(args: {
       let status = await args.repo.status().catch(() => null)
       if (status === null) return null
       if (blockedReason(status) !== null) {
-        if (manualPause !== null || conflictPaths !== null) {
+        if (!may() || conflictPaths !== null) {
           setState(computeState(status))
           return null
         }
@@ -558,39 +572,47 @@ export async function openActiveVault(args: {
         }
       }
 
-      let fastForwardOnly = false
-      if (status.dirty) {
-        await maybeCommit(true)
-        status = await args.repo.status().catch(() => null)
-        const held = new Set(heldBack.map((f) => f.path))
-        if (status === null) return null
-        fastForwardOnly = status.commitBlockedReason !== undefined
-        if (!fastForwardOnly && status.dirtyPaths.some((p) => !held.has(p))) return null
-      }
+      if (status.dirty) await maybeCommit(true, false, may)
 
       status = await args.repo.status().catch(() => null)
-      if (status === null || blockedReason(status) !== null || manualPause !== null) {
+      if (status === null || blockedReason(status) !== null || !may()) {
         if (status !== null) setState(computeState(status))
         return null
       }
       syncing = 'pulling'
       await refreshState()
-      const result = await args.repo.pull({ fastForwardOnly })
+      const result = await args.repo.pull({ signal })
       offline = false
       noteSynced()
       const held = new Set(heldBack.map((f) => f.path))
       const refused: Partial<Extract<PullResult, { kind: 'conflict' }>> =
         result.kind === 'conflict' ? result : {}
-      const tooLarge = (refused.overwrites ?? []).filter((p) => held.has(p))
+      const overwrites = refused.overwrites ?? []
+      const shared = overwrites.filter((p) => !isPrivateCommitPath(p))
+      const local = overwrites.filter(isPrivateCommitPath)
+      const localOnly = refused.localOnly ?? []
       const refusals: [string, string[]][] = [
-        ['held back as too large, and changed on the remote', tooLarge],
-        ['kept only on this computer, and added on the remote', refused.localOnly ?? []],
+        ['held back as too large, and changed on the remote', shared.filter((p) => held.has(p))],
+        [
+          'changed here but not committed, and changed on the remote',
+          shared.filter((p) => !held.has(p)),
+        ],
+        ['a local file, which Holi never commits, changed here and on the remote', local],
+        ['kept only on this computer, and in the way of a change on the remote', localOnly],
         ['deleted here but not committed, and changed on the remote', refused.deletedHere ?? []],
       ]
       const reasons = refusals
         .filter(([, files]) => files.length > 0)
         .map(([why, files]) => `${why}: ${files.join(', ')}`)
-      pullRefused = reasons.length === 0 ? null : `cannot pull: ${reasons.join('; ')}`
+      if (reasons.length === 0 && refused.overwrites !== undefined)
+        reasons.push('git refused, because the incoming changes meet something in the vault folder')
+      if (reasons.length > 0 && refused.paths !== undefined && refused.paths.length > 0)
+        reasons.push(`in conflict, to settle after that: ${refused.paths.join(', ')}`)
+      const advice =
+        local.length + localOnly.length === 0
+          ? ''
+          : '. Move your copy out of the vault to pull again'
+      pullRefused = reasons.length === 0 ? null : `cannot pull: ${reasons.join('; ')}${advice}`
       if (pullRefused !== null) {
         lastError = pullRefused
         noteFailure()
@@ -598,13 +620,13 @@ export async function openActiveVault(args: {
       if (result.kind !== 'conflict') settleCaughtUp(true)
       if (result.kind !== 'conflict' && !permissionDenied) noteGotThrough()
       if (result.kind === 'conflict') {
-        if (result.paths.length === 0) return null
+        if (result.paths.length === 0 || pullRefused !== null) return null
         conflictPaths = result.paths
-        if (pullRefused === null) noteFailure()
+        noteFailure()
         log(
           'git',
           'error',
-          `Merge conflict in ${result.paths.length} file${result.paths.length === 1 ? '' : 's'}; merge aborted`,
+          `Merge conflict in ${result.paths.length} file${result.paths.length === 1 ? '' : 's'}; nothing was merged`,
           result.paths.join('\n'),
         )
       }
@@ -614,6 +636,14 @@ export async function openActiveVault(args: {
           'info',
           `Pulled and merged ${result.commits} commit${result.commits === 1 ? '' : 's'} from origin`,
         )
+        if (result.restored.length > 0) {
+          log(
+            'git',
+            'info',
+            'Local files deleted here are back, because they were changed on the remote',
+            result.restored.join('\n'),
+          )
+        }
         await rescan()
         if (!closed) {
           args.onCommitted?.(null)
@@ -623,11 +653,16 @@ export async function openActiveVault(args: {
       }
       return result
     } catch (err) {
+      if (signal?.aborted) return null
       console.error('[vault] pull failed:', err)
       const text = errorText(err)
       if (text !== lastError) log('git', 'warn', 'Pull failed', text)
       lastError = text
-      if (!isIndexLockError(err)) {
+      if (err instanceof PullRefusedError) {
+        offline = false
+        pullRefused = text
+        noteFailure()
+      } else if (!isIndexLockError(err)) {
         offline = true
         noteFailure('network')
       }
@@ -664,10 +699,14 @@ export async function openActiveVault(args: {
     }, timings.pushQuietMs)
   }
 
-  function pushNow(duringDelivery = false, deliveryPath?: string): Promise<boolean> {
+  function pushNow(
+    duringDelivery = false,
+    deliveryPath?: string,
+    may = notPaused,
+  ): Promise<boolean> {
     if (
       closed ||
-      manualPause !== null ||
+      !may() ||
       conflictPaths !== null ||
       (deliveryVerifying && !duringDelivery) ||
       reservationWriteFailed ||
@@ -684,27 +723,27 @@ export async function openActiveVault(args: {
     if (pushInFlight) {
       pushFollowUp ??= pushRun!.then(() => {
         pushFollowUp = null
-        return pushNow()
+        return pushNow(false, undefined, may)
       })
       return pushFollowUp
     }
     pushInFlight = true
-    pushRun = runPush(duringDelivery ? deliveryPath : undefined).finally(() => {
+    pushRun = runPush(duringDelivery ? deliveryPath : undefined, may).finally(() => {
       pushRun = null
     })
     return pushRun
   }
 
-  async function runPush(deliveryPath?: string): Promise<boolean> {
+  async function runPush(deliveryPath?: string, may = notPaused): Promise<boolean> {
     try {
       let status = await args.repo.status().catch(() => null)
-      if (status === null || manualPause !== null || conflictPaths !== null) {
+      if (status === null || !may() || conflictPaths !== null) {
         if (status !== null) setState(computeState(status))
         return false
       }
       if (blockedReason(status) !== null) {
         status = await refreshDefaultBranch(status)
-        if (status === null || blockedReason(status) !== null || manualPause !== null) {
+        if (status === null || blockedReason(status) !== null || !may()) {
           if (status !== null) setState(computeState(status))
           return false
         }
@@ -1020,6 +1059,11 @@ export async function openActiveVault(args: {
           await new Promise((resolve) => setTimeout(resolve, 10))
         }
         if (closed) throw new Error('vault closed while waiting for sync to drain')
+      },
+      async syncUnderHold(still, signal) {
+        const pulled = await maybePull(still, signal)
+        void pushNow(false, undefined, () => still() || notPaused())
+        return pulled?.kind === 'merged' ? { from: pulled.from, to: pulled.to } : null
       },
       resume() {
         manualPause = null
