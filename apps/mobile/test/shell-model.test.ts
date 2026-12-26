@@ -728,11 +728,16 @@ describe('mobile shell model', () => {
       abortMerge: vi.fn(async () => {}),
       sync: vi.fn(async () => ({ pending: false })),
     }
+    const restoreVault = vi.fn<ShellDependencies['restoreVault']>(async () => ({
+      remote: 'owner/repo',
+      branch: 'main',
+    }))
     const model = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      restoreVault,
       syncFor: () =>
         coordinator as unknown as ReturnType<typeof import('../app/note-drafts').createNoteDrafts>,
     })
-    return { ...model, inspection, inspectMerge, readMergeSide, coordinator }
+    return { ...model, inspection, inspectMerge, readMergeSide, coordinator, restoreVault }
   }
 
   const absent = { present: false, bytes: null, mode: null, oid: null } as const
@@ -744,7 +749,7 @@ describe('mobile shell model', () => {
     author: { name: 'Ada', email: 'ada@example.test' },
   }
   async function completionShell() {
-    const { shell, coordinator } = conflictShell()
+    const { shell, coordinator, restoreVault } = conflictShell()
     const reviewMerge = async () =>
       Object.freeze({ mergeId: 'merge-1', entries: {}, omissions: [] })
     const acknowledgeReviewedMerge = async () => ({
@@ -763,8 +768,42 @@ describe('mobile shell model', () => {
     await shell.restore()
     const inspection = (await shell.inspectRetainedMerge())!
     const review = (await shell.reviewRetainedMerge(inspection))!
-    return { shell, coordinator, completeMerge, inspection, review }
+    return { shell, coordinator, completeMerge, inspection, review, restoreVault }
   }
+  it.each(['failed', 'empty'])('retires reads and consent when restore is %s', async (outcome) => {
+    const { shell, coordinator, completeMerge, inspection, review, restoreVault } =
+      await completionShell()
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    const side = deferred<typeof absent>()
+    coordinator.readMergeSide.mockReturnValueOnce(side.promise)
+    const read = shell.readRetainedMergeSide(inspection, 'note.md', 'theirs')
+    if (outcome === 'failed') restoreVault.mockRejectedValueOnce(new Error())
+    else restoreVault.mockResolvedValueOnce(null)
+    await shell.restore()
+    side.resolve(absent)
+    expect(await read).toBeNull()
+    expect(shell.getState().retainedMergeSide).toBeUndefined()
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    expect(completeMerge).not.toHaveBeenCalled()
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+  })
+
+  it('requires fresh inspection after restoration and refuses inspection while loading', async () => {
+    const { shell, restoreVault, inspectMerge, inspection } = conflictShell()
+    await shell.restore()
+    await shell.inspectRetainedMerge()
+    const pending = deferred<{ remote: string; branch: string }>()
+    restoreVault.mockReturnValueOnce(pending.promise)
+    const restoring = shell.restore()
+    expect(shell.getState().retainedMerge).toBeUndefined()
+    expect(await shell.inspectRetainedMerge()).toBeNull()
+    expect(inspectMerge).toHaveBeenCalledTimes(1)
+    pending.resolve({ remote: inspection.remote, branch: inspection.branch })
+    await restoring
+    expect(await shell.inspectRetainedMerge()).toEqual(inspection)
+  })
+
   it('holds recovery through completion and clears the conflict only locally', async () => {
     const { shell, coordinator, completeMerge, inspection, review } = await completionShell()
     expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
