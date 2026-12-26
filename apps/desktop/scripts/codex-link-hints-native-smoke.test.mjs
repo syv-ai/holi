@@ -393,6 +393,19 @@ for (const [name, index, removed, ...options] of [
   })
 }
 
+for (const [index, path] of [
+  [1, 'policy'],
+  [2, 'executable'],
+]) {
+  test('rejects an embedded NUL in the Codex ' + path + ' path across all stages', () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery])
+      stage.launch.argv[index] = '/truncated\0' + stage.launch.argv[index]
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
 for (const argv of [
   ['codex', '--version'],
   ['-f', '/owned/other.sb', '/bin/codex', '--no-daemon'],
