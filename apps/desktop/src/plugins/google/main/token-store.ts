@@ -50,6 +50,10 @@ export class GoogleTokenStore {
     this.#storage = storage
   }
 
+  isEncryptionAvailable(): boolean {
+    return this.#storage.isEncryptionAvailable()
+  }
+
   async read(): Promise<GoogleAccounts> {
     let text: string
     try {
@@ -79,7 +83,7 @@ export class GoogleTokenStore {
   }
 
   async write(accounts: GoogleAccounts): Promise<void> {
-    if (!this.#storage.isEncryptionAvailable()) throw new EncryptionUnavailableError()
+    if (!this.isEncryptionAvailable()) throw new EncryptionUnavailableError()
 
     const envelope: Envelope = {
       v: VERSION,

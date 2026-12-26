@@ -67,6 +67,29 @@ function memoryClients(initial: GoogleClient | null): GoogleClientStore {
   }
 }
 
+it('requires secure storage before saving the vault client or starting Google consent', async () => {
+  const clients = memoryClients(null)
+  const listen = vi.fn(async () => {
+    throw new Error('Unexpected consent listener')
+  })
+  const openBrowser = vi.fn()
+  const accounts = await createGoogleAccounts({
+    store: new GoogleTokenStore(join(dir, 'google-auth.enc'), {
+      ...storage,
+      isEncryptionAvailable: () => false,
+    }),
+    vaults: createVaultAccounts(join(dir, 'google-vault-accounts.json')),
+    clients,
+    listen,
+    openBrowser,
+  })
+
+  await expect(accounts.connect(VAULT)).rejects.toThrow(/Google.*secure storage/i)
+  expect(await clients.hasVault(VAULT)).toBe(false)
+  expect(listen).not.toHaveBeenCalled()
+  expect(openBrowser).not.toHaveBeenCalled()
+})
+
 async function manager(
   seed: StoredGoogleAuth[] = [],
   fetchImpl?: typeof globalThis.fetch,
