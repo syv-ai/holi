@@ -23,6 +23,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
   const launchCounts = new Map()
   const policies = new Set()
   const processes = new Set()
+  const conversations = new Set()
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
   for (const receipt of receipts) {
@@ -125,7 +126,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       typeof argv[2] !== 'string' ||
       !argv[2].startsWith('/') ||
       !argv[2].endsWith('/dist/bundle/cli.js') ||
-      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(argv[16]) ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(argv[16]) ||
       !isNonemptyString(argv[18]) ||
       argv[18].startsWith('-') ||
       !sameJson(argv, [
@@ -186,6 +187,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const processKey = `${native.pid}:${native.start.trim()}`
     if (processes.has(processKey)) throw new Error('Reused Pi interruption process')
     processes.add(processKey)
+    const conversation = argv[16].toLowerCase()
+    if (conversations.has(conversation)) throw new Error('Reused Pi interruption conversation')
+    conversations.add(conversation)
     const policy = posix.normalize(argv[1])
     if (launchCounts.has(launch.contextIndex) || policies.has(policy))
       throw new Error('Reused Pi interruption context')

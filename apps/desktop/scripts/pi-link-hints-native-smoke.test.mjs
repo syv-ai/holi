@@ -148,7 +148,7 @@ const interruptionReceipt = (path, theme, contextIndex) => {
       '--session-dir',
       `${sandbox}/sessions`,
       '--session-id',
-      '2271fa01-b29a-4d9e-a412-be4ec1ff7504',
+      `2271fa01-b29a-4d9e-a412-${String(contextIndex).padStart(12, '0')}`,
       '--append-system-prompt',
       'scratchpad guidance\nsecond line',
       '--',
@@ -216,6 +216,27 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   const receipts = interruptionMatrix()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
+
+test('requires a distinct Pi conversation for each fresh interruption case', () => {
+  const receipts = interruptionMatrix()
+  const original = receipts[0].held.launch.argv[16]
+  const other = receipts[3].held.launch.argv[16]
+  for (const id of [other, other.toUpperCase()]) {
+    for (const stage of ['held', 'interrupted', 'recovery']) receipts[0][stage].launch.argv[16] = id
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  }
+  for (const stage of ['held', 'interrupted', 'recovery'])
+    receipts[0][stage].launch.argv[16] = original.toUpperCase()
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+for (const id of ['2271fa01-b29a-1d9e-a412-be4ec1ff7504', '2271fa01-b29a-4d9e-7412-be4ec1ff7504']) {
+  test(`rejects a fresh Pi conversation outside UUIDv4: ${id}`, () => {
+    const receipts = interruptionMatrix()
+    for (const stage of ['held', 'interrupted', 'recovery']) receipts[0][stage].launch.argv[16] = id
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  })
+}
 
 test('allows Pi PID reuse across cases only with a different process start', () => {
   const receipts = interruptionMatrix()
