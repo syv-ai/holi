@@ -152,6 +152,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !Number.isSafeInteger(launch?.contextIndex) ||
       !Number.isSafeInteger(stagesForReceipt[0]?.launchCount) ||
       stagesForReceipt[0].launchCount < 1 ||
+      stagesForReceipt[0].launchCount > 2 ** 32 - 1 ||
       !validStage(stagesForReceipt[0], 1, 1, false, false) ||
       !validStage(stagesForReceipt[1], 1, 1, true, false) ||
       !validStage(stagesForReceipt[2], 2, 2, true, true) ||

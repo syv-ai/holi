@@ -447,6 +447,23 @@ test('accepts reordered Codex interruption cases after earlier launches and resu
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
 
+test('bounds Codex interruption launch counts by the native PID array length limit', () => {
+  for (const lastCount of [2 ** 32 - 1, 2 ** 32]) {
+    const receipts = interruptionMatrix().reverse()
+    for (const { held, interrupted, recovery } of receipts) {
+      for (const stage of [held, interrupted, recovery]) {
+        stage.launch.contextIndex += 1
+        stage.launchCount += lastCount - receipts.length
+      }
+    }
+    if (lastCount === 2 ** 32) {
+      assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+    } else {
+      assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+    }
+  }
+})
+
 for (const [reason, contexts, counts] of [
   ['one launch for four cases', [0, 1, 2, 3], [1, 1, 1, 1]],
   ['fewer launches than contexts', [2, 3, 4, 5], [2, 3, 4, 5]],
