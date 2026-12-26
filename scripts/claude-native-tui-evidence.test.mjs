@@ -456,6 +456,31 @@ for (const os of ['darwin', 'linux', 'win32']) {
   }
 }
 
+for (const field of ['terminal', 'origin']) {
+  test(`rejects matching blank ${field} claims during capture and replay`, () => {
+    const fixture = structuredClone(fixtureReceipt)
+    const receipts = structuredClone(captures)
+    const blank = ' \t\u00a0'
+    if (field === 'terminal') {
+      for (const checkpoint of fixture.ownership.checkpoints) checkpoint.terminal = blank
+      for (const stage of ['first', 'second', 'resumed']) fixture.navigation[stage].terminal = blank
+      for (const receipt of receipts) {
+        receipt.ptyId = blank
+        receipt.checkpoint.terminal = blank
+      }
+    } else {
+      fixture.provenance.origin = blank
+      for (const receipt of receipts) receipt.provenance.origin = blank
+    }
+    for (const receipt of receipts) {
+      const bytes = output.subarray(0, receipt.bytes)
+      assert.equal(admit(receipt, fixture, bytes).admitted, false)
+      assert.throws(() => captureNativeTuiEvidence({ ...receipt, bytes }), TypeError)
+    }
+    assert.equal(validateNativeTuiEvidenceSequence(receipts, fixture).valid, false)
+  })
+}
+
 test('rejects consistently malformed provenance rather than accepting matching claims', () => {
   for (const change of [
     { version: '2.1.318', observedVersion: '2.1.318 (Claude Code)' },
