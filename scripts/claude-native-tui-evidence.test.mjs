@@ -108,6 +108,20 @@ test('admits sequential listings that reuse PIDs and exit by Darwin signal', () 
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
 })
 
+for (const label of ['containment', 'version']) {
+  for (const nativeExit of [
+    { code: 1, signal: null },
+    { code: null, signal: 9 },
+  ]) {
+    test(`rejects a ${label} probe terminated by ${nativeExit.signal ? 'signal' : 'nonzero exit'}`, () => {
+      const fixture = structuredClone(fixtureReceipt)
+      fixture.cleanup.processes.find((p) => p.label === label).nativeExit = nativeExit
+      assert.equal(admit(captures[0], fixture).admitted, false)
+      assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
+    })
+  }
+}
+
 function withListings(count) {
   const fixture = structuredClone(fixtureReceipt)
   const processes = fixture.cleanup.processes
