@@ -211,7 +211,7 @@ test('requires a reserved Claude consent port matching the receipt endpoint', ()
   }
 })
 
-test('binds Claude consent home and port before the setup process creates directories', async (t) => {
+test('validates Claude consent paths and port before setup creates directories', async (t) => {
   const parent = await temporaryRoot()
   const { createServer } = await import('vite')
   const loader = await createServer({
@@ -238,6 +238,28 @@ test('binds Claude consent home and port before the setup process creates direct
     const validRoot = suffix === '�' || suffix === '🌍'
     if (validRoot) {
       assert.doesNotThrow(validate)
+      const paths = {
+        repository: join(parent, 'missing' + suffix),
+        evidence: join(parent, 'evidence' + suffix),
+        executable: join(parent, 'unused' + suffix),
+      }
+      await assert.rejects(runProductionClaudePrintSetup({ ...request, ...paths }), {
+        code: 'ENOENT',
+      })
+      for (const key of Object.keys(paths)) {
+        for (const invalid of ['\0', '\ud800', '\udc00']) {
+          await assert.rejects(
+            runProductionClaudePrintSetup({
+              ...request,
+              ...paths,
+              repository: parent,
+              [key]: paths[key] + invalid,
+            }),
+            /Invalid setup path/,
+          )
+          assert.deepEqual(await readdir(parent), [])
+        }
+      }
     } else {
       assert.throws(() => assertProductionClaudeSetupRequest(request), /workspace/)
       assert.throws(validate, /workspace/)
