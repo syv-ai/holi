@@ -191,14 +191,18 @@ const interruptionReceipt = (path, theme) => {
     terminalId: 'terminal',
   }
   const native = { pid: 123, ppid: 1, pgid: 123, start: 'start-123', command: 'codex', alive: true }
-  const launch = { pid: 123, contextIndex: 0, argv: ['codex', '--fixture'] }
+  const launch = {
+    pid: 123,
+    contextIndex: 0,
+    argv: ['-f', '/owned/policy.sb', '/bin/codex', '--no-daemon', '--model', 'fixture'],
+  }
   const baseline = [{ id: 'terminal', data: 'prompt' }]
   const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
   const stage = (stream, requestCount, writes, recognized) => ({
     owner: structuredClone(owner),
     native: structuredClone(native),
     launch: structuredClone(launch),
-    launchCount: 1,
+    launchCount: 3,
     stream: { ...stream, requestIndex: stream.ordinal === 1 ? 1 : 3, threadId: 'native-thread' },
     turnRequestCount: requestCount,
     requestCount: requestCount + 1,
@@ -253,6 +257,32 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   const receipts = interruptionMatrix()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
+
+for (const launchCount of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+  test(`rejects a stable invalid native launch count: ${launchCount}`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery]) stage.launchCount = launchCount
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
+for (const argv of [
+  ['codex', '--version'],
+  ['-f', '/owned/other.sb', '/bin/codex', '--no-daemon'],
+  ['-f', '/owned/policy.sb', '/bin/other', '--no-daemon'],
+  ['-p', '/owned/policy.sb', '/bin/codex', '--no-daemon'],
+  ['-f', '', '/bin/codex', '--no-daemon'],
+  ['-f', '/owned/policy.sb', ' ', '--no-daemon'],
+  ['-f', '/owned/policy.sb', '/bin/codex', '--model', '--no-daemon'],
+]) {
+  test(`rejects a stable invalid sandbox launch: ${argv.join(' ')}`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery]) stage.launch.argv = argv
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
 
 test('rejects interruption evidence that could mistake completion or stale recovery for success', () => {
   const cases = [
@@ -355,7 +385,7 @@ test('rejects interruption evidence that could mistake completion or stale recov
       r.recovery.native.start = 'reused-pid'
     },
     (r) => {
-      r.recovery.launch.argv = ['other']
+      r.recovery.launch.argv[5] = 'other'
     },
     (r) => {
       r.recovery.launchCount = 2
