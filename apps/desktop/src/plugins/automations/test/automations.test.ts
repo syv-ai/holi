@@ -9,12 +9,14 @@ import {
   MIN_SCHEDULE_GAP_MINUTES,
   ON_TIME_START_MINUTES,
   type AgentProviderId,
+  SETTINGS_LOCAL_FILE,
 } from '@holi/shared'
 import {
   jsonFileStore,
   ownedProcessDrain,
   type CapabilityContext,
   type Door,
+  DefaultAgentUnknownError,
   type EndedRuns,
 } from '../../../main/plugin-api'
 import { readJobEvent } from '../../agent/main/codex'
@@ -235,6 +237,85 @@ const runNowThrough = (door: Door, schedule: string) =>
     { door, remote: REMOTE, root } as CapabilityContext,
     { schedule },
   )
+
+const agentUnknown = new DefaultAgentUnknownError({
+  file: SETTINGS_LOCAL_FILE,
+  reason: 'unreadable',
+})
+
+describe('while the default agent is unknown', () => {
+  let unknown: boolean
+  beforeEach(async () => {
+    unknown = false
+    await scheduler.dispose()
+    scheduler = make(undefined, {
+      provider: async () => {
+        if (unknown) throw agentUnknown
+        return selectedProvider
+      },
+    })
+    scheduler.attach(vault())
+  })
+
+  it('a due automation approved for Claude Code waits, and runs once it is known', async () => {
+    await writeSchedule('inbox.local.md', 'cron: 0 11 * * *')
+    await scheduler.enable(vault(), 'inbox')
+    unknown = true
+    clock = at(11, 1)
+    await scheduler.tick()
+    expect(launched).toEqual([])
+    expect((await listed(scheduler.list(vault())))[0]).toMatchObject({
+      status: 'invalid',
+      error: agentUnknown.message,
+    })
+    await expect(scheduler.run(vault(), 'inbox', 'ui')).rejects.toThrow(agentUnknown.message)
+    await expect(scheduler.enable(vault(), 'inbox')).rejects.toThrow(agentUnknown.message)
+    unknown = false
+    clock = at(11, 2)
+    await scheduler.tick()
+    expect(launched).toMatchObject([{ provider: 'claude' }])
+  })
+
+  it('an approved automation is told apart, and can be turned off', async () => {
+    await writeSchedule('inbox.local.md', 'cron: 0 11 * * *')
+    await writeSchedule('off.local.md', 'cron: 0 11 * * *')
+    await scheduler.enable(vault(), 'inbox')
+    unknown = true
+    expect(await listed(scheduler.list(vault()))).toMatchObject([
+      { slug: 'inbox', waiting: true },
+      { slug: 'off', status: 'invalid' },
+    ])
+    expect((await listed(scheduler.list(vault())))[1]!.waiting).toBeUndefined()
+    expect((await scheduler.disable(vault(), 'inbox')).waiting).toBeUndefined()
+    unknown = false
+    expect((await listed(scheduler.list(vault())))[0]!.status).toBe('off')
+  })
+
+  it('mail held for an automation is kept', async () => {
+    await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
+    await scheduler.enable(vault(), 'inbox')
+    await scheduler.tick()
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      account: 'a',
+      id: 'held-message',
+      version: '1',
+      query: 'from:@example.com',
+      from: 'sender@example.com',
+    })
+    unknown = true
+    clock = at(10, 30)
+    await scheduler.tick()
+    expect(launched).toEqual([])
+    unknown = false
+    await scheduler.tick()
+    clock = at(11, 0)
+    await scheduler.tick()
+    expect(launched).toHaveLength(1)
+  })
+})
 
 describe('approval', () => {
   it.each(['unchanged', 'enable another', 'disable another'])(

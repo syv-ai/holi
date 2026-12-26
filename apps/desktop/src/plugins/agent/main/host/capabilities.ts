@@ -10,6 +10,7 @@ import {
 import {
   cap,
   CapabilityError,
+  DefaultAgentUnknownError,
   GitHistoricalPathMissingError,
   noParams,
   optionalStringParam,
@@ -292,6 +293,17 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
     },
   })
 
+  const agentFor = async (
+    named: ProviderId | undefined,
+  ): Promise<{ ok: true; id: ProviderId } | { ok: false; message: string }> => {
+    try {
+      return { ok: true, id: named ?? (await deps.defaultProvider()) }
+    } catch (error) {
+      if (error instanceof DefaultAgentUnknownError) return { ok: false, message: error.message }
+      throw error
+    }
+  }
+
   return {
     'agent.sessions': cap({
       doors: ['ui', 'app', 'cli'],
@@ -335,6 +347,14 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           jobs: hasJobs(p),
           resumePicker: !hasBackground(p) && (p.refuses?.({ resume: 'pick' }) ?? null) === null,
         })),
+    }),
+
+    'agent.default': cap({
+      doors: ['ui'],
+      params: noParams,
+      run: async (): Promise<{ provider: ProviderId }> => ({
+        provider: await deps.defaultProvider(),
+      }),
     }),
 
     'agent.vaultRun': cap({
@@ -427,7 +447,9 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (!live(ctx)) return notOpen
         const lease = deps.presentationLease()
         if (!lease()) return notOpen
-        const provider = named ?? (await deps.defaultProvider())
+        const chosen = await agentFor(named)
+        if (!chosen.ok) return chosen
+        const provider = chosen.id
         if (documentPath !== undefined) {
           const selected = deps.providers().find((item) => item.id === provider)
           if (selected === undefined) return unknownAgent(provider)
@@ -582,7 +604,9 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         { provider: id, where, system, model, noTools, ...args },
       ): Promise<JobResult> => {
         if (!live(ctx)) return notOpen
-        const wanted = id ?? (await deps.defaultProvider())
+        const chosen = await agentFor(id)
+        if (!chosen.ok) return chosen
+        const wanted = chosen.id
         const provider = deps.providers().find((p) => p.id === wanted)
         if (provider === undefined) return unknownAgent(wanted)
         if (hasBackground(provider) && !noTools) {
@@ -631,7 +655,9 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       run: async (ctx, { provider: id, scope, system, model, ...args }): Promise<ScopedResult> => {
         if (!live(ctx)) return notOpen
         const lease = deps.presentationLease()
-        const wanted = id ?? (await deps.defaultProvider())
+        const chosen = await agentFor(id)
+        if (!chosen.ok) return chosen
+        const wanted = chosen.id
         const provider = deps.providers().find((p) => p.id === wanted)
         if (provider === undefined) return unknownAgent(wanted)
         const ranOn = (result: JobResult): ScopedResult =>
@@ -692,7 +718,9 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (deps.jobs.has(args.target)) return jobOnly
         if (deps.own.has(args.target)) return deps.own.send(args.target, args.text, lease)
         if (args.target !== 'new') return deps.sessions.send(args, lease)
-        const provider = named ?? (await deps.defaultProvider())
+        const chosen = await agentFor(named)
+        if (!chosen.ok) return chosen
+        const provider = chosen.id
         if (!isBackground(provider)) {
           const started = await deps.own.start(
             provider,

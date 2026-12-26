@@ -5,7 +5,7 @@ import {
   type VaultRun,
   type VaultSnapshot,
 } from '@holi/shared'
-import { readVaultSettings, type EndedRuns, type MainPlugin } from '../../../main/plugin-api'
+import { readDefaultAgent, type EndedRuns, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
 import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
@@ -40,7 +40,7 @@ export const holisMain: MainPlugin = {
       (await ctx.call('agent.vaultRun', { provider })) as VaultRun | null
     const holis = createHolis({
       store: holisStore(ctx.userData, ctx.log),
-      provider: async (root) => (await readVaultSettings(root)).agentProvider,
+      provider: readDefaultAgent,
       vaultRun,
       launch: async ({ provider, allow, ...args }) =>
         (await (provider === 'codex'

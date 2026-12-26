@@ -40,6 +40,7 @@ import {
 } from '@holi/shared'
 import {
   CapabilityError,
+  DefaultAgentUnknownError,
   startMachineClock,
   stopRunsOfRemoved,
   within,
@@ -147,6 +148,7 @@ export interface ScheduleSummary {
   local: boolean
   name: string
   status: ScheduleStatus
+  waiting?: true
   error?: string
   unread?: UnreadFile
   when?: string
@@ -344,6 +346,7 @@ interface FileEntry {
   provider?: AgentProviderId
   holi?: HoliContext | { error: string }
   accountsUnavailable?: boolean
+  agentUnknown?: string
 }
 
 interface SchedulesFolder {
@@ -368,6 +371,7 @@ const errorOf = (entry: FileEntry): string | null =>
     ? entry.parsed.error
     : (scheduleFileNameError(entry.path) ??
       neverStartsError(entry.parsed.def) ??
+      entry.agentUnknown ??
       (entry.accountsUnavailable
         ? 'Google connections are temporarily unavailable'
         : entry.holi !== undefined && 'error' in entry.holi
@@ -497,6 +501,12 @@ async function readSchedules(root: string): Promise<SchedulesFolder> {
     out.push({ path, parsed, ...(lost ? { unread: { path, fix: 'text' } } : {}) })
   }
   return { entries: out, fault: null }
+}
+
+const haltOf = ({ entries, fault }: SchedulesFolder): { message: string } | null => {
+  if (fault !== null) return fault
+  const message = entries.find((e) => e.agentUnknown !== undefined)?.agentUnknown
+  return message === undefined ? null : { message }
 }
 
 const cannotRun = (entry: FileEntry, error: string): CapabilityError =>
@@ -682,7 +692,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   const observeFolder = (
     vault: SchedulerVault,
-    fault: SchedulesFolder['fault'],
+    fault: { message: string } | null,
     epoch: number,
   ): void => {
     if (!valid(epoch) || attached?.remote !== vault.remote) return
@@ -705,7 +715,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     epoch: number,
   ): Promise<FileEntry> {
     const folder = await readAll(vault)
-    observeFolder(vault, folder.fault, epoch)
+    observeFolder(vault, haltOf(folder), epoch)
     return find(folder, ref)
   }
 
@@ -724,6 +734,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       !needsGoogle || deps.googleAccounts === undefined
         ? null
         : await deps.googleAccounts(vault).catch(() => null)
+    const agent = await deps.provider(vault.root).then(
+      (provider) => ({ provider }),
+      (error: unknown) => {
+        if (error instanceof DefaultAgentUnknownError) return { agentUnknown: error.message }
+        throw error
+      },
+    )
     return Promise.all(
       entries.map(async (e) => {
         if (e.parsed.ok && accounts !== null) {
@@ -740,7 +757,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           e = { ...e, accountsUnavailable: true }
         const id = e.parsed.ok ? e.parsed.def.holi : undefined
         if (!e.parsed.ok) return e
-        if (id === undefined) return { ...e, provider: await deps.provider(vault.root) }
+        if (id === undefined || 'agentUnknown' in agent) return { ...e, ...agent }
         const holi =
           deps.holi === undefined
             ? { error: HOLIS_OFF }
@@ -771,6 +788,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       slug: scheduleSlug(entry.path),
       local: isLocalOnlyPath(entry.path),
       status,
+      ...(entry.agentUnknown === undefined || state?.approved === undefined
+        ? {}
+        : { waiting: true as const }),
       runs,
       ...(state?.lastRun === undefined ? {} : { lastRun: state.lastRun }),
       ...(session === undefined ? {} : { live: { id: session.id, state: session.state } }),
@@ -812,8 +832,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function list(vault: SchedulerVault): Promise<ScheduleList> {
     const epoch = activation
-    const [{ entries, fault }, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
-    observeFolder(vault, fault, epoch)
+    const [folder, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
+    const { entries, fault } = folder
+    observeFolder(vault, haltOf(folder), epoch)
     if (fault !== null) return { fault: fault.fault, message: fault.message }
     const live = attached?.remote === vault.remote ? deps.sessions.sessions() : []
     const at = now()
@@ -1254,9 +1275,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       await recordLate(vault, path).catch((err: unknown) =>
         log(`${path}: run not recorded yet: ${String(err)}`),
       )
-    const [{ entries, fault }, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
+    const [folder, state] = await Promise.all([readAll(vault), stateOf(vault.remote)])
+    const { entries } = folder
     if (!valid(epoch) || attached !== vault || !continuouslyAwake()) return
-    observeFolder(vault, fault, epoch)
+    observeFolder(vault, haltOf(folder), epoch)
     const at = now()
     await closeMissed(vault, state, at).catch((err: unknown) =>
       log(`closing missed runs failed: ${String(err)}`),
@@ -1324,6 +1346,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     admittedGenerations: ReadonlyMap<string, number>,
     admittedContinuity: number,
   ): Promise<void> {
+    if (entries.some((e) => e.agentUnknown !== undefined)) return
     const state = await stateOf(vault.remote)
     if (!valid(epoch) || attached !== vault || !awake || continuity !== admittedContinuity) return
     const retained = entries.filter(

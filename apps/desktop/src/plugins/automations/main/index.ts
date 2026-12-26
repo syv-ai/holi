@@ -1,4 +1,4 @@
-import { readVaultSettings, type EndedRuns, type MainPlugin } from '../../../main/plugin-api'
+import { readDefaultAgent, type EndedRuns, type MainPlugin } from '../../../main/plugin-api'
 import { AUTOMATIONS_INFO } from '../info'
 import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
@@ -32,7 +32,7 @@ export const automationsMain: MainPlugin = {
     const scheduler = createScheduler({
       activationSignal: ctx.activationSignal,
       store: schedulesStore(ctx.userData, ctx.log),
-      provider: async (root) => (await readVaultSettings(root)).agentProvider,
+      provider: readDefaultAgent,
       googleAccounts: async () => {
         const result = (await ctx.call('google.allAccounts', {})) as {
           accounts: Array<{ sub: string }>

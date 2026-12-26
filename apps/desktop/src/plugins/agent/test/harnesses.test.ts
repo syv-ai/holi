@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { CapabilityContext } from '../../../main/plugin-api'
+import { SETTINGS_LOCAL_FILE } from '@holi/shared'
+import { DefaultAgentUnknownError, type CapabilityContext } from '../../../main/plugin-api'
 import { codexProvider, SESSION_ENV } from '../main/codex'
 import { harnessCapabilities } from '../main/harness/capabilities'
 import {
@@ -681,7 +682,10 @@ describe('provider selection', () => {
     capabilities: { background: {} },
   } as unknown as AgentProvider
 
-  function caps(providers: AgentProvider[]) {
+  function caps(
+    providers: AgentProvider[],
+    defaultProvider: () => Promise<string> = async () => 'aider',
+  ) {
     const started: string[] = []
     const table = agentCapabilities({
       presentationLease: () => () => true,
@@ -712,7 +716,7 @@ describe('provider selection', () => {
       terminals: {} as never,
       liveRemote: () => 'syv/vault',
       commitNow: async () => null,
-      defaultProvider: async () => 'aider',
+      defaultProvider,
     })
     return { table, started }
   }
@@ -726,6 +730,31 @@ describe('provider selection', () => {
     )
     expect(res.ok).toBe(false)
     expect(started).toEqual(['gone'])
+  })
+
+  it.each([
+    ['agent.start', { prompt: 'Go' }],
+    ['agent.start', { documentPath: 'notes/Plan.md' }],
+    ['agent.send', { text: 'Look', target: 'new' }],
+    ['agent.job', { name: 'Run', prompt: 'Go', scope: { read: [], write: [] } }],
+    ['agent.scoped', { name: 'Run', prompt: 'Go', scope: { read: [], write: [] } }],
+  ] as const)('%s starts nothing while the default agent is unknown', async (name, params) => {
+    const unknown = new DefaultAgentUnknownError({
+      file: SETTINGS_LOCAL_FILE,
+      reason: 'unreadable',
+    })
+    const { table, started } = caps([claude, custom], async () => {
+      throw unknown
+    })
+    const entry = table[name]
+    expect(await entry.run(ctx, entry.params(params) as never)).toEqual({
+      ok: false,
+      message: unknown.message,
+    })
+    expect(started).toEqual([])
+    const picked = table['agent.start']
+    await picked.run(ctx, picked.params({ prompt: 'Go', provider: 'claude' }))
+    expect(started).toEqual(['claude'])
   })
 
   it('starts on the default agent main reads when the start names none', async () => {
