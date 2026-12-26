@@ -92,24 +92,32 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   let syncPromise: Promise<void> | undefined
   let syncGeneration = 0
   let mergeGeneration = 0
-  let selectionGeneration = 0
   let disposed = false
   const switchBusy = () => openingVault || state.acquisitionLoading || state.syncRunning
+  const copyMerge = (merge: RetainedMergeInspection): RetainedMergeInspection =>
+    JSON.parse(JSON.stringify(merge))
+  const copySide = (value: RetainedMergeSideRead): RetainedMergeSideRead =>
+    value.present ? { ...value, bytes: new Uint8Array(value.bytes) } : { ...value }
+  const getState = (): ShellState => ({
+    ...state,
+    retainedMerge: state.retainedMerge && copyMerge(state.retainedMerge),
+    retainedMergeSide: state.retainedMergeSide && {
+      ...state.retainedMergeSide,
+      value: copySide(state.retainedMergeSide.value),
+    },
+    remembered: state.remembered.map((selection) => ({ ...selection })),
+    repositories: state.repositories.map((repository) => ({
+      ...repository,
+      owner: { ...repository.owner },
+    })),
+    branches: [...state.branches],
+    repository: state.repository
+      ? { ...state.repository, owner: { ...state.repository.owner } }
+      : undefined,
+    vault: state.vault ? { ...state.vault } : null,
+  })
   const emit = () => {
-    if (!disposed)
-      publish({
-        ...state,
-        remembered: state.remembered.map((selection) => ({ ...selection })),
-        repositories: state.repositories.map((repository) => ({
-          ...repository,
-          owner: { ...repository.owner },
-        })),
-        branches: [...state.branches],
-        repository: state.repository
-          ? { ...state.repository, owner: { ...state.repository.owner } }
-          : undefined,
-        vault: state.vault ? { ...state.vault } : null,
-      })
+    if (!disposed) publish(getState())
   }
   const invalidate = () => {
     generation++
@@ -168,7 +176,6 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
   }
   const activateVault = (vault: VaultSelection) => {
-    selectionGeneration++
     invalidateMergeInspection()
     const sameVault = state.vault?.remote === vault.remote && state.vault.branch === vault.branch
     const browser = sameVault && state.browser ? state.browser : deps.notesFor(vault)
@@ -258,47 +265,25 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const inspectRetainedMerge = async () => {
     const selection = state.vault
-    if (!selection || disposed) return null
-    const coordinator = deps.syncFor?.(selection)
-    if (!coordinator) return null
-    const key = selectionKey(selection)
-    const selected = ++selectionGeneration
-    const request = ++mergeGeneration
-    const syncRequest = syncGeneration
-    state = {
-      ...state,
-      retainedMerge: undefined,
-      retainedMergeLoading: true,
-      retainedMergeError: undefined,
-      retainedMergeSide: undefined,
-    }
+    if (!selection || disposed || switchBusy() || !deps.syncFor) return null
+    invalidateMergeInspection()
+    const request = mergeGeneration
+    state = { ...state, retainedMergeLoading: true }
     emit()
     try {
-      const merge = await coordinator.inspectMerge()
-      if (
-        request !== mergeGeneration ||
-        selected !== selectionGeneration ||
-        syncRequest !== syncGeneration ||
-        disposed ||
-        !state.vault ||
-        selectionKey(state.vault) !== key ||
-        (merge &&
-          (merge.remote.toLowerCase() !== selection.remote.toLowerCase() ||
-            merge.branch !== selection.branch))
-      )
-        return null
-      state = { ...state, retainedMerge: merge ?? undefined, retainedMergeLoading: false }
+      const merge = await deps.syncFor(selection).inspectMerge()
+      if (disposed || request !== mergeGeneration) return null
+      if (merge && selectionKey(merge) !== selectionKey(selection))
+        throw new Error('Unexpected merge selection')
+      state = {
+        ...state,
+        retainedMerge: merge ? copyMerge(merge) : undefined,
+        retainedMergeLoading: false,
+      }
       emit()
       return merge
     } catch {
-      if (
-        request === mergeGeneration &&
-        selected === selectionGeneration &&
-        syncRequest === syncGeneration &&
-        !disposed &&
-        state.vault &&
-        selectionKey(state.vault) === key
-      ) {
+      if (!disposed && request === mergeGeneration) {
         state = {
           ...state,
           retainedMergeLoading: false,
@@ -312,63 +297,25 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   const readRetainedMergeSide = async (path: string, side: RetainedMergeSide) => {
     const selection = state.vault
     const merge = state.retainedMerge
-    if (!selection || !merge || disposed) return null
-    const conflict = merge.conflicts.find(
-      (item) => item.base?.path === path || item.ours?.path === path || item.theirs?.path === path,
-    )
-    if (!conflict) return null
-    const coordinator = deps.syncFor?.(selection)
-    if (!coordinator) return null
-    const key = selectionKey(selection)
-    const selected = selectionGeneration
-    const request = mergeGeneration
-    const syncRequest = syncGeneration
-    const mergeIdentity = JSON.stringify([
-      merge.id,
-      merge.nativeId,
-      merge.headOID,
-      merge.incomingOID,
-      merge.baseOID,
-    ])
-    try {
-      const value = await coordinator.readMergeSide(merge.id, path, side)
-      if (
-        request !== mergeGeneration ||
-        selected !== selectionGeneration ||
-        syncRequest !== syncGeneration ||
-        disposed ||
-        !state.vault ||
-        selectionKey(state.vault) !== key ||
-        !state.retainedMerge ||
-        JSON.stringify([
-          state.retainedMerge.id,
-          state.retainedMerge.nativeId,
-          state.retainedMerge.headOID,
-          state.retainedMerge.incomingOID,
-          state.retainedMerge.baseOID,
-        ]) !== mergeIdentity
+    if (!selection || !merge || disposed || switchBusy() || !deps.syncFor) return null
+    if (
+      !merge.conflicts.some(
+        (item) =>
+          item.base?.path === path || item.ours?.path === path || item.theirs?.path === path,
       )
-        return null
-      state = { ...state, retainedMergeSide: { path, side, value } }
+    )
+      return null
+    const request = ++mergeGeneration
+    state = { ...state, retainedMergeSide: undefined, retainedMergeError: undefined }
+    emit()
+    try {
+      const value = await deps.syncFor(selection).readMergeSide(merge.id, path, side)
+      if (disposed || request !== mergeGeneration) return null
+      state = { ...state, retainedMergeSide: { path, side, value: copySide(value) } }
       emit()
       return value
     } catch {
-      if (
-        request === mergeGeneration &&
-        selected === selectionGeneration &&
-        syncRequest === syncGeneration &&
-        !disposed &&
-        state.vault &&
-        selectionKey(state.vault) === key &&
-        state.retainedMerge &&
-        JSON.stringify([
-          state.retainedMerge.id,
-          state.retainedMerge.nativeId,
-          state.retainedMerge.headOID,
-          state.retainedMerge.incomingOID,
-          state.retainedMerge.baseOID,
-        ]) === mergeIdentity
-      ) {
+      if (!disposed && request === mergeGeneration) {
         state = { ...state, retainedMergeError: 'Retained merge side could not be read.' }
         emit()
       }
@@ -602,7 +549,6 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const acquireVault = async () => {
     if (!state.repository || !state.branch || switchBusy() || state.discoveryLoading) return
-    selectionGeneration++
     invalidateMergeInspection()
     const repository = { ...state.repository, owner: { ...state.repository.owner } }
     const branch = state.branch
@@ -715,7 +661,6 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       return { ...snapshot }
     }
     ++restoreGeneration
-    selectionGeneration++
     invalidateMergeInspection()
     openingVault = true
     state = { ...state, screen: 'vaults', vaultLoading: true, vaultError: undefined }
@@ -776,19 +721,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     openVerification,
     signOut,
     openVault,
-    getState: () => ({
-      ...state,
-      remembered: state.remembered.map((selection) => ({ ...selection })),
-      repositories: state.repositories.map((repository) => ({
-        ...repository,
-        owner: { ...repository.owner },
-      })),
-      branches: [...state.branches],
-      repository: state.repository
-        ? { ...state.repository, owner: { ...state.repository.owner } }
-        : undefined,
-      vault: state.vault ? { ...state.vault } : null,
-    }),
+    getState,
     dispose() {
       invalidateDiscovery()
       ++restoreGeneration
