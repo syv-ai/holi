@@ -667,8 +667,10 @@ and commits the merge in view. It starts through `agent.startOnce`, which answer
 session for that merge while it still runs, and starts another only once that one has ended
 (`host/one-session.ts`). Main keeps which session it was in `<userData>/agent-started-for.json`, by
 vault. A Claude Code session that outlives Holi is therefore found again after a restart; Codex and Pi
-sessions end with Holi, so a new one starts. While Claude Code's list cannot be read, or another agent
-is working in the vault, nothing starts and the message says so. The sync side is in [vaults-sync.md](vaults-sync.md).
+sessions end with Holi, so a new one starts. While Claude Code's list cannot be read, nothing starts for
+a merge that a Claude Code session was already started for. A first ask does start, and cannot see a
+Claude Code session that works beside it. While Holi sees another session in the vault that works or
+waits for an answer, nothing starts, and the message names it. The sync side is in [vaults-sync.md](vaults-sync.md).
 
 **Display changes keep sessions running.** Switching the displayed vault or adding another
 vault does not stop existing sessions. Stop ends a session explicitly. Removing its vault

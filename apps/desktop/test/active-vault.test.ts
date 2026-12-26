@@ -1751,7 +1751,7 @@ describe('ActiveVault — sync', () => {
       expect(active.syncState()).toEqual(halfway)
 
       await filter('smudge', 'cat')
-      expect(await active.abandon([])).toEqual({ kind: 'abandoned' })
+      expect(await active.abandon([])).toEqual({ kind: 'abandoned', restored: ['plan.md'] })
       expect(active.syncState()).toEqual({ kind: 'conflict', paths: ['README.md'] })
       expect(await readFile(join(dir, 'plan.md'), 'utf8')).toBe('base\n')
       expect(await readFile(join(dir, 'other.md'), 'utf8')).toBe('mine\n')

@@ -10,7 +10,7 @@ const REMOTE = 'syv/vault'
 
 function machine() {
   let kept: unknown = {}
-  const running: { id: string; state: string }[] = []
+  const running: { id: string; state: string; name?: string }[] = []
   let made = 0
 
   function holi({ listed = true } = {}) {
@@ -82,9 +82,15 @@ it('starts none while it cannot see if the first is still there', async () => {
 
 it('starts none beside another agent that is working', async () => {
   const { holi, running } = machine()
-  running.push({ id: 'ffff0001', state: 'working' })
+  running.push({ id: 'ffff0001', state: 'working', name: 'Tidy the budget' })
   const { start, ask } = holi()
-  expect(await ask('merge-1')).toMatchObject({ ok: false })
+  const named = { ok: false, message: expect.stringContaining('Tidy the budget') }
+  const whileWorking = await ask('merge-1')
+  expect(whileWorking).toMatchObject(named)
+  running[0]!.state = 'needs-you'
+  const whileWaiting = await ask('merge-1')
+  expect(whileWaiting).toMatchObject(named)
+  expect(whileWaiting).not.toEqual(whileWorking)
   running[0]!.state = 'idle'
   expect(await ask('merge-1')).toMatchObject({ ok: true, sessionId: 'abcd0001' })
   expect(start).toHaveBeenCalledOnce()

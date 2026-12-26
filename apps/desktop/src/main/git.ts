@@ -66,6 +66,9 @@ const OWN_MERGE = 'refs/worktree/holi-reconcile'
 
 const CONFLICT_MARKER = /^<{7} /m
 
+const MOVED_NOTHING =
+  /^(?:error: (?:Entry|Updating|Untracked working tree file|Refusing to remove) '|fatal: Unable to create '.+\.lock')/m
+
 type ScratchGit = (args: string[], input?: string) => Promise<string>
 
 type ConflictStages = Map<string, Set<string>>
@@ -214,7 +217,7 @@ type PushResult =
   | { kind: 'rejected'; reason: 'permission' | 'non-fast-forward' }
 
 type AbortResult =
-  | { kind: 'aborted' }
+  | { kind: 'aborted'; restored?: string[] }
   | { kind: 'no-merge' }
   | { kind: 'busy'; locked: string | null }
   | { kind: 'loses'; paths: string[] }
@@ -1347,9 +1350,15 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     try {
       return await holdingHead(root, ours, opts, async () => {
         if (await operationBlocked()) return { kind: 'conflict', paths: [] }
+        const moving = new Set(await namesBetween(ours, tree))
+        const deletedHere = (await missingFromHead()).filter(
+          (path) => moving.has(path) && !isPrivateInAnyCase(path),
+        )
+        if (deletedHere.length > 0) return { kind: 'conflict', paths: conflicts, deletedHere }
         await recordOwnMerge(opening, [])
         await tryGit(root, ['update-index', '-q', '--refresh'], opts)
         let step = await tryGit(root, ['read-tree', '-m', '-u', ours, tree], opts)
+        const refused = !step.ok && MOVED_NOTHING.test(step.stderr)
         if (step.ok) {
           const cleared = conflicts.map((path) => `0 ${'0'.repeat(ours.length)}\t${path}`)
           const input = [...cleared, ...stages].join('\0')
@@ -1365,14 +1374,23 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           )
           return { kind: 'conflict', paths: conflicts }
         }
-        await withScratchIndex(async (git) => {
-          const halfway = { ...opening, inPlace: false, movingBeside: [] }
-          const { changed } = await workSince(halfway, ours, git)
-          await takeBack(halfway, ours, changed, git)
-        })
+        const restored = refused
+          ? await runGit(root, ['update-ref', '-d', OWN_MERGE], opts).then(() => [])
+          : await withScratchIndex(async (git) => {
+              const halfway = { ...opening, inPlace: false, movingBeside: [] }
+              const { changed, unwritten } = await workSince(halfway, ours, git)
+              await takeBack(halfway, ours, changed, unwritten, git)
+              return unwritten
+            })
+        const failed = mergeFailed('read-tree', step)
+        if (restored.length > 0)
+          throw new PullRefusedError(
+            `${failed.message}. Put back whole: ${restored.join(', ')}`,
+            failed.stderr,
+          )
         const overwrites = await dirtyIncoming(`${ours}...${theirs}`)
         if (overwrites.length > 0) return { kind: 'conflict', paths: conflicts, overwrites }
-        throw mergeFailed('read-tree', step)
+        throw failed
       })
     } catch (error) {
       if (error instanceof HeadMovedError) {
@@ -1446,13 +1464,13 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function abortMerge(agreed: readonly string[]): Promise<AbortResult> {
     return onOwnMerge(async (merge, head, git): Promise<AbortResult> => {
-      const { changed, inConflicts } = await workSince(merge, head, git)
+      const { changed, inConflicts, unwritten } = await workSince(merge, head, git)
       if (inConflicts.some((path) => !agreed.includes(path)))
         return { kind: 'loses', paths: inConflicts }
       const discarded = new Set(inConflicts)
       const leave = changed.filter((path) => !discarded.has(path))
-      await takeBack(merge, head, leave, git)
-      return { kind: 'aborted' }
+      await takeBack(merge, head, leave, unwritten, git)
+      return { kind: 'aborted', ...(unwritten.length === 0 ? {} : { restored: unwritten }) }
     })
   }
 
@@ -1463,7 +1481,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const texts = inConflicts.map((path) => readFile(join(root, path), 'utf8').catch(() => ''))
       const marked = (await Promise.all(texts)).some((text) => CONFLICT_MARKER.test(text))
       if (fromMerge.length + unwritten.length === 0 && !marked)
-        await takeBack(merge, head, changed, git)
+        await takeBack(merge, head, changed, unwritten, git)
     })
   }
 
@@ -1557,6 +1575,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     merge: OwnMerge,
     head: string,
     leave: string[],
+    broken: string[],
     git: ScratchGit,
   ): Promise<void> {
     await recordOwnMerge(merge, leave)
@@ -1570,7 +1589,12 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     try {
       await git(['read-tree', '-m', '-u', await git(['write-tree']), head])
     } catch (error) {
-      throw await leftHalfway({ ...merge, inPlace: false, movingBeside: leave }, head, error)
+      let movingBeside = leave
+      if (error instanceof GitError && MOVED_NOTHING.test(error.stderr)) {
+        movingBeside = (await touchedBy(merge)).filter((path) => !broken.includes(path))
+        await recordOwnMerge(merge, movingBeside)
+      }
+      throw await leftHalfway({ ...merge, inPlace: false, movingBeside }, head, error)
     }
     await runGit(root, ['read-tree', '--reset', head], opts)
     await tryGit(root, ['update-index', '-q', '--refresh'], opts)
@@ -1608,7 +1632,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       return new PullRefusedError(
         `In the way of a file from before the merge: ${places.join(', ')}. Move that out of the vault, then abandon again`,
       )
-    const names = paths.slice(0, 3).join(', ')
+    const names = paths.length === 0 ? 'every file' : paths.slice(0, 3).join(', ')
     const more = paths.length > 3 ? ` and ${paths.length - 3} more` : ''
     const said = /^(?:error|fatal): (.+)$/m.exec(stderr)?.[1] ?? 'still missing'
     return new PullRefusedError(

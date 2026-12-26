@@ -233,8 +233,15 @@ export function SyncConflict({
       return false
     }
     if (result?.kind === 'settled') toast.info('The merge was already finished.')
+    if (result?.kind === 'abandoned' && result.restored !== undefined)
+      toast.info(`Put back whole: ${result.restored.join(', ')}`)
     return true
   }
+
+  const mayPutBack =
+    shown?.kind === 'reconciling' && shown.halfway === true
+      ? 'Holi may put back whole a file that is now missing, empty or cut short, also if you did that yourself, and then names it.'
+      : null
 
   return (
     <>
@@ -267,8 +274,8 @@ export function SyncConflict({
         title="Abandon the merge?"
         description={
           losing === null || losing.paths.length === 0
-            ? 'The conflicting files go back to how they were here before the merge. Nothing written since then is lost. The conflict stays, and syncing stays stopped until it is settled.'
-            : `${losing.again ? 'More was written while you were asked. ' : ''}What you or an agent wrote in ${losing.paths.length === 1 ? 'this file' : 'these files'} since the merge began is thrown away. Edits to other files are kept. The conflict stays, and syncing stays stopped until it is settled.`
+            ? `The conflicting files go back to how they were here before the merge. ${mayPutBack ?? 'Nothing written since then is lost.'} The conflict stays, and syncing stays stopped until it is settled.`
+            : `${losing.again ? 'More was written while you were asked. ' : ''}What you or an agent wrote in ${losing.paths.length === 1 ? 'this file' : 'these files'} since the merge began is thrown away. Edits to other files are kept. ${mayPutBack === null ? '' : `${mayPutBack} `}The conflict stays, and syncing stays stopped until it is settled.`
         }
         confirmLabel="Abandon the merge"
         cancelLabel="Keep the merge"

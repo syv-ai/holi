@@ -115,7 +115,7 @@ type ReconcileResult =
   | { kind: 'refused'; reason: string }
 
 type AbandonResult =
-  | { kind: 'abandoned' }
+  | { kind: 'abandoned'; restored?: string[] }
   | { kind: 'settled' }
   | { kind: 'loses'; paths: string[] }
   | { kind: 'refused'; reason: string }
@@ -573,7 +573,15 @@ export async function openActiveVault(args: {
       if (result.kind === 'no-merge') return { kind: 'settled' }
       log('git', 'info', 'Merge abandoned: the conflict is waiting again')
       reconciling = null
-      return { kind: 'abandoned' }
+      const { restored } = result
+      if (restored === undefined) return { kind: 'abandoned' }
+      log(
+        'git',
+        'error',
+        'Files that were missing, empty or cut short after a halfway merge are put back whole',
+        restored.join('\n'),
+      )
+      return { kind: 'abandoned', restored }
     } catch (error) {
       console.error('[vault] abandon failed:', error)
       log('git', 'error', 'The merge could not be abandoned', errorText(error))

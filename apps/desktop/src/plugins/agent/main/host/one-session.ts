@@ -47,10 +47,15 @@ export function createOneSession(deps: OneSessionDeps) {
             'An agent was already asked, and Holi cannot see if it is still running. Try again in a moment.',
         }
     }
-    if (rows.some((row) => row.state !== 'idle'))
+    const other =
+      rows.find((row) => row.state === 'needs-you') ?? rows.find((row) => row.state !== 'idle')
+    if (other !== undefined)
       return {
         ok: false,
-        message: 'An agent is working in this vault. Ask again when it is done.',
+        message:
+          other.state === 'needs-you'
+            ? `“${other.name}” is waiting for your answer in this vault. Answer or stop it, then ask again.`
+            : `“${other.name}” is working in this vault. Ask again when it is done.`,
       }
     const started = await start()
     const session = 'sessionId' in started ? started.sessionId : undefined

@@ -58,7 +58,13 @@ For a file git broke while it moved files, because the disk was full or a filter
 - Take every file that differs from both sides for somebody's edit. A note git had just deleted then
   counts as deleted by a person. Autosave commits that, and the text is gone for everyone.
 - Write down, before files move, whose files are left alone. A file that is not on that list, and is
-  now missing or cut short, was broken by git.
+  now missing or cut short, was broken by git. That is wrong when git refused and moved nothing: then
+  a person shortened it.
+- Ask git first, with a dry run of the same move. An edit between the dry run and the move is taken for
+  damage again.
+- Read git's answer to the move itself. Git checks every file before it writes the first one, and a
+  refusal has words of its own that no failure while writing uses. They are the same in git 2.38 and
+  today.
 
 ## Decision
 
@@ -72,7 +78,8 @@ the tree. Autosave first commits what it can. Then Holi holds `HEAD` and does th
 3. It writes `MERGE_HEAD`, and marks the kept merge as whole.
 
 An edit that is still in the way stops the merge before any file changes, and sync pauses and names the
-file. When a step fails, the merge is taken back in the way described next.
+file. Git does not refuse over a deleted file, so Holi looks for those itself. Git's refusal (`MOVED_NOTHING`) means that no file was touched, so Holi only drops the kept merge.
+When a step fails in another way, the merge is taken back as described next.
 
 **Abandoning** (`abortMerge`). `MERGE_HEAD` goes first, then the files, then the index, and the kept merge
 last. The disk is compared with the kept merge, for every file the merge changed and every conflicting
@@ -87,10 +94,12 @@ Before the files move, the kept merge gets the names of the files that stay. Whe
 middle, a file that is not among them and is missing, empty or only the first part of either side's text
 is git's own leftover (`isUnwritten`). It is never counted as an edit. Such a merge stays halfway: Holi
 commits nothing, the message names the file or what is in its place, and the next try puts the file back
-once git can write it. The same goes for an opening that fails.
+once git can write it, and Holi names it. The same goes for an opening that fails.
 
 Files the merge did not change are never touched, staged or not. Git compares again before it moves
-the files, so an edit written after the comparison stops it.
+the files, so an edit written after the comparison stops it, also one that made a file shorter or empty.
+Nothing has moved then. The kept merge gets the names of all its files except those an earlier try
+broke, and Holi compares once more: it keeps the edit, or asks when the file is in conflict.
 
 **Whose merge it is, and whether it is whole.** Nothing else is written down. The rest is read from git
 each time (`ownMerge`):
@@ -114,7 +123,9 @@ the merge is abandoned, a new opening has a new id, and so gets a new session.
 ## Consequences
 
 The question before abandoning names the conflicting files somebody wrote in, also a picture taken from the
-teammate and a file somebody deleted. Main holds to the answer.
+teammate and a file somebody deleted. Main holds to the answer. After git stopped in the middle, a
+conflicting file that is missing, empty or cut short is not in that list. The question then says that
+such files may be put back whole.
 
 A finished merge is not checked before it is pushed, so a merge that somebody commits with the conflict
 markers still in a file goes to everybody.
@@ -145,10 +156,17 @@ Abandoning does not settle the conflict. The next pull would meet it again, so s
 An edited file that was not in conflict keeps the teammate's changes along with the edit. The next
 autosave commits both under this person's name, and the later merge meets the same text on both sides.
 
-An edit saved at the moment git writes that same file can still be overwritten, as in ADR 0082.
+An edit saved after git's own check, while it writes the files, can still be overwritten, as in ADR 0082.
+A file deleted between Holi's comparison and that moment comes back, since git writes a missing file
+without refusing.
 
-A file somebody deletes, empties or cuts short while a merge is halfway cannot be told from one git broke.
-It comes back whole. Text somebody added is never taken for git's.
+A file somebody deletes, empties or cuts short after git stopped in the middle cannot be told from one
+git broke. It comes back whole, and Holi names it: in the Output, and in the window when it was abandoned
+there. The same holds when Holi itself is stopped between writing down the move and hearing git's
+answer. Text somebody added is never taken for git's.
+
+A git that words its refusal in another way would be taken for one that stopped in the middle. A file
+somebody shortened at that moment then comes back whole, with its name. Nothing broken is committed.
 
 A `HEAD.lock` that git left behind stops opening and abandoning. The message names the file, and Holi does
 not delete it, since another git command may hold it.
