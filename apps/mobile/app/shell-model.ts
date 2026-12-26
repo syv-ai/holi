@@ -458,17 +458,31 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     acknowledgedReview = { review, acknowledgmentId: receipt.acknowledgmentId }
     return true
   }
-  const settleRetainedMerge = async (operation: () => Promise<unknown>, signal?: ShellSignal) => {
-    if (signal?.aborted) return false
+  const settleRetainedMerge = async (
+    operation: (mergeId: string) => Promise<unknown>,
+    signal?: ShellSignal,
+    review?: RetainedMergeReview,
+  ) => {
     const inspection = currentInspection
+    const mergeId = state.retainedMerge?.id
+    if (!inspection || mergeId === undefined || signal?.aborted) return false
     invalidateReview()
     ++mergeGeneration
     state = { ...state, pendingMergeSide: undefined }
     revokeResolutionEditor()
     try {
       setRecoveryRunning(true)
-      if (disposed || currentInspection !== inspection || signal?.aborted) return false
-      await operation()
+      if (
+        disposed ||
+        currentInspection !== inspection ||
+        inspection.id !== mergeId ||
+        !state.vault ||
+        selectionKey(inspection) !== selectionKey(state.vault) ||
+        (review && review.mergeId !== mergeId) ||
+        signal?.aborted
+      )
+        return false
+      await operation(mergeId)
       if (disposed) return false
       invalidateMergeInspection()
       ++syncGeneration
@@ -489,8 +503,9 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     const coordinator = recoveryFor(currentInspection)
     if (!coordinator) return false
     return settleRetainedMerge(
-      () => coordinator.completeMerge(review.mergeId, consent.acknowledgmentId, metadata),
+      (mergeId) => coordinator.completeMerge(mergeId, consent.acknowledgmentId, metadata),
       signal,
+      review,
     )
   }
   const openRetainedMergeResolution = async (
@@ -562,7 +577,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   const abortRetainedMerge = async (inspection: RetainedMergeInspection, signal?: ShellSignal) => {
     const coordinator = recoveryFor(inspection)
     if (!coordinator) return false
-    return settleRetainedMerge(() => coordinator.abortMerge(inspection.id), signal)
+    return settleRetainedMerge((mergeId) => coordinator.abortMerge(mergeId), signal)
   }
   const readRetainedMergeSide = async (
     inspection: RetainedMergeInspection,

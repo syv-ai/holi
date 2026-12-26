@@ -748,10 +748,13 @@ describe('mobile shell model', () => {
     message: 'Resolve conflict',
     author: { name: 'Ada', email: 'ada@example.test' },
   }
-  async function completionShell() {
+  async function completionShell(
+    reviewMerge = async () => {
+      const review = { mergeId: 'merge-1', entries: {}, omissions: [] }
+      return Object.freeze(review)
+    },
+  ) {
     const { shell, coordinator, restoreVault, publish } = conflictShell()
-    const reviewMerge = async () =>
-      Object.freeze({ mergeId: 'merge-1', entries: {}, omissions: [] })
     const acknowledgeReviewedMerge = vi.fn(async () => ({
       acknowledgmentId: 'ack-1',
       mergeId: 'merge-1',
@@ -923,6 +926,40 @@ describe('mobile shell model', () => {
     await restoring
     expect(await shell.inspectRetainedMerge()).toEqual(inspection)
   })
+
+  it.each([
+    ['abort', 'inspection ID'],
+    ['completion', 'inspection ID'],
+    ['completion', 'review ID'],
+    ['abort', 'branch'],
+  ] as const)(
+    'refuses %s when the %s changes during the busy notification',
+    async (target, field) => {
+      const { shell, coordinator, inspection, review, publish, completeMerge } =
+        await completionShell(async () => ({ mergeId: 'merge-1', entries: {}, omissions: [] }))
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+      publish.mockImplementationOnce((state) => {
+        if (!state.recoveryRunning) return
+        if (field === 'review ID') review.mergeId = 'different-merge'
+        else if (field === 'branch') inspection.branch = 'different-branch'
+        else inspection.id = 'different-merge'
+      })
+      const result =
+        target === 'abort'
+          ? await shell.abortRetainedMerge(inspection)
+          : await shell.completeRetainedMerge(review, metadata)
+      expect(result).toBe(false)
+      expect(coordinator.abortMerge).not.toHaveBeenCalled()
+      expect(completeMerge).not.toHaveBeenCalled()
+      expect(shell.getState().recoveryRunning).toBe(false)
+      const fresh = (await shell.inspectRetainedMerge())!
+      expect(fresh.id).toBe('merge-1')
+      const freshReview = (await shell.reviewRetainedMerge(fresh))!
+      expect(await shell.acknowledgeRetainedMerge(freshReview)).toBe(true)
+      expect(await shell.completeRetainedMerge(freshReview, metadata)).toBe(true)
+      shell.dispose()
+    },
+  )
 
   it.each(['abort', 'completion'] as const)(
     'consumes consent without dispatch when %s is cancelled while becoming busy',
