@@ -476,6 +476,28 @@ test('preserves earlier link openings while refusing new interruption openings',
   assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
+test('allows earlier transcript lines to remain visible but not a replayed final screen', () => {
+  const receipts = interruptionMatrix()
+  const { held, interrupted, recovery } = receipts[0]
+  interrupted.recognized.unshift(...held.recognized)
+  recovery.recognized.unshift(...interrupted.recognized)
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+  held.recognized = interrupted.recognized = recovery.recognized
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+})
+
+for (const [stage, premature] of [
+  ['held', ['Conversation', 'INTERRUPTED.']],
+  ['held', ['Allow this tool? Yes No.', 'command example']],
+  ['interrupted', ['Allow this tool? Yes No.', 'command example']],
+]) {
+  test(`rejects premature ${premature[0]} text in the ${stage} snapshot`, () => {
+    const receipts = interruptionMatrix()
+    receipts[0][stage].recognized.push(...premature)
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  })
+}
+
 test('recognizes painted reply text despite native URL punctuation misrecognition', () => {
   const receipts = interruptionMatrix()
   receipts[0].recovery.recognized = [
