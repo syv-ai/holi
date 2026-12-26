@@ -5,6 +5,8 @@ const configSlugs = {
   beta: 'holi-production-beta-169a8e9c',
 }
 
+const readinessAckBytes = Buffer.byteLength('\u001b[>4;2m')
+
 const nativeInputs = [
   { action: 'terminal-readiness', bytes: [27, 91, 63, 48, 117] },
   { action: 'terminal-readiness', bytes: [27, 91, 63, 49, 59, 50, 99] },
@@ -66,7 +68,7 @@ function hasNativeConsentEvidence(item) {
       input.outputOffset <= 0 ||
       input.outputOffset >= item.consentOutputBytes ||
       input.outputOffset < previousOffset ||
-      (index === 3 && input.outputOffset === item.inputs[0].outputOffset) ||
+      (index === 3 && input.outputOffset - item.inputs[0].outputOffset < readinessAckBytes) ||
       (index > 3 && input.outputOffset === previousOffset)
     )
       return false
