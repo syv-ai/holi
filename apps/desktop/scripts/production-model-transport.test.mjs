@@ -596,7 +596,8 @@ for (const cancelled of [false, true]) {
         system: '',
       }
       body.system = 'x'.repeat(65536 - Buffer.byteLength(JSON.stringify(body)))
-      const response = sendResume(transport.port, { path: '/v1/messages', body })
+      const path = cancelled ? '/v1/messages?beta=true' : '/v1/messages'
+      const response = sendResume(transport.port, { path, body })
       if (cancelled) {
         const rejected = assert.rejects(response)
         const deadline = Date.now() + 5000
@@ -618,6 +619,21 @@ for (const cancelled of [false, true]) {
     }
     assert.equal(requests[0].bytes, 65536)
     assert(hasProductionClaudeTurnReceipt(receipt))
+    const { claudeRequestShape } = requests[0]
+    for (const key of Object.keys(claudeRequestShape.predicates)) {
+      for (const value of key === 'betaRouteAlias' ? [undefined, 'false'] : [undefined, false, 1]) {
+        const predicates = { ...claudeRequestShape.predicates, [key]: value }
+        const request = {
+          ...requests[0],
+          claudeRequestShape: { ...claudeRequestShape, predicates },
+        }
+        assert.equal(
+          hasProductionClaudeTurnReceipt({ ...receipt, requests: [request] }),
+          false,
+          key,
+        )
+      }
+    }
     for (const change of [
       { requests: [] },
       { requests: [...requests, ...requests] },
@@ -636,6 +652,8 @@ for (const cancelled of [false, true]) {
       { method: 'GET' },
       { path: '/v1/responses' },
       { admitted: 1 },
+      { claudeRequestShape: undefined },
+      { claudeRequestShape: {} },
       { bytes: undefined },
       { bytes: 0 },
       { bytes: -1 },
