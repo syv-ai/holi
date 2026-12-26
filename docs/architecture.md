@@ -204,8 +204,8 @@ The production shell exposes read-only retained conflict inspection and base, ou
 incoming side reads through the app-owned draft coordinator. Results are scoped to the
 active remote, branch and retained merge identity; selection changes and sync invalidate
 in-flight evidence. These reads do not flush drafts or commit changes. The shell model
-requires an exact current inspection object for review, explicit abort, and opening a
-resolution editor. Paths are checked against the shell’s own snapshot, not the copy
+requires the exact current inspection for side reads, review, explicit abort and opening
+a resolution editor. Paths are checked against the shell’s own snapshot, not the copy
 returned to the caller. Switching away and back requires a fresh inspection. It opens an
 editor only for a conflict path whose base, ours and theirs stages all name that path.
 It wraps the coordinator's full-source draft handle in a revocable editor exposing draft
