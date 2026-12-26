@@ -148,37 +148,25 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
           },
         })
         assert(transport.requests.length === 0, 'Model traffic occurred during consent')
+        const consentOutputBytes = tui.output.length
         receipt = await tui.close()
         const transcript = Buffer.from(tui.output).toString('base64')
-        await writeFile(
-          join(evidence, `${label}-consent.json`),
-          JSON.stringify(
-            {
-              label,
-              remote: vault.remote,
-              clone,
-              configDir,
-              consent,
-              decisions,
-              inputs,
-              ownership: receipt,
-            },
-            null,
-            2,
-          ),
-          { mode: 0o600 },
-        )
-        await writeFile(join(evidence, `${label}-transcript.base64`), transcript, { mode: 0o600 })
-        receipts.push({
+        const result = {
           label,
           remote: vault.remote,
           clone,
           configDir,
           consent,
+          consentOutputBytes,
           decisions,
           inputs,
           ownership: receipt,
+        }
+        await writeFile(join(evidence, `${label}-consent.json`), JSON.stringify(result, null, 2), {
+          mode: 0o600,
         })
+        await writeFile(join(evidence, `${label}-transcript.base64`), transcript, { mode: 0o600 })
+        receipts.push(result)
       } catch (error) {
         receipt = await tui
           .close()

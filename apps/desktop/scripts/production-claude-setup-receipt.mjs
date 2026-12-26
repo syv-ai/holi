@@ -46,6 +46,8 @@ function hasNativeConsentEvidence(item) {
     item.decisions.length !== 1 ||
     item.decisions[0]?.kind !== 'native-api-key-consent' ||
     item.decisions[0]?.approved !== true ||
+    !Number.isSafeInteger(item.consentOutputBytes) ||
+    item.consentOutputBytes > 262144 ||
     !Array.isArray(item.inputs) ||
     item.inputs.length !== nativeInputs.length
   )
@@ -62,7 +64,7 @@ function hasNativeConsentEvidence(item) {
       input.bytes.some((byte, byteIndex) => byte !== expected.bytes[byteIndex]) ||
       !Number.isSafeInteger(input.outputOffset) ||
       input.outputOffset <= 0 ||
-      input.outputOffset > 262144 ||
+      input.outputOffset >= item.consentOutputBytes ||
       input.outputOffset < previousOffset ||
       (index === 3 && input.outputOffset === item.inputs[0].outputOffset) ||
       (index > 3 && input.outputOffset === previousOffset)
