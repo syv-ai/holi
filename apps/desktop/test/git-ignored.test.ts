@@ -91,6 +91,20 @@ describe('ignoredPaths', () => {
     ])
   })
 
+  it.runIf(process.platform === 'darwin')(
+    'reads a rule and a name as the same letters when the disk spells them apart',
+    async () => {
+      const onDisk = 'sma\u030a/x.md'
+      await write('.gitignore', 'sm\u00e5/\n')
+      await write(onDisk, 'x\n')
+
+      expect(await ignoredPaths(repo, [onDisk])).toEqual([onDisk])
+
+      await plainGit(repo, ['add', '-f', onDisk])
+      expect(await ignoredPaths(repo, [onDisk])).toEqual([])
+    },
+  )
+
   it('is empty, never a throw, outside a git repository', async () => {
     const loose = await mkdtemp(join(tmpdir(), 'holi-not-a-repo-'))
     await writeFile(join(loose, 'a.md'), 'x\n', 'utf8')

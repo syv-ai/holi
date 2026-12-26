@@ -31,7 +31,7 @@ void HNGError(NSError **error, int code) {
   if (error) *error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: message, @"gitErrorClass": @(detail ? detail->klass : GIT_ERROR_NONE)}];
 }
 
-typedef struct { const char *username; const char *password; NSString *origin; BOOL challenged; BOOL attempted; } HNGCredentials;
+typedef struct { const char *username; const char *password; NSString *origin; BOOL challenged; BOOL attempted; BOOL writeDenied; } HNGCredentials;
 typedef struct { uint32_t marker; HNGCredentials *credentials; NSString *branch; NSString *remote; } HNGSelectedClone;
 static const uint32_t HNGSelectedCloneMarker = 0x484e4743;
 static int HNGCredentialCallback(git_credential **out, const char *url, const char *username_from_url, unsigned int allowed, void *payload) {
@@ -73,7 +73,12 @@ static int HNGSelectedRemote(git_remote **out, git_repository *repo, const char 
   return result;
 }
 static int HNGTransferProgress(const git_indexer_progress *stats, void *payload) { return HNGObserveCancellation(HNGActiveCancellation, 0) ? GIT_EUSER : 0; }
-static int HNGPushUpdate(const char *refname, const char *status, void *payload) { return status ? GIT_ERROR : 0; }
+static int HNGPushUpdate(const char *refname, const char *status, void *payload) {
+  if (!status) return 0;
+  NSString *reason = [NSString stringWithUTF8String:status];
+  if ([reason localizedCaseInsensitiveContainsString:@"permission denied"] || [reason localizedCaseInsensitiveContainsString:@"write access"]) ((HNGCredentials *)payload)->writeDenied = YES;
+  return GIT_ERROR;
+}
 typedef struct { BOOL hooks; BOOL filters; BOOL helpers; } HNGUnsafeConfig;
 static int HNGInspectConfig(const git_config_entry *entry, void *payload);
 static int HNGDisableUnsafeConfig(git_repository *repository) {
@@ -705,7 +710,7 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
     }
     if (result < 0) { HNGError(error, result); git_repository_free(repository); [operationSnapshot close]; return nil; }
   }
-  HNGCredentials credentials = { username.UTF8String, password.UTF8String, remote, NO, NO };
+  HNGCredentials credentials = { username.UTF8String, password.UTF8String, remote, NO, NO, NO };
   git_remote_callbacks callbacks = GIT_REMOTE_CALLBACKS_INIT;
   callbacks.credentials = HNGCredentialCallback;
   callbacks.transfer_progress = HNGTransferProgress;
@@ -820,6 +825,17 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
       }
       free(spec);
       git_reference_free(headRef);
+    }
+    if (result < 0 && [operation isEqualToString:@"push"]) {
+      const git_error *detail = git_error_last();
+      NSString *reason = detail && detail->message ? [NSString stringWithUTF8String:detail->message] : nil;
+      if (credentials.writeDenied || [reason containsString:@"status code: 403"] || [reason localizedCaseInsensitiveContainsString:@"write access to repository not granted"]) {
+        HNGError(error, EACCES);
+        git_remote_free(gitRemote);
+        git_repository_free(repository);
+        [operationSnapshot close];
+        return nil;
+      }
     }
     if (gitRemote && git_remote_connected(gitRemote)) git_remote_disconnect(gitRemote);
     git_remote_free(gitRemote);

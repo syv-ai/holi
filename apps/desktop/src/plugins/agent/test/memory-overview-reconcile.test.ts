@@ -1,7 +1,11 @@
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFileSync } from 'node:fs'
+import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
+import { ensureSeeded } from '../../../main/vault/seed/seed'
+import { claudeSeed } from '../main/claude/seed'
+import { hookCommand, LOCAL_SETTINGS, SETTINGS } from '../main/claude/settings'
 import { reconcileMemoryOverviewHook } from '../main/memory/overview-hook'
 
 const roots: string[] = []
@@ -57,18 +61,116 @@ describe('reconcileMemoryOverviewHook', () => {
     expect(await readFile(script, 'utf8')).toBe('keep bytes\n')
   })
 
-  it('preserves malformed settings and refuses a settings symlink outside the vault', async () => {
-    const root = await vault('{ broken')
-    const settings = join(root, '.claude', 'settings.json')
-    await expect(reconcileMemoryOverviewHook(root, true)).rejects.toThrow()
-    expect(await readFile(settings, 'utf8')).toBe('{ broken')
+  describe('when memory is off', () => {
+    afterEach(() => vi.restoreAllMocks())
 
-    const outside = await mkdtemp(join(tmpdir(), 'holi-outside-'))
-    roots.push(outside)
-    await writeFile(join(outside, 'settings.json'), '{"permissions":{}}')
-    await rm(settings)
-    await symlink(join(outside, 'settings.json'), settings)
-    await expect(reconcileMemoryOverviewHook(root, false)).rejects.toThrow()
-    expect(await readFile(join(outside, 'settings.json'), 'utf8')).toBe('{"permissions":{}}')
+    const MANAGED = { type: 'command', command: hookCommand('memory-overview') }
+    const OWN = { type: 'command', command: 'custom' }
+    const wired = JSON.stringify({ hooks: { SessionStart: [{ hooks: [MANAGED, OWN] }] } })
+    const groupsIn = async (root: string, rel: string) =>
+      JSON.parse(await readFile(join(root, rel), 'utf8')).hooks.SessionStart
+
+    it("keeps the person's hooks in the same group", async () => {
+      const root = await vault(wired)
+      await reconcileMemoryOverviewHook(root, false)
+      expect(await groupsIn(root, SETTINGS)).toEqual([{ hooks: [OWN] }])
+    })
+
+    it('writes nothing once the hook is gone', async () => {
+      const root = await vault(wired)
+      await writeFile(join(root, LOCAL_SETTINGS), wired)
+      const written = () =>
+        Promise.all(
+          [SETTINGS, LOCAL_SETTINGS].map(async (rel) => {
+            const { ino, mtimeMs } = await stat(join(root, rel))
+            return { ino, mtimeMs }
+          }),
+        )
+      await reconcileMemoryOverviewHook(root, false)
+      const once = await written()
+      await reconcileMemoryOverviewHook(root, false)
+      expect(await written()).toEqual(once)
+    })
+
+    it('updates the settings beside a local file it cannot read, and says so once', async () => {
+      const root = await vault(wired)
+      const latin1 = Buffer.from('{"name":"\xe6"}', 'latin1')
+      await writeFile(join(root, LOCAL_SETTINGS), latin1)
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      for (let i = 0; i < 2; i++) await reconcileMemoryOverviewHook(root, false)
+      expect(await groupsIn(root, SETTINGS)).toEqual([{ hooks: [OWN] }])
+      expect(await readFile(join(root, LOCAL_SETTINGS))).toEqual(latin1)
+      expect(log).toHaveBeenCalledTimes(1)
+    })
+
+    it('updates the local file when the settings change under it, and reports that', async () => {
+      const root = await vault(wired)
+      await writeFile(join(root, LOCAL_SETTINGS), wired)
+      const savedMeanwhile = () => {
+        appendFileSync(join(root, SETTINGS), '\n')
+        return true
+      }
+      await expect(reconcileMemoryOverviewHook(root, false, savedMeanwhile)).rejects.toThrow()
+      expect(await groupsIn(root, LOCAL_SETTINGS)).toEqual([{ hooks: [OWN] }])
+      expect((await readFile(join(root, SETTINGS), 'utf8')).trim()).toBe(wired)
+    })
+  })
+
+  it('leaves malformed settings as they are, and says so once', async () => {
+    const root = await vault('{ broken')
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await reconcileMemoryOverviewHook(root, true)
+    await reconcileMemoryOverviewHook(root, false)
+    expect(await readFile(join(root, '.claude', 'settings.json'), 'utf8')).toBe('{ broken')
+    expect(log).toHaveBeenCalledTimes(1)
+    log.mockRestore()
+  })
+
+  describe.skipIf(process.platform === 'win32')('when settings.json is a link', () => {
+    const COMMAND = 'memory-overview.mjs'
+    const textOf = (root: string, name: string) => readFile(join(root, '.claude', name), 'utf8')
+    let log: MockInstance
+    beforeEach(() => {
+      log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    })
+    afterEach(() => log.mockRestore())
+
+    async function linkedOut() {
+      const root = await vault('{}')
+      const outside = await mkdtemp(join(tmpdir(), 'holi-outside-'))
+      roots.push(outside)
+      const target = join(outside, 'settings.json')
+      await writeFile(target, '{"permissions":{}}')
+      await rm(join(root, '.claude', 'settings.json'))
+      await symlink(target, join(root, '.claude', 'settings.json'))
+      await ensureSeeded(root, [claudeSeed])
+      return { root, target }
+    }
+
+    it('turns the overview off and on in the file seeding wrote', async () => {
+      const { root, target } = await linkedOut()
+      expect(await textOf(root, 'settings.local.json')).toContain(COMMAND)
+
+      for (let i = 0; i < 2; i++) await reconcileMemoryOverviewHook(root, false)
+      expect(await textOf(root, 'settings.local.json')).not.toContain(COMMAND)
+
+      await reconcileMemoryOverviewHook(root, true)
+      expect(await textOf(root, 'settings.local.json')).toContain(COMMAND)
+      expect(await readFile(target, 'utf8')).toBe('{"permissions":{}}')
+      expect(log).toHaveBeenCalledTimes(1)
+    })
+
+    it('turns it off in both files once the link is gone', async () => {
+      const { root } = await linkedOut()
+      await rm(join(root, '.claude', 'settings.json'))
+      await ensureSeeded(root, [claudeSeed])
+      for (const name of ['settings.json', 'settings.local.json'])
+        expect(await textOf(root, name)).toContain(COMMAND)
+
+      await reconcileMemoryOverviewHook(root, false)
+
+      for (const name of ['settings.json', 'settings.local.json'])
+        expect(await textOf(root, name)).not.toContain(COMMAND)
+    })
   })
 })
