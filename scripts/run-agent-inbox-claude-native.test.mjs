@@ -119,6 +119,31 @@ test('requires cleanup to retain Claude hook observations in order', () => {
 })
 
 for (const event of ['SessionStart', 'UserPromptSubmit']) {
+  test(`requires valid session IDs on secondary and late Claude ${event} hooks`, () => {
+    for (const late of [false, true]) {
+      const evidence = report()
+      const hook = {
+        ...evidence.context.identities[0],
+        event,
+        prompt: 'control',
+        sessionId: 'FFFFFFFF-FFFF-8FFF-BFFF-FFFFFFFFFFFF',
+      }
+      if (late) evidence.owners[0].diagnostics.identities = [...evidence.context.identities, hook]
+      else evidence.context.identities.push(hook)
+      assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+      for (const sessionId of [
+        undefined,
+        [conversationId],
+        'not-a-uuid',
+        'ffffffff-ffff-0fff-8fff-ffffffffffff',
+        'ffffffff-ffff-4fff-cfff-ffffffffffff',
+      ]) {
+        hook.sessionId = sessionId
+        assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+      }
+    }
+  })
+
   test(`requires cleanup ownership for late Claude ${event} hooks`, () => {
     const evidence = report()
     const { diagnostics } = evidence.owners[0]

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 const LAUNCH_KINDS = new Set(['containment', 'version', 'setup-consent', 'foreground-supervisor'])
 const JOB_ID = /^[0-9a-f]{8}$/
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const HOOK_SESSION_ID = new RegExp(CONVERSATION_ID, 'i')
 const STARTED =
   /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ( [1-9]|[12][0-9]|3[01]) (?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] ([0-9]{4})$/
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -48,6 +49,8 @@ function assertHookWorkers(observations, workers) {
   for (const entry of observations) {
     if (
       (entry?.event !== 'SessionStart' && entry?.event !== 'UserPromptSubmit') ||
+      typeof entry.sessionId !== 'string' ||
+      !HOOK_SESSION_ID.test(entry.sessionId) ||
       !pids.has(entry.pid)
     )
       throw new Error('Invalid Claude hook or missing worker')
