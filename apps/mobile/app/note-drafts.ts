@@ -247,6 +247,7 @@ export function createNoteDrafts(options: {
     {
       snapshot(): DraftRecord
       retire(): void
+      memoryOnly(): void
       flush(): Promise<void>
       adopt(record: DraftRecord): void
       stale(error: string): void
@@ -358,11 +359,16 @@ export function createNoteDrafts(options: {
           const prior = record.priorBody
           const reuse =
             !fullSource && prior && markdownBody(prior.basis).replace(prior.body) === source
-          const body = fullSource
-            ? resolutionBody(source)
-            : reuse
-              ? prior.body
-              : markdownBody(source).text
+          let body: string
+          try {
+            body = fullSource
+              ? resolutionBody(source)
+              : reuse
+                ? prior.body
+                : markdownBody(source).text
+          } catch {
+            return blockedHandle(record.body, source, 'Draft recovery unavailable', 'durable-draft')
+          }
           record = {
             ...record,
             basis: reuse ? prior.basis : source,
@@ -528,6 +534,7 @@ export function createNoteDrafts(options: {
         change(body) {
           const current = currentHandle(handle)
           if (current && current !== handle) return current.change(body)
+          if (retired) throw new Error('Retained resolution is settled')
           if (stale) throw new Error('Saved note changed')
           if (body === currentBody && !writeFailed) return
           if (fullSource && /[\0\uD800-\uDFFF]/u.test(body))
@@ -714,6 +721,11 @@ export function createNoteDrafts(options: {
         retire() {
           retired = stale = automaticBlocked = true
           if (timer) clearTimeout(timer)
+        },
+        memoryOnly() {
+          durability = 'memory-only'
+          error = 'Draft persistence failed'
+          notify(handle)
         },
         snapshot: () => JSON.parse(serialize()) as DraftRecord,
         flush: () => flush(),
@@ -1585,9 +1597,38 @@ export function createNoteDrafts(options: {
     })
   }
   const retireSettledResolution = (mergeId: string) => {
-    for (const handle of handles.values()) {
+    for (const [key, handle] of handles) {
       const control = controls.get(handle)
-      if (control?.snapshot().resolutionMergeId === mergeId) control.retire()
+      const record = control?.snapshot()
+      if (record?.resolutionMergeId !== mergeId) continue
+      control.retire()
+      handles.delete(key)
+      const retainedBody = record.body
+      try {
+        const source = record.source
+        const body = markdownBody(source).text
+        const recovered = [
+          ...(record.recovered ?? []),
+          ...(record.body !== record.savedBody || record.candidate ? [retainedBody] : []),
+        ]
+        options.settings.set(
+          key,
+          JSON.stringify({
+            version: 3,
+            remote,
+            branch: options.branch,
+            path: record.path,
+            basis: source,
+            source,
+            revision: record.revision,
+            savedBody: body,
+            body,
+            ...(recovered.length ? { recovered } : {}),
+          } satisfies DraftRecord),
+        )
+      } catch {
+        control.memoryOnly()
+      }
     }
   }
   const completeMerge = (

@@ -1530,6 +1530,72 @@ it.each(['abort', 'complete'])(
   },
 )
 
+it('settled resolution handles no longer block checkpoint or relocation', async () => {
+  const f = await resolutionFixture()
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => f.inspection,
+    readMergeSide: async (_id, _path, side) => ({
+      present: true,
+      ...f.inspection.conflicts[0]![side],
+      bytes: utf8Encode(side === 'ours' ? '# Note\noriginal\n' : 'side'),
+    }),
+    abortMerge: async () => {
+      f.inspection.id = 'settled'
+    },
+    commitWorkingCopy: async () => ({
+      outcome: 'unchanged',
+      branch: 'main',
+      treeOID: 'a'.repeat(40),
+      parentOID: 'b'.repeat(40),
+    }),
+  })
+  const handle = await drafts.openResolution(mergeId, 'note.md')
+  await drafts.abortMerge(mergeId)
+  await expect(
+    drafts.checkpoint({ message: 'Save', author: { name: 'Ada', email: 'ada@example.com' } }),
+  ).resolves.toMatchObject({ commit: { outcome: 'unchanged' } })
+  await expect(drafts.move('note.md', 'renamed.md')).resolves.toMatchObject({
+    path: 'renamed.md',
+  })
+  expect(handle.getState().editable).toBe(false)
+})
+
+it('keeps unsaved settled text available when settlement bookkeeping cannot persist', async () => {
+  const f = await resolutionFixture()
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => f.inspection,
+    readMergeSide: async (_id, _path, side) => ({
+      present: true,
+      ...f.inspection.conflicts[0]![side],
+      bytes: utf8Encode(side === 'ours' ? '# Note\noriginal\n' : 'side'),
+    }),
+    abortMerge: async () => {
+      f.inspection.id = 'settled'
+    },
+  })
+  const handle = await drafts.openResolution(mergeId, 'note.md')
+  handle.change('memory-only resolution')
+  const set = f.settings.set
+  f.settings.set = () => {
+    throw new Error('settings unavailable')
+  }
+  await expect(drafts.abortMerge(mergeId)).resolves.toBeUndefined()
+  expect(handle.getState()).toMatchObject({
+    currentLFBody: 'memory-only resolution',
+    editable: false,
+    durability: 'memory-only',
+  })
+  f.settings.set = set
+})
+
 it('recovers unsaved full source over frontmatter after a cold native abort', async () => {
   const f = await resolutionFixture('---\ntitle: original\n---\nbody')
   const drafts = f.create()
@@ -1550,6 +1616,20 @@ it('recovers unsaved full source over frontmatter after a cold native abort', as
   })
   expect((await cold.open('note.md')).getState().editable).toBe(true)
   f.inspection.id = 'settled'
+})
+
+it('retains resolution text when cold recovery cannot parse unclosed frontmatter', async () => {
+  const f = await resolutionFixture('---\ntitle: unclosed')
+  const drafts = f.create()
+  const resolution = await drafts.openResolution(mergeId, 'note.md')
+  resolution.change('retained full source')
+  f.inspection.id = 'settled'
+  const reopened = await f.create().open('note.md')
+  expect(reopened.getState()).toMatchObject({
+    currentLFBody: 'retained full source',
+    editable: false,
+    dirty: true,
+  })
 })
 
 it('prepares review and rejects edits made before acknowledgment even after autosave', async () => {
@@ -1847,6 +1927,134 @@ it('does not accept an acknowledgment if a draft changes during native acknowled
   await expect(drafts.acknowledgeReviewedMerge(review)).rejects.toThrow('no longer matches')
   expect(handle.getState().currentLFBody).toBe('typing during acknowledgment')
   expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
+})
+
+it('keeps queue ownership through a deferred native acknowledgment failure', async () => {
+  const f = await fixture()
+  const entries = { 'note.md': { oid: 'a'.repeat(40), mode: 0o100644 as const } }
+  const inspection = {
+    id: mergeId,
+    headOID: 'b'.repeat(40),
+    incomingOID: 'c'.repeat(40),
+    baseOID: 'd'.repeat(40),
+    remote: 'holi/notes',
+    branch: 'main',
+    nativeId: 'native',
+    conflicts: [],
+    oursEntries: entries,
+    theirsEntries: entries,
+    cleanEntries: {},
+    acknowledged: false,
+    acknowledgmentId: null,
+    acknowledgedEntries: null,
+  }
+  let release!: () => void
+  let entered!: () => void
+  const started = new Promise<void>((resolve) => (entered = resolve))
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => inspection,
+    captureMergeResult: async () => entries,
+    acknowledgeMerge: async () => {
+      entered()
+      await new Promise<void>((resolve) => (release = resolve))
+      throw new Error('native refusal')
+    },
+  })
+  const review = await drafts.reviewMerge(mergeId)
+  const acknowledgment = drafts.acknowledgeReviewedMerge(review)
+  await started
+  const queuedInspection = drafts.inspectMerge()
+  release()
+  await expect(acknowledgment).rejects.toThrow('native refusal')
+  await expect(queuedInspection).resolves.toBe(inspection)
+})
+
+it('rejects a stale native receipt before completion', async () => {
+  const f = await fixture()
+  const entries = { 'note.md': { oid: 'a'.repeat(40), mode: 0o100644 as const } }
+  const inspection = {
+    id: mergeId,
+    headOID: 'b'.repeat(40),
+    incomingOID: 'c'.repeat(40),
+    baseOID: 'd'.repeat(40),
+    remote: 'holi/notes',
+    branch: 'main',
+    nativeId: 'native',
+    conflicts: [],
+    oursEntries: entries,
+    theirsEntries: entries,
+    cleanEntries: {},
+    acknowledged: true,
+    acknowledgmentId: 'old-receipt',
+    acknowledgedEntries: entries,
+  }
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => inspection,
+    completeMerge: async () => {
+      throw new Error('must not complete with stale receipt')
+    },
+  })
+  await expect(
+    drafts.completeMerge(mergeId, 'new-receipt', {
+      message: 'Complete',
+      author: { name: 'Ada', email: 'ada@example.com' },
+    }),
+  ).rejects.toThrow('acknowledgment or draft state changed')
+})
+
+it('completes an acknowledged native merge after coordinator restart', async () => {
+  const f = await fixture()
+  const entries = { 'note.md': { oid: 'a'.repeat(40), mode: 0o100644 as const } }
+  const inspection = {
+    id: mergeId,
+    headOID: 'b'.repeat(40),
+    incomingOID: 'c'.repeat(40),
+    baseOID: 'd'.repeat(40),
+    remote: 'holi/notes',
+    branch: 'main',
+    nativeId: 'native',
+    conflicts: [],
+    oursEntries: entries,
+    theirsEntries: entries,
+    cleanEntries: {},
+    acknowledged: true,
+    acknowledgmentId: 'native-receipt',
+    acknowledgedEntries: entries,
+  }
+  let completed = false
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => inspection,
+    completeMerge: async (_id, acknowledgmentId) => {
+      expect(acknowledgmentId).toBe('native-receipt')
+      completed = true
+      return {
+        outcome: 'completed',
+        treeOID: 'a'.repeat(40),
+        branch: 'main',
+        commitOID: 'b'.repeat(40),
+        parentOIDs: ['c'.repeat(40), 'd'.repeat(40)],
+      }
+    },
+  })
+  await expect(
+    drafts.completeMerge(mergeId, 'native-receipt', {
+      message: 'Complete',
+      author: { name: 'Ada', email: 'ada@example.com' },
+    }),
+  ).resolves.toMatchObject({ outcome: 'completed' })
+  expect(completed).toBe(true)
 })
 
 it('propagates merge-side refusal without flushing or changing a retained draft', async () => {
