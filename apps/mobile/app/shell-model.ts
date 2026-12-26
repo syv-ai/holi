@@ -60,6 +60,7 @@ export type ShellState = {
   retainedMerge?: RetainedMergeInspection
   retainedMergeLoading: boolean
   retainedMergeError?: string
+  pendingMergeSide?: { path: string; side: RetainedMergeSide }
   retainedMergeSide?: { path: string; side: RetainedMergeSide; value: RetainedMergeSideRead }
 }
 export type ShellDependencies = {
@@ -121,6 +122,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   const getState = (): ShellState => ({
     ...state,
     retainedMerge: state.retainedMerge && copyMerge(state.retainedMerge),
+    pendingMergeSide: state.pendingMergeSide && { ...state.pendingMergeSide },
     retainedMergeSide: state.retainedMergeSide && {
       ...state.retainedMergeSide,
       value: copySide(state.retainedMergeSide.value),
@@ -203,6 +205,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       retainedMerge: undefined,
       retainedMergeLoading: false,
       retainedMergeError: undefined,
+      pendingMergeSide: undefined,
       retainedMergeSide: undefined,
     }
   }
@@ -383,6 +386,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     currentReview = undefined
     acknowledgedReview = undefined
     ++mergeGeneration
+    state = { ...state, pendingMergeSide: undefined }
     revokeResolutionEditor()
     try {
       setRecoveryRunning(true)
@@ -482,17 +486,30 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     )
       return null
     const request = ++mergeGeneration
-    state = { ...state, retainedMergeSide: undefined, retainedMergeError: undefined }
+    state = {
+      ...state,
+      pendingMergeSide: { path, side },
+      retainedMergeSide: undefined,
+      retainedMergeError: undefined,
+    }
     emit()
     try {
       const value = await coordinator.readMergeSide(merge.id, path, side)
       if (disposed || request !== mergeGeneration) return null
-      state = { ...state, retainedMergeSide: { path, side, value: copySide(value) } }
+      state = {
+        ...state,
+        pendingMergeSide: undefined,
+        retainedMergeSide: { path, side, value: copySide(value) },
+      }
       emit()
       return value
     } catch {
       if (!disposed && request === mergeGeneration) {
-        state = { ...state, retainedMergeError: 'Retained merge side could not be read.' }
+        state = {
+          ...state,
+          pendingMergeSide: undefined,
+          retainedMergeError: 'Retained merge side could not be read.',
+        }
         emit()
       }
       return null
