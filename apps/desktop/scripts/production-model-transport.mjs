@@ -496,7 +496,7 @@ export async function prepareProductionModelTransport({
           )
         if (!valid) {
           entry.generation = 'refused'
-          validationOutcome = completedCount === completion.turns.length ? 'complete' : 'refused'
+          validationOutcome = 'refused'
           response.writeHead(400, { 'content-type': 'application/json', connection: 'close' })
           response.end('{"error":{"message":"Synthetic local fixture refused request"}}')
           return
@@ -624,7 +624,7 @@ export async function prepareProductionModelTransport({
         const deliver = () => {
           completedCount++
           entry.generation = 'completed'
-          validationOutcome = completedCount === completion.turns.length ? 'complete' : 'incomplete'
+          validationOutcome = 'incomplete'
           response.writeHead(200, {
             'content-type': 'text/event-stream; charset=utf-8',
             connection: 'close',
@@ -710,7 +710,7 @@ export async function prepareProductionModelTransport({
       return completedCount
     },
     get validationOutcome() {
-      return validationOutcome
+      return completedCount === completion?.turns.length ? 'complete' : validationOutcome
     },
     get pendingCompletionCount() {
       return held.length
