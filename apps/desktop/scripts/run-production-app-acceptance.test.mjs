@@ -255,7 +255,13 @@ test('rejects missing, contradictory, replayed and reordered Claude consent evid
 
 test('rejects Claude consent without complete owned-PTY drainage evidence', () => {
   const malformed = [
+    (ownership) => (ownership.failure = ''),
+    (ownership) => (ownership.failure = null),
+    (ownership) => (ownership.failure = false),
+    (ownership) => (ownership.failure = 0),
     (ownership) => (ownership.started = false),
+    (ownership) => (ownership.started = 'false'),
+    (ownership) => (ownership.started = null),
     (ownership) => (ownership.failure = 'not launched'),
     (ownership) => delete ownership.supervisorPid,
     (ownership) => (ownership.supervisorPid = pausedPid),
@@ -274,18 +280,23 @@ test('rejects Claude consent without complete owned-PTY drainage evidence', () =
   for (const mutate of malformed) {
     const setup = setupReceipt()
     const parsed = JSON.parse(setup.stdout)
-    mutate(parsed.receipts[0].ownership)
-    setup.stdout = JSON.stringify(parsed)
-    assert.throws(
-      () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
-      /receipt was not valid/,
-    )
+    for (const index of [0, 1]) {
+      const receipt = structuredClone(parsed)
+      mutate(receipt.receipts[index].ownership)
+      setup.stdout = JSON.stringify(receipt)
+      assert.throws(
+        () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+        /receipt was not valid/,
+      )
+    }
   }
 })
 
 test('accepts coherent exit-code and signal owned-PTY consent exits', () => {
   const setup = setupReceipt()
   const receipt = JSON.parse(setup.stdout)
+  receipt.receipts[0].ownership.started = true
+  receipt.receipts[1].ownership.nativePid = receipt.receipts[0].ownership.nativePid
   receipt.receipts[0].ownership.nativeExit = { code: 7, signal: null }
   receipt.receipts[1].ownership.nativeExit = { code: null, signal: 15 }
   setup.stdout = JSON.stringify(receipt)

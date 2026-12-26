@@ -25,7 +25,12 @@ const nativeInputs = [
 ]
 
 function validOwnedPtyReceipt(ownership, pausedPid) {
-  if (ownership?.drained !== true || ownership.started === false || ownership.failure) return false
+  if (
+    ownership?.drained !== true ||
+    Object.hasOwn(ownership, 'failure') ||
+    (Object.hasOwn(ownership, 'started') && ownership.started !== true)
+  )
+    return false
   const pids = [ownership.supervisorPid, ownership.anchorPid, ownership.nativePid]
   if (
     !pids.every((pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff) ||
