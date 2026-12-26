@@ -12,6 +12,7 @@ import {
 } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 import { tryGit } from '../git'
+import { describeLinked } from '../vault/seed/update'
 import { isMarkdownNotePath, isOrdinaryNotePath } from '../vault/vault-store'
 import { writeScreenshot } from '../screenshot-files'
 import { readVaultSettings } from '../vault/settings'
@@ -52,6 +53,7 @@ export interface SkillsUpdated {
 
 export interface SkillsStatus {
   pending: string[]
+  linked: string[]
   release: string | null
   autoUpdate: boolean
 }
@@ -453,6 +455,7 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
       const {
         warnings: _warnings,
         localFault: _localFault,
+        defaultAgentFault: _defaultAgentFault,
         ...settings
       } = await readVaultSettings(ctx.root)
       return settings
@@ -511,6 +514,8 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     run: async (ctx): Promise<SyncState | null> => {
       const state = ctx.core.syncState()
       if (ctx.bundle === null || state === null) return state
+      if (state.kind === 'paused' && state.commitFailing)
+        return { ...state, reason: 'cannot commit' }
       if (state.kind !== 'conflict' && state.kind !== 'reconciling') return state
       return { ...state, paths: state.paths.filter((p) => readableOrNull(p) !== null) }
     },
@@ -526,10 +531,15 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     },
     params: noParams,
     run: (ctx): Promise<SkillsStatus> => deps.skillsStatus(ctx.remote),
-    text: ({ pending, release }) =>
+    text: ({ pending, linked, release }) =>
       [
         release === null ? null : `From Holi ${release}.`,
-        pending.length === 0 ? 'Skills are up to date.' : pending.join('\n'),
+        pending.length > 0
+          ? pending.join('\n')
+          : linked.length === 0
+            ? 'Skills are up to date.'
+            : null,
+        linked.length === 0 ? null : [describeLinked(linked.length), ...linked].join('\n'),
       ]
         .filter((line) => line !== null)
         .join('\n'),

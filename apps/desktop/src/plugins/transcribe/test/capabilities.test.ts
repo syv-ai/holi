@@ -585,6 +585,7 @@ describe('sending a task', () => {
     const args = r.agent.launch.mock.calls.at(-1)![0]
     expect(args.name).toBe('Build · Build the CSV export')
     expect(args.allow).toBeUndefined()
+    expect(args.permissions).toBe('guarded')
     expect(args.prompt).toContain(`@${r.meeting.cards[0]!.taskPath}`)
     expect(args.prompt).toContain('## What the person asks\n\nBuild the CSV export')
     expect(args.prompt).toContain('**Export** (0:00–0:18)')

@@ -375,16 +375,16 @@ test('the toggle and the Inbox count sessions and slots alike', () => {
   expect(store.get(inboxCountAtom)).toBe(2)
 })
 
-test('with nothing yet, an empty state starts one in the default agent', async () => {
+test('with nothing yet, an empty state starts one and leaves the agent to main', async () => {
   const store = setup({ sessions: false, fakes: [] })
   expect(screen.getByText('No active sessions')).toBeTruthy()
   const start = within(screen.getByRole('region', { name: 'Sessions' })).getAllByRole('button', {
     name: 'New session',
   })
   await userEvent.click(start.at(-1)!)
-  expect(agentCap.start).toHaveBeenCalledWith(
+  expect(agentCap.start).toHaveBeenLastCalledWith(
     'o/notes',
-    expect.objectContaining({ provider: 'claude' }),
+    expect.not.objectContaining({ provider: expect.anything() }),
   )
   expect(store.get(agentsSelectionAtom)).toEqual({ owner: 'agent', id: 'session:p0123456789ab' })
   await userEvent.click(

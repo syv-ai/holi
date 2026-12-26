@@ -13,7 +13,9 @@ marketplaces, MCP servers) is excluded by construction, and one vault's plugins 
 It is also the key of the vault's Claude Code supervisor, so the agent list shows that vault's
 sessions only. Holi creates the directory when it opens the vault and merges into its
 `settings.json`: `disableClaudeAiConnectors` (only when absent), `theme` (dark or light, from the
-app's resolved colour mode) and an `env` block with Holi's static paths (`HOLI_BIN`), the one
+app's resolved colour mode), a `PermissionRequest` hook that tells Holi of each prompt
+(`src/plugins/agent/main/claude/ask-hook.ts`; it runs asynchronously, for two seconds at most, and says
+nothing when Holi is closed) and an `env` block with Holi's static paths (`HOLI_BIN`), the one
 channel that reaches every background session. It
 removes the `statusLine` older versions installed. A theme change reaches a running session on
 **Restart** (`claude respawn`).
@@ -201,11 +203,19 @@ core's `.gitignore` gets its `*.local.*` line, line-wise, before anything else i
   `worktree.bgIsolation: "none"` (so sessions edit the vault rather than a worktree of it) and the
   inline `statusLine`. Everything else stays, apart from what a fragment retires by name. A vault turns a default back by setting it here or
   in `settings.local.json`; Claude Code's `/config` writes user settings, which a project value
-  outranks. Malformed JSON is left alone. So is a merged file that is
-  there but cannot be read (no permission, text that is not UTF-8, or a folder or a link to
-  nothing at its path): the failure goes to the console and the rest is seeded
-  ([ADR 0078](../adr/0078-an-unreadable-gitignore-stops-managed-commits.md)). A `.gitignore` that
-  is a link is left alone the same way, wherever it leads.
+  outranks. Malformed JSON is left alone, and the console says that Holi's hooks and rules are not wired there. So is a merged file that is
+  there but cannot be read (no permission, text that is not UTF-8, or a folder at its path): the failure goes to the console and the rest is seeded
+  ([ADR 0078](../adr/0078-an-unreadable-gitignore-stops-managed-commits.md)).
+
+Seeding follows a link only to an ordinary place in the vault, for the file and for each folder above
+it. Nothing is read or written through a link that leads out of the vault, to a private place (a
+local or secret path, `.holi/state`, `.git`, `node_modules`) or to nothing, nor through a linked file
+whose target git ignores. When `.claude/settings.json` is such a link it stays, and Holi's hooks and
+permission rules go into `.claude/settings.local.json` on each machine, so the person's rules and the
+send gate both apply. Of Holi's default keys only `disableClaudeAiConnectors` goes in; the others are
+left out. A `.gitignore` that is a link stays one, wherever it leads, and autosave pauses. With `.claude` itself such a link, Holi wires nothing there, the send gate included. Each such
+link is logged once per run of the app, with the reason
+([ADR 0080](../adr/0080-seeding-stays-inside-the-vault.md)).
 
 **Updating skills and hooks**. A Holi release may ship newer versions; they reach a vault
 only when its user asks, with `holi skills update` or the palette's **Update skills**, or on open
@@ -228,7 +238,8 @@ Any other diverged file with no recorded base is not counted, since nothing says
 is, and git is not read on every open. While there are some, the nav menu's update item
 offers Update skills ([updates](updates.md)). The seed state also records the Holi version that
 last wrote shipped files here (`release`), which `holi skills status` and Settings show. Holi's side of a hook is not kept compatible with older scripts: the update
-is how a vault gets the current ones.
+is how a vault gets the current ones. A shipped file that seeding does not reach through its link, or its
+folder's, is left as it is; `holi skills status`, Settings and the update's summary say how many.
 
 Changing a once file's seed text reaches new vaults only. To tell existing vaults something, use a
 shipped skill (through the update), a `settings.json` key or fragment, or a file whose writer
@@ -294,6 +305,18 @@ outranks an allow in every scope, so getting a tool back means removing it from 
 `settings.json`; a skill comes back by setting it to `"on"`, which the merge leaves alone.
 
 **Permissions.** Each agent's native prompts are the permission UX, answered in its terminal.
+A Claude Code run that Holi starts for a Holi, an automation or a community plugin starts in the
+permission mode that asks (`--permission-mode default`), whatever the vault's settings say, and
+with an ask rule for each path that steers agents (`RUN_ASK_RULES`): `AGENTS.md`,
+`AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `MEMORY.md`, `USER.local.md`, `.mcp.json` and
+`.claude/` in any folder, and
+`.holi/memory/`, `.holi/holis/`, `.holi/schedules/` and `.holi/settings/`. No allow rule answers
+for those; the run waits at Needs you. The rules cover Claude Code's file tools, not what a
+program started by an allowed shell rule writes. A build or an action sent from a meeting and a
+vault app made from a note carry the same ask rules but no mode: they start in Claude Code's own
+default, which is auto mode in current versions, and ask only before writing those paths. Sessions a
+person starts, Ask AI on a document and a meeting's scribe carry neither
+([ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)).
 The seeded rules ask for `curl`, `wget` and
 `holi google send|reply|respond` (one rule per verb) and
 `holi google api POST|PUT|PATCH|DELETE` (one rule per method), and allow `holi apps`,
@@ -334,7 +357,7 @@ Vault path fences and seed ownership follow [canonical path authority](../adr/00
 ## Code
 
 - `apps/desktop/src/plugins/agent/main/claude/config-dir.ts`: per-vault config dir, workspace trust, first-spawn marker
-- `apps/desktop/src/main/vault/seed/`: the seeder (`seed.ts`), `holi skills update` (`update.ts`),
+- `apps/desktop/src/main/vault/seed/`: the seeder (`seed.ts`), its file calls and link rule (`files.ts`), `holi skills update` (`update.ts`),
   every shipped version's hash (`shipped-history.json`, added to by
   `pnpm --filter @holi/desktop shipped-history` whenever a shipped file changes, which a test
   enforces),

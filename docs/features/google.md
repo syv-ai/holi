@@ -303,7 +303,9 @@ The mail-state and send-consent decisions are recorded in
 - **Composer:** markdown with a preview through the reader's sanitiser and frame; main
   sends exactly the previewed HTML as `multipart/alternative`, the markdown as the plain
   part, marked `X-Holi-Source: markdown`. Drafts live in Gmail and all of them open
-  (unmarked ones via `turndown`); opening a thread with a draft reopens it for editing.
+  (unmarked ones via `turndown`, which `patches/turndown@7.2.4.patch` makes read blanks,
+  inline code and numbered lists in one pass until a release does); opening a thread with
+  a draft reopens it for editing.
   Autosave from the first edit, 2 s idle, single-flight. Files from the vault or
   computer can be selected as attachments, copying their bytes rather than adding links.
   Selected bytes are held in the composer; computer paths never cross IPC. Draft
@@ -458,7 +460,8 @@ classifier state.
 
 Automatic classification is off by default. Enabling it gives general consent to
 use whichever agent is selected in vault settings (`agentProvider`), including after
-a provider change; switching agents does not pause it or require reapproval. Each active vault
+a provider change; switching agents does not pause it or require reapproval. While the default agent
+cannot be read it classifies nothing. Each active vault
 polls Gmail history once a minute; first enablement, automatic-classification or enabled-label changes, and expired or overlarge history establish a fresh cursor rather than scanning old mail. Only new message additions since enablement qualify; sent, draft, spam and trash are excluded. Durable cursor, candidate and attempt records live in `userData/google-mail-label-classifier.json`.
 
 Board-sync changes preserve the cursor, queued arrivals and valid running classifications. A separate classification revision fences only automatic-classification and enabled-label changes; the general revision still protects every preference save. Existing version-1 preferences initialize the classification revision from their saved general revision. The classifier's persisted `preferenceRevision` compares against that classification revision, preserving matching cursors and queued arrivals while still rebaselining mismatches.

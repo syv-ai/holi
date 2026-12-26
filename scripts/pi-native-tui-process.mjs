@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 
 const worker = fileURLToPath(new URL('./pi-native-tui-process-worker.py', import.meta.url))
+const supervisorStartLimitMs = 60_000
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export async function startOwnedPty({
@@ -54,9 +55,12 @@ export async function startOwnedPty({
     events = '',
     stderr = '',
     closed = false
-  let resolveNative, rejectNative, resolveObserved, resolveProcess
+  let resolveNative, rejectNative, resolveObserved, resolveProcess, resolveNativeStarted
   let serial = 0
   const acknowledgements = new Map()
+  const nativeStarted = new Promise((resolve) => {
+    resolveNativeStarted = resolve
+  })
   const nativeObserved = new Promise((resolve) => {
     resolveObserved = resolve
   })
@@ -120,6 +124,7 @@ export async function startOwnedPty({
           if (!Number.isSafeInteger(event.pid) || event.pid <= 1 || nativePid)
             throw new Error('Invalid native producer identity')
           nativePid = event.pid
+          resolveNativeStarted()
         } else if (event.type === 'native-exit') {
           nativeExit = { code: event.code, signal: event.signal }
           for (const ack of acknowledgements.values()) ack.reject(new Error('Native PTY is closed'))
@@ -173,6 +178,17 @@ export async function startOwnedPty({
         const receipt = { started: false, drained: true, failure: failure?.message }
         await writeFile(join(stateDirectory, 'owned-pty.json'), JSON.stringify(receipt, null, 2))
         return receipt
+      }
+      if (!nativePid) {
+        let startLimit
+        await Promise.race([
+          nativeStarted,
+          processPromise,
+          new Promise((resolve) => {
+            startLimit = setTimeout(resolve, supervisorStartLimitMs)
+          }),
+        ])
+        clearTimeout(startLimit)
       }
       if (!nativeExit) {
         await send({ type: 'stop' }).catch(fail)

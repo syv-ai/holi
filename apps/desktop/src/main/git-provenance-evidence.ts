@@ -10,7 +10,7 @@ export function rawCommitParents(raw: string): string[] {
 
 export function traceHasOnlyManagedBuiltins(
   trace: string,
-  rootCommand: 'merge' | 'commit',
+  rootCommand: 'merge' | 'commit' | 'merge-tree' | 'commit-tree',
   code: number,
 ): boolean {
   const maxBytes = 256 * 1024

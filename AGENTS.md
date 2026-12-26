@@ -110,8 +110,9 @@ pre-commit hook and CI check it. `.prettierignore` keeps out the stock
 matched by content hash) and the ReUI installer's `.agents/skills/reui/`. The one
 formatting commit is listed in `.git-blame-ignore-revs`.
 
-`pnpm test` runs the root test script and the three workspace test scripts. The desktop
-Node project matches
+`pnpm test` runs `test:scripts` (the root `node --test` files), then `test:workspaces` (the
+three workspace test scripts). CI runs the two as separate steps, so a failure in the first
+does not hide the second. The desktop Node project matches
 `apps/desktop/test/**/*.test.ts` and `src/plugins/*/test/**/*.test.ts`; the jsdom
 project matches renderer tests (`src/renderer/**/*.test.ts(x)`) and plugin
 component tests (`src/plugins/**/*.test.tsx`). Where a new test goes is in

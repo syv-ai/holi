@@ -260,6 +260,13 @@ describe('holi agent notify', () => {
     }
   }
 
+  it('keeps the session target on a notice without a document path', async () => {
+    const notice = { title: 'T', line: 'L', session: '0a1b2c3d' }
+    expect((await notify(notice, true)).raised).toEqual([notice])
+    const other = { ...notice, session: 'ffff0000' }
+    expect((await notify(other, true)).raised).toEqual([other])
+  })
+
   it('accepts every generated Holi session id and keeps the target through persistence and click', async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-inbox-'))
     const store = jsonFileStore(join(root, INBOX_FILE), parseInbox)
