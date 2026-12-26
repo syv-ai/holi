@@ -192,6 +192,23 @@ for (const vault of ['alpha', 'beta']) {
 }
 
 test('binds Claude consent home and production profile to one synthetic runtime', () => {
+  for (const suffix of ['\0other', '\ud800', '\udc00', '�', '🌍']) {
+    const root = runtime + suffix
+    const relocate = (value) =>
+      JSON.parse(JSON.stringify(value), (_, field) =>
+        typeof field === 'string' ? field.replace(runtime, root) : field,
+      )
+    const request = relocate(consentRequest)
+    const setup = setupReceipt()
+    setup.stdout = JSON.stringify(relocate(JSON.parse(setup.stdout)))
+    const validate = () => validateProductionClaudeSetupReceipt(setup, request, pausedPid)
+    if (suffix === '�' || suffix === '🌍') {
+      assert.doesNotThrow(validate)
+    } else {
+      assert.throws(() => assertProductionClaudeWorkspaces(request), /workspace/)
+      assert.throws(validate, /workspace/)
+    }
+  }
   for (const change of [
     { profile: resolve('/foreign/home') },
     { profile: undefined },

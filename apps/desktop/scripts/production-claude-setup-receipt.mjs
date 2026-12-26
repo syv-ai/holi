@@ -95,6 +95,8 @@ export function assertProductionClaudeWorkspaces(request) {
   const runtime = request?.runtime
   if (
     typeof runtime !== 'string' ||
+    runtime.includes('\0') ||
+    !runtime.isWellFormed() ||
     !isAbsolute(runtime) ||
     runtime !== resolve(runtime) ||
     request.profile !== resolve(runtime, 'claude-consent-home') ||
