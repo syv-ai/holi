@@ -10,7 +10,8 @@ export function hasProductionClaudeTurnReceipt({
   if (typeof cancelled !== 'boolean') return false
   if (!Array.isArray(requests) || requests.length !== 1) return false
   const [request] = requests
-  const predicates = request?.claudeRequestShape?.predicates
+  const { predicates, messageCount, roles, expectedPromptUserIndex, userContent } =
+    request?.claudeRequestShape ?? {}
   return (
     request?.method === 'POST' &&
     request.path === '/v1/messages' &&
@@ -19,6 +20,15 @@ export function hasProductionClaudeTurnReceipt({
     request.bytes <= RESUME_BODY_BYTES &&
     request.completion === 'complete' &&
     request.admitted === true &&
+    messageCount === 1 &&
+    Array.isArray(roles) &&
+    roles.length === 1 &&
+    roles[0] === 'user' &&
+    expectedPromptUserIndex === 0 &&
+    Array.isArray(userContent) &&
+    userContent.length === 1 &&
+    userContent[0]?.exactExpectedPrompt === true &&
+    userContent[0].containsExpectedPrompt === true &&
     predicates?.method === true &&
     predicates.path === true &&
     typeof predicates.betaRouteAlias === 'boolean' &&
