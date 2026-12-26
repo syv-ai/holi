@@ -691,26 +691,27 @@ test('accepts one Claude setup record with at most one LF or CRLF terminator', (
   }
 })
 
+function captureClaudeSetup(bytes) {
+  const script =
+    "process.stdout.write(Buffer.from(require('node:fs').readFileSync(0, 'utf8'), 'base64'))"
+  const expression = pausedClaudeSetupExpression({ script, input: bytes.toString('base64') })
+  const result = execFileSync(
+    process.execPath,
+    ['-e', `process.stdout.write(JSON.stringify(${expression}))`],
+    { encoding: 'utf8' },
+  )
+  return { ...JSON.parse(result), policy: pausedPid }
+}
+
 test('rejects malformed UTF-8 from the paused Claude setup child and preserves valid Unicode', () => {
-  const capture = (bytes) => {
-    const script =
-      "process.stdout.write(Buffer.from(require('node:fs').readFileSync(0, 'utf8'), 'base64'))"
-    const expression = pausedClaudeSetupExpression({ script, input: bytes.toString('base64') })
-    const result = execFileSync(
-      process.execPath,
-      ['-e', `process.stdout.write(JSON.stringify(${expression}))`],
-      { encoding: 'utf8' },
-    )
-    return { ...JSON.parse(result), policy: pausedPid }
-  }
   const { stdout } = setupReceipt({ note: '界 �' })
   const bytes = Buffer.from(stdout)
-  const valid = capture(bytes)
+  const valid = captureClaudeSetup(bytes)
   assert.equal(valid.stdout, stdout)
   assert.doesNotThrow(() => validateProductionClaudeSetupReceipt(valid, consentRequest, pausedPid))
   bytes[bytes.indexOf('界')] = 0xff
   for (const invalid of [bytes, Buffer.concat([Buffer.from(stdout), Buffer.from([0xc3])])]) {
-    const setup = capture(invalid)
+    const setup = captureClaudeSetup(invalid)
     assert.equal(setup.status, 0)
     assert.equal(setup.error, 'ERR_INVALID_UTF8')
     assert.throws(() => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid))
@@ -719,9 +720,10 @@ test('rejects malformed UTF-8 from the paused Claude setup child and preserves v
 
 test('rejects Claude setup completion records carrying an error field', () => {
   for (const error of ['Consent refused', null, false, 0, '']) {
+    const setup = captureClaudeSetup(Buffer.from(setupReceipt({ error }).stdout))
+    assert.equal(setup.error, null)
     assert.throws(
-      () =>
-        validateProductionClaudeSetupReceipt(setupReceipt({ error }), consentRequest, pausedPid),
+      () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
       /setup receipt was not valid/,
     )
   }
