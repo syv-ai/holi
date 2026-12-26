@@ -285,7 +285,7 @@ export async function prepareProductionModelTransport({
   const requests = []
   const sockets = new Set()
   const held = []
-  const server = createServer((request, response) => {
+  function recordRequest(request) {
     const entry = {
       method: request.method,
       path: sanitizedRoute(request.url ?? ''),
@@ -296,6 +296,10 @@ export async function prepareProductionModelTransport({
     }
     if (requests.length < 32) requests.push(entry)
     else requestLogOverflow = true
+    return entry
+  }
+  const server = createServer((request, response) => {
+    const entry = recordRequest(request)
     const chunks = []
     let receivedBytes = 0
     let oversized = false
@@ -685,6 +689,11 @@ export async function prepareProductionModelTransport({
         })
       }
     })
+  })
+  server.on('checkExpectation', (request, response) => {
+    recordRequest(request)
+    response.writeHead(417, { connection: 'close' })
+    response.end()
   })
   server.on('connection', (socket) => {
     socket.unref()
