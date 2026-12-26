@@ -71,7 +71,7 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
         },
         event: readClaudeJobEvent,
       },
-      vaultRun: { holiCommands: true },
+      vaultRun: { holiCommands: true, beyondRules: 'asks', reports: 'command' },
       background: {
         cli: createClaudeCli({ resolveBin }),
         parseListing,

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { renameSync } from 'node:fs'
-import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, posix, relative, sep, win32 } from 'node:path'
 import {
   GITKEEP,
@@ -25,6 +25,22 @@ const JUNK = new Set(OS_JUNK_FILES)
 
 export function absPathFor(root: string, rel: VaultRelPath): string {
   return join(root, rel)
+}
+
+export async function readIfPresent(root: string, rel: VaultRelPath): Promise<Buffer | null> {
+  const abs = absPathFor(root, rel)
+  let at = root
+  for (const part of rel.split('/')) {
+    at = join(at, part)
+    const entry = await lstat(at).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (entry === null) return null
+    if (entry.isSymbolicLink()) throw new Error(`Cannot read ${rel} through a link`)
+    if (at === abs && !entry.isFile()) throw new Error(`${rel} is not a regular file`)
+  }
+  return readFile(at)
 }
 
 export async function lockPath(root: string, rel: VaultRelPath): Promise<string> {
