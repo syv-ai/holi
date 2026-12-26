@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { constants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { runProductionAppAcceptance } from './run-production-app-acceptance.mjs'
@@ -279,6 +279,10 @@ test('rejects Claude consent without complete owned-PTY drainage evidence', () =
     (ownership) => (ownership.nativeExit = { code: null, signal: null }),
     (ownership) => (ownership.nativeExit = { code: 0, signal: 9 }),
     (ownership) => (ownership.nativeExit = { code: null, signal: 65 }),
+    ...['SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU', 'SIGCONT'].map(
+      (name) => (ownership) =>
+        (ownership.nativeExit = { code: null, signal: constants.signals[name] }),
+    ),
     (ownership) => (ownership.nativeExit = { code: -1, signal: null }),
     (ownership) => (ownership.nativeExit = { code: 256, signal: null }),
     (ownership) => (ownership.drained = false),
