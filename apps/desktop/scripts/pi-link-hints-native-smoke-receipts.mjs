@@ -16,6 +16,21 @@ const interruptionStages = ['held', 'interrupted', 'recovery']
 const isNonemptyString = (value) => typeof value === 'string' && value.trim().length > 0
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 
+const validNative = (identity) =>
+  Number.isSafeInteger(identity?.pid) &&
+  identity.pid > 1 &&
+  identity.pid <= 0x7fffffff &&
+  identity.pid !== identity.ppid &&
+  Number.isSafeInteger(identity?.ppid) &&
+  identity.ppid > 0 &&
+  identity.ppid <= 0x7fffffff &&
+  Number.isSafeInteger(identity?.pgid) &&
+  identity.pgid > 0 &&
+  identity.pgid <= 0x7fffffff &&
+  isNonemptyString(identity?.start) &&
+  isNonemptyString(identity?.command) &&
+  identity.alive === true
+
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
   const recoveryReply = 'Native fixture says hello.'
@@ -35,20 +50,6 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const native = stagesForReceipt[0]?.native
     const launch = stagesForReceipt[0]?.launch
     const argv = launch?.argv
-    const validNative = (identity) =>
-      Number.isSafeInteger(identity?.pid) &&
-      identity.pid > 1 &&
-      identity.pid <= 0x7fffffff &&
-      identity.pid !== identity.ppid &&
-      Number.isSafeInteger(identity?.ppid) &&
-      identity.ppid > 0 &&
-      identity.ppid <= 0x7fffffff &&
-      Number.isSafeInteger(identity?.pgid) &&
-      identity.pgid > 0 &&
-      identity.pgid <= 0x7fffffff &&
-      isNonemptyString(identity?.start) &&
-      isNonemptyString(identity?.command) &&
-      identity.alive === true
     const validWrites = (writes) =>
       Array.isArray(writes) &&
       writes.every(
@@ -249,17 +250,7 @@ export function validateAccountTransitionReceipts(receipts) {
           stage.account !== accounts[index] ||
           stage.sessionId !== 'native-pi-hint-session' ||
           stage.terminalId !== 'native-pi-hint-terminal' ||
-          !Number.isSafeInteger(native?.pid) ||
-          native.pid <= 1 ||
-          !Number.isSafeInteger(native?.ppid) ||
-          native.ppid < 1 ||
-          !Number.isSafeInteger(native?.pgid) ||
-          native.pgid < 1 ||
-          typeof native?.start !== 'string' ||
-          !native.start.trim() ||
-          typeof native?.command !== 'string' ||
-          !native.command.trim() ||
-          native?.alive !== true ||
+          !validNative(native) ||
           native.pid !== first.native?.pid ||
           native.ppid !== first.native?.ppid ||
           native?.pgid !== first.native?.pgid ||

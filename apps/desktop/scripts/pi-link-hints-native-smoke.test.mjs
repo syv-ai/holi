@@ -563,6 +563,27 @@ test('accepts one complete live ownership receipt for each caller and theme', ()
   assert.equal(validateAccountTransitionReceipts(receipts), receipts)
 })
 
+for (const [name, identity] of [
+  ['self-parenting process', { pid: 321, ppid: 321 }],
+  ['out-of-range pid', { pid: 0x80000000 }],
+  ['out-of-range ppid', { ppid: 0x80000000 }],
+  ['out-of-range pgid', { pgid: 0x80000000 }],
+]) {
+  test(`rejects a retained ${name} across all account presentations`, () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    for (const entry of receipts) {
+      for (const stage of entry.stages) Object.assign(stage.native, identity)
+      entry.ownership.nativePid = entry.stages[0].native.pid
+    }
+    assert.throws(
+      () => validateAccountTransitionReceipts(receipts),
+      /Incomplete account transition/,
+    )
+  })
+}
+
 for (const [field, replacement] of [
   ['pid', 124],
   ['ppid', 2],
