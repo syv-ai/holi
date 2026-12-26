@@ -8,6 +8,7 @@ import { runNativeAgentInbox } from '../apps/desktop/scripts/run-agent-inbox-cod
 
 const conversationId = '123e4567-e89b-12d3-a456-426614174000'
 const report = () => {
+  const directory = '/fixture'
   const identities = [
     { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4322 },
     { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4321 },
@@ -18,10 +19,11 @@ const report = () => {
       sessionId: conversationId,
       pid: 4321,
     },
-  ]
+  ].map((hook) => ({ ...hook, cwd: directory + '/vault' }))
   return {
     owners: [
       {
+        directory,
         nativeDrained: true,
         removed: true,
         diagnostics: {
@@ -51,6 +53,7 @@ const report = () => {
       ],
     },
     context: {
+      directory,
       workers: [
         { pid: 4321, started: 'Sun Dec  1 11:10:33 2024', present: false },
         { pid: 4322, started: 'Sun Dec  1 11:10:35 2024', present: false },
@@ -118,7 +121,32 @@ test('requires cleanup to retain Claude hook observations in order', () => {
   }
 })
 
+test('binds Claude hooks to a canonical context directory owned through cleanup', () => {
+  const evidence = report()
+  evidence.owners[0].directory = '/other'
+  assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  for (const directory of [undefined, 'relative', '/other/../fixture', '/fixture/', '/bad\0path']) {
+    evidence.context.directory = evidence.owners[0].directory = directory
+    for (const hook of evidence.context.identities) hook.cwd = directory + '/vault'
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  }
+})
+
 for (const event of ['SessionStart', 'UserPromptSubmit']) {
+  test(`binds initial and cleanup Claude ${event} hooks to the fixture vault`, () => {
+    for (const late of [false, true]) {
+      const evidence = report()
+      const hook = { ...evidence.context.identities[0], event, prompt: 'control' }
+      if (late) evidence.owners[0].diagnostics.identities = [...evidence.context.identities, hook]
+      else evidence.context.identities.push(hook)
+      assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+      for (const cwd of [undefined, '/other/vault', '/fixture/vault/sub', '/fixture/./vault']) {
+        hook.cwd = cwd
+        assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+      }
+    }
+  })
+
   test(`requires valid session IDs on secondary and late Claude ${event} hooks`, () => {
     for (const late of [false, true]) {
       const evidence = report()
@@ -158,6 +186,7 @@ for (const event of ['SessionStart', 'UserPromptSubmit']) {
     const evidence = report()
     const hook = {
       event,
+      cwd: evidence.context.identities[0].cwd,
       job: 'ffffffff',
       sessionId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
       pid: 4323,
