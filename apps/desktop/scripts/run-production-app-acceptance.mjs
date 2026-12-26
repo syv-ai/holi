@@ -25,7 +25,10 @@ import { prepareProductionAppProfile } from './production-app-profile.mjs'
 import { runProductionAppScenario } from './production-app-scenario.mjs'
 import { runLinuxProductionWorker } from './production-app-linux.mjs'
 import { prepareProductionClaude } from './production-app-claude.mjs'
-import { validateProductionClaudeSetupReceipt } from './production-claude-setup-receipt.mjs'
+import {
+  assertProductionClaudeWorkspaces,
+  validateProductionClaudeSetupReceipt,
+} from './production-claude-setup-receipt.mjs'
 import { prepareProductionCodex } from './production-app-codex.mjs'
 import { prepareProductionPi } from './production-app-pi.mjs'
 import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
@@ -701,6 +704,7 @@ export async function runProductionAppAcceptance({
             alpha: profile.vaults.find(({ remote }) => remote.endsWith('/alpha')),
             beta: profile.vaults.find(({ remote }) => remote.endsWith('/beta')),
           }
+          assertProductionClaudeWorkspaces(request)
           const setupScript = `(async()=>{const {createRequire}=require('node:module');const requireFrom=createRequire(${JSON.stringify(join(appDir, 'package.json'))});const {createServer}=requireFrom('vite');const loader=await createServer({configFile:false,root:${JSON.stringify(appDir)},server:{middlewareMode:true,watch:null,ws:false},appType:'custom',optimizeDeps:{noDiscovery:true}});try{const module=await loader.ssrLoadModule(${JSON.stringify(join(appDir, 'scripts/production-claude-print-setup.ts'))});await module.runProductionClaudePrintSetup(JSON.parse(require('node:fs').readFileSync(0,'utf8')))}finally{await loader.close()}})().catch(error=>{console.error(error);process.exitCode=1})`
           const setup = await pausedInspector.evaluate(
             `(()=>{const {spawnSync}=require('node:child_process');const result=spawnSync(process.execPath,['-e',${JSON.stringify(setupScript)}],{input:${JSON.stringify(JSON.stringify(request))},encoding:'utf8',timeout:90000,maxBuffer:65536,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}});return {status:result.status,error:result.error?.code??null,stdout:result.stdout??'',stderr:(result.stderr??'').slice(-4000),policy:process.pid}})()`,
