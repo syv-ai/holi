@@ -282,8 +282,10 @@ export function createNoteDrafts(options: {
       const state = existing.getState()
       if (state.dirty || state.saving || state.error) {
         if (!switching) return existing
-        if (!resolutionMergeId || state.error || state.saving || existingRecord?.resolutionMergeId)
-          throw new Error('A retained draft blocks this open')
+        if (!resolutionMergeId || state.error || state.saving) {
+          if (!existingRecord?.resolutionMergeId || resolutionMergeId)
+            throw new Error('A retained draft blocks this open')
+        }
       }
     }
     const opening = openings.get(key)
@@ -306,15 +308,34 @@ export function createNoteDrafts(options: {
         }
       }
       const previousMerge = record?.resolutionMergeId ?? existingRecord?.resolutionMergeId
+      if (
+        previousMerge &&
+        existingRecord?.resolutionMergeId === previousMerge &&
+        existingRecord.body !== record?.body
+      )
+        record = existingRecord
       if (previousMerge && previousMerge !== resolutionMergeId) {
-        if (
-          !options.inspectMerge ||
-          (await options.inspectMerge())?.id === previousMerge ||
-          record?.candidate ||
-          record?.body !== record?.savedBody ||
-          existing?.getState().dirty
-        )
-          throw new Error('A retained resolution blocks this open')
+        if (!options.inspectMerge) throw new Error('Merge inspection unavailable')
+        const active = await options.inspectMerge()
+        if (active?.id === previousMerge) throw new Error('A retained resolution blocks this open')
+        if (!active && record?.resolutionMergeId === previousMerge) {
+          const recoveredBody = record.body
+          record = {
+            ...record,
+            source: record.source,
+            savedBody: record.savedBody,
+            body: record.savedBody,
+            candidate: undefined,
+            recovered: [...(record.recovered ?? []), recoveredBody],
+            resolutionMergeId: undefined,
+            priorBody: undefined,
+          }
+          try {
+            options.settings.set(key, JSON.stringify(record))
+          } catch {
+            throw new Error('Draft recovery is unresolved')
+          }
+        }
       }
       let saved: Stored
       try {
@@ -340,8 +361,6 @@ export function createNoteDrafts(options: {
         handles.set(key, existing)
         return existing
       }
-      if (switching && existing.getState().dirty && previousMerge)
-        throw new Error('A retained resolution blocks this open')
       const source = utf8Decode(saved.bytes)
       const fullSource = resolutionMergeId !== undefined
       let recovered = record?.recovered ?? []
@@ -1510,6 +1529,34 @@ export function createNoteDrafts(options: {
       const receipt = await options.acknowledgeMerge(review.mergeId, copyInventory(review.entries))
       return { ...receipt }
     })
+  const retireSettledResolution = async (mergeId: string) => {
+    for (const [key, handle] of handles) {
+      const control = controls.get(handle)
+      const record = control?.snapshot()
+      if (!control || record?.resolutionMergeId !== mergeId) continue
+      const state = handle.getState()
+      control.retire()
+      const body = record.body
+      const recovered =
+        body === record.savedBody ? record.recovered : [...(record.recovered ?? []), body]
+      try {
+        options.settings.set(
+          key,
+          JSON.stringify({
+            ...record,
+            body: record.savedBody,
+            candidate: undefined,
+            recovered,
+            resolutionMergeId: undefined,
+            priorBody: undefined,
+          } satisfies DraftRecord),
+        )
+      } catch {
+        if (state.currentLFBody !== body) throw new Error('Draft recovery is unresolved')
+      }
+      handles.delete(key)
+    }
+  }
   const completeMerge = (
     mergeId: string,
     acknowledgmentId: string,
@@ -1523,12 +1570,15 @@ export function createNoteDrafts(options: {
       }
       if (!validWorkingCopyCommitMetadata(captured))
         throw new Error('Invalid merge completion request')
-      return options.completeMerge(mergeId, acknowledgmentId, captured)
+      const result = await options.completeMerge(mergeId, acknowledgmentId, captured)
+      if (!(await options.inspectMerge?.())) await retireSettledResolution(mergeId)
+      return result
     })
   const abortMerge = (mergeId: string) =>
     enqueue(async () => {
       if (!options.abortMerge) throw new Error('Merge abort unavailable')
-      return options.abortMerge(mergeId)
+      await options.abortMerge(mergeId)
+      if (!(await options.inspectMerge?.())) await retireSettledResolution(mergeId)
     })
 
   return {

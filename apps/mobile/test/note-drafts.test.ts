@@ -1459,6 +1459,86 @@ it.each(['binary', 'structural', 'changed'])(
   },
 )
 
+it.each(['abort', 'complete'])(
+  'retires resolution writers and recovers edits made during successful %s after restart',
+  async (action) => {
+    const f = await resolutionFixture()
+    let active = true
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      inspectMerge: async () => (active ? f.inspection : null),
+      readMergeSide: async (_id, _path, side) => ({
+        present: true,
+        ...f.inspection.conflicts[0]![side],
+        bytes: utf8Encode(side === 'ours' ? '# Note\noriginal\n' : 'side'),
+      }),
+      abortMerge: async () => {
+        await Promise.resolve()
+        handle.change('typed during native settlement')
+        active = false
+      },
+      completeMerge: async () => {
+        await Promise.resolve()
+        handle.change('typed during native settlement')
+        active = false
+        return {
+          outcome: 'completed',
+          treeOID: '1'.repeat(40),
+          branch: 'main',
+          commitOID: '2'.repeat(40),
+          parentOIDs: ['a'.repeat(40), 'b'.repeat(40)],
+        }
+      },
+    })
+    const handle = await drafts.openResolution(mergeId, 'note.md')
+    handle.change('before native settlement')
+    if (action === 'abort') await drafts.abortMerge(mergeId)
+    else
+      await drafts.completeMerge(mergeId, 'ack', {
+        message: 'Complete',
+        author: { name: 'Ada', email: 'ada@example.com' },
+      })
+    expect(handle.getState().currentLFBody).toBe('typed during native settlement')
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
+    const reopened = await f.create().open('note.md')
+    expect(reopened.getState()).toMatchObject({
+      currentLFBody: '# Note\noriginal\n',
+      recoveredLFBodies: ['typed during native settlement'],
+      dirty: false,
+    })
+    reopened.change('safe new edit')
+    await reopened.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('safe new edit')
+  },
+)
+
+it('keeps resolution text and the retained merge after native abort refusal', async () => {
+  const f = await resolutionFixture()
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => f.inspection,
+    readMergeSide: async (_id, _path, side) => ({
+      present: true,
+      ...f.inspection.conflicts[0]![side],
+      bytes: utf8Encode(side === 'ours' ? '# Note\noriginal\n' : 'side'),
+    }),
+    abortMerge: async () => {
+      throw new Error('safe native refusal')
+    },
+  })
+  const handle = await drafts.openResolution(mergeId, 'note.md')
+  handle.change('keep this resolution')
+  await expect(drafts.abortMerge(mergeId)).rejects.toThrow('safe native refusal')
+  expect(handle.getState()).toMatchObject({ currentLFBody: 'keep this resolution', dirty: true })
+  expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
+})
+
 it('acknowledges only the unchanged inventory that was explicitly reviewed', async () => {
   const f = await fixture()
   const mergeId = '11111111-1111-4111-8111-111111111111'
