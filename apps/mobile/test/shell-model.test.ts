@@ -1049,6 +1049,95 @@ describe('mobile shell model', () => {
     shell.dispose()
   })
 
+  it('does not restore a review when abort starts during the idle notification', async () => {
+    const { shell, coordinator, inspection, publish } = await completionShell()
+    const gate = deferred<never>()
+    Object.assign(coordinator, { abortMerge: () => gate.promise })
+    let abort: Promise<boolean> | undefined
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning && !abort) abort = shell.abortRetainedMerge(inspection)
+    })
+    const result = await shell.reviewRetainedMerge(inspection)
+    gate.reject(new Error('abort refused'))
+    await expect(abort).rejects.toThrow('abort refused')
+    expect(result).toBeNull()
+    shell.dispose()
+  })
+
+  it('preserves current review and acknowledgment for a pre-aborted review', async () => {
+    const { shell, inspection, review, acknowledgeReviewedMerge } = await completionShell()
+    const cancellation = new AbortController()
+    cancellation.abort()
+    expect(await shell.reviewRetainedMerge(inspection, cancellation.signal)).toBeNull()
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    expect(acknowledgeReviewedMerge).toHaveBeenCalledTimes(1)
+    expect(await shell.reviewRetainedMerge(inspection, cancellation.signal)).toBeNull()
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(true)
+    shell.dispose()
+  })
+
+  it('skips dispatch when the review screen detaches during the busy notification', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    const reviewMerge = vi.fn(async () => ({ mergeId: 'merge-1', entries: {}, omissions: [] }))
+    Object.assign(coordinator, { reviewMerge })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const cancellation = new AbortController()
+    publish.mockImplementation((state) => {
+      if (state.recoveryRunning) cancellation.abort()
+    })
+    expect(await shell.reviewRetainedMerge(inspection, cancellation.signal)).toBeNull()
+    expect(reviewMerge).not.toHaveBeenCalled()
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
+  it('suppresses a detached review failure and idle-notification detachment', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    const failure = deferred<never>()
+    Object.assign(coordinator, { reviewMerge: () => failure.promise })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const cancellation = new AbortController()
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning) cancellation.abort()
+    })
+    const pending = shell.reviewRetainedMerge(inspection, cancellation.signal)
+    const error = new Error('review failed')
+    failure.reject(error)
+    await expect(pending).resolves.toBeNull()
+    await expect(shell.reviewRetainedMerge(inspection)).rejects.toBe(error)
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
+  it('cancels a detached retained review without releasing recovery early', async () => {
+    const { shell, coordinator } = conflictShell()
+    const review = deferred<{
+      mergeId: string
+      entries: Record<string, never>
+      omissions: string[]
+    }>()
+    Object.assign(coordinator, { reviewMerge: () => review.promise })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const cancellation = new AbortController()
+    const pending = shell.reviewRetainedMerge(inspection, cancellation.signal)
+    cancellation.abort()
+    expect(shell.getState().recoveryRunning).toBe(true)
+    expect(
+      await shell.acknowledgeRetainedMerge({ mergeId: 'merge-1', entries: {}, omissions: [] }),
+    ).toBe(false)
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    const result = { mergeId: 'merge-1', entries: {}, omissions: [] }
+    review.resolve(result)
+    expect(await pending).toBeNull()
+    expect(await shell.acknowledgeRetainedMerge(result)).toBe(false)
+    expect(await shell.reviewRetainedMerge(inspection)).toBe(result)
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
   it('keeps admitted review owned while dismissal blocks its late result', async () => {
     const { shell, coordinator, publish } = conflictShell()
     const review = deferred<{
