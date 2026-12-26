@@ -115,7 +115,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !argv[1].endsWith('/policy.sb') ||
       typeof argv[2] !== 'string' ||
       !argv[2].startsWith('/') ||
-      !argv[2].endsWith('/@earendil-works/pi-coding-agent/dist/bundle/cli.js') ||
+      !argv[2].endsWith('/dist/bundle/cli.js') ||
       !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(argv[16]) ||
       !isNonemptyString(argv[18]) ||
       argv[18].startsWith('-') ||

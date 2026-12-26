@@ -132,7 +132,7 @@ const interruptionReceipt = (path, theme) => {
     argv: [
       '-f',
       '/fixture/policy.sb',
-      '/fixture/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js',
+      '/fixture/unpacked/dist/bundle/cli.js',
       '--model',
       'openai/fixture-model',
       '--models',
