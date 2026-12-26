@@ -10,6 +10,7 @@ import {
   flagParam,
   noParams,
   paramsObject,
+  refuseLinked,
   writeAtomic,
   pathParams,
   stringParam,
@@ -216,6 +217,7 @@ export const appsCapabilities = (deps: AppCapabilitiesDeps) => ({
       return { bundle: bundleParam(p), archived: flagParam(p, 'archived') }
     },
     run: async (ctx, { bundle, archived }) => {
+      await refuseLinked(ctx.root, vaultRelPath(`${bundle}/${APP_MANIFEST_FILE}`))
       const text = await readManifest(ctx.root, bundle)
       if (text === null)
         throw new CapabilityError('NOT_FOUND', `${bundle} has no ${APP_MANIFEST_FILE}`)
