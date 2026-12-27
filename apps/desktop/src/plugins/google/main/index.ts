@@ -91,7 +91,13 @@ export const googleMain: MainPlugin = {
         }
       }
     })
-    await owner.recoverMissed(ctx.remote)
+    let scheduledRecoveryReady = true
+    try {
+      await owner.recoverMissed(ctx.remote)
+    } catch (error) {
+      scheduledRecoveryReady = false
+      console.warn(`[google scheduled send] ${String(error)}`)
+    }
     for (const connection of accounts.list(ctx.remote)) {
       const legacy = accounts.legacyConnection(ctx.remote, connection.sub)
       if (legacy) await migrateMailMarkers(ctx.userData, legacy.accountSub, legacy.connectionId)
@@ -210,13 +216,15 @@ export const googleMain: MainPlugin = {
       })
     })
     const stopPowerResume = owner.onPowerResume(ctx.remote)
-    const scheduledClock = startMachineClock({
-      everyMs: SCHEDULED_SEND_TICK_MS,
-      check: () =>
-        scheduledSends
-          .runDue(ctx.remote, ctx.activationSignal)
-          .catch((error) => console.warn(`[google scheduled send] ${String(error)}`)),
-    })
+    const scheduledClock = scheduledRecoveryReady
+      ? startMachineClock({
+          everyMs: SCHEDULED_SEND_TICK_MS,
+          check: () =>
+            scheduledSends
+              .runDue(ctx.remote, ctx.activationSignal)
+              .catch((error) => console.warn(`[google scheduled send] ${String(error)}`)),
+        })
+      : { stop: async () => undefined }
     const stopScheduled = () => {
       void scheduledClock.stop()
       unsubscribeScheduled()

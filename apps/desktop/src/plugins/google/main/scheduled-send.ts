@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { rename } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { CapabilityError, jsonFileStore } from '../../../main/plugin-api'
+import { join } from 'node:path'
+import { CapabilityError } from '../../../main/plugin-api'
+import { JsonFileUnreadableError, jsonFileStore } from '../../../main/json-file-store'
 import { GoogleApiError, isUncertainGoogleWrite } from './api'
 import type { DraftBody } from './gmail'
 import {
@@ -17,8 +17,6 @@ const VERSION = 1
 export const SEND_GRACE_MS = 20_000
 /** @public */
 export const UNCONFIRMED_SETTLE_MS = 60_000
-
-const recoveryTails = new Map<string, Promise<void>>()
 
 const HOLDS: readonly ScheduledSendHold[] = [
   'missed',
@@ -39,13 +37,6 @@ export class ScheduledSendNotDispatched extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'ScheduledSendNotDispatched'
-  }
-}
-
-class UnreadableSchedule extends Error {
-  constructor(readonly newer: boolean) {
-    super('invalid Google scheduled sends')
-    this.name = 'UnreadableSchedule'
   }
 }
 
@@ -160,7 +151,7 @@ function parse(raw: unknown, text: string | null): ScheduleFile {
   if (raw === null && text === null) return { version: VERSION, vaults: {} }
   const file = raw as { version?: unknown; vaults?: unknown } | null
   if (typeof file?.version === 'number' && file.version > VERSION)
-    throw new UnreadableSchedule(true)
+    throw new JsonFileUnreadableError('newer')
   if (
     typeof file !== 'object' ||
     file === null ||
@@ -169,7 +160,7 @@ function parse(raw: unknown, text: string | null): ScheduleFile {
     file.vaults === null ||
     !Object.values(file.vaults).every((list) => Array.isArray(list) && list.every(isEntry))
   )
-    throw new UnreadableSchedule(false)
+    throw new JsonFileUnreadableError()
   return file as ScheduleFile
 }
 
@@ -200,7 +191,13 @@ const SEND_MAY_REPEAT =
   'anyway, use Send now under Scheduled in Mail.'
 const DRAFT_GONE = 'The draft is no longer in Gmail. It may already have been sent: check Sent.'
 const unreadable = (error: unknown): boolean =>
-  error instanceof CapabilityError && (error.message === NEWER || error.message === STUCK)
+  error instanceof JsonFileUnreadableError ||
+  (error instanceof CapabilityError && (error.message === NEWER || error.message === STUCK))
+
+const storageFailure = (error: unknown): never => {
+  if (!(error instanceof JsonFileUnreadableError)) throw error
+  throw new CapabilityError('UNAVAILABLE', error.reason === 'newer' ? NEWER : STUCK)
+}
 
 const MAY_HAVE_GONE =
   'This message may already have been sent, so it cannot be given a new time. Check Sent, ' +
@@ -217,8 +214,6 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
   const zone = deps.zone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone)
   const log = deps.log ?? ((message: string) => console.warn(`[google scheduled send] ${message}`))
   const file = join(deps.userData, 'google-scheduled-sends.json')
-  const store = jsonFileStore<ScheduleFile>(file, parse, { mode: 0o600, guard: false })
-  const recoveryKey = resolve(file)
   const listeners = new Set<(remote: string) => void>()
   const heldListeners = new Set<(remote: string) => void>()
   const lostListeners = new Set<() => void>()
@@ -229,58 +224,49 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
   let lostUntold = false
   const refusalsLogged = new Set<string>()
   const invalidatedConnections = new Set<string>()
-
-  async function recovering<T>(work: () => Promise<T>): Promise<T> {
-    const previous = recoveryTails.get(recoveryKey) ?? Promise.resolve()
-    let release!: () => void
-    const gate = new Promise<void>((resolveGate) => {
-      release = resolveGate
-    })
-    const tail = previous.then(() => gate)
-    recoveryTails.set(recoveryKey, tail)
-    await previous
-    try {
-      try {
-        return await work()
-      } catch (error) {
-        if (!(error instanceof UnreadableSchedule)) throw error
-        if (error.newer) throw new CapabilityError('UNAVAILABLE', NEWER)
-        const setAside = await rename(file, `${file}.unreadable-${now()}`).then(
-          () => true,
-          () => false,
-        )
-        if (!setAside) throw new CapabilityError('UNAVAILABLE', STUCK)
+  const store = jsonFileStore<ScheduleFile>(file, parse, {
+    mode: 0o600,
+    guard: {
+      version: VERSION,
+      onSetAside: () => {
         log('the list of scheduled messages was unreadable and has been set aside')
         if (lostListeners.size === 0) lostUntold = true
         for (const listener of lostListeners) listener()
-        return await work()
-      }
-    } finally {
-      release()
-      if (recoveryTails.get(recoveryKey) === tail) recoveryTails.delete(recoveryKey)
+      },
+    },
+  })
+
+  const readFile = async (): Promise<ScheduleFile> => {
+    try {
+      return await store.read()
+    } catch (error) {
+      return storageFailure(error)
     }
   }
 
   const entriesOf = async (remote: string): Promise<ScheduledSend[]> =>
-    (await recovering(() => store.read())).vaults[remote] ?? []
+    (await readFile()).vaults[remote] ?? []
 
   async function change(
     remote: string,
     edit: (entries: ScheduledSend[]) => ScheduledSend[] | null,
   ): Promise<void> {
     let wrote = false
-    await recovering(() =>
-      store.update((current) => {
+    try {
+      await store.update((current) => {
         wrote = false
-        const next = edit(current.vaults[remote] ?? [])
-        if (next === null) return current
+        const existing = current.vaults[remote] ?? []
+        const next = edit(existing)
+        if (next === null || next === existing) return current
         wrote = true
         const vaults = { ...current.vaults }
         if (next.length === 0) delete vaults[remote]
         else vaults[remote] = next
         return { version: VERSION, vaults }
-      }),
-    )
+      })
+    } catch (error) {
+      storageFailure(error)
+    }
     if (wrote) {
       for (const listener of listeners) listener(remote)
     }
@@ -454,6 +440,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
           await putBack(claimed)
           return { outcome: 'unchanged' }
         }
+        if (reason === 'account-changed') return await hold(claimed, reason)
         if (reason !== null && options.onTime) return await hold(claimed, reason)
         if (error instanceof ScheduledSendNotDispatched) {
           await putBack(claimed)
@@ -722,7 +709,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       invalidatedConnections.add(connectionId)
       const mine = (item: ScheduledSend) =>
         item.connectionId === connectionId && item.state === 'scheduled'
-      const vaults = (await recovering(() => store.read())).vaults
+      const vaults = (await readFile()).vaults
       for (const remote of Object.keys(vaults)) {
         if (!vaults[remote]!.some(mine)) continue
         let newlyHeld = false
@@ -745,7 +732,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     ): Promise<T> {
       const mine = (item: ScheduledSend) =>
         item.connectionId === connectionId && item.draftId === draftId
-      const vaults = await recovering(() => store.read()).then(
+      const vaults = await readFile().then(
         (read) => read.vaults,
         (error: unknown) => {
           if (unreadable(error)) return null

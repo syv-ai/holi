@@ -491,6 +491,30 @@ describe('a guarded jsonFileStore', () => {
     expect(setAside).toEqual([])
   })
 
+  it('reads after an update already queued for the same file', async () => {
+    const store = jsonFileStore(path, record)
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => (release = resolve))
+    let entered!: () => void
+    const began = new Promise<void>((resolve) => (entered = resolve))
+    const updating = store.update(async (current) => {
+      entered()
+      await waiting
+      return { ...current, saved: 1 }
+    })
+    await began
+    const reading = store.read()
+    let readFinished = false
+    void reading.then(() => {
+      readFinished = true
+    })
+    await Promise.resolve()
+    expect(readFinished).toBe(false)
+    release()
+    await updating
+    expect(await reading).toEqual({ saved: 1 })
+  })
+
   it('gives up after one try when its parser refuses a missing file', async () => {
     const store = jsonFileStore<Record<string, number>>(
       path,

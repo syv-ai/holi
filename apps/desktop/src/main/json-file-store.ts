@@ -193,7 +193,7 @@ export function jsonFileStore<T>(
   }
 
   return {
-    read: () => read(),
+    read: () => enqueue(() => read(true)),
     update: (change, stillOwned, publishOwned) =>
       enqueue(async () => {
         const next = await change(await read(true))
