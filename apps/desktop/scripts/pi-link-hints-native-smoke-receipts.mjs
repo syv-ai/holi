@@ -1,5 +1,9 @@
 import { posix } from 'node:path'
-import { validFixtureTerminalId, validNative } from './native-process-identity.mjs'
+import {
+  fixtureSessionId,
+  validFixtureTerminalId,
+  validNative,
+} from './native-process-identity.mjs'
 
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
@@ -108,7 +112,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !paths.includes(receipt?.path) ||
       !themes.includes(receipt?.theme) ||
       !owner ||
-      !isNonemptyString(owner.sessionId) ||
+      typeof owner.sessionId !== 'string' ||
+      !fixtureSessionId.test(owner.sessionId) ||
       !validFixtureTerminalId(owner.terminalId) ||
       !Number.isSafeInteger(native?.pid) ||
       !validNative(native) ||
@@ -188,7 +193,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const conversation = argv[16].toLowerCase()
     if (conversations.has(conversation)) throw new Error('Reused Pi interruption conversation')
     conversations.add(conversation)
-    const session = owner.sessionId.trim()
+    const session = owner.sessionId
     const terminal = owner.terminalId
     if (sessions.has(session) || terminals.has(terminal))
       throw new Error('Reused Pi interruption owner')
