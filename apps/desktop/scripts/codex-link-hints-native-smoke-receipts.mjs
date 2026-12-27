@@ -532,7 +532,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
               (entry) =>
                 entry?.query !== '\x1b[6n' ||
                 typeof entry.reply !== 'string' ||
-                !/^\x1b\[\d+;\d+R$/.test(entry.reply),
+                !/^\x1b\[[1-9]\d*;[1-9]\d*R$/.test(entry.reply),
             ),
         ) ||
         !isDeepStrictEqual(
@@ -573,7 +573,6 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
                 Number.isSafeInteger(write.protocol.queryIndex) &&
                 write.protocol.queryIndex >= 0 &&
                 query?.query === '\x1b[6n' &&
-                /^\x1b\[[1-9]\d*;[1-9]\d*R$/.test(query.reply) &&
                 replay.queries.findIndex(
                   (entry, i) => entry.reply === write.data && !consumed.has(i),
                 ) === write.protocol.queryIndex)
