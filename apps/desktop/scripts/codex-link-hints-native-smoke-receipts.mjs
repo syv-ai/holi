@@ -52,9 +52,11 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
         (write) =>
           validFixtureTerminalId(write?.id) &&
           validPreNavigationWrite(write) &&
-          (write.id !== owner.terminalId ||
-            ((write.sessionId === undefined || write.sessionId === owner.sessionId) &&
-              (write.remote === undefined || write.remote === owner.remote))),
+          (write.remote === undefined || write.remote === owner.remote) &&
+          (write.sessionId === undefined ||
+            (write.id === owner.terminalId
+              ? write.sessionId === owner.sessionId
+              : typeof write.sessionId === 'string' && fixtureSessionId.test(write.sessionId))),
       )
     const validStage = (stage, ordinal, requestCount, closed, completed) =>
       stage?.stream?.ordinal === ordinal &&

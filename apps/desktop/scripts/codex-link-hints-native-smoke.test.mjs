@@ -772,6 +772,27 @@ test('bounds historical Codex interruption writes in UTF-16 code units', () => {
   assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
 })
 
+for (const [field, invalid] of [
+  ['sessionId', [42, 'not-a-session', ['p0123456789ab']]],
+  ['remote', ['fixture/codex-links-other', null]],
+]) {
+  test('checks earlier terminal ' + field + ' in Codex interruption replay', () => {
+    const receipts = interruptionMatrix().reverse()
+    const prior = { id: 'codex-b051100a-7b6e-4d38-9520-000000000099', data: 'prior input' }
+    for (const { held, interrupted, recovery } of receipts)
+      for (const stage of [held, interrupted, recovery]) stage.writes.unshift(prior)
+    const replay = () =>
+      validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+    replay()
+    Object.assign(prior, { sessionId: 'p0123456789ab', remote: 'fixture/codex-links' })
+    replay()
+    for (const value of invalid) {
+      prior[field] = value
+      assert.throws(replay, /Incomplete/)
+    }
+  })
+}
+
 test('rejects a non-fixture terminal throughout Codex interruption write history', () => {
   const receipts = interruptionMatrix()
   for (const { held, interrupted, recovery } of receipts)
