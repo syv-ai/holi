@@ -29,6 +29,7 @@ export function NewSessionButton(): React.JSX.Element {
   const start = useSetAtom(startViewSessionAtom)
   const [open, setOpen] = useState(false)
   const launching = useRef(false)
+  const hasOpened = useRef(false)
   const dismissingOutside = useRef(false)
   const menuGeneration = useRef(0)
   const retryFocus = useRef<{ item: HTMLElement; generation: number } | null>(null)
@@ -42,10 +43,6 @@ export function NewSessionButton(): React.JSX.Element {
       ].filter((provider): provider is (typeof list)[number] => provider !== undefined)
     : []
   const byDefault = list.find((p) => p.id === fallback)
-
-  useEffect(() => {
-    if (open && providers.kind === 'loading') void load()
-  }, [open, providers.kind, load])
 
   useEffect(() => {
     const pending = retryFocus.current
@@ -82,6 +79,9 @@ export function NewSessionButton(): React.JSX.Element {
         if (!nextOpen) {
           menuGeneration.current += 1
           retryFocus.current = null
+        } else {
+          if (hasOpened.current || providers.kind === 'loading') void load()
+          hasOpened.current = true
         }
         setOpen(nextOpen)
       }}

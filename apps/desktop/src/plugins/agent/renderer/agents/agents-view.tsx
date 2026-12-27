@@ -364,12 +364,15 @@ export function AgentsView({
           ? { name: 'Memory', enabled: settings?.agentMemory }
           : null
   const sessions = useAtomValue(agentSessionsAtom)
+  const viewTerminals = useAtomValue(viewTerminalsAtom)
   const slots = useAtomValue(agentsSlotsAtom)
   const slot = view.kind === 'slot' ? slots.find((s) => s.plugin === view.owner) : undefined
   const Home = slots.find((s) => s.home !== undefined)?.home ?? HomeView
 
   const missing =
-    (view.kind === 'session' && !sessions.some((s) => s.id === view.id)) ||
+    (view.kind === 'session' &&
+      !sessions.some((s) => s.id === view.id) &&
+      viewTerminals[view.id] === undefined) ||
     (view.kind === 'slot' && slot?.main === undefined)
 
   if (optional !== null && settings === null) {

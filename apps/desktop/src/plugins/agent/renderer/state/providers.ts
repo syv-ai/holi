@@ -23,14 +23,23 @@ export type ProvidersState =
   | { kind: 'ready'; providers: readonly AgentProviderInfo[] }
 
 export const providersAtom = atom<ProvidersState>({ kind: 'loading' })
+const providerRequestAtom = atom(0)
 
 export const loadProvidersAtom = atom(null, async (get, set) => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return
+  const request = get(providerRequestAtom) + 1
+  set(providerRequestAtom, request)
   try {
-    set(providersAtom, { kind: 'ready', providers: await agentCap.providers(remote) })
+    const providers = await agentCap.providers(remote)
+    if (get(providerRequestAtom) === request && get(activeRemoteAtom) === remote)
+      set(providersAtom, { kind: 'ready', providers })
   } catch (err) {
-    set(providersAtom, { kind: 'error', message: err instanceof Error ? err.message : String(err) })
+    if (get(providerRequestAtom) === request && get(activeRemoteAtom) === remote)
+      set(providersAtom, {
+        kind: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      })
   }
 })
 
