@@ -1,4 +1,14 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,6 +28,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    open: vi.fn(actual.open),
+    rename: vi.fn(actual.rename),
     readFile: async (...args: Parameters<typeof actual.readFile>) => {
       if (String(args[0]) === readBarrier.path) {
         readBarrier.path = null
@@ -98,10 +110,34 @@ describe('jsonFileStore', () => {
         () => false,
       ),
     ).rejects.toBeInstanceOf(JsonFileUpdateCancelledError)
-    await mkdir(`${path}.tmp`)
-    await expect(store.update(() => ({ failed: 3 }))).rejects.toMatchObject({ code: 'EISDIR' })
-    await rm(`${path}.tmp`, { recursive: true })
+    vi.mocked(rename).mockRejectedValueOnce(new Error('publication failed'))
+    await expect(store.update(() => ({ failed: 3 }))).rejects.toThrow('publication failed')
     expect(await readFile(path, 'utf8')).toBe(original)
+    expect(await readdir(dirname(path))).toEqual(['prefs.json'])
+  })
+
+  it('keeps the previous data and removes staging when the file flush fails', async () => {
+    const store = jsonFileStore(path, record, { cache: true })
+    await store.replace({ saved: 1 })
+    const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    vi.mocked(open).mockImplementationOnce(async (...args) => {
+      const handle = await real.open(...args)
+      vi.spyOn(handle, 'sync').mockRejectedValueOnce(new Error('flush failed'))
+      return handle
+    })
+    await expect(store.replace({ saved: 2 })).rejects.toThrow('flush failed')
+    expect(await store.read()).toEqual({ saved: 1 })
+    expect(await jsonFileStore(path, record).read()).toEqual({ saved: 1 })
+    expect(await readdir(dirname(path))).toEqual(['prefs.json'])
+  })
+
+  it('leaves an existing legacy staging file untouched', async () => {
+    const store = jsonFileStore(path, record)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(`${path}.tmp`, 'unowned staging data')
+    await store.update(() => ({ saved: 1 }))
+    expect(await readFile(`${path}.tmp`, 'utf8')).toBe('unowned staging data')
+    expect(await store.read()).toEqual({ saved: 1 })
   })
 
   it('keeps going after a change or write throws', async () => {

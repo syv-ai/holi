@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { renameSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 
@@ -164,13 +164,19 @@ export function jsonFileStore<T>(
     publishOwned?: () => boolean,
   ): Promise<void> => {
     await mkdir(dirname(filename), { recursive: true })
-    const temporary = `${filename}.tmp`
+    const temporary = resolve(
+      dirname(filename),
+      `.${basename(filename).slice(0, 48)}.${randomUUID()}.tmp`,
+    )
+    const handle = await open(temporary, 'wx', options.mode)
     try {
-      await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
-        encoding: 'utf8',
-        ...(options.mode === undefined ? {} : { mode: options.mode }),
-      })
-      if (options.mode !== undefined) await chmod(temporary, options.mode)
+      try {
+        await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8')
+        if (options.mode !== undefined) await handle.chmod(options.mode)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
       if (stillOwned === undefined && publishOwned === undefined) await rename(temporary, filename)
       else {
         if (stillOwned !== undefined && !(await stillOwned()))
@@ -178,8 +184,9 @@ export function jsonFileStore<T>(
         if (publishOwned !== undefined && !publishOwned()) throw new JsonFileUpdateCancelledError()
         renameSync(temporary, filename)
       }
-    } finally {
-      await rm(temporary, { force: true }).catch(() => undefined)
+    } catch (error) {
+      await unlink(temporary).catch(() => undefined)
+      throw error
     }
     state.writes += 1
     if (options.cache === true) cached = { value, writes: state.writes }

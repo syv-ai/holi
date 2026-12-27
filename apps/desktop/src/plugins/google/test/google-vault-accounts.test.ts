@@ -1,8 +1,14 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { renameSync } from 'node:fs'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createVaultAccounts } from '../main/vault-accounts'
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return { ...actual, renameSync: vi.fn(actual.renameSync) }
+})
 
 const dirs: string[] = []
 async function tempFile(): Promise<string> {
@@ -88,9 +94,13 @@ describe('createVaultAccounts', () => {
     const store = createVaultAccounts(path)
     await store.link(VAULT, SUB)
     await store.link(VAULT, OTHER_SUB)
-    await mkdir(`${path}.tmp`)
+    vi.mocked(renameSync).mockImplementationOnce(() => {
+      throw new Error('publication failed')
+    })
 
-    await expect(store.migrateLegacy(VAULT, SUB, 'opaque-connection')).rejects.toThrow()
+    await expect(store.migrateLegacy(VAULT, SUB, 'opaque-connection')).rejects.toThrow(
+      'publication failed',
+    )
 
     expect(await createVaultAccounts(path).all()).toEqual({
       [VAULT]: { accounts: [SUB, OTHER_SUB], defaultSub: SUB },

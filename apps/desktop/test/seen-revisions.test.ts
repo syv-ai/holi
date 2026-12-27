@@ -1,7 +1,7 @@
-import { mkdtemp, rm, mkdir, readFile, writeFile, stat } from 'node:fs/promises'
+import { mkdtemp, rm, mkdir, rename, readFile, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { createSeenRevisions } from '../src/main/vault/subscriptions'
 
 import {
@@ -11,6 +11,11 @@ import {
   makeRemote,
   plainGit,
 } from './helpers/git-fixtures'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, rename: vi.fn(actual.rename) }
+})
 
 afterAll(cleanupFixtures)
 
@@ -153,12 +158,11 @@ describe('seen revisions', () => {
     expect(await store.get('owner/repo', 'renamed.md')).toBeNull()
     if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600)
     const before = await readFile(file, 'utf8')
-    await mkdir(`${file}.tmp`)
+    vi.mocked(rename).mockRejectedValueOnce(new Error('publication failed'))
     await expect(
       store.acknowledge('owner/repo', 'note.md', revisions[1]!, ancestry),
     ).rejects.toThrow()
     expect(await readFile(file, 'utf8')).toBe(before)
-    await rm(`${file}.tmp`, { recursive: true })
     expect(await createSeenRevisions(file).get('owner/repo', 'note.md')).toEqual({
       seen: revisions[0],
       previous: null,

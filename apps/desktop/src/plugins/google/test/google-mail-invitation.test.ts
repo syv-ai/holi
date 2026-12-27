@@ -22,25 +22,30 @@ import { createMailInvitationStore } from '../main/mail-invitation-store'
 import { createVaultAccounts } from '../main/vault-accounts'
 import { GoogleTokenStore, type StoredGoogleAuth } from '../main/token-store'
 
+let blockedJournal: string | undefined
 let onReservationPublication: (() => Promise<void>) | undefined
 vi.mock('node:fs/promises', async (load) => {
   const fs = await load<typeof import('node:fs/promises')>()
   return {
     ...fs,
-    async chmod(...args: Parameters<typeof fs.chmod>) {
-      await fs.chmod(...args)
-      if (
-        !onReservationPublication ||
-        !String(args[0]).endsWith('google-mail-invitations.json.tmp')
-      )
-        return
-      const pending: { attempts: { state: string }[] } = JSON.parse(
-        await fs.readFile(args[0], 'utf8'),
-      )
-      if (!pending.attempts.some(({ state }) => state === 'unresolved')) return
-      const observe = onReservationPublication
-      onReservationPublication = undefined
-      await observe()
+    async open(...args: Parameters<typeof fs.open>) {
+      const path = String(args[0])
+      if (!path.includes('.google-mail-invitations.json.')) return fs.open(...args)
+      if (blockedJournal && path.startsWith(blockedJournal)) throw new Error('journal unavailable')
+      const handle = await fs.open(...args)
+      const sync = handle.sync.bind(handle)
+      handle.sync = async () => {
+        await sync()
+        if (!onReservationPublication) return
+        const pending: { attempts: { state: string }[] } = JSON.parse(
+          await fs.readFile(path, 'utf8'),
+        )
+        if (!pending.attempts.some(({ state }) => state === 'unresolved')) return
+        const observe = onReservationPublication
+        onReservationPublication = undefined
+        await observe()
+      }
+      return handle
     },
   }
 })
@@ -828,6 +833,7 @@ async function rig(agendaCache?: GoogleCache, secondMailbox?: { userData: string
 }
 
 afterEach(async () => {
+  blockedJournal = undefined
   onReservationPublication = undefined
   for (const close of closeFixtures.splice(0)) close()
   vi.restoreAllMocks()
@@ -7342,11 +7348,10 @@ it.each(['ok', 'empty'] as const)(
 it('keeps a Gmail acknowledgement binding when its journal update fails', async () => {
   const { userData, state, read, respond, restart } = await rig()
   state.replyThread = 'sent-elsewhere'
-  const temporary = join(userData, 'google-mail-invitations.json.tmp')
   const acknowledgedId = 'reply-1'
   const otherId = 'different-gmail-id'
   state.beforeSendAcknowledgement = async () => {
-    await mkdir(temporary)
+    blockedJournal = join(userData, '.google-mail-invitations.json.')
     const sent = state.sent.get(acknowledgedId)!
     state.sent.set(otherId, { ...sent, id: otherId })
     state.sent.delete(acknowledgedId)
@@ -7367,7 +7372,7 @@ it('keeps a Gmail acknowledgement binding when its journal update fails', async 
   expect(await read()).toMatchObject(unresolved)
   await expect(respond('tentative')).rejects.toMatchObject({ code: 'FORBIDDEN' })
 
-  await rm(temporary, { recursive: true })
+  blockedJournal = undefined
   const reopened = restart()
   expect(await reopened.read()).toMatchObject(unresolved)
   await expect(reopened.respond('accepted')).rejects.toMatchObject({ code: 'FORBIDDEN' })

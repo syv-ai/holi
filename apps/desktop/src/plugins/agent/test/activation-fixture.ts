@@ -90,8 +90,21 @@ export { adapters }
 
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
+  const awaitWrite = async (path: string) => {
+    const index = adapters.writeGates.findIndex((gate) => path.includes(gate.fragment))
+    if (index >= 0) {
+      const [gate] = adapters.writeGates.splice(index, 1)
+      gate!.entered()
+      await gate!.wait
+      if (gate!.error !== undefined) throw gate!.error
+    }
+  }
   return {
     ...fs,
+    open: async (...args: Parameters<typeof fs.open>) => {
+      if (args[1] === 'wx') await awaitWrite(String(args[0]))
+      return fs.open(...args)
+    },
     readFile: async (...args: Parameters<typeof fs.readFile>) => {
       const path = String(args[0])
       const index = adapters.readGates.findIndex((gate) => path.includes(gate.fragment))
@@ -110,25 +123,11 @@ vi.mock('node:fs/promises', async (original) => {
       return fs.rm(...args)
     },
     writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
-      const path = String(args[0])
-      const index = adapters.writeGates.findIndex((gate) => path.includes(gate.fragment))
-      if (index >= 0) {
-        const [gate] = adapters.writeGates.splice(index, 1)
-        gate!.entered()
-        await gate!.wait
-        if (gate!.error !== undefined) throw gate!.error
-      }
+      await awaitWrite(String(args[0]))
       return fs.writeFile(...args)
     },
     appendFile: async (...args: Parameters<typeof fs.appendFile>) => {
-      const path = String(args[0])
-      const index = adapters.writeGates.findIndex((gate) => path.includes(gate.fragment))
-      if (index >= 0) {
-        const [gate] = adapters.writeGates.splice(index, 1)
-        gate!.entered()
-        await gate!.wait
-        if (gate!.error !== undefined) throw gate!.error
-      }
+      await awaitWrite(String(args[0]))
       return fs.appendFile(...args)
     },
     rename: async (...args: Parameters<typeof fs.rename>) => {
