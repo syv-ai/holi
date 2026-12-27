@@ -208,6 +208,26 @@ describe('mobile note drafts', () => {
     ])
   })
 
+  it('does not leave an exact recovered body pending after save and restart', async () => {
+    const f = await fixture()
+    const first = await f.create().open('note.md')
+    first.change('recovered body')
+    const original = await f.storage.read('note.md')
+    await f.storage.save('note.md', utf8Encode('external'), original.revision)
+    await expect(first.flush()).rejects.toThrow()
+    await first.reloadSaved!()
+    const recovered = await f.create().open('note.md')
+    recovered.change('recovered body')
+    await recovered.flush()
+    const restarted = f.create()
+    expect(restarted.hasPendingDrafts()).toBe(false)
+    expect((await restarted.open('note.md')).getState()).toMatchObject({
+      currentLFBody: 'recovered body',
+      recoveredLFBodies: ['recovered body'],
+      dirty: false,
+    })
+  })
+
   it('does not lose the old draft if recording its recovery fails', async () => {
     const f = await fixture()
     const draft = await f.create().open('note.md')
@@ -1284,6 +1304,7 @@ it('serializes read-only retained merge inspection with note draft publication',
     author: { name: 'Ada', email: 'ada@example.com' },
   })
   await entered
+  inspected = false
   const queuedInspection = drafts.inspectMerge()
   await Promise.resolve()
   expect(inspected).toBe(false)

@@ -1991,8 +1991,27 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(app.staticTexts["merge-selected-path"].label.contains("selected.md"))
     }
 
-    func testRetainedAbort() {
+    func testRetainedAbort() throws {
         openRetainedConflict("HOLI_RETAINED_UNRELATED")
+        overlayBack()
+        XCTAssertTrue(app.staticTexts["github-status"].waitForExistence(timeout: 20))
+        overlayBack()
+        notesHome("fixture/vault")
+        try notesRow("note-sibling.md").tap()
+        let source = expectSource("sibling.md", "Local sibling")
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.96)).tap()
+        typeNativeKeyboardText("1")
+        let kept = app.staticTexts["note-save-status"]
+        let protected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Review the merge"), object: kept)
+        XCTAssertEqual(XCTWaiter.wait(for: [protected], timeout: 20), .completed)
+        XCTAssertEqual(source.value as? String, "Local sibling1")
+        capture("retained-ordinary-draft-protects-abort")
+        app.keyboards.firstMatch.keys["delete"].tap()
+        XCTAssertEqual(source.value as? String, "Local sibling")
+        app.buttons["BackButton"].tap()
+        notesHome("fixture/vault")
+        showSettings()
+        enterInspection()
         let added = app.buttons.matching(NSPredicate(format: "label == %@", "selected.md")).firstMatch
         let sibling = app.buttons.matching(NSPredicate(format: "label == %@", "sibling.md")).firstMatch
         XCTAssertTrue(added.waitForExistence(timeout: 20))

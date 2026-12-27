@@ -201,7 +201,11 @@ completion.
 managed publication and a final working-copy status observation. It stops before push
 when integration reports a retained merge. Its outcome applies only to the fetched
 history and confirmed publication; newer drafts or working-copy changes remain pending,
-and it does not claim permanent remote freshness. Nothing runs automatically. See
+and it does not claim permanent remote freshness. Recovery copies are history, not
+pending edits. A stale relocation records unresolved work separately until reload.
+Before an ordinary save touches a conflicted path, the coordinator checks the live
+merge for text resolution support. If that check fails, the draft stays local and
+the working file remains available for safe abort. Sync never runs automatically. See
 [ADR 0032](adr/0032-mobile-note-draft-checkpoints.md) and
 [ADR 0037](adr/0037-mobile-note-draft-publication.md).
 

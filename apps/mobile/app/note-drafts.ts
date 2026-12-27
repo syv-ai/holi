@@ -77,6 +77,7 @@ type DraftRecord = {
   body: string
   candidate?: Candidate
   recovered?: string[]
+  unresolved?: true
   resolutionMergeId?: string
   priorBody?: { basis: string; body: string }
 }
@@ -111,6 +112,7 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     'body',
     'candidate',
     'recovered',
+    'unresolved',
     'resolutionMergeId',
     'priorBody',
   ]
@@ -118,8 +120,9 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     Object.keys(value).some((field) => !fields.includes(field)) ||
     fields.some(
       (field) =>
-        !['candidate', 'recovered', 'resolutionMergeId', 'priorBody'].includes(field) &&
-        !(field in value),
+        !['candidate', 'recovered', 'unresolved', 'resolutionMergeId', 'priorBody'].includes(
+          field,
+        ) && !(field in value),
     )
   )
     throw new Error('Invalid draft record')
@@ -135,6 +138,7 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     typeof record.savedBody !== 'string' ||
     typeof record.body !== 'string' ||
     record.body.includes('\r') ||
+    (record.unresolved !== undefined && record.unresolved !== true) ||
     (record.resolutionMergeId !== undefined &&
       (typeof record.resolutionMergeId !== 'string' || !record.resolutionMergeId))
   )
@@ -352,6 +356,7 @@ export function createNoteDrafts(options: {
       const source = utf8Decode(saved.bytes)
       const fullSource = resolutionMergeId !== undefined
       let recovered = record?.recovered ?? []
+      let unresolved = record?.unresolved
       if (record && record.resolutionMergeId !== resolutionMergeId) {
         if (record.resolutionMergeId) {
           if (record.body !== record.savedBody || record.candidate)
@@ -426,9 +431,7 @@ export function createNoteDrafts(options: {
       let candidateReconciled = false
       if (record) {
         const intent =
-          record.body !== record.savedBody ||
-          !!record.candidate ||
-          record.recovered?.includes(record.body) === true
+          record.body !== record.savedBody || !!record.candidate || record.unresolved === true
         if (!intent) {
           if (source !== record.source || saved.revision !== record.revision) record = undefined
         } else if (record.candidate && source === record.candidate.source) {
@@ -505,6 +508,7 @@ export function createNoteDrafts(options: {
           body: currentBody,
           ...(candidate ? { candidate } : {}),
           ...(recovered.length ? { recovered } : {}),
+          ...(unresolved !== undefined ? { unresolved } : {}),
           ...(resolutionMergeId ? { resolutionMergeId, priorBody: record?.priorBody } : {}),
         } satisfies DraftRecord)
       const persist = () => {
@@ -590,6 +594,7 @@ export function createNoteDrafts(options: {
                 basis = savedSource = source
                 revision = latest.revision
                 savedBody = currentBody = body
+                unresolved = undefined
                 recovered = retained
                 candidate = undefined
                 dirty = saving = stale = writeFailed = automaticBlocked = false
@@ -668,6 +673,20 @@ export function createNoteDrafts(options: {
               throw new Error('Saved note changed')
             }
             if (!dirty) return
+            if (!fullSource && options.inspectMerge) {
+              const active = await options.inspectMerge()
+              if (
+                active?.conflicts.some(({ base, ours, theirs }) =>
+                  [base, ours, theirs].some((stage) => stage?.path === path),
+                )
+              ) {
+                try {
+                  await checkResolutionConflicts(active.id)
+                } catch {
+                  throw new Error('Draft kept on this device. Review the merge in Settings.')
+                }
+              }
+            }
             const body = currentBody
             const captured = generation
             const target = fullSource
@@ -690,6 +709,7 @@ export function createNoteDrafts(options: {
             savedBody = body
             candidate = undefined
             dirty = currentBody !== savedBody
+            unresolved = undefined
             if (!persist()) throw new Error('Draft persistence failed')
             if (generation === captured && currentBody === savedBody) dirty = false
             automaticBlocked = false
@@ -740,6 +760,7 @@ export function createNoteDrafts(options: {
           automaticBlocked = true
           error = message
           recovered = [...recovered, currentBody]
+          unresolved = true
           persist()
           notify(handle)
         },
@@ -753,6 +774,7 @@ export function createNoteDrafts(options: {
           savedBody = next.savedBody
           currentBody = next.body
           recovered = next.recovered ?? []
+          unresolved = next.unresolved
           candidate = undefined
           dirty = currentBody !== savedBody
           stale = automaticBlocked = writeFailed = false
@@ -1151,11 +1173,7 @@ export function createNoteDrafts(options: {
         const raw = options.settings.get(settingKey)
         if (raw === undefined) continue
         const record = parseRecord(raw, remote, options.branch, path)
-        if (
-          record.body !== record.savedBody ||
-          record.candidate ||
-          record.recovered?.includes(record.body)
-        )
+        if (record.body !== record.savedBody || record.candidate || record.unresolved === true)
           pending = true
       }
     } catch {
@@ -1210,9 +1228,7 @@ export function createNoteDrafts(options: {
       }
       const hasIntent =
         !!record &&
-        (record.body !== record.savedBody ||
-          !!record.candidate ||
-          !!record.recovered?.includes(record.body))
+        (record.body !== record.savedBody || !!record.candidate || record.unresolved === true)
       if (
         !resolution &&
         !hasIntent &&
