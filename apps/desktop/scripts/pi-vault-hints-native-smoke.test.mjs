@@ -389,6 +389,19 @@ test('requires chronological recovery through fresh activation and the next visi
   }
 })
 
+test('requires a boolean cancellation flag when supplied', () => {
+  const report = navigationEvidence()
+  report.cancelled = false
+  validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  for (const cancelled of ['true', 'false', 1, 0, null, {}, []]) {
+    report.cancelled = cancelled
+    assert.throws(
+      () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report))),
+      /cancellation flag/,
+    )
+  }
+})
+
 test('accounts for every native recovery delivery after the redraw probe', () => {
   const report = navigationEvidence()
   const { recovery, stages } = report.receipts.at(-1)
