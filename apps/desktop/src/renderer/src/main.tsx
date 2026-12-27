@@ -8,6 +8,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { saveBuffersOnBlur } from '@/lib/buffer-registry'
 import { listenForQuitFlush } from '@/lib/quit-flush'
 import { stampPlatform } from '@/lib/platform'
+import { releaseReactTimings } from '@/lib/react-timings'
 import { hostPluginVaults, installedPluginsAtom, runningPluginsAtom } from '@/state/plugins'
 import { reportUiToMain } from '@/state/ui-report'
 import { watchPendingSkills } from '@/state/skills'
@@ -21,6 +22,11 @@ import { RENDERER_PLUGINS } from '../../plugins/renderer'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import './index.css'
+
+if (import.meta.env.DEV) {
+  const stop = releaseReactTimings()
+  import.meta.hot?.dispose(stop)
+}
 
 const store = createStore()
 stampPlatform()
