@@ -163,6 +163,8 @@ const lastLine = (text: string): number => text.split('\n').length - 2
 
 const SAID = {
   held: () => 'already remembered',
+  ambiguous: () =>
+    'unchanged; redacted facts cannot be distinguished, so add a distinct non-secret label',
   added: () => 'remembered',
   moved: () => 'already remembered; its line is now last, where it loads',
   replaced: (until: string | undefined) =>
@@ -473,7 +475,8 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         assertWritable(args.topic)
         const date = memoryDate(today)
         const entry = memoryEntry(args.fact, date, args.until)
-        const redacted = redactSecrets(args.fact) !== args.fact
+        const normalizedFact = args.fact.replace(/\s+/g, ' ').trim()
+        const redacted = redactSecrets(normalizedFact) !== normalizedFact
         const path = await fileFor(root, dir, args.topic)
         const file = path.slice(dir.length + 1)
         const before = await readText(root, path)
@@ -483,7 +486,7 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
           args.topic === undefined ? date : undefined,
         )
         const said = SAID[outcome](until)
-        if (outcome === 'held') {
+        if (outcome === 'held' || outcome === 'ambiguous') {
           return memoryWrite(said, [], null, args.topic === undefined && memoryOverBudget(before))
         }
         const added = { index: lastLine(text), redacted: redacted && outcome !== 'moved' }
@@ -527,7 +530,9 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         const old = text.split('\n')
         const added = {
           index: next.split('\n').findIndex((line, n) => line !== old[n]) + 1,
-          redacted: redactSecrets(args.fact) !== args.fact,
+          redacted:
+            redactSecrets(args.fact.replace(/\s+/g, ' ').trim()) !==
+            args.fact.replace(/\s+/g, ' ').trim(),
         }
         const revisedUntil = memoryLines(next).find((line) => line.index === added.index)?.until
         const revisedSaid =
