@@ -689,8 +689,12 @@ final class HoliShellAcceptance: XCTestCase {
         capture("native-note-agent-selection")
         app.buttons["note-agent-dismiss"].tap()
         source.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.8)).tap()
-        app.navigationBars["Note 02.md"].staticTexts["Note 02.md"].tap()
-        app.buttons["note-agent-open"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let launcher = app.buttons["note-agent-open"]
+        XCTAssertTrue(launcher.isHittable, app.debugDescription)
+        XCTAssertLessThan(launcher.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        launcher.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
         let improve = app.buttons["note-agent-improve"]
         XCTAssertTrue(improve.waitForExistence(timeout: 10), app.debugDescription)
         improve.tap()

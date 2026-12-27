@@ -459,6 +459,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       const agentState = ref<NoteAgentState>({ phase: 'idle', text: '' })
       const agentQuestion = ref('')
       const agentSelection = ref(false)
+      const agentViewport = useNoteFormViewport()
       let unsubscribeAgent: (() => void) | undefined
       let unsubscribeSummary: (() => void) | undefined
       const loading = ref(true)
@@ -493,6 +494,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       onUnmounted(() => updates.delete(reloadCleanNote))
       const activate = (candidate: Page | undefined) => {
         if (!candidate || candidate.frame?.currentPage !== candidate) return
+        if (navigation.agent) agentViewport.startObservingKeyboard()
         notePage = candidate
         active = true
         eligible.value = true
@@ -547,6 +549,7 @@ export function createNotesBrowserView(navigation: Navigation) {
         }
       }
       const leave = () => {
+        agentViewport.stopObservingKeyboard()
         active = false
         eligible.value = false
         controller?.abort()
@@ -727,6 +730,12 @@ export function createNotesBrowserView(navigation: Navigation) {
           failedFavourite.value !== null ? 'The favourite could not be saved.' : '',
         ].filter(Boolean)
         const draftError = draft ? draftState.value?.error : draftOpenError.value
+        const noteGrid = {
+          rows: 'auto,*',
+          paddingBottom: agentViewport.keyboardInset.value,
+          onLoaded: agentViewport.layoutKeyboardViewport,
+          onLayoutChanged: agentViewport.layoutKeyboardViewport,
+        }
         const saveStatus =
           draftError ??
           (draftState.value?.saving
@@ -769,7 +778,7 @@ export function createNotesBrowserView(navigation: Navigation) {
           },
           [
             nav.header(name(path.value), true, 'Vaults'),
-            h('GridLayout', { rows: 'auto,*' }, [
+            h('GridLayout', noteGrid, [
               h('StackLayout', { row: 0 }, [
                 nav.recovery(),
                 movePending.value
@@ -1073,6 +1082,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                                   margin: 12,
                                   padding: 12,
                                   maxWidth: 340,
+                                  key: 'note-agent-panel',
                                   onLoaded: agentSurface,
                                   automationText: 'note-agent-panel',
                                 },
@@ -1154,31 +1164,39 @@ export function createNotesBrowserView(navigation: Navigation) {
                                           },
                                           style: { ...dynamicType, minHeight: 44 },
                                         }),
-                                        h('StackLayout', { orientation: 'horizontal' }, [
-                                          button(
-                                            'Ask',
-                                            'note-agent-ask',
-                                            askAgent,
-                                            agentQuestion.value.trim().length > 0,
-                                          ),
-                                          button('Summarise', 'note-agent-summarise', () =>
-                                            navigation.agent?.ask(
-                                              agentSelection.value
-                                                ? 'Summarise this selected passage.'
-                                                : 'Summarise this note.',
+                                        h(
+                                          'FlexboxLayout',
+                                          {
+                                            flexWrap: 'wrap',
+                                            justifyContent: 'space-between',
+                                            width: 310,
+                                          },
+                                          [
+                                            button(
+                                              'Ask',
+                                              'note-agent-ask',
+                                              askAgent,
+                                              agentQuestion.value.trim().length > 0,
                                             ),
-                                          ),
-                                          button('Explain', 'note-agent-explain', () => {
-                                            navigation.agent?.ask(
-                                              agentSelection.value
-                                                ? 'Explain this selected passage.'
-                                                : 'Explain this note.',
-                                            )
-                                          }),
-                                          button('Improve', 'note-agent-improve', () =>
-                                            navigation.agent?.improve(),
-                                          ),
-                                        ]),
+                                            button('Summarise', 'note-agent-summarise', () =>
+                                              navigation.agent?.ask(
+                                                agentSelection.value
+                                                  ? 'Summarise this selected passage.'
+                                                  : 'Summarise this note.',
+                                              ),
+                                            ),
+                                            button('Explain', 'note-agent-explain', () => {
+                                              navigation.agent?.ask(
+                                                agentSelection.value
+                                                  ? 'Explain this selected passage.'
+                                                  : 'Explain this note.',
+                                              )
+                                            }),
+                                            button('Improve', 'note-agent-improve', () =>
+                                              navigation.agent?.improve(),
+                                            ),
+                                          ],
+                                        ),
                                       ])
                                     : null,
                                   agentState.value.phase === 'review'
@@ -1199,6 +1217,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                                   verticalAlignment: 'bottom',
                                   horizontalAlignment: 'right',
                                   margin: 12,
+                                  key: 'note-agent-launcher',
                                   onLoaded: agentSurface,
                                 },
                                 [
