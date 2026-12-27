@@ -135,6 +135,7 @@ export function assertClaudeBackgroundIdentity(report) {
       launch.failure !== undefined ||
       launch.receipt?.drained !== true ||
       launch.receipt.failure !== undefined ||
+      Object.hasOwn(launch.receipt, 'cleanupError') ||
       (launch.receipt.started !== undefined && launch.receipt.started !== true)
     )
       throw new Error('Incomplete native Claude launch cleanup')

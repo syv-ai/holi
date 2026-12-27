@@ -395,6 +395,20 @@ for (const [scenario, order] of [
   })
 }
 
+test('rejects serialized cleanup errors on drained launches with or without setup', () => {
+  for (const evidence of [report(), consentReport()]) {
+    const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+    assert.doesNotThrow(verify)
+    for (const { kind, receipt } of evidence.owners[0].diagnostics.native) {
+      for (const error of ['close failed', '', null]) {
+        receipt.cleanupError = error
+        assert.throws(verify, kind)
+      }
+      delete receipt.cleanupError
+    }
+  }
+})
+
 test('requires explicit drainage without failure for every native launch including optional setup', () => {
   const evidence = consentReport()
   const { native } = evidence.owners[0].diagnostics
