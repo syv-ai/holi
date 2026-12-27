@@ -13,6 +13,10 @@ export type NotesBrowser = ReturnType<typeof createNotesBrowser>
 type VaultStorage = {
   entries(): Promise<Array<{ path: VaultRelPath; kind: 'file' | 'directory' }>>
   read(path: VaultRelPath): Promise<{ path: VaultRelPath; bytes: Uint8Array }>
+  readBounded(
+    path: VaultRelPath,
+    maxBytes: number,
+  ): Promise<{ bytes: Uint8Array; oversized: boolean }>
   create?(path: VaultRelPath, bytes: Uint8Array): Promise<{ path: VaultRelPath; bytes: Uint8Array }>
 }
 
@@ -24,6 +28,7 @@ const publicPath = (path: string) =>
   !isSecretPath(path) &&
   !isInIgnoredDir(path)
 const publicMarkdown = (path: string) => path.toLowerCase().endsWith('.md') && publicPath(path)
+const passageReadLimit = 256 * 1024
 const searchStopWords = new Set(
   'a an and are as at by can could did do does for from have how in is it my of on or the this to was what when where which who with would'.split(
     ' ',
@@ -161,8 +166,12 @@ export function createNotesBrowser(
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
         assertRunning()
         try {
-          const document = await storage.read(path)
+          const document = await storage.readBounded(path, passageReadLimit)
           assertRunning()
+          if (document.oversized) {
+            incomplete = true
+            continue
+          }
           if (document.bytes.includes(0)) {
             incomplete = true
             continue

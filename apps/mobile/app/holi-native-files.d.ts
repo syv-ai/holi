@@ -17,6 +17,11 @@ declare class HoliNativeFiles extends NSObject {
     error: interop.Pointer | interop.Reference<NSError>,
   ): boolean
   readError(pathBytes: NSData, error: interop.Pointer | interop.Reference<NSError>): NSData | null
+  readBoundedMaxBytesError(
+    pathBytes: NSData,
+    maxBytes: number,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): NSData | null
   writeExclusiveDataFaultError(
     pathBytes: NSData,
     data: NSData,

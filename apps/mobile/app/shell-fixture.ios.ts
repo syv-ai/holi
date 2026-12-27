@@ -675,6 +675,9 @@ export function createFixtureMobileShell() {
           if (selection.remote === 'fixture/vault') releaseDelayedRead?.()
           return entries
         },
+        async readBounded(path: VaultRelPath, maxBytes: number) {
+          return storage.readBounded(path, maxBytes)
+        },
         async read(path: VaultRelPath) {
           if (readFault && selection.remote === 'fixture/shell' && path === 'Note 01.md') {
             readFault = false
@@ -759,6 +762,9 @@ export function createFixtureMobileShell() {
                 throw new Error('Disposable search enumeration failure')
               }
               return notesStorage.entries()
+            },
+            async readBounded(path, maxBytes) {
+              return notesStorage.readBounded(path, maxBytes)
             },
             async read(path) {
               if (searchReadFault && term === 'searchable.md' && path === 'Searchable.md') {
