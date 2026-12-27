@@ -92,7 +92,7 @@ describe('the Codex provider', () => {
   })
 
   it('writes the hook as a TOML array of strings', () => {
-    const value = notifyOverride().slice('notify='.length)
+    const value = notifyOverride()!.slice('notify='.length)
     expect(JSON.parse(value)).toEqual(['sh', '-c', NOTIFY_SCRIPT, 'holi-notify'])
   })
 
