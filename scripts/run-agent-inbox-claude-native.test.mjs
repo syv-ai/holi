@@ -19,7 +19,7 @@ const report = () => {
       sessionId: conversationId,
       pid: 4321,
     },
-  ].map((hook) => ({ ...hook, cwd: directory + '/vault' }))
+  ].map((hook) => ({ ...hook, cwd: directory + '/vault', observedAt: 1700000000000 }))
   return {
     owners: [
       {
@@ -133,6 +133,25 @@ test('binds Claude hooks to a canonical context directory owned through cleanup'
 })
 
 for (const event of ['SessionStart', 'UserPromptSubmit']) {
+  test(`validates timestamps on initial and late Claude ${event} hooks without expiring replay`, () => {
+    for (const late of [false, true]) {
+      const evidence = report()
+      const hook = {
+        ...evidence.context.identities[0],
+        event,
+        prompt: 'control',
+        observedAt: 1600000000000,
+      }
+      if (late) evidence.owners[0].diagnostics.identities = [...evidence.context.identities, hook]
+      else evidence.context.identities.push(hook)
+      assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+      for (const observedAt of [undefined, null, '123', -1, 0, 1.5, Date.now() + 86400000]) {
+        hook.observedAt = observedAt
+        assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+      }
+    }
+  })
+
   test(`binds initial and cleanup Claude ${event} hooks to the fixture vault`, () => {
     for (const late of [false, true]) {
       const evidence = report()
@@ -187,6 +206,7 @@ for (const event of ['SessionStart', 'UserPromptSubmit']) {
     const hook = {
       event,
       cwd: evidence.context.identities[0].cwd,
+      observedAt: 1700000000000,
       job: 'ffffffff',
       sessionId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
       pid: 4323,

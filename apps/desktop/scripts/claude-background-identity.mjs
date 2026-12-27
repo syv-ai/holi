@@ -45,7 +45,7 @@ function workerGenerations(entries, snapshot = false) {
   return generations
 }
 
-function assertHookWorkers(observations, workers, vault) {
+function assertHookWorkers(observations, workers, vault, now) {
   const pids = new Set(workers.map((worker) => worker.pid))
   for (const entry of observations) {
     if (
@@ -53,6 +53,9 @@ function assertHookWorkers(observations, workers, vault) {
       typeof entry.sessionId !== 'string' ||
       !HOOK_SESSION_ID.test(entry.sessionId) ||
       entry.cwd !== vault ||
+      !Number.isSafeInteger(entry.observedAt) ||
+      entry.observedAt <= 0 ||
+      entry.observedAt > now ||
       !pids.has(entry.pid)
     )
       throw new Error('Invalid Claude hook or missing worker')
@@ -159,7 +162,8 @@ export function assertClaudeBackgroundIdentity(report) {
       )
   }
   const observed = workerGenerations(workers, true)
-  assertHookWorkers(observations, workers, vault)
+  const now = Date.now()
+  assertHookWorkers(observations, workers, vault, now)
   for (const generation of workerGenerations(owners, true)) {
     if (!observed.has(generation)) throw new Error('Missing Claude worker generation')
   }
@@ -169,7 +173,7 @@ export function assertClaudeBackgroundIdentity(report) {
     !isDeepStrictEqual(diagnostics.identities.slice(0, observations.length), observations)
   )
     throw new Error('Claude hook history changed at cleanup')
-  assertHookWorkers(diagnostics.identities, diagnostics.workers, vault)
+  assertHookWorkers(diagnostics.identities, diagnostics.workers, vault, now)
   const isMarker = (entry) =>
     entry.event === 'UserPromptSubmit' && entry.prompt === 'HOLI_942_OWNED_INPUT'
   if (
