@@ -1689,6 +1689,37 @@ for (const scenario of ['navigation', 'cancellation']) {
   })
 }
 
+test('requires complete recovery hint tokens but allows wrapped links', () => {
+  const report = navigationEvidence()
+  const { before, after, rendererDeliveries } = report.receipts[0].recovery
+  const [observation] = rendererDeliveries
+  for (const [target, field] of [
+    [before, 'token'],
+    [after, 'token'],
+    [observation, 'beforeToken'],
+    [observation, 'afterToken'],
+  ]) {
+    const revision = target[field].split(':')[0]
+    const token = (prefix) => prefix + ':https://example.invalid/fixture'
+    for (const prefix of [
+      revision + ':other:1:1:1:2',
+      '0' + revision + ':1:1:1:2',
+      revision + ':1:0:1:2',
+      revision + ':2:1:1:2',
+      revision + ':1:3:1:2',
+      revision + ':1:1:1:9007199254740992',
+    ]) {
+      target[field] = token(prefix)
+      assert.throws(
+        () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report))),
+        /Missing delayed native attachment or renderer recovery evidence/,
+      )
+    }
+    target[field] = token(revision + ':1:75:2:5')
+  }
+  validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+})
+
 test('accounts for every native recovery delivery after the redraw probe', () => {
   const report = navigationEvidence()
   const { recovery, stages } = report.receipts.at(-1)
