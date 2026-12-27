@@ -60,6 +60,11 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
   )
   const valid = [
     [probe, held, recovery, navigation],
+    [
+      { ...held, body: { ...held.body, model: 'fixture' } },
+      { ...recovery, status: 200 },
+      { ...navigation, malformed: false },
+    ],
     [held, recovery, { ...navigation, method: 'POST', url: '/v1/messages?beta=true' }],
   ]
   for (const requests of [
@@ -72,6 +77,10 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
     [held, recovery, recovery],
     [held, recovery, request(user('f second native session'), user('wrong'))],
     [held, recovery, navigation, navigation],
+    [{ ...held, body: { ...held.body, model: '' } }, recovery, navigation],
+    [held, { ...recovery, body: { ...recovery.body, model: null } }, navigation],
+    [held, { ...recovery, malformed: true }, navigation],
+    [held, recovery, { ...navigation, status: 404 }],
     [{ ...held, method: 'GET' }, recovery, navigation],
     [held, { ...recovery, url: '/v1/messages/count_tokens' }, navigation],
     [held, recovery, { ...navigation, url: '/probe' }],
