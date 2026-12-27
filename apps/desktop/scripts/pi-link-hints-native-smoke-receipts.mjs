@@ -1,4 +1,5 @@
 import { posix } from 'node:path'
+import { validNative } from './native-process-identity.mjs'
 
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
@@ -15,21 +16,6 @@ import { validatePointerActivationReceipts as validateTerminalPointerActivationR
 const interruptionStages = ['held', 'interrupted', 'recovery']
 const isNonemptyString = (value) => typeof value === 'string' && value.trim().length > 0
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
-
-const validNative = (identity) =>
-  Number.isSafeInteger(identity?.pid) &&
-  identity.pid > 1 &&
-  identity.pid <= 0x7fffffff &&
-  identity.pid !== identity.ppid &&
-  Number.isSafeInteger(identity?.ppid) &&
-  identity.ppid > 0 &&
-  identity.ppid <= 0x7fffffff &&
-  Number.isSafeInteger(identity?.pgid) &&
-  identity.pgid > 0 &&
-  identity.pgid <= 0x7fffffff &&
-  isNonemptyString(identity?.start) &&
-  isNonemptyString(identity?.command) &&
-  identity.alive === true
 
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
