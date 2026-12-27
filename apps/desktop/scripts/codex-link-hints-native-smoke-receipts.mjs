@@ -15,6 +15,7 @@ const accounts = [
 const url = 'https://example.invalid/fixture'
 
 const interruptionStages = ['held', 'interrupted', 'recovery']
+const fixtureSessionId = /^p[0-9a-f]{12}$/
 const isNonemptyString = (value) => typeof value === 'string' && value.trim().length > 0
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 
@@ -128,7 +129,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !paths.includes(receipt?.path) ||
       !themes.includes(receipt?.theme) ||
       !owner ||
-      !isNonemptyString(owner.sessionId) ||
+      typeof owner.sessionId !== 'string' ||
+      !fixtureSessionId.test(owner.sessionId) ||
       !validFixtureTerminalId(owner.terminalId) ||
       !Number.isSafeInteger(native?.pid) ||
       !validNative(native) ||
@@ -184,7 +186,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const generation = `${native.pid}:${native.start.trim()}`
     if (generations.has(generation)) throw new Error(`Reused Codex process generation for ${key}`)
     generations.add(generation)
-    const session = owner.sessionId.trim()
+    const session = owner.sessionId
     if (sessions.has(session)) throw new Error(`Reused Codex interruption session for ${key}`)
     sessions.add(session)
     const terminal = owner.terminalId
@@ -254,7 +256,7 @@ export function validateAccountTransitionReceipts(receipts) {
           stage.stage !== stages[index] ||
           stage.account !== accounts[index] ||
           stage.renderedAccount !== accounts[index] ||
-          !/^p[0-9a-f]{12}$/.test(stage.sessionId) ||
+          !fixtureSessionId.test(stage.sessionId) ||
           stage.sessionId !== first?.sessionId ||
           !isNonemptyString(stage.terminalId) ||
           stage.terminalId !== first?.terminalId ||
@@ -304,7 +306,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     const native = owner?.native
     return (
       owner?.remote === remotes[index] &&
-      /^p[0-9a-f]{12}$/.test(owner.sessionId) &&
+      fixtureSessionId.test(owner.sessionId) &&
       (adapter
         ? adapter.validTerminal(owner.terminalId)
         : /^codex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
