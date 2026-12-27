@@ -104,7 +104,8 @@ follows the focused member. A tab's title, mark and state dot come from the mode
 
 The strip (`features/shell/tab-strip.tsx`) rides in the title band always, split or not.
 An ordinary tab is a pill: its mark, its title, × on hover. The tab in front carries a fill
-clearly heavier than a hover's. Ordinary tabs are as wide as their title, up to 240px
+clearly heavier than a hover's: foreground at 12% by default, or the optional `--selected-tab`
+theme colour. Ordinary tabs are as wide as their title, up to 240px
 (`max-w-60`), while they fit, and
 as more open they shrink, browser-style, down to 112px (`min-w-28`), which still shows the
 mark and the start of the title; only then does the strip scroll. A split is one wider pill
@@ -235,7 +236,8 @@ full height, which is the resize handle: it reaches 4px either side for the poin
 `col-resize` cursor, and turns `bg-ring` on hover, keyboard focus and while dragging
 (`transition-colors`). **A member has no header of its own**: a document's or a session's own top row is its header, and a second bar above it read as two headers that disagreed.
 The pill in the strip names the members, and its menu moves and closes them. **The focused member**
-(where an open lands) has a 1px `bg-ring` line along its top edge, and its part of the pill is at
+(where an open lands) has a 1px line along its top edge (`bg-ring`, or the optional
+`--selected-tab` theme colour), and its part of the pill is at
 the foreground's full weight, the others' muted. Clicking or focusing anywhere in a member focuses
 it.
 

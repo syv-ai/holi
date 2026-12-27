@@ -24,6 +24,8 @@
   /* Surfaces — The page and the things that sit on it. */
   --background: #1e1e20;
   --foreground: var(--color-zinc-100);
+  /* Selected top-bar tab fill and focused split marker. */
+  /* --selected-tab: ; */
   --card: color-mix(in oklab, var(--background) 96.5%, var(--color-white));
   --card-foreground: var(--color-zinc-100);
   --popover: color-mix(in oklab, var(--background) 93%, var(--color-white));
@@ -87,6 +89,8 @@
   /* Surfaces — The page and the things that sit on it. */
   --background: var(--color-neutral-50);
   --foreground: var(--color-neutral-900);
+  /* Selected top-bar tab fill and focused split marker. */
+  /* --selected-tab: ; */
   --card: #ffffff;
   --card-foreground: var(--color-neutral-900);
   --popover: #ffffff;
