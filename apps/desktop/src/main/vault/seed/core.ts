@@ -1,7 +1,5 @@
 import {
   applyThemePatch,
-  LOCAL_ONLY_IGNORE_LINES,
-  OS_JUNK_FILES,
   SCRATCHPAD_PATH,
   MEMORY_INDEX,
   MEMORY_INDEX_EMPTY,
@@ -16,7 +14,7 @@ import {
   THEME_LOCAL_FILE,
   type PluginInfo,
 } from '@holi/shared'
-import { TMP_IGNORE_LINE } from '../vault-files'
+import { vaultGitignore } from './gitignore'
 import { seedFolder } from './folder'
 import type { SeedContribution } from './types'
 
@@ -35,33 +33,6 @@ const THEME_LOCAL_SEED = applyThemePatch(null, {})
 
 /** @public */
 export const GITIGNORE = '.gitignore'
-
-const LOCAL_ONLY_HEADER = '# Machine-local, never committed. Managed by Holi.'
-const OS_JUNK_HEADER = '# OS junk, never committed. Managed by Holi.'
-
-export function gitignoreWith(
-  existing: string | null,
-  lines: readonly string[],
-  header: string = LOCAL_ONLY_HEADER,
-): string | null {
-  const present = new Set((existing ?? '').split('\n').map((l) => l.trim()))
-  const missing = [...new Set(lines)].filter((line) => !present.has(line))
-  if (missing.length === 0) return null
-
-  if (existing === null || existing.trim() === '') {
-    return `${header}\n${missing.join('\n')}\n`
-  }
-  const base = existing.endsWith('\n') ? existing : `${existing}\n`
-  return `${base}\n${header}\n${missing.join('\n')}\n`
-}
-
-export function vaultGitignore(
-  existing: string | null,
-  fragments: readonly string[] = [],
-): string | null {
-  const local = gitignoreWith(existing, [...LOCAL_ONLY_IGNORE_LINES, TMP_IGNORE_LINE, ...fragments])
-  return gitignoreWith(local ?? existing, OS_JUNK_FILES, OS_JUNK_HEADER) ?? local
-}
 
 export const coreSeed = (known: readonly PluginInfo[]): SeedContribution => ({
   id: 'core',

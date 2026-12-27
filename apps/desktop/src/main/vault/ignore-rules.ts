@@ -2,7 +2,7 @@ import { lstat } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { vaultRelPath } from '@holi/shared'
 import { runGit } from '../git'
-import { vaultGitignore } from './seed/core'
+import { vaultGitignore } from './seed/gitignore'
 import { readIfPresent, writeAtomic } from './vault-files'
 
 export async function installLocalExcludes(root: string): Promise<void> {

@@ -1,4 +1,4 @@
-import type { App, WebRequest } from 'electron'
+import type { App, Shell, WebRequest } from 'electron'
 import { join, resolve } from 'node:path'
 import { GitHubSession } from './github/session'
 import { TokenStore, type SafeStorageLike } from './github/token-store'
@@ -23,6 +23,8 @@ export interface DemoMode {
   readonly credentials: SafeStorageLike
   session(): Promise<GitHubSession>
   keepRendererOffGoogle(webRequest: Pick<WebRequest, 'onBeforeSendHeaders'>): void
+  stubExternal(shell: Pick<Shell, 'openExternal'>): void
+  externalUrls(): readonly string[]
 }
 
 export function enterDemoMode(
@@ -45,6 +47,7 @@ export function enterDemoMode(
   app.setPath('userData', profile)
   app.setPath('sessionData', profile)
   global.fetch = answerGoogleFrom(google, global.fetch)
+  const external: string[] = []
   return {
     profile,
     bridgePort,
@@ -59,6 +62,12 @@ export function enterDemoMode(
         { urls: GOOGLE_HOSTS.flatMap((host) => [`*://${host}/*`, `*://*.${host}/*`]) },
         (_details, callback) => callback({ cancel: true }),
       ),
+    stubExternal: (shell) => {
+      shell.openExternal = async (url) => {
+        external.push(url)
+      }
+    },
+    externalUrls: () => [...external],
   }
 }
 

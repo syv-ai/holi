@@ -293,7 +293,7 @@ export {
 } from './terminal/pty'
 export type { ActivityChannel, ActivityLevel } from './activity/log'
 export { remoteUrl, runGit, GitHistoricalPathMissingError, type RangeFile } from './git'
-export { gitignoreWith } from './vault/seed/core'
+export { gitignoreWith } from './vault/seed/gitignore'
 export {
   absPathFor,
   isLinked,
