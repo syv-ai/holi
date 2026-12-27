@@ -2,6 +2,52 @@ import { runVaultNavigation } from './codex-link-hints-native-smoke-navigation.m
 import { validateVaultNavigationReceipts } from './codex-link-hints-native-smoke-receipts.mjs'
 
 const remotes = ['native-fixture/pi-links', 'native-fixture/pi-links-other']
+const valueOptions = new Set([
+  '--append-system-prompt',
+  '--system-prompt',
+  '--model',
+  '--provider',
+  '--thinking',
+  '--mode',
+  '--session',
+  '--session-id',
+  '--fork',
+  '--name',
+  '--export',
+  '--extension',
+  '--skill',
+  '--theme',
+  '--tools',
+  '--session-dir',
+  '--api-key',
+  '--models',
+  '--exclude-tools',
+  '--prompt-template',
+  '--use-theme',
+  '--tui-mode',
+  '-n',
+  '-e',
+  '-t',
+  '-xt',
+])
+const hasEffectiveLaunchOptions = (argv, model, sessionId) => {
+  let selectedModel
+  let selectedSession
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index]
+    if (argument === '--') break
+    if (argument === '--model') selectedModel = argv[index + 1]
+    if (argument === '--session-id') selectedSession = argv[index + 1]
+    if (
+      ['--no-session', '--session', '--fork', '--resume', '-r', '--continue', '-c'].includes(
+        argument,
+      )
+    )
+      return false
+    if (valueOptions.has(argument)) index += 1
+  }
+  return selectedModel === model && selectedSession === sessionId
+}
 const ready = (context) => {
   const native = context?.snapshot?.native
   const owners = native?.filter((item) => item.hostSession === context.sessionId)
@@ -62,9 +108,8 @@ const adapter = {
       Array.isArray(physical.argv) &&
       physical.argv.every((arg) => typeof arg === 'string') &&
       physical.argv.filter((arg) => arg === '--model').length === 1 &&
-      physical.argv[physical.argv.indexOf('--model') + 1] === 'openai/fixture-model' &&
       physical.argv.filter((arg) => arg === '--session-id').length === 1 &&
-      physical.argv[physical.argv.indexOf('--session-id') + 1] === owner.pi?.conversationId &&
+      hasEffectiveLaunchOptions(physical.argv, 'openai/fixture-model', owner.pi?.conversationId) &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         owner.pi?.conversationId,
       ) &&
