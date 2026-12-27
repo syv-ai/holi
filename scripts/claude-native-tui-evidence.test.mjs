@@ -901,6 +901,54 @@ test('recorded hook parents match the original process row by hook PID', () => {
   }
 })
 
+test('replays supplied Claude hook ancestry only when it reaches the terminal owner', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  const { processId, terminal } = fixture.navigation.first
+  const { anchorPid } = fixture.cleanup.processes.find((process) => process.label === 'tui')
+  const owner = [
+    processId,
+    anchorPid,
+    anchorPid,
+    terminal,
+    'Mon Jan 01 00:00:00 2024 /usr/bin/claude',
+  ].join(' ')
+  const hooks = fixture.cleanup.hooks.map(({ pid }) => ({ hookPid: pid })).reverse()
+  fixture.nativeEvidence = { screens: navigationScreens(), hooks }
+  const [first, second] = fixture.cleanup.hooks
+  hooks.at(-2).ancestry = [second.identity, owner]
+  const direct = first.identity
+  const check = (ancestry, expected) => {
+    hooks.at(-1).ancestry = ancestry
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, expected)
+    assert.equal(admit(captures[0], fixture).admitted, expected)
+  }
+  check([direct, owner], true)
+  first.identity = direct.replace(String(processId), '32000')
+  const row = (pid, parent) => [pid, parent, pid, '?? Mon Jan 01 00:00:00 2024 /bin/sh'].join(' ')
+  const chain = (count) => [
+    first.identity,
+    ...Array.from({ length: count }, (_, i) =>
+      row(32000 + i, i === count - 1 ? processId : 32001 + i),
+    ),
+    owner,
+  ]
+  check(chain(1), true)
+  check(chain(6), true)
+  for (const ancestry of [
+    null,
+    [],
+    ['unrelated'],
+    [direct, owner],
+    chain(7),
+    [first.identity, owner],
+    [first.identity, row(32000, 32001)],
+    [first.identity, row(32000, 32000), row(32000, processId), owner],
+    [first.identity, row(32000, processId).replace('00:00:00', '99:99:99'), owner],
+    [first.identity, row(32000, processId), owner.replace(terminal, '??')],
+  ])
+    check(ancestry, false)
+})
+
 test('recorded Claude hook owners must identify the native terminal process', () => {
   const owner = fixtureReceipt.navigation.first.processId
   const hooks = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid })).reverse()

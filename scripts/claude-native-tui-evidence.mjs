@@ -68,32 +68,66 @@ function validHookPayload(observation) {
   }
 }
 
-function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
+function processIdentity(identity, pid) {
+  if (!nonempty(identity)) return null
+  if (/[\r\n\u2028\u2029\0]/.test(identity)) return null
+  const [id, parent, group, tty, ...tail] = identity.trimEnd().split(/[ \t]+/)
+  const row = tail.join(' ')
+  const clock = / (?:\d{2}[:.]\d{2}[:.]\d{2}|\d{2}시 \d{2}분 \d{2}초)(?= |$)/.exec(row)
+  if (!clock) return null
+  const [hour, minute, second] = clock[0].match(/\d+/g).map(Number)
+  if (hour > 23 || minute > 59 || second > 60) return null
+  const afterClock = row.slice(clock.index + clock[0].length).trimStart()
+  const command = afterClock.replace(/^(?:\d{4}|\([^)]+\))(?: |$)/, '')
+  if (
+    !validPid(pid) ||
+    id !== String(pid) ||
+    parent === id ||
+    ![parent, group].every((field) => /^[1-9]\d*$/.test(field) && validPid(Number(field))) ||
+    !/^(?:\?\?|console|tty\S+)$/.test(tty) ||
+    tail.length < 5 ||
+    !nonempty(command)
+  )
+    return null
+  return { identity, parent: Number(parent), group: Number(group), tty }
+}
+function validAncestry(ancestry, hook, tui, terminal) {
+  if (
+    !Array.isArray(ancestry) ||
+    ancestry.length < 2 ||
+    ancestry.length > 8 ||
+    ancestry[0] !== hook.identity
+  )
+    return false
+  const seen = new Set([hook.pid])
+  let pid = hook.parent
+  for (let i = 1; i < ancestry.length; i++) {
+    if (seen.has(pid)) return false
+    seen.add(pid)
+    const row = processIdentity(ancestry[i], pid)
+    if (!row) return false
+    if (pid === tui.nativePid)
+      return (
+        i === ancestry.length - 1 &&
+        row.parent === tui.anchorPid &&
+        row.group === tui.anchorPid &&
+        row.tty === terminal &&
+        !seen.has(row.parent)
+      )
+    pid = row.parent
+  }
+  return false
+}
+function validHookCleanup(hooks, nativeEvidence, outputBytes, tui, terminal) {
+  const ownerPid = tui.nativePid
   if (!Array.isArray(hooks) || hooks.length === 0 || hooks.length > 32) return false
-  const parentByPid = new Map()
+  const byPid = new Map()
   for (const hook of hooks) {
-    if (hook?.drained !== true || Object.hasOwn(hook, 'failure')) return false
-    const { pid, identity } = hook
-    if (!validPid(pid) || parentByPid.has(pid) || !nonempty(identity)) return false
-    if (/[\r\n\u2028\u2029\0]/.test(identity)) return false
-    const [id, parent, group, tty, ...tail] = identity.trimEnd().split(/[ \t]+/)
-    const row = tail.join(' ')
-    const clock = / (?:\d{2}[:.]\d{2}[:.]\d{2}|\d{2}시 \d{2}분 \d{2}초)(?= |$)/.exec(row)
-    if (!clock) return false
-    const [hour, minute, second] = clock[0].match(/\d+/g).map(Number)
-    if (hour > 23 || minute > 59 || second > 60) return false
-    const afterClock = row.slice(clock.index + clock[0].length).trimStart()
-    const command = afterClock.replace(/^(?:\d{4}|\([^)]+\))(?: |$)/, '')
-    if (
-      id !== String(pid) ||
-      parent === id ||
-      ![parent, group].every((field) => /^[1-9]\d*$/.test(field) && validPid(Number(field))) ||
-      !/^(?:\?\?|console|tty\S+)$/.test(tty) ||
-      tail.length < 5 ||
-      !nonempty(command)
-    )
+    if (hook?.drained !== true || Object.hasOwn(hook, 'failure') || byPid.has(hook.pid))
       return false
-    parentByPid.set(pid, Number(parent))
+    const row = processIdentity(hook.identity, hook.pid)
+    if (!row) return false
+    byPid.set(hook.pid, { pid: hook.pid, ...row })
   }
   if (!Object.hasOwn(nativeEvidence ?? {}, 'hooks')) return true
   const observations = nativeEvidence.hooks
@@ -103,9 +137,9 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
   let previousGeneration = 0
   let previousEpoch = 0
   for (const observation of observations) {
-    const parent = parentByPid.get(observation?.hookPid)
-    if (parent === undefined) return false
-    if (Object.hasOwn(observation, 'hookParentPid') && observation.hookParentPid !== parent)
+    const hook = byPid.get(observation?.hookPid)
+    if (!hook) return false
+    if (Object.hasOwn(observation, 'hookParentPid') && observation.hookParentPid !== hook.parent)
       return false
     if (
       Object.hasOwn(observation, 'claudePid') &&
@@ -120,6 +154,11 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
       vault ??= cwd
       if (cwd !== vault) return false
     }
+    if (
+      Object.hasOwn(observation, 'ancestry') &&
+      !validAncestry(observation.ancestry, hook, tui, terminal)
+    )
+      return false
     observed.add(observation.hookPid)
     if (Object.hasOwn(observation, 'generation')) {
       const { generation } = observation
@@ -141,7 +180,7 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
       return false
     previousEpoch = outputEpoch
   }
-  return observed.size === parentByPid.size
+  return observed.size === byPid.size
 }
 
 const darwinJobControlSignals = new Set([17, 18, 19, 21, 22])
@@ -549,12 +588,6 @@ function validFixture(fixture) {
     checkpointStages.some((expected, index) => !validCheckpoint(checkpoints[index], expected)) ||
     !positive(fixture.output?.bytes) ||
     fixture.output.bytes > maximumBytes ||
-    !validHookCleanup(
-      cleanup.hooks,
-      fixture.nativeEvidence,
-      fixture.output.bytes,
-      checkpoints[0].processId,
-    ) ||
     (Object.hasOwn(fixture.output, 'artifact') &&
       fixture.output.artifact !== 'terminal-output.bin') ||
     !hash(fixture.output.sha256)
@@ -562,6 +595,10 @@ function validFixture(fixture) {
     return false
   const [a, b, resumed] = checkpoints
   const tui = cleanup.processes.find((process) => process.label === 'tui')
+  if (
+    !validHookCleanup(cleanup.hooks, fixture.nativeEvidence, fixture.output.bytes, tui, a.terminal)
+  )
+    return false
   const tuiPids = new Set(processPids(tui))
   if (cleanup.hooks.some((hook) => tuiPids.has(hook.pid))) return false
   let binary
