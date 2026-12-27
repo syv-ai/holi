@@ -332,7 +332,9 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     'fresh-activation',
   ]
   const firstOwners =
-    evidence.cancelled === true ? evidence.owners : receipts[0]?.stages?.[0]?.owners
+    evidence.cancelled === true || evidence.owners !== undefined
+      ? evidence.owners
+      : receipts[0]?.stages?.[0]?.owners
   const validBinding = (binding) =>
     Number.isSafeInteger(binding.epoch) &&
     binding.epoch > 0 &&
@@ -424,11 +426,11 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
         stage?.stage !== names[index] ||
         !Array.isArray(stage.owners) ||
         stage.owners.length !== 2 ||
+        !sameJson(stage.owners, stage.ownersBefore) ||
         !stage.owners.every(
           (current, ownerIndex) =>
             validOwner(current, ownerIndex) &&
             sameJson(identity(current), identity(firstOwners[ownerIndex])) &&
-            sameJson(current, stage.ownersBefore?.[ownerIndex]) &&
             sameJson(
               current.writes,
               stage.writes.filter((write) => write.sessionId === current.sessionId),

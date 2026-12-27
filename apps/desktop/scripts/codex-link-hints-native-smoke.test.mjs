@@ -1649,6 +1649,27 @@ for (const [scenario, report] of [
   }
 }
 
+test('requires complete retained owner snapshots before navigation and each action', () => {
+  const report = navigationEvidence()
+  const first = report.receipts[0].stages[0]
+  const last = report.receipts.at(-1).stages.at(-1)
+  const validate = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  report.owners = structuredClone(first.owners)
+  validate()
+  report.owners[0].native.start += ' changed'
+  assert.throws(
+    validate,
+    /Incomplete committed vault navigation evidence|Missing distinct retained native owners/,
+  )
+  report.owners = first.owners.toReversed()
+  assert.throws(validate, /Missing distinct retained native owners/)
+  report.owners = first.owners
+  for (const before of [[...last.owners, last.owners[0]], { ...last.owners }]) {
+    last.ownersBefore = before
+    assert.throws(validate, /Incomplete committed vault navigation evidence/)
+  }
+})
+
 test('binds readiness to the path and theme observed for each renderer visit', () => {
   const report = navigationEvidence()
   report.readiness = navigationCancellation().readiness
