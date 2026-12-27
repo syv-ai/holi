@@ -139,7 +139,14 @@ export function assertClaudeBackgroundIdentity(report) {
       (launch.receipt.started !== undefined && launch.receipt.started !== true)
     )
       throw new Error('Incomplete native Claude launch cleanup')
-    const { nativeExit } = launch.receipt
+    const { nativeExit, supervisorPid, anchorPid, nativePid } = launch.receipt
+    const pids = [supervisorPid, anchorPid, nativePid]
+    if (
+      pids.some((pid) => pid !== undefined) &&
+      (!pids.every((pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff) ||
+        new Set(pids).size !== 3)
+    )
+      throw new Error('Invalid native Claude launch process IDs')
     if (
       launch.exit !== undefined &&
       nativeExit !== undefined &&
