@@ -532,7 +532,9 @@ const capabilities = (presentation: Presentation) => {
       stop: disabled,
       respawn: disabled,
       duplicate: disabled,
-    } as AgentCapabilitiesDeps['sessions'],
+      goneRuns: disabled,
+      stopRuns: disabled,
+    } satisfies AgentCapabilitiesDeps['sessions'],
     terminals: {
       list: () => context.terminals.list(),
       claim: (id, claimLease) =>
