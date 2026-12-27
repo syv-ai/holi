@@ -355,6 +355,45 @@ function recoveryHintRevision(token) {
   return revision
 }
 
+function validRendererRecovery(recovery, restored, rendererEpoch) {
+  if (!Array.isArray(recovery.rendererDeliveries)) return false
+  let previousRevision = recovery.before.revision
+  let previousOrder = 0
+  let recovered = false
+  for (const observation of recovery.rendererDeliveries) {
+    const before = recoveryHintRevision(observation?.beforeToken)
+    if (
+      !Number.isSafeInteger(before) ||
+      before < previousRevision ||
+      before > recovery.after.revision ||
+      typeof observation.invalidatedDuringDispatch !== 'boolean' ||
+      observation.order <= previousOrder ||
+      !recovery.deliveries.some(
+        (delivery) => delivery.order === observation.order && delivery.bytes === observation.bytes,
+      ) ||
+      observation.remote !== restored.remote ||
+      observation.terminalId !== restored.terminalId ||
+      observation.displayedTerminalId !== restored.terminalId ||
+      observation.selectedSessionId !== restored.sessionId ||
+      observation.rendererEpoch !== rendererEpoch
+    )
+      return false
+    previousRevision = before
+    previousOrder = observation.order
+    if (observation.afterToken === null) continue
+    const after = recoveryHintRevision(observation.afterToken)
+    if (
+      !Number.isSafeInteger(after) ||
+      after < before ||
+      after > recovery.after.revision ||
+      (observation.invalidatedDuringDispatch && after === before)
+    )
+      return false
+    if (observation.invalidatedDuringDispatch) recovered = true
+  }
+  return recovered
+}
+
 export function validateVaultNavigationReceipts(evidence, adapter) {
   const receipts = evidence?.receipts
   if (!Array.isArray(receipts)) throw new TypeError('Navigation receipts must be an array')
@@ -749,38 +788,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
               ? recovery.before.nativeBytes
               : recovery.deliveries[index - 1].nativeBytes),
       ) ||
-      !Array.isArray(recovery.rendererDeliveries) ||
-      recovery.rendererDeliveries.length === 0 ||
-      recovery.rendererDeliveries.some(
-        (observation, index, observations) =>
-          !observation ||
-          !Number.isSafeInteger(recoveryHintRevision(observation.beforeToken)) ||
-          typeof observation.invalidatedDuringDispatch !== 'boolean' ||
-          (observation.afterToken !== null &&
-            !Number.isSafeInteger(recoveryHintRevision(observation.afterToken))) ||
-          (index > 0 && observation.order <= observations[index - 1].order) ||
-          !recovery.deliveries.some(
-            (delivery) =>
-              delivery.order === observation.order && delivery.bytes === observation.bytes,
-          ) ||
-          observation.remote !== restored.remote ||
-          observation.terminalId !== restored.terminalId ||
-          observation.displayedTerminalId !== restored.terminalId ||
-          observation.selectedSessionId !== restored.sessionId ||
-          observation.rendererEpoch !== receipt.stages[2].presentation.epoch,
-      ) ||
-      !recovery.rendererDeliveries.some((observation) => {
-        const before = recoveryHintRevision(observation.beforeToken)
-        const after = recoveryHintRevision(observation.afterToken)
-        return (
-          observation.invalidatedDuringDispatch === true &&
-          Number.isSafeInteger(before) &&
-          Number.isSafeInteger(after) &&
-          before >= recovery.before.revision &&
-          after > before &&
-          after <= recovery.after.revision
-        )
-      }) ||
+      !validRendererRecovery(recovery, restored, receipt.stages[2].presentation.epoch) ||
       recovery.after.deliveryOrder !== recovery.deliveries.at(-1)?.order ||
       recovery.after.nativeBytes !== recovery.deliveries.at(-1)?.nativeBytes
     )
