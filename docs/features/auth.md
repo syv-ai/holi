@@ -25,11 +25,11 @@ repo's collaborators and authenticate git.
 - **Git gets the token through `GIT_ASKPASS`**, a small script answering
   `x-access-token` and `$HOLI_GIT_TOKEN`. It never goes into argv or a remote URL, where
   it would leak to other processes or persist in `.git/config`. The token is read lazily
-  per operation, so sign-out takes effect on the next pull. Windows configures Git
-  Credential Manager non-interactively and retains credentials it is explicitly given
-  through Git's credential protocol; this can leave a Git-managed credential behind
-  after Holi sign-out, which removes Holi's own token but does not promise to erase
-  credentials stored by Git Credential Manager.
+  per operation. On Windows, Holi sets `GCM_INTERACTIVE=never` but keeps Git's configured
+  credential helpers. Git Credential Manager can supply an existing login before Git asks
+  Holi. Otherwise askpass answers with Holi's token (or an empty password if absent).
+  After successful authentication, Git Credential Manager can save that token in Windows
+  Credential Manager. Signing out of Holi removes Holi's copy, not Git's stored credential.
 - **Refusals are classified.** GitHub says no in several ways that all arrive as 401
   or 403. The API client sorts them into `unauthorized`, `forbidden`, `saml-required`,
   `rate-limited` and `not-found`. Only a 401 signs the user out. A SAML refusal carries

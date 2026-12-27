@@ -194,7 +194,9 @@ function record(path) {
   const bin = process.env.HOLI_BIN
   if (!bin) return []
   const run = spawnSync(bin, ['store', 'check', path], { encoding: 'utf8', timeout: 5000 })
-  if (run.status !== 0 || typeof run.stdout !== 'string') return []
+  if (run.error || run.status !== 0 || typeof run.stdout !== 'string') {
+    return [[ERROR, `${path}: holi store check could not run; check that HOLI_BIN points to the Holi CLI.`]]
+  }
   return run.stdout
     .split('\n')
     .map((line) => line.trim())
