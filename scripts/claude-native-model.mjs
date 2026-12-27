@@ -9,6 +9,7 @@ function anthropicEvent(response, event, data) {
 
 export function startModelServer({
   holdFirstResponse = false,
+  scopedPrompt,
   onIdentity,
   responseScenario = 'default',
 } = {}) {
@@ -111,7 +112,16 @@ export function startModelServer({
                         typeof content.source === 'object')),
                 ))),
         )
+      const current = body.messages.findLast((message) => message.role !== 'system')
+      const block = Array.isArray(current?.content) ? current.content.at(-1) : undefined
+      const scoped =
+        scopedPrompt &&
+        current?.role === 'user' &&
+        (current.content === scopedPrompt ||
+          (block?.type === 'text' && block.text === scopedPrompt))
+      const hold = holdFirstResponse && !firstResponseHeld && (!scopedPrompt || scoped)
       const stream = { started: false, closed: false, completed: false }
+      if (scopedPrompt) stream.scoped = scoped
       streams.push(stream)
       response.writeHead(200, {
         'content-type': 'text/event-stream',
@@ -169,7 +179,7 @@ export function startModelServer({
             type: 'text_delta',
             text: matchingToolResult
               ? 'Fixture tool completed.'
-              : holdFirstResponse && !firstResponseHeld
+              : hold
                 ? 'Synthetic response underway.'
                 : scrollFixture
                   ? Array.from(
@@ -188,7 +198,7 @@ export function startModelServer({
       response.once('close', () => {
         if (!stream.completed) stream.closed = true
       })
-      if (holdFirstResponse && !firstResponseHeld) {
+      if (hold) {
         firstResponseHeld = true
         await new Promise((resolve) => {
           response.once('close', resolve)
