@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, writeFile, rm, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { archiveIos } from '../scripts/archive-ios.mjs'
+import { exportIpaIos } from '../scripts/export-ipa-ios.mjs'
 import { expect, test } from 'vitest'
 import { validateArchiveEvidence } from '../scripts/archive-checks.mjs'
 
@@ -30,6 +31,12 @@ function deviceArchive() {
     bundleFiles: ['app/package.json', 'app/bundle.mjs', 'app/shared-bundle-graph.json'],
   }
 }
+
+test('signed export requires explicit local distribution settings', async () => {
+  await expect(exportIpaIos('/tmp/holi-export-test', {})).rejects.toThrow(
+    /explicit signed export/,
+  )
+})
 
 test('accepts unsigned Release device evidence with the application and shared graph', () => {
   expect(() => validateArchiveEvidence(deviceArchive())).not.toThrow()
