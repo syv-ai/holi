@@ -9,6 +9,7 @@ import {
   activateHostHint,
   captureHostHintAdapters,
   vimCodeEditingAtom,
+  snapshotAtom,
 } from '@/plugin-api'
 import { agentSessionsAtom, agentTerminalsAtom } from '../renderer/state/sessions'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -112,7 +113,10 @@ test('Vim exposes an explicit agent hint action that requests only its terminal 
   const store = createStore()
   store.set(sessionAtom, { login: 'fixture-person' })
   store.set(activeRemoteAtom, 'fixture/hints-action')
-  store.set(vimCodeEditingAtom, true)
+  store.set(snapshotAtom, {
+    ...store.get(snapshotAtom),
+    files: [{ path: 'notes/demo.ts', updatedAt: '2026-01-01' }],
+  })
   store.set(agentSessionsAtom, [
     { id: 'hint-action-session', name: 'Fixture', provider: 'pi', state: 'idle' },
   ])
@@ -133,11 +137,26 @@ test('Vim exposes an explicit agent hint action that requests only its terminal 
     </Provider>,
   )
   await waitFor(() => expect(fixture.terminals).toHaveLength(1))
+  ui.container.dataset.pane = 'hint-pane'
+  expect(ui.queryByRole('button', { name: 'Show agent hints' })).toBeNull()
+  act(() => store.set(vimCodeEditingAtom, true))
+  act(() =>
+    receivePtyData({
+      id: 'hint-action-terminal',
+      data: 'notes/demo.ts unknown.md file:///tmp/not-a-vault-file.pdf',
+    }),
+  )
+  const documents = () => discoverHostHintTargets(ui.container).filter((t) => t.adapter)
+  await waitFor(() => expect(documents().map((t) => t.label)).toEqual(['notes/demo.ts']))
+  const target = documents()[0]!
   const action = ui.getByRole('button', { name: 'Show agent hints' })
   await act(async () => action.click())
   expect(requests).toHaveLength(1)
   expect((requests[0] as CustomEvent).detail.scoped).toBe(true)
-  expect((requests[0] as CustomEvent).detail.adapter).toBeDefined()
+  expect(document.activeElement).toBe(fixture.terminals[0]!.textarea)
+  act(() => store.set(snapshotAtom, { ...store.get(snapshotAtom), files: [] }))
+  expect(activateHostHint(target)).toBe(false)
+  expect(documents()).toHaveLength(0)
   window.removeEventListener('holi:vim-host-hints', capture)
   ui.unmount()
 })

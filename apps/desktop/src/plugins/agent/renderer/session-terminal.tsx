@@ -1,7 +1,7 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
-import { Terminal } from '@xterm/xterm'
+import { Terminal, type ILinkProvider } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
@@ -179,10 +179,10 @@ export function SessionTerminal({
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
-    const webLinksProviders: import('@xterm/xterm').ILinkProvider[] = []
+    const hintProviders: ILinkProvider[] = []
     const originalRegisterLinkProvider = term.registerLinkProvider.bind(term)
     term.registerLinkProvider = (provider) => {
-      webLinksProviders.push(provider)
+      hintProviders.push(provider)
       return originalRegisterLinkProvider(provider)
     }
     term.loadAddon(
@@ -227,7 +227,7 @@ export function SessionTerminal({
         ? createTerminalHintAdapter({
             term,
             mount,
-            providers: webLinksProviders,
+            providers: hintProviders,
             isVisible: () => visibleRef.current,
             isCurrent: hintsCurrent,
             activationModifier: navigator.platform.toLowerCase().includes('mac')
@@ -328,7 +328,7 @@ export function SessionTerminal({
     const stopColorQueries = suppressTerminalColorQueries(term)
     const typed = term.onData(sendData)
 
-    const links = term.registerLinkProvider({
+    const pathProvider: ILinkProvider = {
       provideLinks(y, callback) {
         const buffer = term.buffer.active
         const logical = wrappedTerminalLine(y - 1, term.cols, (row) => buffer.getLine(row))
@@ -346,7 +346,6 @@ export function SessionTerminal({
             if (
               isLive() &&
               visibleRef.current &&
-              hintsCurrent() &&
               linkRef.current.paths.has(link.path) &&
               isTerminalLinkActivation(event)
             )
@@ -382,7 +381,9 @@ export function SessionTerminal({
               }),
         )
       },
-    })
+    }
+    const links = term.registerLinkProvider(pathProvider)
+    hintProviders.push(pathProvider)
 
     void (async () => {
       const state = await agentCap.attach(remote, { id: terminalId })
@@ -515,11 +516,13 @@ export function SessionTerminal({
               variant="quiet"
               size="icon-sm"
               aria-label="Show agent hints"
-              className="absolute top-0 right-0 z-10"
+              className="absolute top-2 right-0 z-10"
               onClick={() => {
                 const root = hostRef.current
                 const adapter = hintAdapterRef.current
-                if (root && adapter) requestAdaptedHostHints(root, adapter)
+                termRef.current?.focus()
+                if (root && adapter?.discover().length)
+                  requestAdaptedHostHints(root, { ...adapter, exclusive: true })
               }}
             >
               <Link />
@@ -528,7 +531,13 @@ export function SessionTerminal({
           <TooltipContent>Show agent hints</TooltipContent>
         </Tooltip>
       )}
-      <div ref={mountRef} className="text-foreground absolute inset-x-4 inset-y-3" />
+      <div
+        ref={mountRef}
+        className={cn(
+          'text-foreground absolute inset-y-3 left-4',
+          vimEnabled && provider && sessionId ? 'right-8' : 'right-4',
+        )}
+      />
     </div>
   )
 }

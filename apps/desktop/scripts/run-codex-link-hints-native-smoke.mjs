@@ -395,8 +395,20 @@ try {
         await page.locator('[data-agents-main="session"] [data-session-terminal]').waitFor()
       for (const theme of ['light', 'dark']) {
         await controls({ theme })
-        const label = await hints(),
-          before = await proof()
+        await hints()
+        await cancel()
+        const before = await proof()
+        const action = page.getByRole('button', { name: 'Show agent hints' })
+        await action.hover()
+        await captureFrame()
+        await action.click()
+        await link.waitFor({ state: 'visible', timeout: 5000 })
+        assert.equal(
+          await page.locator('[data-hint-target]').count(),
+          await page.locator('[data-hint-target="https://example.invalid/fixture"]').count(),
+        )
+        const label = await link.getAttribute('data-hint-key')
+        assert(label)
         await snapshot(path + '-' + theme)
         await page.keyboard.type(label)
         await captureFrame()
