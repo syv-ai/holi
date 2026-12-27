@@ -247,6 +247,7 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
       return false
     for (const byte of input.bytes)
       if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false
+    if (input.action === 'submit-native-help' && previousOffset < first.outputEpoch) return false
     previousOffset = input.outputOffset
     if (
       input.action === 'terminal-readiness' &&
