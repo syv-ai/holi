@@ -1,4 +1,5 @@
 import {
+  isHiddenPath,
   isInIgnoredDir,
   isLocalOnlyPath,
   isSecretPath,
@@ -18,11 +19,31 @@ type VaultStorage = {
 const comparePaths = (left: string, right: string) =>
   left.toLowerCase().localeCompare(right.toLowerCase()) || left.localeCompare(right)
 const publicPath = (path: string) =>
-  !path.split('/').some((part) => part.startsWith('.')) &&
+  !isHiddenPath(path) &&
   !isLocalOnlyPath(path) &&
   !isSecretPath(path) &&
   !isInIgnoredDir(path)
 const publicMarkdown = (path: string) => path.toLowerCase().endsWith('.md') && publicPath(path)
+const searchStopWords = new Set([
+  'about', 'after', 'again', 'also', 'been', 'before', 'being', 'between', 'could',
+  'from', 'have', 'into', 'more', 'most', 'other', 'same', 'some', 'such', 'than',
+  'that', 'their', 'there', 'these', 'they', 'this', 'those', 'through', 'under',
+  'very', 'what', 'when', 'where', 'which', 'while', 'with', 'would', 'your',
+])
+
+function passageExcerpt(body: string, terms: string[]): string {
+  const normalized = body.replace(/\s+/g, ' ').trim()
+  const lower = normalized.toLocaleLowerCase()
+  let position = -1
+  for (const term of terms) {
+    const found = lower.indexOf(term)
+    if (found >= 0 && (position < 0 || found < position)) position = found
+  }
+  if (position < 0) return normalized.slice(0, 360)
+  const start = Math.max(0, position - 120)
+  const end = Math.min(normalized.length, start + 360)
+  return `${start ? '…' : ''}${normalized.slice(start, end)}${end < normalized.length ? '…' : ''}`
+}
 
 export function createNotesBrowser(
   storage: VaultStorage,
@@ -117,6 +138,63 @@ export function createNotesBrowser(
       }
       if (stopped()) throw new Error('Notes search cancelled')
       return { paths: matches, unreadableCount }
+    },
+    async searchPassages(
+      question: string,
+      signal: { readonly aborted: boolean },
+    ): Promise<{ sources: Array<{ path: string; excerpt: string }>; incomplete: boolean }> {
+      if (disposed) throw new Error('Notes browser disposed')
+      const stopped = () => disposed || signal.aborted
+      const assertRunning = () => {
+        if (stopped()) throw new Error('Notes search cancelled')
+      }
+      assertRunning()
+      const terms = [...new Set(question.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])]
+        .filter((term) => term.length > 1 && !searchStopWords.has(term))
+      if (!terms.length) return { sources: [], incomplete: false }
+      const paths = [...new Set(await inventory())].sort(comparePaths)
+      assertRunning()
+      const ranked: Array<{ path: VaultRelPath; excerpt: string; score: number }> = []
+      let incomplete = false
+      for (const path of paths) {
+        assertRunning()
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        assertRunning()
+        try {
+          const document = await storage.read(path)
+          assertRunning()
+          if (document.bytes.includes(0)) {
+            incomplete = true
+            continue
+          }
+          const text = utf8Decode(document.bytes).replace(/^\uFEFF/, '')
+          const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+          const searchable = `${path.toLocaleLowerCase()} ${body.toLocaleLowerCase()}`
+          const score = terms.reduce((total, term) => {
+            const hits = searchable.split(term).length - 1
+            return total + Math.min(hits, 8) * (path.toLocaleLowerCase().includes(term) ? 4 : 1)
+          }, 0)
+          if (score > 0) ranked.push({ path, excerpt: passageExcerpt(body, terms), score })
+        } catch {
+          assertRunning()
+          incomplete = true
+        }
+      }
+      assertRunning()
+      ranked.sort((a, b) => b.score - a.score || comparePaths(a.path, b.path))
+      const sources: Array<{ path: string; excerpt: string }> = []
+      let remaining = 3000
+      for (const item of ranked) {
+        const source = { path: item.path, excerpt: item.excerpt }
+        const cost = source.path.length + source.excerpt.length
+        if (cost > remaining) {
+          incomplete = true
+          continue
+        }
+        sources.push(source)
+        remaining -= cost
+      }
+      return { sources, incomplete }
     },
     async folder(
       path: VaultRelPath | null,
