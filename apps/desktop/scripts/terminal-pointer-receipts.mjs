@@ -65,6 +65,10 @@ export function validatePointerActivationReceipts(
           !item.target ||
           !Number.isFinite(item.target.x) ||
           !Number.isFinite(item.target.y) ||
+          item.target.x < item.bounds.left ||
+          item.target.x >= item.bounds.right ||
+          item.target.y < item.bounds.top ||
+          item.target.y >= item.bounds.bottom ||
           typeof item.target.token !== 'string' ||
           !item.target.token ||
           Math.abs(item.x - item.target.x) > 1 ||
