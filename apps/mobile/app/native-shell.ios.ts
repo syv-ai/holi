@@ -6,7 +6,12 @@ import { createNativeCredentialStore } from './native-credentials.ios'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
 import { createShellView } from './shell'
 import { createNoteAssistance } from './note-assistance'
-import { foundationModelsAvailability, startFoundationModelsText } from './foundation-models.ios'
+import {
+  createFoundationModelsNoteSession,
+  foundationModelsAvailability,
+  startFoundationModelsText,
+} from './foundation-models.ios'
+import { createNoteAgentController } from './note-agent-controller'
 import { createMobileShell } from './shell-model'
 import { createNoteMetadata } from './note-metadata'
 import { noteMetadataSettings } from './note-metadata-settings.ios'
@@ -107,12 +112,14 @@ export function createProductionMobileShell() {
     notesFor: (selection) => createNotesBrowser(storageFor(selection.remote)),
     syncFor: draftsFor,
   }
+  const agent = createNoteAgentController(createFoundationModelsNoteSession)
   const summary = createNoteAssistance({
     availability: foundationModelsAvailability,
     start: startFoundationModelsText,
   })
   Application.on(Application.suspendEvent, () => {
     summary.invalidate()
+    agent.dismiss()
     void Promise.all([...drafts.values()].map((coordinator) => coordinator.flushAll()))
   })
   return createShellView(
@@ -131,5 +138,6 @@ export function createProductionMobileShell() {
         publish,
       ),
     summary,
+    agent,
   )
 }

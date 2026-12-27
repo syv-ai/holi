@@ -671,6 +671,40 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(source.isHittable, app.debugDescription)
     }
 
+    func testNativeNoteAgentProposalRequiresApprovalAndSavesDraft() throws {
+        launchOffline("notes-agent-deterministic")
+        openShellBrowser()
+        notesHome("fixture/shell")
+        try notesRow("note-Note 02.md").tap()
+        let source = app.textViews["note-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        app.buttons["note-agent-open"].tap()
+        let improve = app.buttons["note-agent-improve"]
+        XCTAssertTrue(improve.waitForExistence(timeout: 10), app.debugDescription)
+        improve.tap()
+        let approve = app.buttons["note-agent-approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        capture("native-note-agent-edit-awaits-approval")
+        approve.tap()
+        let edited = XCTNSPredicateExpectation(
+            predicate: NSPredicate(
+                format: "value == %@",
+                "Public note 02.\n\nImproved fixture passage."
+            ),
+            object: source,
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [edited], timeout: 20), .completed, app.debugDescription)
+        let saved = app.staticTexts["note-save-status"]
+        let savedExpectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Saved on this device"),
+            object: saved,
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [savedExpectation], timeout: 20), .completed)
+        capture("native-note-agent-approved-edit")
+    }
+
     func testNativeNoteSummaryExplicitDeterministicLifecycleAndInvalidation() throws {
         launchOffline("notes-summary-deterministic")
         openShellBrowser()
