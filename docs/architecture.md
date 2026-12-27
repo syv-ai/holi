@@ -1007,8 +1007,8 @@ never asks for the person. See
   notification daemon in that same PID namespace; see
   [native banner ownership](adr/0005-linux-native-banner-window-ownership.md).
 - **Claude sign-in acceptance** can explicitly allow the pinned foreground login
-  process to reach only api.anthropic.com:443 through the
-  [test runner's scoped connection](adr/0096-claude-sign-in-connectivity.md).
+  process to reach only api.anthropic.com:443 and platform.claude.com:443 through the
+  [test runner's scoped connection](adr/0097-claude-sign-in-hosts.md).
 - **Authorization is GitHub's**, at push time. Holi performs no permission checks of its
   own: a check running on the machine of the person it restricts is not a boundary.
 - **The agent's trust boundary is repo access.** Members are trusted colleagues. A

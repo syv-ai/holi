@@ -924,7 +924,7 @@ export async function runProductionAppAcceptance({
         await loginProxy.close()
         receipt.claudeLoginProxy = loginProxy.receipt
         if (!receipt.claudeLoginProxy.accepted)
-          throw new Error('No verified Claude login connection to api.anthropic.com')
+          throw new Error('No verified Claude sign-in connection')
       }
       await navigationDelay?.close()
     } catch (error) {
