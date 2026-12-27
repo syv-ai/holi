@@ -726,9 +726,9 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     lastActionOrder = receipt.stages.at(-1).actionAfter.order
     seen.add(key)
   }
-  if (evidence.cancelled === true) {
+  if (evidence.cancelled === true || evidence.readiness !== undefined) {
     if (
-      receipts.length !== 0 ||
+      (evidence.cancelled === true && receipts.length !== 0) ||
       !Array.isArray(evidence.readiness) ||
       evidence.readiness.length !== 2 ||
       evidence.readiness.some((stage, index) => {
@@ -754,13 +754,21 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
           presentation.epoch <= (prior?.presentation.epoch ?? 0) ||
           !Number.isSafeInteger(main.epoch) ||
           main.epoch <= (prior?.mainPresentation.epoch ?? 0) ||
+          (terminalByEpoch.has(main.epoch) &&
+            terminalByEpoch.get(main.epoch) !== main.terminalId) ||
           stage.displayedTerminalId !== owner.terminalId ||
           stage.selectedSessionId !== owner.sessionId
         )
       })
     )
-      throw new Error('Cancellation did not observe both committed native owners')
-  } else if (seen.size !== expected.size) throw new Error('Missing vault navigation receipt')
+      throw new Error(
+        evidence.cancelled === true
+          ? 'Cancellation did not observe both committed native owners'
+          : 'Incomplete committed vault navigation evidence for readiness',
+      )
+  }
+  if (evidence.cancelled !== true && seen.size !== expected.size)
+    throw new Error('Missing vault navigation receipt')
   const cleanup = evidence.cleanup
   if (
     !cleanup ||

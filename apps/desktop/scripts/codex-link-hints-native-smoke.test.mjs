@@ -1784,6 +1784,20 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
   const earlier = receipt.stages[0].mainPresentation
   validateVaultNavigationReceipts(withUnusedReplay({ ...earlier, live: false, queries: [] }))
   validateVaultNavigationReceipts(withUnusedReplay({ attachmentEpoch: replay.attachmentEpoch + 1 }))
+  const { readiness } = navigationCancellation()
+  for (const [index, stage] of readiness.entries()) {
+    stage.mainPresentation.epoch = index + 1
+    stage.mainPresentation.leaseId = 'presentation-' + (index + 1)
+  }
+  const readyReport = withUnusedReplay({ epoch: 2, leaseId: 'presentation-2' })
+  readyReport.readiness = readiness
+  validateVaultNavigationReceipts(JSON.parse(JSON.stringify(readyReport)))
+  const conflict = withUnusedReplay({ epoch: 1, leaseId: 'presentation-1' })
+  conflict.readiness = readiness
+  assert.throws(
+    () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(conflict))),
+    /Incomplete committed vault navigation evidence/,
+  )
   const rendererEpoch = receipt.stages[0].presentation.epoch
   validateVaultNavigationReceipts(
     withUnusedReplay({ epoch: rendererEpoch, leaseId: `presentation-${rendererEpoch}` }),
