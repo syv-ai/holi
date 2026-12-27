@@ -1186,6 +1186,31 @@ const setAdmissionHistory = (evidence, history) => {
 }
 
 for (const scenario of ['navigation', 'cancellation']) {
+  test('checks historical replay order at admission for ' + scenario, () => {
+    const validate = (replay) => {
+      const evidence = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+      setAdmissionHistory(evidence, [
+        {
+          id: earlierTerminal,
+          data: '\x1b[3;9R',
+          protocol: { kind: 'cursor-position', replay: 4, queryIndex: 0 },
+        },
+        { id: earlierTerminal, data: 'input' },
+        { id: earlierTerminal, data: 'more', protocol: null },
+        {
+          id: earlierTerminal,
+          data: '\x1b[O',
+          protocol: { kind: 'focus-out', replay, queryIndex: null },
+        },
+      ])
+      validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
+    }
+    validate(7)
+    for (const replay of [4, 3]) {
+      assert.throws(() => validate(replay), /Missing immutable pre-navigation input history/)
+    }
+  })
+
   test('checks historical write metadata at admission for ' + scenario, () => {
     const evidence = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     const replay = (fields) => {

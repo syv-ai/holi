@@ -404,9 +404,9 @@ function validCursorPosition(reply) {
   )
 }
 
-function validAdmissionProtocol({ protocol, data }) {
+function validAdmissionProtocol({ protocol, data }, previousReplay) {
   if (protocol === undefined || protocol === null) return true
-  if (!Number.isSafeInteger(protocol.replay) || protocol.replay < 0) return false
+  if (!Number.isSafeInteger(protocol.replay) || protocol.replay <= previousReplay) return false
   if (protocol.kind === 'focus-out') return protocol.queryIndex === null && data === '\x1b[O'
   return (
     protocol.kind === 'cursor-position' &&
@@ -510,27 +510,29 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     ...(adapter?.identity?.(owner) ?? {}),
   })
   const admissionWrites = evidence.writesAtAdmission
-  if (
-    !Array.isArray(admissionWrites) ||
-    admissionWrites.some(
-      (write) =>
-        !validTerminal(write?.id) ||
-        (adapter?.validAdmissionWrite && !adapter.validAdmissionWrite(write)) ||
-        (Object.hasOwn(write, 'remote') && !remotes.includes(write.remote)) ||
-        (Object.hasOwn(write, 'applied') && typeof write.applied !== 'boolean') ||
-        (Object.hasOwn(write, 'presentationEpoch') &&
-          (!Number.isSafeInteger(write.presentationEpoch) || write.presentationEpoch <= 0)) ||
-        (Object.hasOwn(write, 'sessionId') &&
-          (typeof write.sessionId !== 'string' || !fixtureSessionId.test(write.sessionId))) ||
-        typeof write.data !== 'string' ||
-        write.data.length > 65536 ||
-        !validAdmissionProtocol(write) ||
-        firstOwners.some(
-          (owner) => owner.sessionId === write.sessionId || owner.terminalId === write.id,
-        ),
-    )
-  )
+  if (!Array.isArray(admissionWrites))
     throw new Error('Missing immutable pre-navigation input history')
+  let previousReplay = -1
+  for (const write of admissionWrites) {
+    if (
+      !validTerminal(write?.id) ||
+      (adapter?.validAdmissionWrite && !adapter.validAdmissionWrite(write)) ||
+      (Object.hasOwn(write, 'remote') && !remotes.includes(write.remote)) ||
+      (Object.hasOwn(write, 'applied') && typeof write.applied !== 'boolean') ||
+      (Object.hasOwn(write, 'presentationEpoch') &&
+        (!Number.isSafeInteger(write.presentationEpoch) || write.presentationEpoch <= 0)) ||
+      (Object.hasOwn(write, 'sessionId') &&
+        (typeof write.sessionId !== 'string' || !fixtureSessionId.test(write.sessionId))) ||
+      typeof write.data !== 'string' ||
+      write.data.length > 65536 ||
+      !validAdmissionProtocol(write, previousReplay) ||
+      firstOwners.some(
+        (owner) => owner.sessionId === write.sessionId || owner.terminalId === write.id,
+      )
+    )
+      throw new Error('Missing immutable pre-navigation input history')
+    previousReplay = write.protocol?.replay ?? previousReplay
+  }
   let allWrites = admissionWrites
   const terminalByEpoch = new Map()
   const presentationByRendererEpoch = new Map()
