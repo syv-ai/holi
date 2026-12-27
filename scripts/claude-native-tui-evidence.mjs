@@ -134,6 +134,9 @@ function validFixture(fixture) {
     fixture.workspaceConsent?.confirmed !== true ||
     fixture.workspaceConsent?.apiKeyPromptObserved !== true ||
     fixture.workspaceConsent?.apiKeyApproved !== true ||
+    (Object.hasOwn(fixture, 'decisionNeeded') &&
+      (fixture.decisionNeeded?.kind !== 'native-api-key-consent' ||
+        fixture.decisionNeeded.approved !== true)) ||
     fixture.workspaceConsent?.progressedBeyondApiKeyConsent !== true ||
     fixture.postConsent?.outcome !== 'verified' ||
     fixture.postConsent.stage !== 'complete' ||
