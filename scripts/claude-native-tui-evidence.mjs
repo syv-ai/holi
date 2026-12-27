@@ -118,6 +118,8 @@ function validFixture(fixture) {
   const checkpoints = fixture?.ownership?.checkpoints
   if (
     !validProvenance(fixture?.provenance) ||
+    fixture.provenance.origin !==
+      'unverified; installed manifests and hashes do not establish registry integrity' ||
     fixture.source?.dirty !== false ||
     typeof fixture.source?.commit !== 'string' ||
     !/^[a-f0-9]{40}$/.test(fixture.source.commit) ||

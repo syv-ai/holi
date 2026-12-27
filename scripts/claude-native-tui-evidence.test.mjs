@@ -614,6 +614,20 @@ for (const field of ['terminal', 'origin']) {
   })
 }
 
+test('matching origin claims cannot upgrade historical registry evidence', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  fixture.provenance.origin = 'verified by npm'
+  const receipts = captures.map((capture) =>
+    captureNativeTuiEvidence({
+      ...capture,
+      provenance: fixture.provenance,
+      bytes: output.subarray(0, capture.bytes),
+    }),
+  )
+  for (const receipt of receipts) assert.equal(admit(receipt, fixture).admitted, false)
+  assert.equal(validateNativeTuiEvidenceSequence(receipts, fixture).valid, false)
+})
+
 test('rejects consistently malformed provenance rather than accepting matching claims', () => {
   for (const change of [
     { version: '2.1.318', observedVersion: '2.1.318 (Claude Code)' },
