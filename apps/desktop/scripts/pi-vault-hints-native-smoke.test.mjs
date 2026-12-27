@@ -321,6 +321,15 @@ for (const scenario of ['navigation', 'cancellation']) {
     ['non-string argument', [null]],
     ['duplicate model', ['--model', 'openai/fixture-model-two']],
     ['duplicate session', ['--session-id', '12345678-1234-4234-8234-123456789aff']],
+    ...[
+      ['--no-session'],
+      ['--session', 'somewhere'],
+      ['--fork', 'somewhere'],
+      ['--resume'],
+      ['-r'],
+      ['--continue'],
+      ['-c'],
+    ].map((extra) => [`conflicting ${extra[0]} selector`, extra]),
   ]) {
     test(`rejects a ${problem} in Pi launch arguments during ${scenario}`, () => {
       const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
@@ -333,6 +342,40 @@ for (const scenario of ['navigation', 'cancellation']) {
       )
     })
   }
+
+  test(`rejects a required Pi launch option consumed as a value during ${scenario}`, () => {
+    const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const serialized = JSON.stringify(report, (key, value) => {
+      if (key !== 'argv') return value
+      const sessionOption = value.indexOf('--session-id')
+      return [...value.slice(0, sessionOption), '--name', ...value.slice(sessionOption)]
+    })
+    assert.throws(
+      () => validateVaultNavigationReceipts(JSON.parse(serialized)),
+      /Missing distinct retained native owners/,
+    )
+  })
+
+  test(`rejects required Pi launch options after the terminator during ${scenario}`, () => {
+    const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const serialized = JSON.stringify(report, (key, value) =>
+      key === 'argv' ? ['--', ...value] : value,
+    )
+    assert.throws(
+      () => validateVaultNavigationReceipts(JSON.parse(serialized)),
+      /Missing distinct retained native owners/,
+    )
+  })
+
+  test(`allows Pi launch option values and positional text during ${scenario}`, () => {
+    const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const serialized = JSON.stringify(report, (key, value) =>
+      key === 'argv'
+        ? [...value, '--name', '--resume', 'ordinary text', '--', '--no-session']
+        : value,
+    )
+    validateVaultNavigationReceipts(JSON.parse(serialized))
+  })
 
   test(`requires a sibling probe directory during ${scenario}`, () => {
     const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
