@@ -196,7 +196,7 @@ so checking for it first reduces duplicate risk. An explicit retry can still dup
 send whose outcome was unknown.
 
 **A lost schedule.** A schedule file that cannot be read is set aside under a
-timestamped name (`google-scheduled-sends.json.unreadable-<time>`, each kept) and the
+timestamped name (`google-scheduled-sends.json.unreadable-<time>-<random id>`, each kept) and the
 schedule starts empty. Nothing is sent from it. Holi says once that the schedule was
 lost and that the drafts are still in Gmail Drafts, as a toast if the renderer is
 listening at that moment and as a desktop notification if no Holi window has the focus;
