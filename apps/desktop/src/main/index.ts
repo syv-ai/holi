@@ -1267,7 +1267,7 @@ async function main(): Promise<void> {
   installAppMenu(() => mainWindow)
 
   async function confirmQuit(): Promise<boolean> {
-    const questions = plugins.quitQuestions()
+    const questions = await plugins.quitQuestions()
     if (questions.length === 0) return true
     const options: Electron.MessageBoxOptions = {
       type: 'warning',

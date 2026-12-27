@@ -68,6 +68,29 @@ export const googleMain: MainPlugin = {
     const owner = await ownerPromise
     const { accounts, dataForSession, mailInvitations, mailAttention, mailLabels, scheduledSends } =
       owner
+    ctx.guardQuit(async () => {
+      try {
+        const pending = (await scheduledSends.list(ctx.remote)).filter(
+          (send) => send.state === 'scheduled',
+        )
+        if (ctx.activationSignal.aborted || pending.length === 0) return null
+        const next = pending[0]!
+        const date = new Intl.DateTimeFormat(undefined, {
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        }).format(next.sendAt)
+        return {
+          message: `You have ${pending.length} scheduled email${pending.length === 1 ? '' : 's'}.`,
+          detail: `Next send: ${date}. Holi must be open on this computer to send mail. If you quit, any emails due while Holi is closed will wait for your review.`,
+        }
+      } catch {
+        if (ctx.activationSignal.aborted) return null
+        return {
+          message: 'Holi could not read scheduled emails.',
+          detail: 'Scheduled emails won’t be sent while Holi is closed.',
+        }
+      }
+    })
     await owner.recoverMissed(ctx.remote)
     for (const connection of accounts.list(ctx.remote)) {
       const legacy = accounts.legacyConnection(ctx.remote, connection.sub)

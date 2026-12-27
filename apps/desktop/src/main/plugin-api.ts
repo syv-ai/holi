@@ -115,7 +115,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     window: BrowserWindow
     bundle: string
   }): AppFrameLease | null
-  guardQuit(check: () => QuitQuestion | null): () => void
+  guardQuit(check: () => QuitQuestion | null | Promise<QuitQuestion | null>): () => void
   route(path: string, route: BridgeRoute): () => void
   privateRoute(path: string, handler: PrivateRouteHandler): PrivateRouteLease
   binDir(): string
