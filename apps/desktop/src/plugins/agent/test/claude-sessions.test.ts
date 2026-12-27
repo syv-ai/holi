@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { ChildProcess, spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -44,6 +44,31 @@ const LIVE = {
 }
 
 const listing = (rows: unknown[]): string => JSON.stringify(rows, null, 2) + '\n'
+
+describe('Claude report-token launch settings', () => {
+  it('passes a private per-run settings file without placing the token on argv', async () => {
+    const token = 'b'.repeat(64)
+    let settingsPath = ''
+    const cli = createClaudeCli({
+      resolveBin: () => '/fake/claude',
+      run: async (_bin, args) => {
+        const index = args.indexOf('--settings')
+        settingsPath = args[index + 1]!
+        expect(JSON.parse(await readFile(settingsPath, 'utf8'))).toEqual({
+          env: { HOLI_REPORT_TOKEN: token },
+        })
+        expect((await stat(settingsPath)).mode & 0o777).toBe(0o600)
+        expect(args.join(' ')).not.toContain(token)
+        return 'backgrounded · 1234abcd\n'
+      },
+    })
+    await expect(cli.startBg(target, { prompt: 'go', reportToken: token })).resolves.toMatchObject({
+      ok: true,
+      id: '1234abcd',
+    })
+    await expect(readFile(settingsPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
 
 describe('attributed Claude Code 2.1.319 fixture consumers', () => {
   it('exercises launch output, status fields, and consumed CLI argv', async () => {

@@ -13,9 +13,12 @@ const PARENT_SESSION_ENV = [
 
 export function buildPiEnv(
   base: NodeJS.ProcessEnv,
-  opts: { binDir?: string | null; job?: string } = {},
+  opts: { binDir?: string | null; job?: string; reportToken?: string } = {},
 ): Record<string, string> {
-  const env = buildAgentEnv(base, opts)
+  const { reportToken, ...agentOpts } = opts
+  const env = buildAgentEnv(base, agentOpts)
   for (const key of PARENT_SESSION_ENV) delete env[key]
+  delete env.HOLI_REPORT_TOKEN
+  if (reportToken !== undefined) env.HOLI_REPORT_TOKEN = reportToken
   return env
 }
