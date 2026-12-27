@@ -337,9 +337,7 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
       pendingSubmit = prompt ? 'submit-second-session-prompt' : 'submit-native-resume'
       continue
     }
-    if (input.action === 'submit-second-session-prompt' || input.action === 'submit-native-resume')
-      return false
-    if (!requiredInputs.some(({ action }) => action === input.action)) {
+    if (input.action === 'terminal-readiness') {
       if (index && index < requiredInputs.length) return false
       continue
     }
