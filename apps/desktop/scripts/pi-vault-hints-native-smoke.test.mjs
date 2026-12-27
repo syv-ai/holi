@@ -612,6 +612,24 @@ test('checks recorded attachment liveness without requiring it in older reports'
   }
 })
 
+test('requires the next safe attachment epoch for a delayed attachment', () => {
+  const report = navigationEvidence()
+  const { stages, delayedAttachment } = report.receipts[0]
+  const { mainPresentation, commit, actionBefore, actionAfter } = stages[0]
+  const validate = (initial, delayed) => {
+    for (const binding of [mainPresentation, commit, actionBefore, actionAfter]) {
+      binding.attachmentEpoch = initial
+    }
+    delayedAttachment.attachmentEpoch = delayed
+    validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  }
+  const max = Number.MAX_SAFE_INTEGER
+  const missing = /Missing delayed native attachment or renderer recovery evidence/
+  validate(max - 1, max)
+  assert.throws(() => validate(max - 2, max), missing)
+  assert.throws(() => validate(max, max + 1), missing)
+})
+
 test('binds each delayed attachment ID to the original presentation', () => {
   const report = navigationEvidence()
   const validate = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))

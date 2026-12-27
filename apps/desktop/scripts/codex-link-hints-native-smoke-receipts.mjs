@@ -733,6 +733,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
         (field) => delayed[field] !== initial[field],
       ) ||
       delayed.leaseId !== `presentation-${initial.epoch}` ||
+      !Number.isSafeInteger(delayed.attachmentEpoch) ||
       delayed.attachmentEpoch !== initial.attachmentEpoch + 1 ||
       !sameJson(delayed.physicalIds, firstOwners[0].physicalIds) ||
       (Object.hasOwn(delayed, 'live') && delayed.live !== true) ||
