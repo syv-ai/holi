@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { validNative } from './native-process-identity.mjs'
+import { validFixtureTerminalId, validNative } from './native-process-identity.mjs'
 
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
@@ -48,6 +48,7 @@ export function validatePointerActivationReceipts(
       !validNative(native) ||
       typeof receipt.terminalId !== 'string' ||
       !receipt.terminalId.trim() ||
+      (provider === 'codex' && !validFixtureTerminalId(receipt.terminalId)) ||
       receipt.terminalId !== first.terminalId ||
       receipt.sessionId !== first.sessionId ||
       receipt.account !== account ||

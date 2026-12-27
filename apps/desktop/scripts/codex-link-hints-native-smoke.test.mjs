@@ -166,7 +166,11 @@ test('requires a nonblank string terminal ID even when all account stages agree'
   }
 })
 
-const pointerMatrix = (identity = {}, terminalId = 'terminal-1', sessionId = 'p0123456789ab') =>
+const pointerMatrix = (
+  identity = {},
+  terminalId = 'codex-b051100a-7b6e-4d38-9520-123456789abc',
+  sessionId = 'p0123456789ab',
+) =>
   ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => {
       const native = {
@@ -245,15 +249,29 @@ for (const launchedFor of [null, 'pabcdef012345']) {
 
 test('rejects a terminal switch between pointer cases', () => {
   const receipts = pointerMatrix()
-  receipts[2] = pointerMatrix({}, 'another-terminal')[2]
+  const alternate = pointerMatrix({}, 'codex-12345678-1234-4234-8234-123456789abc')
+  validatePointerActivationReceipts(JSON.parse(JSON.stringify(alternate.toReversed())))
+  receipts[2] = alternate[2]
   assert.throws(() => validatePointerActivationReceipts(receipts))
 })
 
 test('rejects a session switch between pointer cases', () => {
   const receipts = pointerMatrix()
-  receipts[1] = pointerMatrix({}, 'terminal-1', 'pabcdef123456')[1]
+  receipts[1] = pointerMatrix({}, undefined, 'pabcdef123456')[1]
   assert.throws(() => validatePointerActivationReceipts(receipts))
 })
+
+for (const terminalId of [
+  'other-terminal',
+  ' codex-b051100a-7b6e-4d38-9520-123456789abc ',
+  'codex-b051100a-7b6e-1d38-9520-123456789abc',
+  'codex-b051100a-7b6e-4d38-7520-123456789abc',
+]) {
+  test(`rejects a consistent non-fixture pointer terminal: ${terminalId}`, () => {
+    const receipts = pointerMatrix({}, terminalId)
+    assert.throws(() => validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts))))
+  })
+}
 
 for (const terminalId of ['  ', 42]) {
   test(`rejects pointer terminal ${JSON.stringify(terminalId)} even without prior input`, () => {
@@ -444,7 +462,7 @@ test('rejects incomplete or unsafe pointer activation evidence', () => {
     (r) => (r[0].activations[1].callbackCount = 2),
     (r) => (r[0].activations[1].opened = []),
     (r) => (r[0].activations[0].opened = ['https://example.invalid/fixture']),
-    (r) => (r[0].activations[0].writes = [{ id: 'terminal-1', data: 'leak' }]),
+    (r) => (r[0].activations[0].writes = [{ id: r[0].terminalId, data: 'leak' }]),
     (r) => (r[1].native.pid = 124),
     (r) => (r[0].native.alive = false),
     (r) => delete r[0].activations[0].bounds,
@@ -1372,7 +1390,7 @@ test('existing receipts accept actual random session identities rather than a le
   for (const receipt of accounts)
     for (const stage of receipt.stages) stage.sessionId = 'pabcdef012345'
   assert.doesNotThrow(() => validateAccountTransitionReceipts(accounts))
-  const pointers = pointerMatrix({}, 'terminal-1', 'pabcdef012345')
+  const pointers = pointerMatrix({}, undefined, 'pabcdef012345')
   assert.doesNotThrow(() => validatePointerActivationReceipts(pointers))
 })
 
