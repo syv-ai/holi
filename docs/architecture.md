@@ -904,9 +904,9 @@ is not used. The checks are on the path, before a call and again after an open o
 link that comes and goes between two of them is not seen. What a link costs depends on where it
 is: `.holi/holis` refuses the list and every call that starts from it; a Holi's folder,
 `holi.yaml` or `SOUL.md` lists that Holi as invalid with the reason; `MEMORY.md` or `memory`
-refuses that Holi's sends and runs, its page's Soul and Memory tabs, and each memory command or
-save that touches the linked path, with a typed fault of kind `linked` that names it, while a
-command that reaches only the other one still works; a single note that is a link is left out of
+refuses that Holi's sends and runs and each memory command or save that touches the
+linked path. Settings handles the soul, memory and topic list independently. A refusal
+names the affected path and leaves readable files available. A linked note is left out of
 the topic list and of `search`, and `recall` of it refuses. Removing a row removes the entry of
 `.holi/holis` it was listed from: for a link that is the link, and what it points to stays. The
 call says whether the row was a link, and main refuses when the entry is now the other kind. See

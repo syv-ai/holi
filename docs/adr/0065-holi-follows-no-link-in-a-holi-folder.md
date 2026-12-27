@@ -237,13 +237,13 @@ loses that: the commands, the page and a run refuse until a real file or folder 
 
 A Holi with a link at `SOUL.md`, at `holi.yaml` or at its folder shows as one with a broken
 `holi.yaml` does, with the path and the reason. A link in `.holi/holis` that was never a Holi
-shows the same way, until a person removes it. A Holi with a link at `MEMORY.md` or `memory` stays listed as approved, its
-sends and runs refuse and name the path, and its Soul and Memory tabs show that the files could
-not be read, since `holis.files` reads all three together.
+shows the same way, until a person removes it. A Holi with a link at `MEMORY.md` or
+`memory` stays listed as approved. Its sends and runs refuse and name the path. The
+Memory tab names the link and still shows the readable parts. The Soul tab remains
+available.
 
 With `.holi/holis` a link, main's refusal names the folder, but the Holis screen shows only that
-the Holis could not be read, with Retry: the renderer drops the refusal's text
-([issue 1475](https://github.com/syv-ai/holi/issues/1475)).
+the Holis could not be read, with Retry: the renderer drops the refusal's text.
 
 A topic is matched without case on every disk. Where the disk tells case apart,
 `remember --topic Prices` used to start a second note beside `prices.md` and now adds to

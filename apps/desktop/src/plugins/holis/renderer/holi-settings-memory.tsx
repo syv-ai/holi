@@ -14,6 +14,7 @@ import {
 import { memoryWords } from './agent-run-words'
 import { holiCap } from './holis-cap'
 import { failed, type HoliSummary } from './state'
+import { Button } from '@/components/ui/button'
 import { IconButton } from '@/composites/icon-button'
 import { Input } from '@/components/ui/input'
 import { useFiles } from './use-holi-files'
@@ -35,13 +36,15 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
   if (error && !typing) return <ReadError retry={retry} />
   const words = memoryWords(holi.agentRun)
   const lines = files.memoryIssue ? [] : memoryLines(files.memory)
+  const detached =
+    editing !== null && (files.memoryIssue !== undefined || editing.hash !== files.memoryHash)
   const today = memoryDate()
   const { text: loaded, dropped } = loadedMemory(files.memory, today)
   const count = loaded === '' ? 0 : loaded.split('\n').length - 1
   const bytes = new TextEncoder().encode(loaded).length
   const overBudget = dropped > 0
 
-  const write = (next: string, expected = files.memoryHash ?? '') => {
+  const write = (next: string, expected = files.memoryHash) => {
     if (remote === null || files.memoryIssue) return Promise.resolve(false)
     return holiCap.save(remote, { holi: holi.path, file: 'memory', text: next, expected }).then(
       (res) => {
@@ -78,17 +81,27 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
         <IconButton
           label="Remember something"
           size="icon-xs"
-          disabled={files.memoryIssue !== undefined}
+          disabled={files.memoryIssue !== undefined || adding !== null}
           onClick={() => setAdding('')}
         >
           <Plus />
         </IconButton>
       </div>
+      {detached && (
+        <div className="flex flex-col gap-2">
+          <span className="type-caption">Unsaved edit. Copy it before discarding.</span>
+          <Input aria-label="Edit fact" value={editing.text} readOnly />
+          <Button size="xs" variant="secondary" onClick={() => setEditing(null)}>
+            Discard edit
+          </Button>
+        </div>
+      )}
       {adding !== null && (
         <Input
           autoFocus
           aria-label="Something it should remember"
           placeholder="Something it should remember"
+          readOnly={!!files.memoryIssue}
           value={adding}
           onChange={(e) => setAdding(e.target.value)}
           onKeyDown={(e) => {
@@ -111,7 +124,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
           }}
         />
       )}
-      {lines.length === 0 && adding === null ? (
+      {files.memoryIssue ? null : lines.length === 0 && adding === null ? (
         <p className="py-6 text-center type-label">Nothing remembered yet</p>
       ) : (
         <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain">
@@ -123,7 +136,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
               <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-foreground/[0.06]">
                 <StickyNote className="size-3.5 text-muted-foreground" />
               </span>
-              {editing?.index === line.index ? (
+              {!detached && editing?.index === line.index ? (
                 <Input
                   autoFocus
                   aria-label="Edit fact"
@@ -182,7 +195,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
                   )}
                 </span>
               )}
-              {editing?.index !== line.index && (
+              {!detached && editing?.index !== line.index && (
                 <span className="flex shrink-0 gap-0.5 opacity-0 group-focus-within/fact:opacity-100 group-hover/fact:opacity-100">
                   <IconButton
                     label="Edit"
@@ -212,31 +225,37 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
           ))}
         </ul>
       )}
-      <div className="flex flex-col gap-1">
-        <div className="h-px overflow-hidden rounded-full bg-foreground/[0.08]">
-          <div
-            className={cn(
-              'h-full w-(--fill)',
-              overBudget
-                ? 'bg-destructive'
-                : count >= MEMORY_MAX_LINES * 0.8 || bytes >= MEMORY_MAX_BYTES * 0.8
-                  ? 'bg-amber-500 dark:bg-amber-400'
-                  : 'bg-foreground/40',
-            )}
-            style={
-              {
-                '--fill': `${Math.min(100, Math.max((count / MEMORY_MAX_LINES) * 100, (bytes / MEMORY_MAX_BYTES) * 100))}%`,
-              } as React.CSSProperties
-            }
-          />
+      {files.memoryIssue ? (
+        files.topics.length > 0 && (
+          <span className="type-caption">Topics: {files.topics.join(', ')}</span>
+        )
+      ) : (
+        <div className="flex flex-col gap-1">
+          <div className="h-px overflow-hidden rounded-full bg-foreground/[0.08]">
+            <div
+              className={cn(
+                'h-full w-(--fill)',
+                overBudget
+                  ? 'bg-destructive'
+                  : count >= MEMORY_MAX_LINES * 0.8 || bytes >= MEMORY_MAX_BYTES * 0.8
+                    ? 'bg-amber-500 dark:bg-amber-400'
+                    : 'bg-foreground/40',
+              )}
+              style={
+                {
+                  '--fill': `${Math.min(100, Math.max((count / MEMORY_MAX_LINES) * 100, (bytes / MEMORY_MAX_BYTES) * 100))}%`,
+                } as React.CSSProperties
+              }
+            />
+          </div>
+          <span className="type-caption tabular-nums">
+            {dropped > 0 ? `${dropped} lines not loading · ` : ''}
+            {count} / {MEMORY_MAX_LINES} lines · {bytes.toLocaleString()} /{' '}
+            {MEMORY_MAX_BYTES.toLocaleString()} bytes
+            {files.topics.length > 0 && ` · topics: ${files.topics.join(', ')}`}
+          </span>
         </div>
-        <span className="type-caption tabular-nums">
-          {dropped > 0 ? `${dropped} lines not loading · ` : ''}
-          {count} / {MEMORY_MAX_LINES} lines · {bytes.toLocaleString()} /{' '}
-          {MEMORY_MAX_BYTES.toLocaleString()} bytes
-          {files.topics.length > 0 && ` · topics: ${files.topics.join(', ')}`}
-        </span>
-      </div>
+      )}
     </div>
   )
 }

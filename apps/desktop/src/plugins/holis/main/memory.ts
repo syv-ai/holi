@@ -230,11 +230,7 @@ function assertWritable(topic: string | undefined): void {
   )
 }
 
-export interface HoliFileIssue {
-  path: string
-  message: string
-  next?: string
-}
+export type HoliFileIssue = Pick<HoliFileFault, 'path' | 'message' | 'kind'>
 
 export interface HoliFiles {
   soul: string
@@ -621,52 +617,29 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
   }
 
   async function readFiles(root: string, dir: string): Promise<HoliFiles> {
-    const read = async (path: string) => {
+    const read = async <T>(work: Promise<T>, fallback: T) => {
       try {
-        return { text: await readText(root, path) }
+        return { value: await work }
       } catch (error) {
         if (!(error instanceof HoliFileFault)) throw error
-        return {
-          text: null,
-          issue: {
-            path: error.path,
-            message: error.message,
-            ...(error.next === undefined ? {} : { next: error.next }),
-          },
-        }
+        const { path, message, kind } = error
+        return { value: fallback, issue: { path, message, kind } }
       }
     }
-    const [soul, memory, topics]: [
-      { text: string | null; issue?: HoliFileIssue },
-      { text: string | null; issue?: HoliFileIssue },
-      { names: string[]; issue?: HoliFileIssue },
-    ] = await Promise.all([
-      read(`${dir}/${SOUL_FILE}`),
-      read(`${dir}/${MEMORY_FILE}`),
-      memoryTopics(root, dir).then(
-        (names) => ({ names }),
-        (error: unknown) => {
-          if (!(error instanceof HoliFileFault)) throw error
-          return {
-            names: [],
-            issue: {
-              path: error.path,
-              message: error.message,
-              ...(error.next === undefined ? {} : { next: error.next }),
-            },
-          }
-        },
-      ),
+    const [soul, memory, topics] = await Promise.all([
+      read(readText(root, `${dir}/${SOUL_FILE}`), ''),
+      read(readText(root, `${dir}/${MEMORY_FILE}`), ''),
+      read(memoryTopics(root, dir), []),
     ])
     return {
-      soul: soul.text ?? '',
-      soulHash: soul.text === null ? '' : hashOf(soul.text),
-      ...(soul.issue === undefined ? {} : { soulIssue: soul.issue }),
-      memory: memory.text ?? '',
-      memoryHash: memory.text === null ? '' : hashOf(memory.text),
-      ...(memory.issue === undefined ? {} : { memoryIssue: memory.issue }),
-      topics: topics.names,
-      ...(topics.issue === undefined ? {} : { topicsIssue: topics.issue }),
+      soul: soul.value,
+      soulHash: soul.issue ? '' : hashOf(soul.value),
+      ...(soul.issue && { soulIssue: soul.issue }),
+      memory: memory.value,
+      memoryHash: memory.issue ? '' : hashOf(memory.value),
+      ...(memory.issue && { memoryIssue: memory.issue }),
+      topics: topics.value,
+      ...(topics.issue && { topicsIssue: topics.issue }),
     }
   }
 

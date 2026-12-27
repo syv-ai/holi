@@ -238,9 +238,8 @@ Known limits:
 - The exclusive copy and the exclusive create were tried on macOS only. Node documents both flags
   for every platform it runs on.
 - `remember`, `revise`, `forget`, `recall` and `search` refuse a `MEMORY.md` or a topic note over
-  the limit and name it, and so do `holis.files` and `holis.save` for `SOUL.md` and `MEMORY.md`.
-  Only a person can shorten such a file, in the vault. The Holi's Soul and Memory tabs show that
-  the files could not be read, without the reason, since the renderer drops the refusal's text.
+  the limit and name it. `holis.save` also refuses an oversized soul or memory.
+  Settings names the file and shows how to repair it in the vault.
 - A topic note has no archive of its own: once it is full, `remember --topic` refuses with kind
   `full` and the fact has to go under another topic.
 - A `MEMORY.md` with a dated line that fits no archive refuses every `remember` that has to move

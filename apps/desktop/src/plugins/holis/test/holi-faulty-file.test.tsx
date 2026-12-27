@@ -2,12 +2,7 @@ import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore, useAtomValue } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
-import {
-  activeRemoteAtom,
-  appModeAtom,
-  openDocumentRequestAtom,
-  openTabDescriptorsAtom,
-} from '@/plugin-api'
+import { activeRemoteAtom, appModeAtom, openTabDescriptorsAtom } from '@/plugin-api'
 import { General } from '../renderer/holi-settings-general'
 import { Memory } from '../renderer/holi-settings-memory'
 import { Soul } from '../renderer/holi-settings-soul'
@@ -187,7 +182,7 @@ test('a typed soul stays when its file cannot be read again', async () => {
   expect(screen.getByRole('alert')).toBeVisible()
 })
 
-test('a soul refusal names and opens the refused file for recovery', async () => {
+test('a soul refusal allows repair without closing the settings editors', async () => {
   const user = userEvent.setup()
   cap.files.mockResolvedValue({
     ...FILES,
@@ -196,13 +191,66 @@ test('a soul refusal names and opens the refused file for recovery', async () =>
     soulIssue: {
       path: `${READ.dir}/SOUL.md`,
       message: 'SOUL.md is too large.',
-      next: 'Shorten it.',
+      kind: 'too-large',
     },
   })
-  const { store } = open(READ, Soul)
-  expect(await screen.findByRole('alert')).toHaveTextContent('Shorten it.')
-  await user.click(screen.getByRole('button', { name: 'Open file' }))
-  expect(store.get(openDocumentRequestAtom)).toMatchObject({ path: `${READ.dir}/SOUL.md` })
+  open(READ, Soul)
+  expect(await screen.findByRole('alert')).toHaveTextContent('SOUL.md is too large.')
+  expect(screen.queryByRole('button', { name: 'Open file' })).not.toBeInTheDocument()
+  cap.files.mockResolvedValue(FILES)
+  await user.click(screen.getByRole('button', { name: 'Check again' }))
+  expect(await screen.findByRole('textbox', { name: 'Soul' })).toHaveValue(FILES.soul)
+})
+
+test('a clean soul reloads the repaired file after a refusal', async () => {
+  const { readAgain } = open(READ, Soul)
+  await screen.findByRole('textbox', { name: 'Soul' })
+  cap.files.mockResolvedValue({
+    ...FILES,
+    soul: '',
+    soulHash: '',
+    soulIssue: {
+      kind: 'unreadable',
+      path: READ.dir + '/SOUL.md',
+      message: 'Could not read SOUL.md.',
+    },
+  })
+  await readAgain(READ)
+  expect(await screen.findByRole('alert')).toBeVisible()
+  cap.files.mockResolvedValue({ ...FILES, soul: 'Repaired.', soulHash: 'fixed' })
+  await readAgain(READ)
+  expect(field('Soul')).toHaveValue('Repaired.')
+  expect(cap.save).not.toHaveBeenCalled()
+})
+
+test('a pending fact survives a refusal and a repair that removes its line', async () => {
+  const user = userEvent.setup()
+  cap.files.mockResolvedValue({
+    ...FILES,
+    memory: '- 2026-12-01 · Prices in DKK.\n',
+    memoryHash: 'original',
+  })
+  const { readAgain } = open(READ, Memory)
+  await user.click(await screen.findByRole('button', { name: 'Edit' }))
+  const input = field('Edit fact')
+  await user.clear(input)
+  await user.type(input, 'Prices in EUR.')
+  cap.files.mockResolvedValue({
+    ...FILES,
+    memoryHash: '',
+    memoryIssue: {
+      kind: 'unreadable',
+      path: READ.dir + '/MEMORY.md',
+      message: 'Could not read MEMORY.md.',
+    },
+  })
+  await readAgain(READ)
+  expect(field('Edit fact')).toHaveValue('Prices in EUR.')
+  expect(field('Edit fact')).toHaveAttribute('readonly')
+  cap.files.mockResolvedValue(FILES)
+  await readAgain(READ)
+  expect(field('Edit fact')).toHaveValue('Prices in EUR.')
+  expect(cap.save).not.toHaveBeenCalled()
 })
 
 test('an unreadable memory does not expose an unsafe editor', async () => {
@@ -210,11 +258,45 @@ test('an unreadable memory does not expose an unsafe editor', async () => {
     ...FILES,
     memory: '',
     memoryHash: '',
-    memoryIssue: { path: `${READ.dir}/MEMORY.md`, message: 'MEMORY.md is unreadable.' },
+    memoryIssue: {
+      kind: 'unreadable',
+      path: `${READ.dir}/MEMORY.md`,
+      message: 'MEMORY.md is unreadable.',
+    },
   })
   open(READ, Memory)
   expect(await screen.findByRole('alert')).toHaveTextContent('MEMORY.md is unreadable.')
   expect(screen.getByRole('button', { name: 'Remember something' })).toBeDisabled()
+  expect(screen.queryByText('Nothing remembered yet')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Open file' })).not.toBeInTheDocument()
+})
+
+test('a readable memory stays editable when the soul and topics are refused', async () => {
+  const user = userEvent.setup()
+  cap.files.mockResolvedValue({
+    ...FILES,
+    soul: '',
+    soulHash: '',
+    soulIssue: { kind: 'too-large', path: READ.dir + '/SOUL.md', message: 'SOUL.md is too large.' },
+    topicsIssue: {
+      kind: 'linked',
+      path: READ.dir + '/memory',
+      message: 'The topics folder is linked.',
+    },
+  })
+  cap.save.mockResolvedValue({ ok: true, hash: 'new' })
+  open(READ, Memory)
+  expect(await screen.findByRole('alert')).toHaveTextContent('The topics folder is linked.')
+  await user.click(screen.getByRole('button', { name: 'Remember something' }))
+  await user.type(field('Something it should remember'), 'Prices in DKK{Enter}')
+  expect(cap.save).toHaveBeenCalledWith(
+    REMOTE,
+    expect.objectContaining({
+      file: 'memory',
+      expected: FILES.memoryHash,
+      text: expect.stringContaining('Prices in DKK'),
+    }),
+  )
 })
 
 test('a failed memory add keeps its draft', async () => {
