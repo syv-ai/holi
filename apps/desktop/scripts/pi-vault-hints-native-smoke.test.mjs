@@ -329,6 +329,25 @@ const navigationCancellation = () => {
 }
 
 for (const scenario of ['navigation', 'cancellation']) {
+  test(`requires UUIDv4 Pi terminal IDs during ${scenario}`, () => {
+    const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const [, second] = report.owners ?? report.receipts[0].stages[0].owners
+    const validate = (uuid) => {
+      const id = 'pi-0123456789ab:codex-' + uuid
+      const serialized = JSON.stringify(report).replaceAll(second.terminalId, id)
+      validateVaultNavigationReceipts(JSON.parse(serialized))
+    }
+    for (const variant of ['8', '9', 'a', 'B']) {
+      validate('abcdef01-2345-4678-' + variant + 'ABC-def012345678')
+    }
+    for (const invalid of [
+      'abcdef01-2345-1678-8abc-def012345678',
+      'abcdef01-2345-4678-cabc-def012345678',
+    ]) {
+      assert.throws(() => validate(invalid), /Missing distinct retained native owners/, invalid)
+    }
+  })
+
   test(`requires distinct UUIDv4 Pi conversations during ${scenario}`, () => {
     const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     const [first, second] = report.owners ?? report.receipts[0].stages[0].owners
@@ -1350,7 +1369,13 @@ for (const scenario of ['navigation', 'cancellation']) {
     setAdmissionHistory(evidence, [write])
     const replay = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
     replay()
-    for (const id of ['invalid', 'codex-12345678-1234-4234-8234-123456789abc', [earlierTerminal]]) {
+    for (const id of [
+      'invalid',
+      'codex-12345678-1234-4234-8234-123456789abc',
+      [earlierTerminal],
+      earlierTerminal.replace('-4234-', '-1234-'),
+      earlierTerminal.replace('-8234-', '-c234-'),
+    ]) {
       write.id = id
       assert.throws(replay, /Missing immutable pre-navigation input history/)
     }
