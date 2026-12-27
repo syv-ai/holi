@@ -369,6 +369,11 @@ test('accepts a wrapped pointer target at revision zero', () => {
 
 for (const token of [
   '   ',
+  '00:1:1:1:31:https://example.invalid/fixture',
+  '8:01:1:1:31:https://example.invalid/fixture',
+  '8:1:01:1:31:https://example.invalid/fixture',
+  '8:1:1:01:31:https://example.invalid/fixture',
+  '8:1:1:1:031:https://example.invalid/fixture',
   '0:0:1:1:31:https://example.invalid/fixture',
   '8:1:0:1:31:https://example.invalid/fixture',
   '8:1:1:2:0:https://example.invalid/fixture',

@@ -9,7 +9,9 @@ function validTargetToken(token) {
   if (typeof token !== 'string') return false
   const match = /^(\d+):(\d+):(\d+):(\d+):(\d+):([\s\S]*)$/.exec(token)
   if (!match || match[6] !== url) return false
-  const [revision, startY, startX, endY, endX] = match.slice(1, 6).map(Number)
+  const fields = match.slice(1, 6)
+  if (fields.some((field) => field.length > 1 && field.startsWith('0'))) return false
+  const [revision, startY, startX, endY, endX] = fields.map(Number)
   return (
     Number.isSafeInteger(revision) &&
     [startY, startX, endY, endX].every((value) => Number.isSafeInteger(value) && value > 0) &&
