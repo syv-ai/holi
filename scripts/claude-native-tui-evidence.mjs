@@ -438,6 +438,8 @@ function validFixture(fixture) {
     checkpointStages.some((expected, index) => !validCheckpoint(checkpoints[index], expected)) ||
     !positive(fixture.output?.bytes) ||
     fixture.output.bytes > maximumBytes ||
+    (Object.hasOwn(fixture.output, 'artifact') &&
+      fixture.output.artifact !== 'terminal-output.bin') ||
     !hash(fixture.output.sha256)
   )
     return false
