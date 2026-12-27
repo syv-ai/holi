@@ -300,6 +300,12 @@ for (const kind of ['foreground-supervisor', 'version', 'setup-consent']) {
 }
 
 for (const [scenario, order] of [
+  ['after two version probes', ['version', 'version', 'setup-consent', 'foreground-supervisor']],
+  ['between version probes', ['version', 'setup-consent', 'version', 'foreground-supervisor']],
+  [
+    'with a repeated probe after startup',
+    ['version', 'setup-consent', 'foreground-supervisor', 'version'],
+  ],
   ['without a version probe', ['setup-consent', 'foreground-supervisor']],
   ['before the version probe', ['setup-consent', 'version', 'foreground-supervisor']],
   ['after supervisor launch', ['version', 'foreground-supervisor', 'setup-consent']],
@@ -317,7 +323,7 @@ for (const [scenario, order] of [
         exit: { code: 0, signal: null },
       })),
     )
-    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+    assert.throws(() => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence))))
   })
 }
 
