@@ -497,7 +497,6 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
   let lastRendererEpoch = 0
   let lastMainEpoch = 0
   let lastAction
-  const heldIds = new Set()
   for (const receipt of receipts) {
     const key = `${receipt?.path}:${receipt?.theme}`
     const first = receipt?.stages?.[0]
@@ -729,8 +728,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     ]
     if (
       !delayed ||
-      !isNonemptyString(delayed.id) ||
-      heldIds.has(delayed.id) ||
+      delayed.id !== `held-${initial.epoch}` ||
       ['remote', 'sessionId', 'terminalId', 'epoch', 'leaseId'].some(
         (field) => delayed[field] !== initial[field],
       ) ||
@@ -793,7 +791,6 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       recovery.after.nativeBytes !== recovery.deliveries.at(-1)?.nativeBytes
     )
       throw new Error(`Missing delayed native attachment or renderer recovery evidence for ${key}`)
-    heldIds.add(delayed.id)
     lastRendererEpoch = previousEpoch
     lastMainEpoch = previousMainEpoch
     lastAction = receipt.stages.at(-1).actionAfter
