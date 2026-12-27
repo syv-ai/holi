@@ -211,8 +211,11 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
           needsYou: flagParam(p, 'needs-you'),
         }
       },
-      run: (ctx, { holi, job, text, needsYou }): Promise<HoliRun> =>
-        deps.holis.report(vaultOf(ctx), holi, job, text, needsYou),
+      run: (ctx, { holi, job, text, needsYou }): Promise<HoliRun> => {
+        const caller = (ctx as CapabilityContext & { caller?: { reportToken?: unknown } }).caller
+        const reportToken = typeof caller?.reportToken === 'string' ? caller.reportToken : undefined
+        return deps.holis.report(vaultOf(ctx), holi, job, text, needsYou, reportToken)
+      },
       text: () => 'reported',
     }),
 
