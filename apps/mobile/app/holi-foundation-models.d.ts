@@ -6,6 +6,7 @@ declare class HoliFoundationModels extends NSObject {
     callback: (event: string) => void,
   ): HoliFoundationModelsRequest
   static createTextSession(): HoliFoundationModelsTextSession
+  static createNoteSession(): HoliFoundationModelsNoteSession
 }
 declare class HoliFoundationModelsTextSession extends NSObject {
   startTextPromptCallback(
@@ -14,7 +15,19 @@ declare class HoliFoundationModelsTextSession extends NSObject {
   ): HoliFoundationModelsRequest
   dispose(): void
 }
+declare class HoliFoundationModelsNoteSession extends NSObject {
+  startNotePromptCallback(
+    prompt: string,
+    callback: (event: string) => void,
+  ): HoliFoundationModelsNoteRequest
+  dispose(): void
+}
 declare class HoliFoundationModelsRequest extends NSObject {
   readonly requestId: string
   cancel(): void
+}
+declare class HoliFoundationModelsNoteRequest extends NSObject {
+  readonly requestId: string
+  cancel(): void
+  respondTool(toolId: string, result: string): void
 }
