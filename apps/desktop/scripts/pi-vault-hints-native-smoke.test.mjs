@@ -315,6 +315,24 @@ const navigationCancellation = () => {
 }
 
 for (const scenario of ['navigation', 'cancellation']) {
+  test(`requires a sibling probe directory during ${scenario}`, () => {
+    const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const serialized = JSON.stringify(report, (key, value) =>
+      key === 'stateDirectory' ? '/pty-state-1-root' + value : value,
+    )
+    validateVaultNavigationReceipts(JSON.parse(serialized))
+    const wrongParent = JSON.stringify(report, (key, value) => {
+      if (key !== 'stateDirectory') return value
+      return value.endsWith('/probe-state-1')
+        ? '/probe-state-1-root' + value.replace('/probe-state-1', '/pty-state-1')
+        : '/pty-state-1-root' + value
+    })
+    assert.throws(
+      () => validateVaultNavigationReceipts(JSON.parse(wrongParent)),
+      /Missing distinct retained native owners/,
+    )
+  })
+
   test(`requires a containment probe array during ${scenario}`, () => {
     const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     for (const invalid of [

@@ -77,7 +77,7 @@ const adapter = {
       probe.nativePid !== physical.nativePid &&
       probe.receipt?.drained === true &&
       probe.failure === null &&
-      probe.stateDirectory === physical.stateDirectory.replace('/pty-state-1', '/probe-state-1'),
+      probe.stateDirectory === physical.stateDirectory.replace(/pty-state-1$/, 'probe-state-1'),
     )
   },
   validPresentation: (presentation, path) =>
