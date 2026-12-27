@@ -459,6 +459,22 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
     )
   }
   const [cursor] = replay.queries
+  const secondQuery = (firstReply, consumed) =>
+    JSON.parse(serialized, (key, value) => {
+      if (key === 'queries') return [{ ...cursor, reply: firstReply }, cursor]
+      if (value?.protocol?.kind === 'cursor-position') value.protocol.queryIndex = 1
+      if (consumed && value?.protocol?.kind === 'focus-out') {
+        value.data = firstReply
+        value.protocol = { replay: 0, kind: 'cursor-position', queryIndex: 0 }
+      }
+      return value
+    })
+  validateVaultNavigationReceipts(secondQuery('\x1b[2;2R', false))
+  validateVaultNavigationReceipts(secondQuery(cursor.reply, true))
+  assert.throws(
+    () => validateVaultNavigationReceipts(secondQuery(cursor.reply, false)),
+    /Incomplete committed vault navigation evidence/,
+  )
   const withUnusedReplay = (fields) => {
     const report = JSON.parse(serialized)
     report.receipts
