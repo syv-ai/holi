@@ -251,6 +251,24 @@ describe('the app store', () => {
     },
   )
 
+  it('refuses to create apps in protected or noncanonical vault locations', async () => {
+    for (const path of [
+      '.git/New.app',
+      'node_modules/New.app',
+      '.holi/New.app',
+      'Projects/Notes.app/New.app',
+      'Projects//New.app',
+      './New.app',
+    ]) {
+      await expect(call('apps.init', { path }, 'cli')).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+    }
+    await expect(access(join(root, '.holi/New.app/app.yaml'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+
   it.runIf(process.platform === 'win32')('inits an app named with backslashes', async () => {
     const result = await call('apps.init', { path: String.raw`Work\New.app` }, 'cli')
     expect(result).toMatchObject({ created: expect.arrayContaining(['Work/New.app/app.yaml']) })

@@ -100,6 +100,12 @@ describe('defuseTags', () => {
     expect(opens(defuseTags('<a.b>', ['a.b']), 'a\\.b')).toEqual([])
   })
 
+  it('defuses a tag with an invisible separator immediately after its opener', () => {
+    for (const separator of ['\u200B', '\u2060']) {
+      expect(defuseTags(`<${separator}/request>`, ['request'])).toBe('&lt;/request>')
+    }
+  })
+
   it('leaves long whitespace runs unchanged', () => {
     const spaced = `<${' '.repeat(200_000)}x`
     const many = '< \t/ '.repeat(40_000)
