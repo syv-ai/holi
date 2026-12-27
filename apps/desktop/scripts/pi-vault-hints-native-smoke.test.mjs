@@ -30,6 +30,8 @@ const navigationEvidence = () => {
             '--models',
             'openai/fixture-model,openai/fixture-model-two',
             ...isolationSwitches,
+            '--session-dir',
+            `/owned/pi-${index}/sessions`,
             '--session-id',
             `12345678-1234-4234-8234-123456789ab${index}`,
           ],
@@ -347,31 +349,41 @@ for (const scenario of ['navigation', 'cancellation']) {
     }
   })
 
-  test(`requires exactly one effective fixture Pi model list during ${scenario}`, () => {
-    const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
-    const [, second] = report.owners ?? report.receipts[0].stages[0].owners
-    const models = ['--models', 'openai/fixture-model,openai/fixture-model-two']
-    const validate = (...suffix) => {
-      const serialized = JSON.stringify(report, (key, value) => {
-        if (key !== 'argv' || !value.includes(second.pi.conversationId)) return value
-        const index = value.indexOf('--models')
-        return [...value.slice(0, index), ...value.slice(index + 2), ...suffix]
-      })
-      validateVaultNavigationReceipts(JSON.parse(serialized))
-    }
-    validate('--name', '--models', ...models, '--', '--models')
-    for (const suffix of [
-      [],
-      ['--models'],
-      ['--models', 'openai/fixture-model'],
-      [...models, ...models],
-      ['--models', 'other/model', ...models],
-      ['--name', ...models],
-      ['--', ...models],
-    ]) {
-      assert.throws(() => validate(...suffix), /Missing distinct retained native owners/)
-    }
-  })
+  for (const [label, flag, expected, wrong] of [
+    [
+      'model list',
+      '--models',
+      'openai/fixture-model,openai/fixture-model-two',
+      'openai/fixture-model',
+    ],
+    ['session directory', '--session-dir', '/owned/pi-1/sessions', '/owned/pi-0/sessions'],
+  ]) {
+    test(`requires exactly one effective fixture Pi ${label} during ${scenario}`, () => {
+      const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+      const [, second] = report.owners ?? report.receipts[0].stages[0].owners
+      const pair = [flag, expected]
+      const validate = (...suffix) => {
+        const serialized = JSON.stringify(report, (key, value) => {
+          if (key !== 'argv' || !value.includes(second.pi.conversationId)) return value
+          const index = value.indexOf(flag)
+          return [...value.slice(0, index), ...value.slice(index + 2), ...suffix]
+        })
+        validateVaultNavigationReceipts(JSON.parse(serialized))
+      }
+      validate('--name', flag, ...pair, '--', flag)
+      for (const suffix of [
+        [],
+        [flag],
+        [flag, wrong],
+        [...pair, ...pair],
+        [flag, wrong, ...pair],
+        ['--name', ...pair],
+        ['--', ...pair],
+      ]) {
+        assert.throws(() => validate(...suffix), /Missing distinct retained native owners/)
+      }
+    })
+  }
 
   for (const flag of isolationSwitches) {
     test(`requires an effective Pi isolation switch ${flag} during ${scenario}`, () => {
@@ -461,7 +473,9 @@ for (const scenario of ['navigation', 'cancellation']) {
     test(`rejects ${problem} Pi state directories during ${scenario}`, () => {
       const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
       const serialized = JSON.stringify(report, (key, value) =>
-        key === 'stateDirectory' ? value.replace('/pi-1/', '/' + directory + '/') : value,
+        key === 'stateDirectory' || value === '/owned/pi-1/sessions'
+          ? value.replace('/pi-1/', '/' + directory + '/')
+          : value,
       )
       assert.throws(
         () => validateVaultNavigationReceipts(JSON.parse(serialized)),
@@ -473,15 +487,18 @@ for (const scenario of ['navigation', 'cancellation']) {
   test(`requires a sibling probe directory during ${scenario}`, () => {
     const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     const serialized = JSON.stringify(report, (key, value) =>
-      key === 'stateDirectory' ? '/pty-state-1-root' + value : value,
+      key === 'stateDirectory' || (typeof value === 'string' && value.endsWith('/sessions'))
+        ? '/pty-state-1-root' + value
+        : value,
     )
     validateVaultNavigationReceipts(JSON.parse(serialized))
-    const wrongParent = JSON.stringify(report, (key, value) => {
-      if (key !== 'stateDirectory') return value
-      return value.endsWith('/probe-state-1')
-        ? '/probe-state-1-root' + value.replace('/probe-state-1', '/pty-state-1')
-        : '/pty-state-1-root' + value
-    })
+    const wrongParent = JSON.stringify(JSON.parse(serialized), (key, value) =>
+      key === 'stateDirectory' && value.endsWith('/probe-state-1')
+        ? value
+            .replace('/pty-state-1-root', '/probe-state-1-root')
+            .replace(/probe-state-1$/, 'pty-state-1')
+        : value,
+    )
     assert.throws(
       () => validateVaultNavigationReceipts(JSON.parse(wrongParent)),
       /Missing distinct retained native owners/,

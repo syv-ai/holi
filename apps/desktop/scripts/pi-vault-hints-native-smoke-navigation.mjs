@@ -31,7 +31,14 @@ const valueOptions = new Set([
   '-t',
   '-xt',
 ])
-const hasEffectiveLaunchOptions = (argv, model, sessionId) => {
+const hasEffectiveLaunchOptions = ({ argv, stateDirectory }, sessionId) => {
+  const requiredValues = new Map([
+    ['--model', 'openai/fixture-model'],
+    ['--models', 'openai/fixture-model,openai/fixture-model-two'],
+    ['--session-id', sessionId],
+    ['--session-dir', posix.join(posix.dirname(stateDirectory), 'sessions')],
+  ])
+  const seen = new Set()
   const missingIsolation = new Set([
     '--no-tools',
     '--no-extensions',
@@ -40,20 +47,14 @@ const hasEffectiveLaunchOptions = (argv, model, sessionId) => {
     '--no-context-files',
     '--no-mcp',
   ])
-  let hasModelList = false
-  let selectedModel
-  let selectedSession
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
     if (argument === '--') break
     missingIsolation.delete(argument)
-    if (argument === '--models') {
-      if (hasModelList || argv[index + 1] !== 'openai/fixture-model,openai/fixture-model-two')
-        return false
-      hasModelList = true
+    if (requiredValues.has(argument)) {
+      if (seen.has(argument) || argv[index + 1] !== requiredValues.get(argument)) return false
+      seen.add(argument)
     }
-    if (argument === '--model') selectedModel = argv[index + 1]
-    if (argument === '--session-id') selectedSession = argv[index + 1]
     if (
       ['--no-session', '--session', '--fork', '--resume', '-r', '--continue', '-c'].includes(
         argument,
@@ -62,12 +63,7 @@ const hasEffectiveLaunchOptions = (argv, model, sessionId) => {
       return false
     if (valueOptions.has(argument)) index += 1
   }
-  return (
-    hasModelList &&
-    missingIsolation.size === 0 &&
-    selectedModel === model &&
-    selectedSession === sessionId
-  )
+  return seen.size === requiredValues.size && missingIsolation.size === 0
 }
 const ready = (context) => {
   const native = context?.snapshot?.native
@@ -135,7 +131,7 @@ const adapter = {
       physical.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0')) &&
       physical.argv.filter((arg) => arg === '--model').length === 1 &&
       physical.argv.filter((arg) => arg === '--session-id').length === 1 &&
-      hasEffectiveLaunchOptions(physical.argv, 'openai/fixture-model', owner.pi?.conversationId) &&
+      hasEffectiveLaunchOptions(physical, owner.pi?.conversationId) &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
         owner.pi?.conversationId,
       ) &&
