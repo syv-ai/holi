@@ -53,22 +53,82 @@ const MARK = ['«redacted ', ' chars»'] as const
 const MARKED = new RegExp(`(${MARK[0]}\\d{1,9}${MARK[1]})`)
 const markOf = (secret: string): string => `${MARK[0]}${secret.length}${MARK[1]}`
 
-function redact(text: string, kept: (start: number, end: number) => boolean): string {
-  let offset = 0
+const PRIVATE_KEY_BLOCK =
+  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,16384}?-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/dg
+
+function redactPlain(
+  text: string,
+  offset: number,
+  kept: (start: number, end: number) => boolean,
+): string {
+  let at = 0
   return text
     .split(MARKED)
     .map((part, index) => {
-      const from = offset
-      offset += part.length
+      const from = at
+      at += part.length
       if (index % 2 === 1) return part
       return replaceSecrets(
         part,
-        (secret, start) =>
-          kept(from + start, from + start + secret.length) ? secret : markOf(withoutHidden(secret)),
+        (secret, start) => {
+          const original = text.slice(from + start, from + start + secret.length)
+          return kept(offset + from + start, offset + from + start + secret.length)
+            ? original
+            : markOf(withoutHidden(original))
+        },
         viewsOfHidden(part),
       )
     })
     .join('')
+}
+
+function redactKeyBlock(block: string): string {
+  const begin = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/
+  const end = /-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/
+  const parts = block.split(/(\r?\n)/)
+  const first = parts.findIndex((part) => part.includes('-----BEGIN')) / 2
+  const last = parts.findIndex((part) => part.includes('-----END')) / 2
+  return parts
+    .map((part, index) => {
+      if (index % 2 === 1) return part
+      const lineNumber = index / 2
+      const prefix = /^(- (?:~~)?\d{4}-\d{2}-\d{2} · )/.exec(part)?.[0] ?? ''
+      const body = part.slice(prefix.length)
+      if (lineNumber === first) {
+        const match = begin.exec(body)
+        if (match !== null) {
+          return (
+            prefix + body.slice(0, match.index) + markOf(withoutHidden(body.slice(match.index)))
+          )
+        }
+      }
+      if (lineNumber === last) {
+        const match = end.exec(body)
+        if (match !== null) {
+          const stop = match.index + match[0].length
+          return prefix + markOf(withoutHidden(body.slice(0, stop))) + body.slice(stop)
+        }
+      }
+      if (body !== '' && (prefix === '' || /^[A-Za-z0-9+/_=-]{20,}$/.test(body))) {
+        return prefix + markOf(withoutHidden(body))
+      }
+      return part
+    })
+    .join('')
+}
+
+function redact(text: string, kept: (start: number, end: number) => boolean): string {
+  let out = ''
+  let offset = 0
+  for (const match of text.matchAll(PRIVATE_KEY_BLOCK)) {
+    const start = match.index!
+    const block = match[0]
+    const end = start + block.length
+    out += redactPlain(text.slice(offset, start), offset, kept)
+    out += kept(start, end) ? block : redactKeyBlock(block)
+    offset = end
+  }
+  return out + redactPlain(text.slice(offset), offset, kept)
 }
 
 export function redactSecrets(text: string): string {
@@ -118,7 +178,7 @@ export function redactAddedLines(text: string, before: string): string {
 }
 
 function entryLine(fact: string, date: string, until?: string): string {
-  const text = redactSecrets(fact).replace(/\s+/g, ' ').trim()
+  const text = redactSecrets(fact.replace(/\s+/g, ' ').trim()).trim()
   if (text === '') throw new MemoryRuleError('the fact is empty')
   if (text.length > MEMORY_ENTRY_MAX) {
     throw new MemoryRuleError(`a fact is at most ${MEMORY_ENTRY_MAX} characters`)
@@ -180,7 +240,7 @@ export function loadedMemory(text: string, date: string): { text: string; droppe
 
 export interface MemoryAdd {
   text: string
-  outcome: 'held' | 'added' | 'replaced' | 'moved'
+  outcome: 'held' | 'added' | 'replaced' | 'moved' | 'ambiguous'
   until: string | undefined
 }
 
@@ -195,6 +255,9 @@ export function addMemoryEntry(text: string, entry: string, loadedOn?: string): 
   )
   const holds = (index: number): boolean =>
     index >= start && !gone(index) && (until === undefined || untilOf(list[index]!) === until)
+  if (same.length > 0 && /«redacted \d{1,9} chars»/.test(fact)) {
+    return { text: join(list), outcome: 'ambiguous', until }
+  }
   if (same.some(holds)) return { text: join(list), outcome: 'held', until }
   const dated = same.filter((index) => isMemoryFact(list[index]!))
   const kept = until === undefined ? dated.filter((index) => !gone(index)).at(-1) : undefined
