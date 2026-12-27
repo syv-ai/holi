@@ -437,6 +437,9 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       (write) =>
         !validTerminal(write?.id) ||
         (Object.hasOwn(write, 'remote') && !remotes.includes(write.remote)) ||
+        (Object.hasOwn(write, 'applied') && typeof write.applied !== 'boolean') ||
+        (Object.hasOwn(write, 'presentationEpoch') &&
+          (!Number.isSafeInteger(write.presentationEpoch) || write.presentationEpoch <= 0)) ||
         (Object.hasOwn(write, 'sessionId') &&
           (typeof write.sessionId !== 'string' || !fixtureSessionId.test(write.sessionId))) ||
         typeof write.data !== 'string' ||

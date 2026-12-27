@@ -924,6 +924,27 @@ const setAdmissionHistory = (evidence, history) => {
 }
 
 for (const scenario of ['navigation', 'cancellation']) {
+  test('checks historical write metadata at admission for ' + scenario, () => {
+    const evidence = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const replay = (fields) => {
+      setAdmissionHistory(evidence, [{ id: earlierTerminal, data: 'input', ...fields }])
+      validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
+    }
+    replay({})
+    replay({ presentationEpoch: 1 })
+    replay({ applied: false })
+    replay({ presentationEpoch: Number.MAX_SAFE_INTEGER, applied: true })
+    for (const presentationEpoch of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
+      assert.throws(
+        () => replay({ presentationEpoch }),
+        /Missing immutable pre-navigation input history/,
+      )
+    }
+    for (const applied of [0, 'false', null]) {
+      assert.throws(() => replay({ applied }), /Missing immutable pre-navigation input history/)
+    }
+  })
+
   test('checks historical vault remotes at admission for ' + scenario, () => {
     const evidence = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     const owners = evidence.owners ?? evidence.receipts[0].stages[0].owners
