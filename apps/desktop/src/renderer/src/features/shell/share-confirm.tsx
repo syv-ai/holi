@@ -20,17 +20,14 @@ export function ShareConfirm() {
   const folderSet = new Set(folderPaths)
   const entries = paths.map((path) => ({ path, folder: folderSet.has(path) }))
   const one = entries.length === 1
-  const destination =
-    display?.destination &&
-    !entries[0]?.folder &&
-    basename(display.destination) !== basename(paths[0]!)
-      ? basename(display.destination)
-      : null
+  const destination = display?.destination
 
   useEffect(() => {
     if (pending !== null && pending.remote !== remote) pending.answer(false)
   }, [pending, remote])
   useEffect(() => () => store.get(pendingShareAtom)?.answer(false), [store])
+
+  if (!display || display.remote !== remote) return null
 
   return (
     <ConfirmDialog

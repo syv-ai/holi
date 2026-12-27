@@ -1864,6 +1864,19 @@ test.each([
   )
 })
 
+test('the tree strips only the final Markdown extension of a note', async () => {
+  const { store } = mount()
+  act(() =>
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      docs: [{ path: 'Report.app.md', kind: 'note', updatedAt: '2026-10-23T10:00:00Z' }],
+    }),
+  )
+  expect(await screen.findByRole('treeitem', { name: 'Report.app.md' })).toHaveTextContent(
+    'Report.app',
+  )
+})
+
 test('sharing previews and uses the next name after a note and a broken entry', async () => {
   const { store } = mount()
   act(() =>
