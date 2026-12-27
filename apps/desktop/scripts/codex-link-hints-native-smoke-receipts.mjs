@@ -320,6 +320,19 @@ export function validateAccountTransitionReceipts(receipts) {
   return receipts
 }
 
+function recoveryHintRevision(token) {
+  if (typeof token !== 'string' || !token.endsWith(':' + url)) return NaN
+  const fields = token.slice(0, -url.length - 1).split(':', 6)
+  if (fields.length !== 5) return NaN
+  const values = fields.map(Number)
+  if (values.some((value, i) => !Number.isSafeInteger(value) || String(value) !== fields[i]))
+    return NaN
+  const [revision, startRow, startColumn, endRow, endColumn] = values
+  if (revision < 0 || startRow < 1 || startColumn < 1 || endColumn < 1) return NaN
+  if (endRow < startRow || (endRow === startRow && endColumn < startColumn)) return NaN
+  return revision
+}
+
 export function validateVaultNavigationReceipts(evidence, adapter) {
   const receipts = evidence?.receipts
   if (!Array.isArray(receipts)) throw new TypeError('Navigation receipts must be an array')
@@ -608,11 +621,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     const validOutput = (output) =>
       output &&
       sameBinding(output.binding, restored) &&
-      typeof output.token === 'string' &&
-      output.token.endsWith(':' + url) &&
-      Number.isSafeInteger(output.revision) &&
-      output.revision >= 0 &&
-      Number(output.token.split(':')[0]) === output.revision &&
+      recoveryHintRevision(output.token) === output.revision &&
       Number.isSafeInteger(output.nativeBytes) &&
       output.nativeBytes > 0 &&
       Number.isSafeInteger(output.deliveryOrder) &&
@@ -714,23 +723,15 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
           observation.rendererEpoch !== receipt.stages[2].presentation.epoch,
       ) ||
       !recovery.rendererDeliveries.some((observation) => {
-        const before =
-          typeof observation.beforeToken === 'string'
-            ? Number(observation.beforeToken.split(':')[0])
-            : NaN
-        const after =
-          typeof observation.afterToken === 'string'
-            ? Number(observation.afterToken.split(':')[0])
-            : NaN
+        const before = recoveryHintRevision(observation.beforeToken)
+        const after = recoveryHintRevision(observation.afterToken)
         return (
           observation.invalidatedDuringDispatch === true &&
           Number.isSafeInteger(before) &&
           Number.isSafeInteger(after) &&
           before >= recovery.before.revision &&
           after > before &&
-          after <= recovery.after.revision &&
-          observation.beforeToken.endsWith(':' + url) &&
-          observation.afterToken.endsWith(':' + url)
+          after <= recovery.after.revision
         )
       }) ||
       recovery.after.deliveryOrder !== recovery.deliveries.at(-1)?.order ||
