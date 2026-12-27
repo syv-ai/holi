@@ -51,7 +51,6 @@ import { subscriptionChanges } from './vault/subscription-changes'
 import { createSubscriptionReceipts } from './vault/subscription-receipts'
 import type { createSubscriptionDisplayOwners } from './vault/subscription-display-owners'
 import { fileCards, type FileCard } from './vault/file-cards'
-import { copyNotes } from './vault/copy'
 import { importFiles } from './vault/import-files'
 import { createDocument } from './vault/new-files'
 import { exportFiles } from './vault/export-files'
@@ -244,10 +243,7 @@ function fields<T extends Record<string, FieldKind>>(spec: T) {
   }
 }
 
-function pairsOf(
-  raw: unknown,
-  key: 'moves' | 'copies' | 'folders',
-): { from: string; to: string }[] {
+function pairsOf(raw: unknown, key: 'moves' | 'folders'): { from: string; to: string }[] {
   if (raw === null || typeof raw !== 'object') throw new Error('input must be an object')
   const arr = (raw as Record<string, unknown>)[key]
   if (!Array.isArray(arr)) throw new Error(`${key} must be an array`)
@@ -299,10 +295,6 @@ async function sharingConfirmed<T>(work: () => Promise<T>): Promise<T> {
     }
     throw error
   }
-}
-
-function copiesInput(raw: unknown): { remote: string; copies: { from: string; to: string }[] } {
-  return { ...fields({ remote: 'string' })(raw), copies: pairsOf(raw, 'copies') }
 }
 
 function lineRange(raw: unknown): LineRange | null {
@@ -1617,25 +1609,6 @@ export function createRouter(deps: RouterDeps) {
           }),
         )
         return { rewritten }
-      }),
-
-    copy: vaultMutation
-      .input(copiesInput)
-      .mutation(async ({ input }): Promise<{ copied: string[] }> => {
-        const root = await rootFor(input.remote)
-        for (const c of input.copies) {
-          const from = safe(c.from)
-          const to = safe(c.to)
-          if (!(await exists(root, from))) {
-            throw new TRPCError({ code: 'NOT_FOUND', message: c.from })
-          }
-          if (await exists(root, to)) {
-            throw new TRPCError({ code: 'CONFLICT', message: `already exists: ${c.to}` })
-          }
-        }
-        for (const copy of input.copies) mdxDiagnostics.invalidatePath(input.remote, safe(copy.to))
-        await copyNotes(root, input.copies)
-        return { copied: input.copies.map((c) => c.to) }
       }),
 
     deleteMany: vaultMutation.input(deleteManyInput).mutation(async ({ input }) => {
