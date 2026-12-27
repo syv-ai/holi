@@ -6,6 +6,12 @@ import { A, B, rig, adapters, deferred } from './activation-fixture'
 import { describe, expect, it, vi } from 'vitest'
 
 describe('automation and Holi activation contexts', () => {
+  it('can distinguish a gone run through the UI-only status capability', async () => {
+    const { enter, call } = await rig(undefined, undefined, true)
+    await enter(A)
+    expect(await call(A, 'agent.runStatus', { id: 'missing-run' })).toEqual({ kind: 'gone' })
+  })
+
   it('does not authorize a public review fingerprint copied into either approval file', async () => {
     const { enter, call, userData } = await rig(undefined, undefined, true)
     await enter(A)

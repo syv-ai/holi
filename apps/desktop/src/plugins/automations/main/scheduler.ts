@@ -43,7 +43,6 @@ import {
   DefaultAgentUnknownError,
   startMachineClock,
   stopRunsOfRemoved,
-  within,
   type Door,
   type EndedRuns,
   type JsonFileStore,
@@ -72,6 +71,11 @@ export interface SessionSummary {
   outcome?: 'completed' | 'failed' | 'aborted'
   error?: string
 }
+
+export type AgentRunStatus =
+  | { kind: 'unknown' }
+  | { kind: 'gone' }
+  | { kind: 'live'; session: SessionSummary & { provider: string } }
 
 export interface HoliContext {
   id: string
@@ -111,7 +115,6 @@ export const RUNS_KEPT = 20
 const CLOSE_POLL_MS = 2_000
 const CLOSE_POLLS = 15
 const MISSED_STOP_MS = 60_000
-const GONE_WAIT_MS = 5_000
 const SETTLE_CHECKS = 4
 const TURN_ENDS_KEPT = 200
 
@@ -301,8 +304,8 @@ export interface SchedulerDeps {
       system?: string
     }): Promise<Launched>
     sessions(): SessionSummary[]
+    runStatus(id: string): Promise<AgentRunStatus>
     stop(id: string): Promise<{ ok: true } | { ok: false; message: string }>
-    goneRuns(ids: readonly string[]): Promise<readonly string[]>
     stopRuns(ids: readonly string[]): Promise<EndedRuns>
     watched(id: string): boolean | Promise<boolean>
     onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
@@ -991,12 +994,28 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         floored,
         launchedAt: trigger === 'event' ? launchedAt.get(entry.path) : undefined,
       })
-    const live = deps.sessions.sessions()
-    const refused = refusal(live)
+    const refreshPrior = async (): Promise<AgentRunStatus | null> => {
+      if (previous?.jobId === undefined) return null
+      const result = await deps.sessions
+        .runStatus(previous.jobId)
+        .catch(() => ({ kind: 'unknown' }) as const)
+      if (result.kind === 'unknown') return result
+      const current = deps.sessions.sessions().filter((s) => s.id !== previous!.jobId)
+      if (result.kind === 'live') current.push(result.session)
+      return result
+    }
+    const currentRefusal = async (): Promise<string | null> => {
+      const status = await refreshPrior()
+      if (status?.kind === 'unknown') return 'The previous run status is unknown.'
+      const current = deps.sessions.sessions().filter((s) => s.id !== previous?.jobId)
+      if (status?.kind === 'live') current.push(status.session)
+      return refusal(current)
+    }
+    const refused = await currentRefusal()
     if (refused !== null) return refuse(refused)
-    const prior = sessionOf(previous, live)
-    if (prior !== undefined) {
-      const watched = await deps.sessions.watched(prior.id)
+    const prior = previous?.jobId === undefined ? undefined : await refreshPrior()
+    if (prior?.kind === 'live') {
+      const watched = await deps.sessions.watched(prior.session.id)
       if (!admittedNow())
         return {
           at: at.toISOString(),
@@ -1004,11 +1023,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           outcome: 'skipped',
           message: 'Schedule was cancelled.',
         }
-      const current = deps.sessions.sessions()
-      const resumed = refusal(current)
+      const resumed = await currentRefusal()
       if (resumed !== null) return refuse(resumed)
-      if (!watched && sessionOf(previous, current)?.state === 'idle') {
-        const stopped = await deps.sessions.stop(prior.id)
+      if (!watched && prior.session.state === 'idle') {
+        const stopped = await deps.sessions.stop(prior.session.id)
         if (!admittedNow())
           return {
             at: at.toISOString(),
@@ -1018,13 +1036,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           }
         if (!stopped.ok) throw new Error(stopped.message)
       }
-      if (
-        previous?.finishedAt === undefined &&
-        sessionOf(previous, current)?.state === 'idle' &&
-        admittedNow()
-      ) {
-        await finish(vault, entry.path, prior.id, watched ? { kept: true } : null)
-      }
+      if (previous?.finishedAt === undefined && prior.session.state === 'idle' && admittedNow())
+        await finish(vault, entry.path, prior.session.id, watched ? { kept: true } : null)
     }
     const holi = entry.holi !== undefined && 'approval' in entry.holi ? entry.holi : undefined
     const { provider } = entry
@@ -1038,10 +1051,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         message: 'Schedule was cancelled.',
       }
     at = now()
-    const admissionLive = deps.sessions.sessions()
     if (scheduled !== undefined && missedWindow(def, due, at, awakeSince))
       return recordRun(skipped('Missed by more than its catch-up window.'))
-    const finalRefusal = refusal(admissionLive)
+    const finalRefusal = await currentRefusal()
     if (finalRefusal !== null) return refuse(finalRefusal)
     if (trigger !== 'manual' && def.on.length > 0) {
       sweep(entry, state, at)
@@ -1241,17 +1253,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     })
   }
 
-  const goneOf = async (ids: readonly string[]): Promise<ReadonlySet<string>> => {
-    if (ids.length === 0) return new Set()
-    const gone = await within(deps.sessions.goneRuns(ids), deps.goneWaitMs ?? GONE_WAIT_MS).catch(
-      (error: unknown) => {
-        log(`asking which runs have ended failed: ${String(error)}`)
-        return [] as const
-      },
-    )
-    return new Set(gone === 'late' ? [] : gone)
-  }
-
   async function closeWhenDone(jobId: string, pending: number | null = null): Promise<void> {
     const vault = attached
     const epoch = activation
@@ -1268,8 +1269,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     try {
       for (let i = 0; i < CLOSE_POLLS; i++) {
         if (attached !== vault || !valid(epoch) || beingStopped(path, jobId)) return
-        const session = deps.sessions.sessions().find((s) => s.id === jobId)
-        if (session?.outcome === 'failed' || session?.outcome === 'aborted') {
+        const status = await deps.sessions
+          .runStatus(jobId)
+          .catch(() => ({ kind: 'unknown' }) as const)
+        if (attached !== vault || !valid(epoch) || beingStopped(path, jobId)) return
+        if (status.kind === 'unknown') return
+        if (status.kind === 'gone') return await finish(vault, path, jobId, null)
+        const { session } = status
+        if (session.outcome === 'failed' || session.outcome === 'aborted') {
           return await failRun(
             vault,
             path,
@@ -1277,21 +1284,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
             session.error ?? `The session ${session.outcome}.`,
           )
         }
-        if (session === undefined) {
-          const gone = await goneOf([jobId])
-          if (attached !== vault || !valid(epoch) || beingStopped(path, jobId)) return
-          return gone.has(jobId) ? await finish(vault, path, jobId, null) : undefined
-        }
         if (session.state === 'needs-you') return
         if (session.state === 'idle') {
           const isWatched = await deps.sessions.watched(jobId)
           if (attached !== vault || !valid(epoch)) return
-          if (isWatched) return await finish(vault, path, jobId, { kept: true })
-          const stopped = await deps.sessions.stop(jobId)
-          if (attached !== vault || !valid(epoch)) return
-          if (stopped.ok) return await finish(vault, path, jobId, null)
-          log(`${path}: could not close run ${jobId}: ${stopped.message}`)
-          return
+          return await finish(vault, path, jobId, isWatched ? { kept: true } : null)
         }
         await sleep(deps.closePollMs ?? CLOSE_POLL_MS)
         if (!valid(epoch) || attached !== vault) return
@@ -1314,20 +1311,40 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     state: Record<string, ScheduleState>,
     at: Date,
   ): Promise<void> {
-    const live = deps.sessions.sessions()
-    const missed = Object.values(state).flatMap((s) =>
-      s.runs.flatMap(({ jobId, outcome, finishedAt, at: startedAt }) => {
+    const missed = Object.entries(state).flatMap(([path, schedule]) =>
+      schedule.runs.flatMap(({ jobId, outcome, finishedAt, at: startedAt }) => {
         if (jobId === undefined || outcome !== 'started' || finishedAt !== undefined) return []
         if (paused.has(jobId) || closing.has(jobId)) return []
         if (at.getTime() - new Date(startedAt).getTime() < MISSED_STOP_MS) return []
-        const session = live.find((l) => l.id === jobId)?.state
-        return session === undefined || session === 'idle' ? [{ jobId, session }] : []
+        return [{ path, jobId }]
       }),
     )
-    const gone = await goneOf(missed.flatMap((r) => (r.session === undefined ? [r.jobId] : [])))
-    for (const { jobId, session } of missed) {
+    for (const { path, jobId } of missed) {
       if (attached !== vault) return
-      if (session === 'idle' || gone.has(jobId)) await closeWhenDone(jobId)
+      const status = await deps.sessions
+        .runStatus(jobId)
+        .catch(() => ({ kind: 'unknown' }) as const)
+      if (attached !== vault) return
+      if (status.kind === 'unknown') continue
+      if (status.kind === 'gone') {
+        await finish(vault, path, jobId, null)
+        continue
+      }
+      if (status.session.outcome === 'failed' || status.session.outcome === 'aborted') {
+        await failRun(
+          vault,
+          path,
+          jobId,
+          status.session.error ?? `The session ${status.session.outcome}.`,
+        )
+        continue
+      }
+      if (status.session.state !== 'idle') continue
+      if (status.session.state === 'idle') {
+        const isWatched = await deps.sessions.watched(jobId)
+        if (attached !== vault) return
+        await finish(vault, path, jobId, isWatched ? { kept: true } : null)
+      }
     }
   }
 

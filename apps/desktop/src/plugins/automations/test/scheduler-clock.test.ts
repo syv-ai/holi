@@ -26,7 +26,7 @@ function scheduler(timing: Pick<SchedulerDeps, 'tickMs' | 'firstTickMs'> = {}): 
     sessions: {
       launch: async () => ({ ok: false, message: 'no agent in this fixture' }),
       sessions: () => [],
-      goneRuns: async (ids) => ids,
+      runStatus: async () => ({ kind: 'gone' }),
       stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       stop: async () => ({ ok: true }),
       watched: () => false,
