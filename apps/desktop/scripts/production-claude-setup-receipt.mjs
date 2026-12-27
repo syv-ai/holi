@@ -43,7 +43,11 @@ function validOwnedPtyReceipt(ownership, pausedPid) {
     new Set([...pids, pausedPid]).size !== 4
   )
     return false
-  const { code, signal } = ownership.nativeExit ?? {}
+  return validNativeExit(ownership.nativeExit)
+}
+
+export function validNativeExit(exit) {
+  const { code, signal } = exit ?? {}
   return code === null
     ? Number.isInteger(signal) &&
         signal > 0 &&

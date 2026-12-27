@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { constants, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { assertClaudeBackgroundIdentity } from '../apps/desktop/scripts/claude-background-identity.mjs'
@@ -362,6 +362,26 @@ for (const kind of ['setup-consent', 'foreground-supervisor']) {
     )
     const launch = native.find((entry) => entry.kind === kind)
     const validate = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+    const maxSignal = process.platform === 'darwin' ? 31 : 64
+    for (const source of ['launch', 'receipt', 'both']) {
+      const check = (exit) => {
+        launch.exit = source === 'receipt' ? undefined : exit
+        launch.receipt.nativeExit = source === 'launch' ? undefined : exit
+        validate()
+      }
+      check({ code: 255, signal: null })
+      check({ code: null, signal: maxSignal })
+      for (const invalid of [
+        null,
+        {},
+        { code: 256, signal: null },
+        { code: 0, signal: 15 },
+        { code: null, signal: maxSignal + 1 },
+        { code: null, signal: constants.signals.SIGSTOP ?? 0 },
+      ]) {
+        assert.throws(() => check(invalid), source)
+      }
+    }
     for (const [exit, conflict] of [
       [
         { code: null, signal: 15 },

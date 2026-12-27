@@ -1,5 +1,6 @@
 import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { validNativeExit } from './production-claude-setup-receipt.mjs'
 
 const LAUNCH_KINDS = new Set(['containment', 'version', 'setup-consent', 'foreground-supervisor'])
 const JOB_ID = /^[0-9a-f]{8}$/
@@ -151,6 +152,10 @@ export function assertClaudeBackgroundIdentity(report) {
         if (exit !== undefined && (exit?.code !== 0 || exit.signal != null))
           throw new Error('Unsuccessful native Claude probe')
       }
+    } else if (
+      [launch.exit, nativeExit].some((exit) => exit !== undefined && !validNativeExit(exit))
+    ) {
+      throw new Error('Invalid native Claude launch exit')
     }
   }
   const kinds = launches.map((launch) => launch.kind)
