@@ -48,7 +48,22 @@ export async function listNativeProcesses(
     if (command.at(-1) === '') command.pop()
     if (script && (command[0] !== executable || command[1] !== script)) return null
     if (binding) {
-      const env = await readFile(`${directory}/environ`, 'utf8')
+      let env
+      try {
+        env = await readFile(`${directory}/environ`, 'utf8')
+      } catch (error) {
+        if (!['EACCES', 'EPERM'].includes(error.code)) throw error
+        let after
+        try {
+          after = await processStat(directory)
+        } catch (statError) {
+          if (['ENOENT', 'ESRCH'].includes(statError.code)) return null
+          throw error
+        }
+        if (before.startTicks !== after.startTicks || ['Z', 'X'].includes(after.state))
+          return null
+        throw error
+      }
       for (const key of [
         'PI_CODING_AGENT_DIR',
         'HOLI_AGENT_SESSION',
