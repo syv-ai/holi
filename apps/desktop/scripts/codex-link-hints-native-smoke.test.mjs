@@ -2323,6 +2323,19 @@ const setAdmissionHistory = (evidence, history) => {
 }
 
 for (const scenario of ['navigation', 'cancellation']) {
+  test('checks historical session IDs at admission for ' + scenario, () => {
+    const evidence = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const current = (evidence.owners ?? evidence.receipts[0].stages[0].owners)[0].sessionId
+    const write = { id: earlierTerminal, sessionId: 'p0123456789ab', data: 'input' }
+    setAdmissionHistory(evidence, [write])
+    const replay = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
+    replay()
+    for (const sessionId of [[current], current, null, 42, 'p0123456789AB', 'p0123456789a']) {
+      write.sessionId = sessionId
+      assert.throws(replay, /Missing immutable pre-navigation input history/)
+    }
+  })
+
   test('checks historical terminal IDs at admission for ' + scenario, () => {
     const evidence = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     const write = { id: earlierTerminal, data: 'input' }
@@ -2342,7 +2355,7 @@ for (const scenario of ['navigation', 'cancellation']) {
 
 test('limits each serialized pre-navigation write to 65536 UTF-16 code units', () => {
   const evidence = navigationEvidence()
-  const earlier = { id: earlierTerminal, sessionId: 'previous-session', data: 'input' }
+  const earlier = { id: earlierTerminal, sessionId: 'p0123456789ab', data: 'input' }
   const paste = { ...earlier, data: '😀'.repeat(32768) }
   setAdmissionHistory(evidence, [earlier, paste])
   validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
@@ -2356,7 +2369,7 @@ test('preserves earlier acceptance inputs as an immutable prefix without classif
     {
       id: earlierTerminal,
       data: 'native acceptance input',
-      sessionId: 'previous-session',
+      sessionId: 'p0123456789ab',
       remote: 'fixture/codex-links',
       presentationEpoch: 1,
       applied: true,
