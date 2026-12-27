@@ -38,6 +38,21 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+test('reported consent must approve the native API key', () => {
+  const approved = { kind: 'native-api-key-consent', approved: true }
+  for (const [decisionNeeded, valid] of [
+    [approved, true],
+    [{ ...approved, approved: false }, false],
+    [{ ...approved, approved: 'true' }, false],
+    [{ kind: 'unrelated-native-selector', approved: true }, false],
+    [null, false],
+  ]) {
+    const fixture = { ...fixtureReceipt, decisionNeeded }
+    for (const capture of captures) assert.equal(admit(capture, fixture).admitted, valid)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+  }
+})
+
 test('verified navigation requires exactly three native requests when reported', () => {
   for (const nativeRequests of [3, 2, 4, null, '3']) {
     const fixture = { ...fixtureReceipt, nativeRequests }
