@@ -191,6 +191,9 @@ test('checks hook process rows without assuming a direct parent, locale or singl
     hook.identity = hook.pid + '\t234  345 ttys001 ' + date + ' /Applications/My Tools/node'
     assert.equal(admit(captures[0], fixture).admitted, true, date)
     assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true, date)
+    hook.identity = hook.pid + ' 234 345 ?? ' + date
+    assert.equal(admit(captures[0], fixture).admitted, false, date)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false, date)
   }
   for (const row of [
     'garbage',
@@ -198,7 +201,6 @@ test('checks hook process rows without assuming a direct parent, locale or singl
     '234 2147483648 ' + tail,
     '234 3e2 ' + tail,
     '234 345 ??',
-    '234 345 ?? ' + start,
     '234 345 ' + start + ' node',
     '234 345 ?? ' + start + '\nnode',
   ]) {

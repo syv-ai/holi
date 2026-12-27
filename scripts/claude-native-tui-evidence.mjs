@@ -49,13 +49,18 @@ function validHookCleanup(hooks) {
     if (!validPid(pid) || seen.has(pid) || !nonempty(identity)) return false
     if (/[\r\n\u2028\u2029\0]/.test(identity)) return false
     const [id, parent, group, tty, ...tail] = identity.trimEnd().split(/[ \t]+/)
+    const row = tail.join(' ')
+    const clock = / (?:\d{2}[:.]\d{2}[:.]\d{2}|\d{2}시 \d{2}분 \d{2}초)(?= |$)/.exec(row)
+    if (!clock) return false
+    const afterClock = row.slice(clock.index + clock[0].length).trimStart()
+    const command = afterClock.replace(/^(?:\d{4}|\([^)]+\))(?: |$)/, '')
     if (
       id !== String(pid) ||
       parent === id ||
       ![parent, group].every((field) => /^[1-9]\d*$/.test(field) && validPid(Number(field))) ||
       !/^(?:\?\?|console|tty\S+)$/.test(tty) ||
       tail.length < 5 ||
-      (tail.slice(0, -1).join(' ').match(/\d+/g)?.length ?? 0) < 5
+      !nonempty(command)
     )
       return false
     seen.add(pid)
