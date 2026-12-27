@@ -464,6 +464,7 @@ export function createNotesBrowserView(navigation: Navigation) {
         replacement?: string
       }>({ phase: 'idle', text: '' })
       const agentQuestion = ref('')
+      const agentSelection = ref(false)
       let unsubscribeAgent: (() => void) | undefined
       let unsubscribeSummary: (() => void) | undefined
       const loading = ref(true)
@@ -679,16 +680,20 @@ export function createNotesBrowserView(navigation: Navigation) {
         view.endEditing(true)
       }
       const dismissSummary = () => navigation.summary?.cancel(summaryOwner)
-      const openAgent = (withSelection = false) => {
+      const openAgent = (selectionOnly = false) => {
         const currentDraft = draft
         const view = editor
         if (!active || !currentDraft || !navigation.agent) return
         const body = view?.text ?? draftState.value?.currentLFBody ?? ''
         const range = view?.selectedRange
-        const selection = withSelection && range && range.length > 0
-          ? { body, location: range.location, length: range.length }
-          : undefined
+        if (selectionOnly && (!range || range.length <= 0)) return
+        const selection =
+          range && range.length > 0
+            ? { body, location: range.location, length: range.length }
+            : undefined
+        agentSelection.value = Boolean(selection)
         const currentPath = path.value
+        view?.endEditing(true)
         navigation.agent.open(
           currentPath,
           currentDraft,
@@ -1022,60 +1027,6 @@ export function createNotesBrowserView(navigation: Navigation) {
                                 ])
                               : null,
                           ]),
-                          navigation.agent && agentState.value.phase !== 'idle'
-                            ? h('StackLayout', {
-                                row: 1,
-                                verticalAlignment: 'bottom',
-                                horizontalAlignment: 'right',
-                                margin: 12,
-                                padding: 12,
-                                maxWidth: 340,
-                                backgroundColor: '#ffffff',
-                                automationText: 'note-agent-panel',
-                              }, [
-                                h('StackLayout', { orientation: 'horizontal' }, [
-                                  label('Ask AI', 'note-agent-title'),
-                                  agentState.value.phase === 'running'
-                                    ? h('ActivityIndicator', { busy: true, automationText: 'note-agent-progress' })
-                                    : null,
-                                  button('Close', 'note-agent-dismiss', () => navigation.agent?.dismiss(), true, 'xmark'),
-                                ]),
-                                agentState.value.text
-                                  ? h('ScrollView', { maxHeight: 140, automationText: 'note-agent-output' }, [
-                                      label(agentState.value.text, 'note-agent-response'),
-                                    ])
-                                  : null,
-                                agentState.value.source
-                                  ? label(`Source: ${agentState.value.source}`, 'note-agent-source')
-                                  : null,
-                                agentState.value.phase === 'review' && agentState.value.original !== undefined
-                                  ? h('StackLayout', [
-                                      label(agentState.value.original, 'note-agent-original'),
-                                      label(agentState.value.replacement ?? '', 'note-agent-replacement'),
-                                      button('Approve edit', 'note-agent-approve', () => void navigation.agent?.approve()),
-                                    ])
-                                  : null,
-                                h('TextField', {
-                                  text: agentQuestion.value,
-                                  automationText: 'note-agent-question',
-                                  accessibilityLabel: 'Ask a question about this note',
-                                  hint: 'Ask about this note',
-                                  onTextChange: (event: { value?: string; object?: { text?: string } }) => {
-                                    agentQuestion.value = event.value ?? event.object?.text ?? ''
-                                  },
-                                  style: { ...dynamicType, minHeight: 44 },
-                                }),
-                                h('StackLayout', { orientation: 'horizontal' }, [
-                                  button('Ask', 'note-agent-ask', askAgent, agentQuestion.value.trim().length > 0),
-                                  button('Summarise', 'note-agent-summarise', () => navigation.agent?.ask('Summarise this note.')),
-                                  button('Explain', 'note-agent-explain', () => openAgent(true)),
-                                  button('Improve', 'note-agent-improve', () => navigation.agent?.improve()),
-                                ]),
-                              ])
-                            : null,
-                          navigation.agent && agentState.value.phase === 'idle'
-                            ? button('Ask AI', 'note-agent-open', () => openAgent(), eligible.value && Boolean(draft), 'sparkles')
-                            : null,
                           h('TextView', {
                             row: 1,
                             text: text.value ?? '',
@@ -1109,6 +1060,141 @@ export function createNotesBrowserView(navigation: Navigation) {
                               text.value = value
                             },
                           }),
+                          navigation.agent && agentState.value.phase !== 'idle'
+                            ? h(
+                                'StackLayout',
+                                {
+                                  row: 1,
+                                  verticalAlignment: 'bottom',
+                                  horizontalAlignment: 'right',
+                                  margin: 12,
+                                  padding: 12,
+                                  maxWidth: 340,
+                                  automationText: 'note-agent-panel',
+                                },
+                                [
+                                  h('StackLayout', { orientation: 'horizontal' }, [
+                                    label('Ask AI · on-device', 'note-agent-title'),
+                                    button(
+                                      'Close',
+                                      'note-agent-dismiss',
+                                      () => navigation.agent?.dismiss(),
+                                      true,
+                                      'xmark',
+                                    ),
+                                  ]),
+                                  label(
+                                    agentSelection.value ? 'Selected passage' : 'Full note',
+                                    'note-agent-scope',
+                                  ),
+                                  agentState.value.phase === 'running'
+                                    ? h('StackLayout', { orientation: 'horizontal' }, [
+                                        h('ActivityIndicator', {
+                                          busy: true,
+                                          automationText: 'note-agent-progress',
+                                        }),
+                                        button(
+                                          'Cancel',
+                                          'note-agent-cancel',
+                                          () => navigation.agent?.dismiss(),
+                                          true,
+                                          'stop.fill',
+                                        ),
+                                      ])
+                                    : null,
+                                  agentState.value.text
+                                    ? h(
+                                        'ScrollView',
+                                        { maxHeight: 140, automationText: 'note-agent-output' },
+                                        [label(agentState.value.text, 'note-agent-response')],
+                                      )
+                                    : null,
+                                  agentState.value.source
+                                    ? label(
+                                        `Source: ${agentState.value.source}`,
+                                        'note-agent-source',
+                                      )
+                                    : null,
+                                  agentState.value.phase === 'review' &&
+                                  agentState.value.original !== undefined
+                                    ? h(
+                                        'ScrollView',
+                                        { maxHeight: 220, automationText: 'note-agent-proposal' },
+                                        [
+                                          label('Original', 'note-agent-original-title'),
+                                          label(agentState.value.original, 'note-agent-original'),
+                                          label('Replacement', 'note-agent-replacement-title'),
+                                          label(
+                                            agentState.value.replacement ?? '',
+                                            'note-agent-replacement',
+                                          ),
+                                        ],
+                                      )
+                                    : null,
+                                  agentState.value.phase === 'ready'
+                                    ? h('StackLayout', [
+                                        h('TextField', {
+                                          text: agentQuestion.value,
+                                          automationText: 'note-agent-question',
+                                          accessibilityLabel: 'Ask a question about this note',
+                                          hint: 'Ask about this note',
+                                          onTextChange: (event: {
+                                            value?: string
+                                            object?: { text?: string }
+                                          }) => {
+                                            agentQuestion.value =
+                                              event.value ?? event.object?.text ?? ''
+                                          },
+                                          style: { ...dynamicType, minHeight: 44 },
+                                        }),
+                                        h('StackLayout', { orientation: 'horizontal' }, [
+                                          button(
+                                            'Ask',
+                                            'note-agent-ask',
+                                            askAgent,
+                                            agentQuestion.value.trim().length > 0,
+                                          ),
+                                          button('Summarise', 'note-agent-summarise', () =>
+                                            navigation.agent?.ask(
+                                              agentSelection.value
+                                                ? 'Summarise this selected passage.'
+                                                : 'Summarise this note.',
+                                            ),
+                                          ),
+                                          button('Explain', 'note-agent-explain', () => {
+                                            if (agentQuestion.value.trim()) askAgent()
+                                            else
+                                              navigation.agent?.ask(
+                                                agentSelection.value
+                                                  ? 'Explain this selected passage.'
+                                                  : 'Explain this note.',
+                                              )
+                                          }),
+                                          button('Improve', 'note-agent-improve', () =>
+                                            navigation.agent?.improve(),
+                                          ),
+                                        ]),
+                                      ])
+                                    : null,
+                                  agentState.value.phase === 'review'
+                                    ? button(
+                                        'Approve edit',
+                                        'note-agent-approve',
+                                        () => void navigation.agent?.approve(),
+                                      )
+                                    : null,
+                                ],
+                              )
+                            : null,
+                          navigation.agent && agentState.value.phase === 'idle'
+                            ? button(
+                                'Ask AI',
+                                'note-agent-open',
+                                () => openAgent(),
+                                eligible.value && Boolean(draft),
+                                'sparkles',
+                              )
+                            : null,
                         ]),
                 ],
               ),
