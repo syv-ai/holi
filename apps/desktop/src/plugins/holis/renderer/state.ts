@@ -67,12 +67,11 @@ export const holiStateAtom = atom((get) => {
   const seen = get(holiSeenAtom)
   const out: Record<string, HoliState> = {}
   for (const h of get(holisAtom)) {
-    const recent = h.runs.slice(0, 5)
-    out[h.id] = recent.some((r) =>
+    out[h.id] = h.runs.some((r) =>
       runNeedsYou(r, sessions, seen[holiSeenKey(get(activeRemoteAtom), h.id)]),
     )
       ? 'needs-you'
-      : recent.some((r) => runState(r, sessions) === 'working')
+      : h.runs.some((r) => runState(r, sessions) === 'working')
         ? 'working'
         : 'idle'
   }
@@ -97,11 +96,9 @@ export const holiAsksAtom = atom((get) => {
   const seen = get(holiSeenAtom)
   const remote = get(activeRemoteAtom)
   return get(holisAtom).flatMap((h) =>
-    h.runs
-      .slice(0, 5)
-      .flatMap((run) =>
-        reportNeedsYou(run, seen[holiSeenKey(remote, h.id)]) ? [{ holi: h, run }] : [],
-      ),
+    h.runs.flatMap((run) =>
+      reportNeedsYou(run, seen[holiSeenKey(remote, h.id)]) ? [{ holi: h, run }] : [],
+    ),
   )
 })
 
