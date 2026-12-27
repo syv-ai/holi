@@ -1703,6 +1703,27 @@ describe('memory', () => {
       }
     }
 
+    it('refuses to merge indistinguishable redacted credentials as if they were the same fact', async () => {
+      await approved()
+      const call = calls()
+      const first = await call('holis.remember', { fact: 'password:\nhunter2hunter2' })
+      const before = await memory()
+      const again = await call('holis.remember', { fact: 'password:\nhunter2hunter2' })
+      const different = await call('holis.remember', { fact: 'password:\na1B2c3D4e5f6G7' })
+      expect((again as MemoryWrite).said).toContain('unchanged')
+      expect((different as MemoryWrite).said).toContain('non-secret label')
+      expect(await memory()).toBe(before)
+      await expect(
+        call('holis.revise', { find: 'hunter2hunter2', fact: 'changed' }),
+      ).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+      await expect(call('holis.forget', { find: 'hunter2hunter2' })).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+      expect((first as MemoryWrite).said).toBe('remembered')
+    })
+
     it('redacts what remember adds, in the memory and in a topic note', async () => {
       await approved()
       const call = calls()
@@ -1844,8 +1865,8 @@ describe('memory', () => {
         const held = await readFile(join(root, dir, 'MEMORY.md'), 'utf8')
         for (const text of [value(1), body, tail]) expect(held).not.toContain(text)
         await expectWritten(answer, [value(1), body, tail])
-        expect(answer.redacted.map((line) => line.given)).toEqual([true])
-        expect(printed).toHaveLength(3)
+        expect(answer.redacted.map((line) => line.given)).toEqual([true, false])
+        expect(printed).toHaveLength(4)
       },
     )
 
@@ -1860,8 +1881,30 @@ describe('memory', () => {
         fact: `${tail} ${end} and password: ${value(1)} done`,
         topic: 'nordlys',
       })
-      expect(answer.redacted.map((line) => line.given)).toEqual([true])
+      expect(answer.redacted.map((line) => line.given)).toEqual([true, false])
       await expectWritten(answer, [value(1), body, tail])
+    })
+
+    it('keeps every moved fact when a distant private key block is redacted in the archive', async () => {
+      const entries = Array.from({ length: MEMORY_MAX_LINES + 4 }, (_, n) => {
+        if (n === 0) return `- ~~2026-01-01 · key starts ${begin} ${body}~~ · superseded 2026-01-02`
+        if (n === 151)
+          return `- ~~2026-01-01 · ${tail} ${end} was the key~~ · superseded 2026-01-02`
+        if ([10, 20, 30].includes(n)) {
+          return `- ~~2026-01-01 · archived fact ${n}~~ · superseded 2026-01-02`
+        }
+        return `- 2026-01-02 · unrelated fact ${n}`
+      })
+      await approved()
+      await writeHoli({ memory: `${entries.join('\n')}\n` })
+      const { answer } = await ask('holis.remember', { fact: 'One more' })
+      const archive = await readFile(join(root, dir, 'memory/archive.md'), 'utf8')
+      expect(answer.said).toContain('5 older moved to the archive')
+      expect(archive.match(/ · moved 2026-10-20/g)).toHaveLength(5)
+      for (const phrase of ['archived fact 10', 'archived fact 20', 'archived fact 30']) {
+        expect(archive).toContain(phrase)
+      }
+      for (const secret of [body, tail]) expect(archive).not.toContain(secret)
     })
 
     it('answers the archive line as the archive holds it when the move closes a key block there', async () => {
@@ -1874,7 +1917,10 @@ describe('memory', () => {
         memory: full(`- 2026-01-01 · ${tail} ${end} was the key, password: ${value(1)}`),
       })
       const { answer } = await ask('holis.remember', { fact: 'One more again' })
-      expect(answer.redacted).toMatchObject([{ file: 'memory/archive.md', given: false }])
+      expect(answer.redacted).toHaveLength(2)
+      expect(
+        answer.redacted.every((line) => line.file === 'memory/archive.md' && !line.given),
+      ).toBe(true)
       await expectWritten(answer, [body, tail, value(1)])
     })
 
@@ -1894,7 +1940,7 @@ describe('memory', () => {
       await expectWritten(answer, [value(1), value(9), body, tail])
     })
 
-    it('does not attribute an older plaintext line when a revised line placement is ambiguous', async () => {
+    it('attributes the folded replacement while withholding the older plaintext credential', async () => {
       await approved()
       await writeHoli({
         memory: `- 2026-10-20 · pwd=«redacted 6 chars» password: abc789\n- 2026-10-02 · key starts ${begin} ${body}\n- 2026-10-03 · Old ${tail} ${end} was it\n- 2026-10-04 · demo password: ${value(9)}  \n`,
@@ -1906,7 +1952,9 @@ describe('memory', () => {
       })
 
       expect(JSON.stringify(answer)).not.toContain('abc789')
-      expect(answer.redacted.some((line) => line.given)).toBe(false)
+      const given = answer.redacted.filter((line) => line.given)
+      expect(given).toHaveLength(1)
+      expect(memoryBlock(given[0]!.line).inside).toContain('password: «redacted 6 chars»')
     })
 
     it('answers only lines the file holds when the place of the line a run gave is not known', async () => {
@@ -1922,7 +1970,7 @@ describe('memory', () => {
       await expectWritten(answer, [key, value(1), value(9), body, tail])
     })
 
-    it('answers the line a run gave when the write redacts it into the text of a line that was there', async () => {
+    it('refuses an indistinguishable redacted fact rather than claiming it was newly added', async () => {
       const marked = '«' + 'redacted 10 chars»'
       await approved()
       await writeHoli({
@@ -1931,8 +1979,10 @@ describe('memory', () => {
       const { answer } = await ask('holis.remember', {
         fact: `A password:\n${value(1)} key starts ${begin} ${body}`,
       })
-      expect(answer.redacted.filter((line) => line.given)).toHaveLength(1)
-      await expectWritten(answer, [value(1), tail])
+      expect(answer.said).toContain('unchanged')
+      expect(answer.redacted).toEqual([])
+      expect(await memory()).toContain('A password:')
+      expect(JSON.stringify(answer)).not.toContain(value(1))
     })
 
     it('answers no line as given for a fact the write left as it was built', async () => {
@@ -2055,6 +2105,9 @@ describe('memory', () => {
       )
       for (const half of halves) expect(written.join('\n')).not.toContain(half)
       expect(answer.redacted.some((line) => line.given)).toBe(true)
+      expect(answer.redacted.some((line) => line.file === 'memory/archive.md' && !line.given)).toBe(
+        true,
+      )
       await expectWritten(answer, halves)
     })
 
@@ -2067,7 +2120,10 @@ describe('memory', () => {
       const { answer } = await ask('holis.remember', {
         fact: 'rest BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj -----END PRIVATE KEY----- was the key',
       })
-      expect(answer).toMatchObject({ redacted: [{ given: true }], rephrase: null })
+      expect(answer).toMatchObject({
+        redacted: [{ given: true }, { given: false }],
+        rephrase: { topic: null },
+      })
     })
 
     it('answers the line a revise gave where the budget left it', async () => {
@@ -2251,6 +2307,134 @@ describe('memory', () => {
         }),
       ).rejects.toMatchObject({ code: 'UNAVAILABLE', kind: 'full', path: `${dir}/MEMORY.md` })
       expect(await memory()).toBe(existing)
+    })
+
+    it('redacts a key split around an existing marker without deleting intervening facts', async () => {
+      const marker = '«redacted 12 chars»'
+      const original = `- 2026-10-01 · key starts ${begin} ${body}\n- 2026-10-02 · ${marker}\n`
+      const inserted = Array.from({ length: 150 }, (_, n) => `- 2026-10-03 · Prices in DKK ${n}`)
+      await approved()
+      await writeHoli({ memory: original })
+      const opened = await readFiles(root, dir)
+      const text = `${original.trimEnd()}\n${inserted.join('\n')}\n- 2026-10-04 · second half ${tail} ${end}\n`
+      await calls()('holis.save', { file: 'memory', text, expected: opened.memoryHash })
+      const written = await memory()
+      expect(written).not.toContain(body)
+      expect(written).not.toContain(tail)
+      expect(written).toContain('- 2026-10-02 ·')
+      for (const fact of inserted) expect(written).toContain(fact)
+      expect(written.split('\n')).toHaveLength(text.split('\n').length)
+    })
+
+    it.each(['holis.revise', 'holis.forget'] as const)(
+      'finds the original folded fact for %s',
+      async (name) => {
+        await approved()
+        const fact = 'password:\nhunter2hunter2'
+        const call = calls()
+        await call('holis.remember', { fact })
+        await call('holis.remember', { fact })
+        await call(
+          name,
+          name === 'holis.revise' ? { find: fact, fact: 'Use the vault' } : { find: fact },
+        )
+        expect(await memory()).not.toContain(' · password: «redacted 14 chars»\n')
+      },
+    )
+
+    it('does not expose a legacy key when the budget archives only its first half', async () => {
+      await approved()
+      const entries = Array.from({ length: MEMORY_MAX_LINES }, (_, i) => '- 2026-10-01 · fact ' + i)
+      entries[0] += ' ' + begin + ' ' + body
+      entries[2] += ' ' + tail + ' ' + end
+      await writeHoli({ memory: entries.join('\n') + '\n' })
+      const { answer } = await ask('holis.remember', { fact: 'New fact' })
+      const archive = await readFile(join(root, dir, 'memory/archive.md'), 'utf8')
+      expect(archive).not.toContain(body)
+      expect(await memory()).not.toContain(tail)
+      await expectWritten(answer, [body, tail])
+    })
+
+    it('does not accept another run’s raw guess in place of a stored line', async () => {
+      await approved()
+      const fact = split(1)
+      await ask('holis.remember', { fact })
+      await expect(ask('holis.forget', { find: fact })).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+      await ask('holis.forget', { find: 'password: «redacted 10 chars»' })
+      expect(await memory()).not.toContain('password:')
+    })
+
+    it('does not use a rejected credential to change a different fact', async () => {
+      await approved()
+      const call = calls()
+      await call('holis.remember', { fact: 'password:\nhunter2hunter2' })
+      const find = 'password:\na1B2c3D4e5f6G7'
+      await call('holis.remember', { fact: find })
+      const before = await memory()
+      await expect(call('holis.forget', { find })).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+      await expect(call('holis.revise', { find, fact: 'Use a vault' })).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+      expect(await memory()).toBe(before)
+    })
+
+    it('does not attribute old plaintext to a new line after cleaning hidden text', async () => {
+      await approved()
+      await writeHoli({
+        memory: 'key\u200b ' + begin + ' ' + body + '\r\n- 2026-10-02 · password: abc789',
+      })
+      const { answer } = await ask('holis.remember', { fact: tail + ' ' + end + ' prices' })
+      expect(JSON.stringify(answer)).not.toContain('abc789')
+      expect(answer.redacted.find((r) => r.given)?.line).toContain('prices')
+    })
+
+    it('keeps handwritten notes and the replacement between key halves', async () => {
+      await approved()
+      await writeHoli({
+        memory: `- 2026-10-01 · server key ${begin} ${body}
+- My own note
+- 2026-10-02 · rest ${tail} ${end}
+`,
+      })
+      await ask('holis.revise', { find: 'server key', fact: 'The server key is in 1Password' })
+      const held = await memory()
+      expect(held).toContain('- My own note')
+      expect(held).toContain('~~ · superseded 2026-10-20')
+      expect(loadedMemory(held, memoryDate(today)).text).toContain('The server key is in 1Password')
+      for (const half of [body, tail]) expect(held).not.toContain(half)
+    })
+
+    it('keeps the revised fact loaded beyond an oversized handwritten section', async () => {
+      await approved()
+      const notes = Array.from({ length: 250 }, (_, i) => 'note ' + i).join('\n')
+      await writeHoli({
+        memory: `- 2026-10-01 · server key ${begin} ${body}
+${notes}
+- password: a1B2c3D4e5f6  \n`,
+      })
+      const { answer } = await ask('holis.revise', {
+        find: 'server key',
+        fact: `${tail} ${end} Prices in DKK`,
+      })
+      const held = await memory()
+      expect(held).toContain(notes)
+      expect(loadedMemory(held, memoryDate(today)).text).toContain('Prices in DKK')
+      await expectWritten(answer, [body, tail, 'a1B2c3D4e5f6'])
+    })
+
+    it('checks credentials on new intervening lines even across hidden delimiters', async () => {
+      await approved()
+      const opened = await readFiles(root, dir)
+      const text = `${begin.replace('BEGIN', 'BE\u200bGIN')} ${body}
+- 2026-10-02 · password: ${value(1)}
+- 2026-10-03 · «redacted 12 chars»
+${tail} ${end}
+`
+      await calls()('holis.save', { file: 'memory', text, expected: opened.memoryHash })
+      const held = await memory()
+      for (const part of [body, tail, value(1)]) expect(held).not.toContain(part)
     })
 
     it('redacts what the page saves and answers the hash of the file', async () => {

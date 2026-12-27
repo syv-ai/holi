@@ -915,8 +915,12 @@ call says whether the row was a link, and main refuses when the entry is now the
 Holi memory is presented to runs as fenced notes, and the memory commands that write answer
 only a run main has on record, for that run's own Holi; a person writes on the Holi's page or in
 the file. Main redacts newly added lines with the
-shared secret detector and checks final serialized size before atomic publication; existing
-occurrences already on disk stay unchanged. A memory command answers the lines it redacted, as
+shared secret detector and checks final serialized size before atomic publication.
+Key blocks can span entries, but redaction preserves line boundaries and protects
+both halves before archiving. A repeated marked fact prompts for a distinct label.
+The writing run can use the original input for its last redacted write while main
+still holds its verifier. See [ADR 0102](adr/0102-redaction-preserves-memory-lines.md).
+A memory command answers the lines it redacted, as
 written, so a run can say a fact another way. These best-effort credential-shape rules are not
 universal data-loss prevention. `remember` and `revise` keep `MEMORY.md` within the budget a run
 loads by moving struck, expired and then the oldest dated lines to the archive, and move nothing

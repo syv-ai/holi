@@ -1,6 +1,7 @@
 # 0068: A memory command says what it redacted
 
 - Status: Proposed
+  Superseded in part by [ADR 0102](0102-redaction-preserves-memory-lines.md).
 - Date: 2026-12-23
 
 ## Context

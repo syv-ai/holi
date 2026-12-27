@@ -10,6 +10,7 @@ import {
   memoryEntry,
   memoryLines,
   removeMemoryEntry,
+  redactAddedLines,
   searchMemory,
   sinceDate,
   supersedeMemoryEntry,
@@ -25,6 +26,17 @@ describe('a Holi memory entry', () => {
     expect(memoryEntry('token: ghp_abcdefghijklmnopqrstuvwx', '2026-10-04')).toContain('«redacted')
     expect(() => memoryEntry('  ', '2026-10-04')).toThrow(/empty/)
     expect(() => memoryEntry('x', '2026-10-04', 'soon')).toThrow(/until/)
+  })
+
+  it('marks indistinguishable redacted duplicates as ambiguous without changing memory', () => {
+    const held = '- 2026-10-01 · password: «redacted 12 chars»\n'
+    expect(
+      addMemoryEntry(held, memoryEntry('password: «redacted 12 chars»', '2026-10-04')),
+    ).toEqual({
+      text: held,
+      outcome: 'ambiguous',
+      until: undefined,
+    })
   })
 
   it('is added once, superseded in place and removed only when one line matches', () => {
@@ -279,6 +291,32 @@ describe('the line revise and forget change', () => {
   })
 })
 
+describe('redaction across saved lines', () => {
+  it('protects fragments around a marker and keeps a one-word fact', () => {
+    const text = [
+      '-----BEGIN PRIVATE KEY-----',
+      'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC «redacted 12 chars» BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj',
+      '- 2026-10-01 · Copenhagen',
+      '-----END PRIVATE KEY-----',
+    ].join('\n')
+    const written = redactAddedLines(text, '')
+    expect(written).not.toContain('MIIEvQIB')
+    expect(written).not.toContain('BKcwggSj')
+    expect(written).toContain('Copenhagen')
+  })
+  it('redacts a private key even when an existing marker lies between its delimiters', () => {
+    const begin = '-----BEGIN PRIVATE KEY-----'
+    const end = '-----END PRIVATE KEY-----'
+    const before = `- 2026-10-01 · ${begin} first-half\n- 2026-10-02 · «redacted 12 chars»\n`
+    const text = `- 2026-10-01 · ${begin} first-half\n- 2026-10-02 · «redacted 12 chars» second-half ${end}\n`
+    const written = redactAddedLines(text, before)
+    expect(written).not.toContain(begin)
+    expect(written).not.toContain('first-half')
+    expect(written).not.toContain('second-half')
+    expect(written).not.toContain(end)
+  })
+})
+
 describe('the memory budget', () => {
   const many = (n: number): string =>
     Array.from({ length: n }, (_, i) => memoryEntry(`fact ${i}`, '2026-10-01')).join('\n') + '\n'
@@ -313,6 +351,7 @@ describe('the memory budget', () => {
     expect(fitMemoryBudget(beyond, undefined, '2026-10-21')).toEqual({
       text: beyond,
       moved: [],
+      movedIndices: [],
       kept: undefined,
       over: true,
     })
@@ -326,6 +365,7 @@ describe('the memory budget', () => {
     expect(fitted).toEqual({
       text: `${first}\n${own}${second}\n`,
       moved: [],
+      movedIndices: [],
       kept: MEMORY_MAX_LINES + 51,
       over: true,
     })
