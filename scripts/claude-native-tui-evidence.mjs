@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { maximumModelRequestBytes, maximumModelRequests } from './claude-native-model.mjs'
-import { isNativeSessionId } from './claude-native-session-ownership.mjs'
+import { isNativeHookEvent, isNativeSessionId } from './claude-native-session-ownership.mjs'
 
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const stages = ['settled-a', 'owned-b', 'resumed-a']
@@ -52,16 +52,17 @@ function validCheckpoint(checkpoint, expected) {
 
 const validPid = (pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff
 
-function validHookPayload({ raw, native }) {
+function validHookPayload(observation) {
+  const { raw, native } = observation
+  if (!Object.hasOwn(observation, 'native')) return !Object.hasOwn(observation, 'raw')
+  if (!native || typeof native !== 'object' || Array.isArray(native)) return false
+  if (Object.hasOwn(native, 'hook_event_name') && !isNativeHookEvent(native.hook_event_name))
+    return false
+  if (Object.hasOwn(native, 'session_id') && !isNativeSessionId(native.session_id)) return false
+  if (!Object.hasOwn(observation, 'raw')) return true
   if (typeof raw !== 'string' || Buffer.byteLength(raw) > 65536) return false
   try {
-    const parsed = JSON.parse(raw)
-    return (
-      parsed !== null &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      isDeepStrictEqual(parsed, native)
-    )
+    return isDeepStrictEqual(JSON.parse(raw), native)
   } catch {
     return false
   }
@@ -108,7 +109,7 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
       observation.claudePid !== String(ownerPid)
     )
       return false
-    if (Object.hasOwn(observation, 'raw') && !validHookPayload(observation)) return false
+    if (!validHookPayload(observation)) return false
     observed.add(observation.hookPid)
     if (Object.hasOwn(observation, 'generation')) {
       const { generation } = observation

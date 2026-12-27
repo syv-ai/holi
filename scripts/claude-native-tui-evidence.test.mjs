@@ -900,6 +900,30 @@ test('recorded Claude hook owners must identify the native terminal process', ()
   }
 })
 
+test('recorded hook claims match native events and session IDs when supplied', () => {
+  const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid }))
+  const session_id = fixtureReceipt.navigation.first.sessionId
+  for (const [native, valid] of [
+    [{ hook_event_name: 'SessionStart', session_id }, true],
+    [{ hook_event_name: 'UserPromptSubmit' }, true],
+    [{ session_id, prompt: 'hello' }, true],
+    [{ hook_event_name: 'Stop', session_id }, false],
+    [{ hook_event_name: null }, false],
+    [{ session_id: 'not-a-session' }, false],
+    [{ session_id: null }, false],
+    [null, false],
+    [[], false],
+    ['SessionStart', false],
+  ]) {
+    for (const payload of [{ native }, { native, raw: JSON.stringify(native) }]) {
+      const hooks = [{ ...observed[0], ...payload }, ...observed]
+      const fixture = { ...fixtureReceipt, nativeEvidence: { screens: navigationScreens(), hooks } }
+      assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+      assert.equal(admit(captures[0], fixture).admitted, valid)
+    }
+  }
+})
+
 test('recorded hook epochs stay within terminal output and never move backwards', () => {
   const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid }))
   const at = (outputEpoch) => ({ ...observed[0], outputEpoch })
