@@ -84,6 +84,7 @@ export interface PiLaunch {
   system?: string
   noTools?: boolean
   keep?: boolean
+  reportToken?: string
 }
 
 export interface PiBackgroundDeps {
@@ -393,7 +394,11 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     try {
       if (invalidated) return { ok: false as const, message: 'No vault is open.' }
       const binDir = deps.binDir?.()
-      env = buildPiEnv(deps.env?.(binDir) ?? process.env, { binDir, job: id })
+      env = buildPiEnv(deps.env?.(binDir) ?? process.env, {
+        binDir,
+        job: id,
+        ...(args.reportToken === undefined ? {} : { reportToken: args.reportToken }),
+      })
     } catch (error) {
       return refused(error)
     }

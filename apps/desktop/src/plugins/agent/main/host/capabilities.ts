@@ -124,6 +124,7 @@ export interface AgentCapabilitiesDeps {
       system?: string
       noTools?: boolean
       keep?: boolean
+      reportToken?: string
     }): Promise<unknown>
     message(id: string, text: string): Promise<void>
     reply(id: string): string | null
@@ -501,6 +502,13 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         const p = paramsObject(raw)
         const model = optionalStringParam(p, 'model')
         const system = optionalStringParam(p, 'system')
+        const reportToken = optionalStringParam(p, 'reportToken')
+        if (reportToken !== undefined && !/^[0-9a-f]{64}$/.test(reportToken)) {
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            'reportToken must be 64 lowercase hex characters',
+          )
+        }
         const provider = providerParam(p)
         const rules = (key: 'allow' | 'deny'): string[] | undefined => {
           const list = p[key]
@@ -543,6 +551,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(allow === undefined ? {} : { allow }),
           ...(deny === undefined ? {} : { deny }),
           ...(system === undefined ? {} : { appendSystemPrompt: system }),
+          ...(reportToken === undefined ? {} : { reportToken }),
           ...(mcpConfig === undefined ? {} : { mcpConfig }),
           ...(permissions === undefined ? {} : { permissions }),
           ...(tools === undefined ? {} : { noTools: true }),
@@ -561,6 +570,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             ...(args.appendSystemPrompt === undefined ? {} : { system: args.appendSystemPrompt }),
             ...(noTools === true ? { noTools } : {}),
             ...(keep === true ? { keep } : {}),
+            ...(args.reportToken === undefined ? {} : { reportToken: args.reportToken }),
           })
         }
         if (provider === 'codex') {

@@ -31,6 +31,17 @@ function rig() {
 }
 
 describe('agent.launch', () => {
+  it('passes a validated per-run report token and refuses malformed tokens', async () => {
+    const { launch, run } = rig()
+    const reportToken = 'a'.repeat(64)
+    await run('ui', { name: 'Meeting', prompt: 'go', reportToken })
+    expect(launch).toHaveBeenCalledWith({ name: 'Meeting', prompt: 'go', reportToken })
+    await expect(
+      run('ui', { name: 'Meeting', prompt: 'go', reportToken: 'A'.repeat(64) }),
+    ).rejects.toThrow(/reportToken/)
+    expect(launch).toHaveBeenCalledTimes(1)
+  })
+
   it('passes an MCP config through to the session', async () => {
     const { launch, run } = rig()
     await run('ui', { name: 'Meeting', prompt: 'go', mcpConfig: '/Users/me/mcp.json' })
