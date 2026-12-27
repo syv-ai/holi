@@ -867,6 +867,15 @@ for (const [name, index, removed, ...options] of [
   })
 }
 
+for (const executable of ['/codex', '/opt//codex', '/opt/bin/../codex', '/opt/./codex']) {
+  test(`rejects an impossible Codex executable shared by all cases: ${executable}`, () => {
+    const receipts = interruptionMatrix()
+    for (const { held, interrupted, recovery } of receipts)
+      for (const stage of [held, interrupted, recovery]) stage.launch.argv[2] = executable
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
 test('rejects a different Codex executable even when all stages of a case agree', () => {
   const receipts = interruptionMatrix()
   const { held, interrupted, recovery } = receipts[3]
