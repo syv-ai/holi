@@ -46,6 +46,7 @@ function workerGenerations(entries, snapshot = false) {
 }
 
 function assertHookWorkers(observations, workers, vault, now) {
+  if (observations.length > 100) throw new Error('Too many Claude hook observations')
   const pids = new Set(workers.map((worker) => worker.pid))
   for (const entry of observations) {
     if (
