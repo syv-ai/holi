@@ -793,6 +793,32 @@ for (const [field, invalid] of [
   })
 }
 
+for (const source of ['recorded owner', 'history only']) {
+  test('binds Codex interruption writes to one session per terminal: ' + source, () => {
+    const receipts = interruptionMatrix()
+    const { terminalId, sessionId } = receipts[0].held.owner
+    const id = source === 'recorded owner' ? terminalId : accountTerminal
+    const late = { id, data: 'later input', sessionId }
+    const { held, interrupted, recovery } = receipts[3]
+    for (const stage of [held, interrupted, recovery]) {
+      const earlier = source === 'history only' ? [{ id, data: 'earlier input', sessionId }] : []
+      stage.writes.splice(
+        receipts[2].recovery.writes.length,
+        0,
+        ...earlier,
+        { id, data: 'compact' },
+        late,
+      )
+    }
+    const reversed = receipts.reverse()
+    const replay = () =>
+      validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(reversed)))
+    replay()
+    late.sessionId = reversed[2].held.owner.sessionId
+    assert.throws(replay, /session/)
+  })
+}
+
 test('rejects a non-fixture terminal throughout Codex interruption write history', () => {
   const receipts = interruptionMatrix()
   for (const { held, interrupted, recovery } of receipts)
