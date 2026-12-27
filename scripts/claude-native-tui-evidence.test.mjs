@@ -1049,6 +1049,29 @@ test('recorded hook generations follow navigation through the final checkpoint',
   }
 })
 
+test('hook generations and output epochs agree with ownership checkpoints', () => {
+  const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid }))
+  const [first, second, resumed] = captures.map((capture) => capture.outputEpoch)
+  for (const [generation, outputEpoch, valid] of [
+    [0, second, true],
+    [0, second + 1, false],
+    [1, first - 1, false],
+    [1, first, true],
+    [1, second, true],
+    [2, first, true],
+    [2, resumed, true],
+    [2, resumed + 1, false],
+    [3, second - 1, false],
+    [3, second, true],
+    [3, output.length, true],
+  ]) {
+    const hooks = [...observed, { ...observed[0], generation, outputEpoch }]
+    const fixture = { ...fixtureReceipt, nativeEvidence: { screens: navigationScreens(), hooks } }
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+    assert.equal(admit(captures[0], fixture).admitted, valid)
+  }
+})
+
 test('recorded hook observations cover exactly the cleaned processes', () => {
   const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid })).reverse()
   const full = [...observed, ...Array(32 - observed.length).fill(observed[0])]

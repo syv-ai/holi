@@ -120,7 +120,8 @@ function validAncestry(ancestry, hook, tui, terminal) {
   return false
 }
 
-function validHookCleanup(hooks, nativeEvidence, outputBytes, tui, terminal) {
+function validHookCleanup(hooks, nativeEvidence, outputBytes, tui, checkpoints) {
+  const { terminal } = checkpoints[0]
   const ownerPid = tui.nativePid
   if (!Array.isArray(hooks) || hooks.length === 0 || hooks.length > 32) return false
   const byPid = new Map()
@@ -182,6 +183,14 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, tui, terminal) {
       outputEpoch > outputBytes
     )
       return false
+    if (Object.hasOwn(observation, 'generation')) {
+      for (const checkpoint of checkpoints) {
+        if (observation.generation < checkpoint.generation && outputEpoch > checkpoint.outputEpoch)
+          return false
+        if (observation.generation > checkpoint.generation && outputEpoch < checkpoint.outputEpoch)
+          return false
+      }
+    }
     previousEpoch = outputEpoch
   }
   return observed.size === byPid.size
@@ -600,7 +609,7 @@ function validFixture(fixture) {
   const [a, b, resumed] = checkpoints
   const tui = cleanup.processes.find((process) => process.label === 'tui')
   if (
-    !validHookCleanup(cleanup.hooks, fixture.nativeEvidence, fixture.output.bytes, tui, a.terminal)
+    !validHookCleanup(cleanup.hooks, fixture.nativeEvidence, fixture.output.bytes, tui, checkpoints)
   )
     return false
   const tuiPids = new Set(processPids(tui))
