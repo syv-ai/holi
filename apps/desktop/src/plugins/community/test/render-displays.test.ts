@@ -138,13 +138,16 @@ async function fixture() {
     issueOwner: ({ path, valid }) => owners.issue({ remote: REMOTE, root, path, valid }),
   })
   const ctx = { root, remote: REMOTE } as CapabilityContext
-  const capture = async (lease: string, id: string = crypto.randomUUID()) => {
+  const capture = async (lease: string) => {
+    const id = crypto.randomUUID()
     const display = await displays.open(ctx, { id, lease })
-    const captured = await caller.subscriptions.fingerprintForDisplay({
-      remote: REMOTE,
-      ...display,
-    })
-    return { ...display, ...captured, id }
+    const fingerprint = () =>
+      caller.subscriptions.fingerprintForDisplay({ remote: REMOTE, ...display })
+    const first = await fingerprint()
+    const captured = first.receipt === null ? await fingerprint() : first
+    expect(captured.fingerprint).toBe(first.fingerprint)
+    if (!captured.receipt) throw new Error('No receipt for the committed display entry.')
+    return { ...display, ...captured, receipt: captured.receipt, id }
   }
   return { ...h, caller, servers, displays, supervisor, ctx, capture }
 }
@@ -157,36 +160,34 @@ test('an installed committed entry acknowledges only the served entry, never its
     `data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`
   )
   const reporter = module.createRenderSourceReporter()
+  const fingerprint = createHash('sha256').update('installed source\n').digest('hex')
   expect(() => {
     reporter.pending(1)
     reporter.installed({
       renderGeneration: 1,
-      fingerprint: createHash('sha256').update('installed source\n').digest('hex'),
+      fingerprint,
     })
     reporter.dispose()
   }).not.toThrow()
   const display = await h.capture(acquired.lease)
   expect(display.path).toBe('talk.deck/slides.md')
-  expect(display.fingerprint).toBe(createHash('sha256').update('installed source\n').digest('hex'))
+  expect(display.fingerprint).toBe(fingerprint)
   await h.caller.subscriptions.acknowledgeDisplay({
     remote: REMOTE,
     path: display.path,
-    receipt: display.receipt!,
+    receipt: display.receipt,
   })
   const state = JSON.parse(await readFile(join(h.userData, 'subscription-seen.json'), 'utf8'))
-  expect(JSON.stringify(state)).toContain('talk.deck/slides.md')
-  expect(JSON.stringify(state)).not.toContain('talk.deck/sibling.md')
+  expect(state.remotes[REMOTE]).toEqual({
+    'talk.deck/slides.md': { seen: git(h.root, 'rev-parse', 'HEAD'), previous: null },
+  })
   await h.servers.release(acquired.lease)
 })
 
 test('sidebar, released, replaced and crashed exact leases cannot publish captured evidence', async () => {
   const h = await fixture()
-  const valid = await h.servers.acquire(h.ctx, 'talk.deck')
-  const validDisplay = await h.capture(valid.lease)
-  expect(validDisplay.path).toBe('talk.deck/slides.md')
-  await h.servers.release(valid.lease)
   const sidebar = await h.servers.sidebarAcquire(h.ctx, 'sample')
-  await expect(h.capture(sidebar.lease)).rejects.toThrow()
+  await expect(h.displays.open(h.ctx, { id: 'sidebar', lease: sidebar.lease })).rejects.toThrow()
   await h.servers.release(sidebar.lease)
   for (const change of ['release', 'replace', 'crash']) {
     const acquired = await h.servers.acquire(h.ctx, 'talk.deck')
@@ -207,10 +208,10 @@ test('sidebar, released, replaced and crashed exact leases cannot publish captur
       h.caller.subscriptions.acknowledgeDisplay({
         remote: REMOTE,
         path: display.path,
-        receipt: display.receipt!,
+        receipt: display.receipt,
       }),
     ).rejects.toThrow()
-    await expect(h.capture(acquired.lease)).rejects.toThrow()
+    await expect(h.displays.open(h.ctx, { id: change, lease: acquired.lease })).rejects.toThrow()
     await h.servers.release(replacement.lease)
     await h.servers.release(acquired.lease)
   }
@@ -223,7 +224,9 @@ test('retirement before admission and during capture never revives a display', a
     h.servers.displayEntry({ ...h.ctx, remote: 'other/vault' }, acquired.lease),
   ).rejects.toThrow()
   h.displays.intent({ id: 'already-retired', active: false })
-  await expect(h.capture(acquired.lease, 'already-retired')).rejects.toThrow()
+  await expect(
+    h.displays.open(h.ctx, { id: 'already-retired', lease: acquired.lease }),
+  ).rejects.toThrow()
   const opening = h.displays.open(h.ctx, { id: 'delayed', lease: acquired.lease })
   h.displays.intent({ id: 'delayed', active: false })
   await expect(opening).rejects.toThrow()
@@ -233,7 +236,7 @@ test('retirement before admission and during capture never revives a display', a
     h.caller.subscriptions.acknowledgeDisplay({
       remote: REMOTE,
       path: captured.path,
-      receipt: captured.receipt!,
+      receipt: captured.receipt,
     }),
   ).rejects.toThrow()
   await h.servers.release(acquired.lease)
