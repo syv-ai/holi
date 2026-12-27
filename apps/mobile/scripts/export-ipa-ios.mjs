@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { archiveIos } from './archive-ios.mjs'
 
 export async function exportIpaIos(root = resolve(import.meta.dirname, '..'), env = process.env) {
@@ -86,4 +87,5 @@ export async function exportIpaIos(root = resolve(import.meta.dirname, '..'), en
   console.log('Exported signed IPA: ' + ipa)
 }
 
-if (import.meta.main) await exportIpaIos()
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  await exportIpaIos()

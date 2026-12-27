@@ -28,7 +28,12 @@ function deviceArchive() {
     buildVersion: 'platform IOS\n minos 26.0\n sdk 26.2\n',
     signed: false,
     gitSha: 'a'.repeat(40),
-    bundleFiles: ['app/package.json', 'app/bundle.mjs', 'app/shared-bundle-graph.json'],
+    bundleFiles: [
+      'PrivacyInfo.xcprivacy',
+      'app/package.json',
+      'app/bundle.mjs',
+      'app/shared-bundle-graph.json',
+    ],
   }
 }
 
@@ -38,6 +43,12 @@ test('signed export requires explicit local distribution settings', async () => 
 
 test('accepts unsigned Release device evidence with the application and shared graph', () => {
   expect(() => validateArchiveEvidence(deviceArchive())).not.toThrow()
+})
+
+test('refuses release artifacts without a bundled app privacy manifest', () => {
+  const archive = deviceArchive()
+  archive.bundleFiles = archive.bundleFiles.filter((name) => name !== 'PrivacyInfo.xcprivacy')
+  expect(() => validateArchiveEvidence(archive)).toThrow(/privacy manifest/)
 })
 
 test('rejects an arm64 simulator even though its architecture matches the device', () => {

@@ -46,6 +46,7 @@ export function validateArchiveEvidence({
   assert.equal(appInfo.MinimumOSVersion, settings.IPHONEOS_DEPLOYMENT_TARGET)
   assert.equal(appInfo.MinimumOSVersion, '26.0')
   assert.match(buildVersion, /\bminos\s+26\.0\b/)
+  assert.ok(bundleFiles.includes('PrivacyInfo.xcprivacy'), 'Missing app privacy manifest')
   assert.ok(bundleFiles.includes('app/package.json'), 'Missing bundled application metadata')
   assert.ok(
     bundleFiles.some((name) => /^app\/(?:bundle|application)\.m?js$/.test(name)),

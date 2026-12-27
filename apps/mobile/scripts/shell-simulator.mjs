@@ -1813,7 +1813,7 @@ async function runShellSimulator() {
   return artifacts
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runShellSimulator().catch((error) => {
     console.error(error)
     process.exitCode = 1
