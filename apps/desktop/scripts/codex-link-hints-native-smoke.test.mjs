@@ -801,6 +801,38 @@ for (const [field, other] of [
   })
 }
 
+for (const [field, valid, invalid] of [
+  ['applied', [false, true], [null, 0, 'false']],
+  ['presentationEpoch', [1, Number.MAX_SAFE_INTEGER], [null, 0, -1, 1.5, '1', 2 ** 53]],
+]) {
+  test('checks historical ' + field + ' in Codex account replay', () => {
+    const receipts = matrix().reverse()
+    const input = { id: accountTerminal, data: 'later input' }
+    for (const stage of receipts[0].stages) {
+      stage.writesBefore = [{ id: accountTerminal, data: 'prompt' }, input]
+      stage.writes = [...stage.writesBefore]
+    }
+    const replay = (value) => {
+      input[field] = value
+      validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts)))
+    }
+    for (const value of valid) replay(value)
+    for (const value of invalid) assert.throws(() => replay(value), /Incomplete account/)
+  })
+
+  test('checks historical ' + field + ' in Codex interruption replay', () => {
+    const receipts = interruptionMatrix().reverse()
+    const replay = (value) => {
+      for (const { held, interrupted, recovery } of receipts) {
+        for (const stage of [held, interrupted, recovery]) stage.writes[0][field] = value
+      }
+      validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+    }
+    for (const value of valid) replay(value)
+    for (const value of invalid) assert.throws(() => replay(value), /Incomplete/)
+  })
+}
+
 for (const stage of ['held', 'interrupted', 'recovery']) {
   test('rejects navigation protocol claims in ' + stage + ' Codex interruption writes', () => {
     const receipts = interruptionMatrix().reverse()
