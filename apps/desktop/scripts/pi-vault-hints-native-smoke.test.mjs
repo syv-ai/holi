@@ -18,6 +18,8 @@ const navigationEvidence = () => {
           argv: [
             '--model',
             'openai/fixture-model',
+            '--models',
+            'openai/fixture-model,openai/fixture-model-two',
             '--session-id',
             `12345678-1234-4234-8234-123456789ab${index}`,
           ],
@@ -315,6 +317,23 @@ const navigationCancellation = () => {
 }
 
 for (const scenario of ['navigation', 'cancellation']) {
+  for (const [problem, extra] of [
+    ['non-string argument', [null]],
+    ['duplicate model', ['--model', 'openai/fixture-model-two']],
+    ['duplicate session', ['--session-id', '12345678-1234-4234-8234-123456789aff']],
+  ]) {
+    test(`rejects a ${problem} in Pi launch arguments during ${scenario}`, () => {
+      const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+      const serialized = JSON.stringify(report, (key, value) =>
+        key === 'argv' ? [...value, ...extra] : value,
+      )
+      assert.throws(
+        () => validateVaultNavigationReceipts(JSON.parse(serialized)),
+        /Missing distinct retained native owners/,
+      )
+    })
+  }
+
   test(`requires a sibling probe directory during ${scenario}`, () => {
     const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     const serialized = JSON.stringify(report, (key, value) =>
