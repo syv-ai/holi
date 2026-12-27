@@ -186,6 +186,21 @@ final class HoliShellAcceptance: XCTestCase {
         app.terminate()
     }
 
+    func testUpgradedOfflineNote() throws {
+        app.launch()
+        notesHome("fixture/vault")
+        try notesRow("note-selected.md").tap()
+        expectSource("selected.md", "selected branch bytes\n123")
+        capture("mobile-upgrade-offline-edit")
+        app.buttons["BackButton"].tap()
+        showSettings()
+        let pending = app.staticTexts["vault-sync-status"]
+        XCTAssertTrue(pending.waitForExistence(timeout: 30))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Pending"), object: pending)], timeout: 30), .completed)
+        capture("mobile-upgrade-pending")
+        app.terminate()
+    }
+
     func testReconnectRequiresExplicitSyncAndPublishesSelectedNote() throws {
         app.launch()
         notesHome("fixture/vault")

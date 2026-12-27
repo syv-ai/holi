@@ -144,6 +144,14 @@ export async function buildCredentialApp({
   assert.ok(lock.equals(await readFile(lockfile)), 'Fixture dependency lockfile changed')
   await build('xcode-project-tools', 'ruby', ['-e', "require 'xcodeproj'"])
   await build('libgit2', process.execPath, ['scripts/build-libgit2-ios.mjs'])
+  if (release)
+    await build('release-version', '/usr/bin/plutil', [
+      '-replace',
+      'CFBundleVersion',
+      '-string',
+      String(buildNumber),
+      'App_Resources/iOS/Info.plist',
+    ])
   const preload = join(root, 'keep-build-children.cjs')
   await writeFile(
     preload,
@@ -165,6 +173,7 @@ require('node:module').syncBuiltinESMExports();
       'prepare',
       'ios',
       '--emulator',
+      ...(release ? ['--release'] : []),
       '--no-hmr',
       '--env.production',
       '--force',
@@ -197,7 +206,6 @@ require('node:module').syncBuiltinESMExports();
         '-derivedDataPath',
         join(root, `${stage}-derived`),
         `CONFIGURATION_BUILD_DIR=${join(root, stage)}`,
-        `CURRENT_PROJECT_VERSION=${buildNumber}`,
         'ONLY_ACTIVE_ARCH=NO',
         ...args,
         'build',
