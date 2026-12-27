@@ -781,6 +781,24 @@ for (const [field, other] of [
   })
 }
 
+for (const stage of ['held', 'interrupted', 'recovery']) {
+  test('rejects navigation protocol claims in ' + stage + ' Codex interruption writes', () => {
+    const receipts = interruptionMatrix().reverse()
+    const index = receipts.at(-1)[stage].writes.length - 1
+    const writes = receipts.flatMap(({ held, interrupted, recovery }) =>
+      [held, interrupted, recovery].map((snapshot) => snapshot.writes[index]).filter(Boolean),
+    )
+    const replay = () =>
+      validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+    for (const write of writes) write.protocol = null
+    replay()
+    for (const protocol of [{ replay: 0, kind: 'cursor-position', queryIndex: 0 }, false, 0, '']) {
+      for (const write of writes) write.protocol = protocol
+      assert.throws(replay, /Incomplete/)
+    }
+  })
+}
+
 for (const part of ['Escape', 'prompt', 'Enter']) {
   test('rejects unapplied ' + part + ' during Codex interruption replay', () => {
     const receipts = interruptionMatrix().reverse()
