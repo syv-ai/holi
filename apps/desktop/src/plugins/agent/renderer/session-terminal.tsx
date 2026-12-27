@@ -531,7 +531,7 @@ export function SessionTerminal({
             <Button
               type="button"
               variant="quiet"
-              size="icon-sm"
+              size="icon-xs"
               aria-label="Show agent hints"
               className="absolute top-2 right-0 z-10"
               onClick={(event) => {
@@ -561,8 +561,8 @@ export function SessionTerminal({
       <div
         ref={mountRef}
         className={cn(
-          'text-foreground absolute inset-y-3 left-4',
-          showHints ? 'right-8' : 'right-4',
+          'text-foreground absolute inset-y-3',
+          showHints ? 'right-6 left-2' : 'inset-x-4',
         )}
       />
     </div>
