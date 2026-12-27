@@ -546,6 +546,23 @@ test('final PTY recordings must be canonical even without earlier bytes', () => 
   }
 })
 
+test('each PTY recording must fit the native capture limit after decoding', () => {
+  const evidence = consentReport()
+  const launches = evidence.owners[0].diagnostics.native
+  const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+  const full = Buffer.alloc(524288, 255).toString('base64')
+  const oversized = Buffer.alloc(524289, 255).toString('base64')
+  for (const [index, launch] of launches.entries()) {
+    evidence.context.native = launches.map(({ kind }) => ({ kind }))
+    evidence.context.native[index].rawOutput = '/w=='
+    launch.rawOutput = full
+    assert.doesNotThrow(verify, launch.kind)
+    launch.rawOutput = oversized
+    assert.throws(verify, launch.kind)
+    delete launch.rawOutput
+  }
+})
+
 test('reported process IDs must identify three distinct roles per native launch', () => {
   const evidence = consentReport()
   const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))

@@ -6,6 +6,8 @@ import {
   validNativeExit,
 } from './production-claude-setup-receipt.mjs'
 
+const MAX_OUTPUT_BYTES = 524288
+const MAX_BASE64_LENGTH = 4 * Math.ceil(MAX_OUTPUT_BYTES / 3)
 const LAUNCH_KINDS = new Set(['containment', 'version', 'setup-consent', 'foreground-supervisor'])
 const JOB_ID = /^[0-9a-f]{8}$/
 const CONVERSATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -70,9 +72,11 @@ function assertHookWorkers(observations, workers, vault, now) {
 
 function preservesRawOutput(before, after) {
   if (typeof before !== 'string' || typeof after !== 'string') return false
+  if (before.length > after.length || after.length > MAX_BASE64_LENGTH) return false
   const prefix = Buffer.from(before, 'base64')
   const output = Buffer.from(after, 'base64')
   return (
+    output.length <= MAX_OUTPUT_BYTES &&
     prefix.toString('base64') === before &&
     output.toString('base64') === after &&
     output.subarray(0, prefix.length).equals(prefix)
@@ -218,7 +222,7 @@ export function assertClaudeBackgroundIdentity(report) {
         throw new Error('Claude setup inputs require a setup-consent launch')
     } else {
       const rawOutput = snapshot?.[consent].rawOutput ?? launches[consent].rawOutput
-      let outputBytes = 524288
+      let outputBytes = MAX_OUTPUT_BYTES
       if (rawOutput !== undefined) {
         if (typeof rawOutput !== 'string') throw new Error('Invalid Claude setup PTY output')
         const output = Buffer.from(rawOutput, 'base64')
