@@ -431,6 +431,26 @@ test('requires workspace and synthetic-key consent in both serialized setup snap
   }
 })
 
+test('serialized executable versions require a version probe even without setup', () => {
+  const evidence = report()
+  const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+  const { diagnostics } = evidence.owners[0]
+  const version = consentReport().context.executableVersion
+  assert.doesNotThrow(verify)
+  for (const [before, after] of [
+    [version, undefined],
+    [undefined, version],
+    [null, null],
+    [version, version],
+  ]) {
+    evidence.context.executableVersion = before
+    diagnostics.executableVersion = after
+    assert.throws(verify)
+  }
+  diagnostics.native.push(consentReport().owners[0].diagnostics.native[1])
+  assert.doesNotThrow(verify)
+})
+
 test('requires matching nonblank executable versions for serialized setup consent', () => {
   const evidence = consentReport()
   const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))

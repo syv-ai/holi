@@ -211,6 +211,12 @@ export function assertClaudeBackgroundIdentity(report) {
     if (!kinds.includes(kind) || kinds.indexOf(kind) !== kinds.lastIndexOf(kind))
       throw new Error('Missing or duplicate native Claude launch')
   }
+  const version = kinds.indexOf('version')
+  if (
+    version === -1 &&
+    (report.context.executableVersion !== undefined || diagnostics.executableVersion !== undefined)
+  )
+    throw new Error('Claude executable version requires a version probe')
   const consent = kinds.indexOf('setup-consent')
   const contextInputs = report.context.setupInputs
   const finalInputs = diagnostics.setupInputs
@@ -238,7 +244,6 @@ export function assertClaudeBackgroundIdentity(report) {
     if (report.context.setupConsent !== undefined || diagnostics.setupConsent !== undefined)
       throw new Error('Claude consent receipts require a setup-consent launch')
   } else {
-    const version = kinds.indexOf('version')
     if (
       version === -1 ||
       version !== kinds.lastIndexOf('version') ||
