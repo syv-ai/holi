@@ -244,6 +244,11 @@ function validFixture(fixture) {
     typeof fixture.source?.commit !== 'string' ||
     !/^[a-f0-9]{40}$/.test(fixture.source.commit) ||
     fixture.source.commit === '0'.repeat(40) ||
+    (Object.hasOwn(fixture, 'outcome') && fixture.outcome !== 'unverified') ||
+    (Object.hasOwn(fixture, 'remaining') &&
+      !isDeepStrictEqual(fixture.remaining, [
+        'native link/control provenance and consumed integration',
+      ])) ||
     fixture.nativeLaunched !== true ||
     fixture.workspaceConsent?.selected !== 'Yes, I trust this folder' ||
     fixture.workspaceConsent?.confirmed !== true ||
