@@ -178,14 +178,14 @@ function validRequestLedger(fixture, firstPrompt, recovery) {
 
 const requiredInputs = [
   ['type-held-open-prompt', 'f held-open cancellation'],
-  ['submit-held-open-prompt', '\\r'],
-  ['cancel-held-open-response', '\\x1b'],
+  ['submit-held-open-prompt', '\r'],
+  ['cancel-held-open-response', '\x1b'],
   ['type-disposable-draft', 'DISPOSABLE_DRAFT_MUST_BE_CLEARED'],
-  ['clear-disposable-draft', '\\x03'],
+  ['clear-disposable-draft', '\x03'],
   ['type-recovery-prompt', 'native recovery'],
-  ['move-to-recovery-start', '\\x01'],
+  ['move-to-recovery-start', '\x01'],
   ['prefix-recovery-prompt', 'f '],
-  ['submit-recovery-prompt', '\\r'],
+  ['submit-recovery-prompt', '\r'],
 ].map(([action, text]) => ({ action, bytes: [...Buffer.from(text)] }))
 
 function validInputs(fixture, firstPrompt, cancellation, recovery) {

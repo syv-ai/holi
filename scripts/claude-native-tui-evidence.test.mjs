@@ -43,18 +43,18 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
   const fixture = structuredClone(fixtureReceipt)
   const actions = [
     ['type-held-open-prompt', 'f held-open cancellation'],
-    ['submit-held-open-prompt', '\\r'],
-    ['cancel-held-open-response', '\\x1b'],
+    ['submit-held-open-prompt', [13]],
+    ['cancel-held-open-response', [27]],
     ['type-disposable-draft', 'DISPOSABLE_DRAFT_MUST_BE_CLEARED'],
-    ['clear-disposable-draft', '\\x03'],
+    ['clear-disposable-draft', [3]],
     ['type-recovery-prompt', 'native recovery'],
-    ['move-to-recovery-start', '\\x01'],
+    ['move-to-recovery-start', [1]],
     ['prefix-recovery-prompt', 'f '],
-    ['submit-recovery-prompt', '\\r'],
+    ['submit-recovery-prompt', [13]],
   ]
-  fixture.inputs = actions.map(([action, text], index) => ({
+  fixture.inputs = actions.map(([action, data], index) => ({
     action,
-    bytes: [...Buffer.from(text)],
+    bytes: [...Buffer.from(data)],
     outputOffset: index,
     delivery: 'delivered',
   }))
@@ -91,6 +91,9 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
     },
     (inputs) => {
       inputs[2].delivery = 'uncertain'
+    },
+    (inputs) => {
+      inputs[2].bytes = [92, 120, 49, 98]
     },
     (inputs) => {
       inputs[2].bytes = [13]
