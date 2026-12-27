@@ -9,6 +9,7 @@ import { runNativeAgentInbox } from '../apps/desktop/scripts/run-agent-inbox-cod
 const conversationId = '123e4567-e89b-12d3-a456-426614174000'
 const report = () => {
   const directory = '/fixture'
+  const remote = 'fixture/942-inbox'
   const identities = [
     { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4322 },
     { event: 'SessionStart', job: 'a1b2c3d4', sessionId: conversationId, pid: 4321 },
@@ -41,6 +42,7 @@ const report = () => {
       },
     ],
     identity: {
+      remote,
       nativeConversation: true,
       sessionId: 'a1b2c3d4',
       nativeJob: 'a1b2c3d4',
@@ -53,6 +55,7 @@ const report = () => {
       ],
     },
     context: {
+      remote,
       directory,
       workers: [
         { pid: 4321, started: 'Sun Dec  1 11:10:33 2024', present: false },
@@ -65,6 +68,22 @@ const report = () => {
 
 test('accepts a distinct canonical Claude background conversation with matching ownership', () => {
   assert.doesNotThrow(() => assertClaudeBackgroundIdentity(report()))
+})
+
+test('binds serialized Claude identity and context to the Inbox fixture vault', () => {
+  const evidence = report()
+  const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+  assert.doesNotThrow(verify)
+  for (const snapshot of [evidence.identity, evidence.context]) {
+    const original = snapshot.remote
+    for (const remote of [undefined, null, 42, 'fixture/other']) {
+      snapshot.remote = remote
+      assert.throws(verify)
+    }
+    snapshot.remote = original
+  }
+  evidence.identity.remote = evidence.context.remote = 'fixture/other'
+  assert.throws(verify)
 })
 
 test('rejects malformed, impossible and noncanonical worker start stamps in every ledger', () => {
