@@ -39,7 +39,7 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
-test('recorded navigation screens must show command discovery in the complete native sequence', () => {
+function navigationScreens() {
   const screens = [
     'native-help',
     'native-commands',
@@ -48,6 +48,11 @@ test('recorded navigation screens must show command discovery in the complete na
     'first-native-session-resumed',
   ].map((stage) => ({ stage, lines: Array(40).fill('') }))
   screens[2].lines[12] = '  /clear  Clear conversation'
+  return screens
+}
+
+test('recorded navigation screens must show command discovery in the complete native sequence', () => {
+  const screens = navigationScreens()
   const check = (nativeEvidence, expected) => {
     const fixture = { ...fixtureReceipt, nativeEvidence }
     assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, expected)
@@ -809,7 +814,7 @@ test('recorded hook observations cover exactly the cleaned processes', () => {
     [null, false],
     [undefined, false],
   ]) {
-    const fixture = { ...fixtureReceipt, nativeEvidence: { hooks } }
+    const fixture = { ...fixtureReceipt, nativeEvidence: { screens: navigationScreens(), hooks } }
     assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
     assert.equal(admit(captures[0], fixture).admitted, valid)
   }
