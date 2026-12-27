@@ -40,7 +40,7 @@ export function ShareConfirm() {
       }}
       title={
         one
-          ? `Share ${entries[0]!.folder ? 'folder and contents' : ''} “${basename(entries[0]!.path)}” with the vault?`
+          ? `Share ${entries[0]!.folder ? 'folder and contents ' : ''}“${basename(entries[0]!.path)}” with the vault?`
           : `Share ${entries.length} items with the vault?`
       }
       description={`${destination ? `It will be shared as “${destination}”. ` : ''}${entries.some((entry) => entry.folder) ? 'Folders include all of their contents, including files not listed individually. ' : ''}Without .local. in ${one ? 'its' : 'their'} path, ${one ? 'it syncs' : 'they sync'} to everyone the vault is shared with. The vault's history keeps ${one ? 'it' : 'them'} from then on, even if you delete ${one ? 'it' : 'them'} later.`}

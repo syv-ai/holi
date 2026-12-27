@@ -23,6 +23,7 @@ import { toast } from '@/lib/toast'
 import {
   appParentRefusal,
   holiWebLink,
+  isLocalOnlyPath,
   isSecretPath,
   TASKS_CLAIM,
   unreadFolders,
@@ -154,7 +155,13 @@ export function FilesSection({
   const folderClaims = useAtomValue(folderClaimsAtom)
   const claims = useAtomValue(claimsAtom)
   const snapshot = useAtomValue(snapshotAtom)
-  const notes = useMemo(() => new Set(snapshot.docs.map((doc) => doc.path)), [snapshot.docs])
+  const notes = useMemo(() => {
+    const paths = new Set(snapshot.docs.map((doc) => doc.path))
+    for (const { path } of snapshot.files) {
+      if (path.endsWith('.md') && isLocalOnlyPath(path) && !isSecretPath(path)) paths.add(path)
+    }
+    return paths
+  }, [snapshot.docs, snapshot.files])
   const ignored = useAtomValue(ignoredPathsAtom)
   const heldBack = useAtomValue(heldBackAtom)
   const resolveHeldBack = useSetAtom(resolveHeldBackAtom)
@@ -429,8 +436,7 @@ export function FilesSection({
       return
     }
     const isFolder = item.getItemData()?.isFolder === true
-    const suffix = notes.has(from) ? basename(from).match(/\.md$/i)?.[0] : undefined
-    const noteName = suffix && !/\.md$/i.test(name) ? name + suffix : name
+    const noteName = notes.has(from) ? name.replace(/\.md$/i, '') + '.md' : name
     const to = joinPath(parentOf(from), noteName)
     if (to === from) return
     if (files.taken.has(to)) {
@@ -442,7 +448,7 @@ export function FilesSection({
     const parent = parentOf(from)
     const siblings = order[parent]
     const inside = order[from]
-    const moves = isFolder ? planRenameFolder(files.allPaths, from, noteName).moves : [{ from, to }]
+    const moves = isFolder ? planRenameFolder(files.allPaths, from, name).moves : [{ from, to }]
     const moved = await move(moves, isFolder ? [{ from, to }] : [])
     if (moved && stillCurrent(remote)) {
       if (siblings?.includes(from))
@@ -487,7 +493,7 @@ export function FilesSection({
     },
     getItemName: (item) => {
       const name = item.getItemData()?.name ?? ''
-      return notes.has(item.getId()) ? name.replace(/\.md$/i, '') : name
+      return notes.has(item.getId()) ? name.slice(0, -3) : name
     },
     isItemFolder: (item) =>
       item.getItemData()?.isFolder === true &&

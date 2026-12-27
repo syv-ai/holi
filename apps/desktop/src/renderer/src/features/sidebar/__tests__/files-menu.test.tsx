@@ -1834,17 +1834,18 @@ test('a newer file arrival retires a directory waiting for its snapshot', async 
 
 test.each([
   ['a dotted stem', 'release.candidate', 'kunder/release.candidate.md'],
-  ['an explicit markdown suffix', 'release.candidate.MD', 'kunder/release.candidate.MD'],
+  ['an explicit markdown suffix', 'release.candidate.MD', 'kunder/release.candidate.md'],
   ['a local note', 'private', 'kunder/private.local.md'],
 ])('renaming a note preserves its note path rules for %s', async (_label, entered, expected) => {
+  moveNotes.mockClear()
   const { store } = mount()
   if (expected.includes('.local.'))
     act(() =>
       store.set(snapshotAtom, {
         ...store.get(snapshotAtom)!,
-        docs: [
-          ...store.get(snapshotAtom)!.docs,
-          { path: 'kunder/brief.local.md', kind: 'note', updatedAt: '2026-10-23T10:00:00Z' },
+        files: [
+          ...store.get(snapshotAtom)!.files,
+          { path: 'kunder/brief.local.md', updatedAt: '2026-10-23T10:00:00Z' },
         ],
       }),
     )
@@ -1857,7 +1858,7 @@ test.each([
   expect((input as HTMLInputElement).selectionEnd).toBe('brief'.length)
   await userEvent.keyboard(entered)
   await userEvent.keyboard('{Enter}')
-  await waitFor(() => expect(moveNotes).toHaveBeenCalled())
+  await waitFor(() => expect(moveNotes).toHaveBeenCalledTimes(1))
   expect(moveNotes).toHaveBeenCalledWith(
     expect.objectContaining({ moves: [{ from: `kunder/${target}`, to: expected }] }),
   )
@@ -1868,11 +1869,8 @@ test('sharing previews and uses the next name after a note and a broken entry', 
   act(() =>
     store.set(snapshotAtom, {
       ...emptyVaultSnapshot(),
-      docs: ['Plan.local.md', 'Plan.md'].map((path) => ({
-        path,
-        kind: 'note' as const,
-        updatedAt: '2026-10-23T10:00:00Z',
-      })),
+      docs: [{ path: 'Plan.md', kind: 'note', updatedAt: '2026-10-23T10:00:00Z' }],
+      files: [{ path: 'Plan.local.md', updatedAt: '2026-10-23T10:00:00Z' }],
       claimed: {
         [TASKS_CLAIM]: { items: [], broken: [{ path: 'plan 2.md', error: 'Invalid metadata' }] },
       },
