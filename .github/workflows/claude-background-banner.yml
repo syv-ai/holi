@@ -1,4 +1,4 @@
-name: Claude background banner acceptance
+name: Native agent notification acceptance
 
 on:
   push:
@@ -10,27 +10,81 @@ permissions:
   contents: read
 
 jobs:
-  claude-background-banner:
+  agent-notifications:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: live
-            cancellation: ''
+          - scenario: claude-background-banner
+            target: live
             name: live
-          - target: live
+          - scenario: claude-background-banner
+            target: live
             cancellation: '--cancel-when-native-ready'
             name: live-visible-cancellation
-          - target: stopped-claude
-            cancellation: ''
+          - scenario: claude-background-banner
+            target: stopped-claude
             name: stopped-claude
-          - target: removed-claude
-            cancellation: ''
+          - scenario: claude-background-banner
+            target: removed-claude
             name: removed-claude
+          - scenario: claude-inbox
+            target: live
+            name: claude-inbox
+          - scenario: claude-banner
+            target: live
+            name: claude-banner
+          - scenario: codex-inbox
+            target: live
+            name: codex-inbox
+          - scenario: codex-banner
+            target: live
+            name: codex-banner
+          - scenario: pi-inbox
+            target: live
+            name: pi-inbox
+          - scenario: pi-banner
+            target: live
+            name: pi-banner
+          - scenario: codex-inbox-resume
+            target: live
+            name: codex-inbox-resume
+          - scenario: pi-inbox-resume
+            target: live
+            name: pi-inbox-resume
+          - scenario: codex-inbox-competing
+            target: live
+            name: codex-inbox-competing
+          - scenario: claude-print-job
+            target: live
+            name: claude-print-job
+          - scenario: codex-job-banner
+            target: live
+            name: codex-job-banner
+          - scenario: pi-rpc-job
+            target: live
+            name: pi-rpc-job
+          - scenario: codex-banner
+            target: ended-codex
+            name: ended-codex
+          - scenario: codex-banner
+            target: resume-codex
+            name: resume-codex
+          - scenario: codex-banner
+            target: unavailable-codex
+            name: unavailable-codex
+          - scenario: pi-banner
+            target: resume-pi
+            name: resume-pi
+          - scenario: pi-banner
+            target: unavailable-pi
+            name: unavailable-pi
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
           version: 12.23.0
@@ -103,14 +157,14 @@ jobs:
           HOLI_XRES_HELPER: ${{ runner.temp }}/holi-xres-owner
         run: |
           set +e
-          pnpm smoke:production-app --scenario claude-background-banner --banner-target ${{ matrix.target }} --evidence "$RUNNER_TEMP/holi-evidence/run" ${{ matrix.cancellation }}
+          pnpm smoke:production-app --scenario ${{ matrix.scenario }} --banner-target ${{ matrix.target }} --evidence "$RUNNER_TEMP/holi-evidence/run" ${{ matrix.cancellation }}
           result=$?
           exit "$result"
       - name: Upload bounded acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: claude-background-banner-${{ matrix.name }}
+          name: notification-${{ matrix.name }}
           path: |
             ${{ runner.temp }}/holi-evidence/run/receipt.json
             ${{ runner.temp }}/holi-evidence/run/*.png
