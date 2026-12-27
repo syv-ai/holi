@@ -1360,6 +1360,11 @@ async function runShellSimulator() {
                 await readFile(join(checkout, 'retained-unrelated.txt'), 'utf8'),
                 'unrelated work',
               )
+              assert.equal(await readFile(join(checkout, 'sibling.md'), 'utf8'), 'Local sibling')
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:sibling.md'),
+                'Incoming sibling',
+              )
               await rm(join(checkout, 'retained-unrelated.txt'))
               await receipt('retained-abort.json', {
                 localBytes: 'Local text',
@@ -1436,6 +1441,12 @@ async function runShellSimulator() {
         const prepareRetainedConflict = async (label) => {
           const checkout = join(appData, 'vaults', 'fixture', 'vault')
           await fixture.git(checkout, 'checkout', '--', 'selected.md')
+          const addSibling = async (root, content) => {
+            if (label !== 'abort') return
+            await writeFile(join(root, 'sibling.md'), content)
+            await fixture.git(root, 'add', 'sibling.md')
+          }
+          await addSibling(checkout, 'Base sibling')
           if (label === 'abort') await fixture.git(checkout, 'rm', 'selected.md')
           else {
             await writeFile(join(checkout, 'selected.md'), 'Base text')
@@ -1456,6 +1467,7 @@ async function runShellSimulator() {
           const peer = join(buildRoot, `retained-${label}-peer`)
           await fixture.git(buildRoot, 'clone', '--no-hardlinks', fixture.bare, peer)
           await fixture.git(peer, 'checkout', '-B', 'review/mobile', base)
+          await addSibling(peer, 'Incoming sibling')
           await writeFile(join(peer, 'selected.md'), 'Incoming text')
           await fixture.git(peer, 'add', 'selected.md')
           await fixture.git(
@@ -1469,6 +1481,7 @@ async function runShellSimulator() {
             `retained ${label} incoming`,
           )
           await fixture.git(peer, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+          await addSibling(checkout, 'Local sibling')
           await writeFile(join(checkout, 'selected.md'), 'Local text')
           await fixture.git(checkout, 'add', 'selected.md')
           await fixture.git(

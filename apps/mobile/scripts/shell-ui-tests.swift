@@ -1993,7 +1993,21 @@ final class HoliShellAcceptance: XCTestCase {
 
     func testRetainedAbort() {
         openRetainedConflict("HOLI_RETAINED_UNRELATED")
+        let added = app.buttons.matching(NSPredicate(format: "label == %@", "selected.md")).firstMatch
+        let sibling = app.buttons.matching(NSPredicate(format: "label == %@", "sibling.md")).firstMatch
+        XCTAssertTrue(added.waitForExistence(timeout: 20))
+        added.tap()
         inspectRetainedSides(base: "This source is absent.")
+        XCTAssertTrue(sibling.waitForExistence(timeout: 20))
+        sibling.tap()
+        XCTAssertTrue(app.staticTexts["merge-selected-path"].label.contains("sibling.md"))
+        app.buttons["merge-edit"].tap()
+        let refusal = app.staticTexts["merge-error"]
+        XCTAssertTrue(refusal.waitForExistence(timeout: 20))
+        XCTAssertTrue(refusal.label.contains("selected.md"))
+        XCTAssertFalse(app.textViews["merge-source"].exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        capture("retained-mixed-conflict-protects-abort")
         let abort = app.buttons["merge-abort"]
         XCTAssertTrue(abort.waitForExistence(timeout: 20))
         swipeUntilHittable(abort)

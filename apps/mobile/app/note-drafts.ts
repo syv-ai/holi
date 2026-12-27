@@ -1432,7 +1432,7 @@ export function createNoteDrafts(options: {
       if (!options.inspectMerge) throw new Error('Merge inspection unavailable')
       return options.inspectMerge()
     })
-  const openResolutionQueued = async (mergeId: string, pathInput: string) => {
+  const readResolutionSource = async (mergeId: string, pathInput: string) => {
     if (!options.inspectMerge || !options.readMergeSide)
       throw new Error('Merge resolution is unavailable')
     const path = vaultRelPath(pathInput)
@@ -1486,25 +1486,49 @@ export function createNoteDrafts(options: {
       throw new Error('Working source no longer matches ours')
     const latest = await options.inspectMerge()
     if (!latest || latest.id !== mergeId) throw new Error('Retained merge identity changed')
+    return saved
+  }
+  const openResolutionQueued = async (mergeId: string, path: VaultRelPath) => {
+    const saved = await readResolutionSource(mergeId, path)
     return open(path, mergeId, saved)
   }
   const openResolution = (mergeId: string, pathInput: string) =>
     enqueue(async () => {
       await recoverPending()
-      return openResolutionQueued(mergeId, pathInput)
+      const path = vaultRelPath(pathInput)
+      await checkResolutionConflicts(mergeId, path)
+      return openResolutionQueued(mergeId, path)
     })
-  const prepareResolutionQueued = async (mergeId: string) => {
+  const checkResolutionConflicts = async (mergeId: string, selected?: VaultRelPath) => {
     if (!options.inspectMerge) throw new Error('Merge resolution preparation is unavailable')
     const merge = await options.inspectMerge()
     if (!merge || merge.id !== mergeId) throw new Error('Retained merge identity changed')
     const conflictPaths = new Set(
       merge.conflicts.map((conflict) => {
-        if (!conflict.ours) throw new Error('Resolution requires an existing note')
+        if (!conflict.ours)
+          throw new Error(
+            `Cannot edit this merge: conflict without an existing note (${conflict.theirs?.path ?? 'unknown path'})`,
+          )
         return vaultRelPath(conflict.ours.path)
       }),
     )
+    for (const path of conflictPaths) {
+      if (path === selected) continue
+      try {
+        await readResolutionSource(mergeId, path)
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'unsupported conflict'
+        throw new Error(
+          `Cannot edit this merge. ${path}: ${detail}. You can still inspect or abort.`,
+        )
+      }
+    }
+    return conflictPaths
+  }
+  const prepareResolutionQueued = async (mergeId: string) => {
+    const conflictPaths = await checkResolutionConflicts(mergeId)
     await prepareDraftsQueued({ mergeId, conflictPaths })
-    const latest = await options.inspectMerge()
+    const latest = await options.inspectMerge?.()
     if (!latest || latest.id !== mergeId) throw new Error('Retained merge identity changed')
     for (const path of conflictPaths) {
       const state = retained(path)?.getState()
