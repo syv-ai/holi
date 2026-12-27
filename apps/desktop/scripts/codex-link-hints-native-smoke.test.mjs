@@ -152,7 +152,14 @@ const pointerMatrix = (identity = {}, terminalId = 'terminal-1', sessionId = 'p0
             ...pointer,
             modifier,
             bounds: { left: 20, top: 40, right: 500, bottom: 300 },
-            target: { x: 120, y: 80, token: 'native-url' },
+            target: {
+              x: 120,
+              y: 80,
+              token:
+                modifier === 'meta'
+                  ? '9:1:70:2:20:https://example.invalid/fixture'
+                  : '8:1:1:1:31:https://example.invalid/fixture',
+            },
             nativeBefore: structuredClone(native),
             nativeAfter: structuredClone(native),
             displayedBefore: structuredClone(displayed),
@@ -201,6 +208,22 @@ for (const [name, identity] of [
 ]) {
   test(`rejects a consistent ${name} across all pointer receipts`, () => {
     assert.throws(() => validatePointerActivationReceipts(pointerMatrix(identity)))
+  })
+}
+
+for (const token of [
+  '   ',
+  '8:1:1:1:31:',
+  '8:1:x:1:31:https://example.invalid/fixture',
+  '8:1:1:1:31:https://example.invalid/other',
+  '8:1:1:1:31:https://example.invalid/other:https://example.invalid/fixture',
+]) {
+  test(`rejects pointer target token ${JSON.stringify(token)}`, () => {
+    for (const index of [0, 1]) {
+      const receipts = pointerMatrix()
+      receipts[0].activations[index].target.token = token
+      assert.throws(() => validatePointerActivationReceipts(receipts))
+    }
   })
 }
 
