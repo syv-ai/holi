@@ -2,8 +2,10 @@ import { createServer } from 'node:http'
 import { connect as connectSocket } from 'node:net'
 import { lstat } from 'node:fs/promises'
 
-const destination = 'api.anthropic.com:443'
-const host = 'api.anthropic.com'
+const destinations = new Map([
+  ['api.anthropic.com:443', 'api.anthropic.com'],
+  ['platform.claude.com:443', 'platform.claude.com'],
+])
 const port = 443
 const timeoutMs = 5000
 
@@ -31,7 +33,7 @@ function reject(socket, status = 403) {
 
 function connectHandler({ authenticate, dial }) {
   return async (request, client, head) => {
-    if (request.method !== 'CONNECT' || request.url !== destination) {
+    if (request.method !== 'CONNECT' || !destinations.has(request.url)) {
       reject(client, 400)
       return
     }
@@ -40,7 +42,7 @@ function connectHandler({ authenticate, dial }) {
       return
     }
     try {
-      const upstream = await dial()
+      const upstream = await dial(destinations.get(request.url))
       if (client.destroyed) {
         upstream.destroy()
         return
@@ -111,7 +113,7 @@ export async function startClaudeEndpoint({ path, token }) {
         else counters.rejected += 1
         return valid
       },
-      dial: () =>
+      dial: (host) =>
         new Promise((resolve, rejectDial) => {
           const upstream = connectSocket({ host, port })
           active.add(upstream)
@@ -137,7 +139,7 @@ export async function startClaudeEndpoint({ path, token }) {
   }
 }
 
-export async function startClaudeLoginProxy({ path, token, authorize }) {
+export async function startClaudeLoginProxy({ path, token, authorize, proxyPort = 0 }) {
   if (typeof path !== 'string' || typeof token !== 'string' || typeof authorize !== 'function')
     throw new Error('Claude login proxy configuration is invalid')
   const active = new Set()
@@ -153,7 +155,7 @@ export async function startClaudeLoginProxy({ path, token, authorize }) {
     socket.setTimeout(timeoutMs, () => socket.destroy())
   })
   server.on('connect', async (request, client, head) => {
-    if (request.method !== 'CONNECT' || request.url !== destination) {
+    if (request.method !== 'CONNECT' || !destinations.has(request.url)) {
       counters.rejected += 1
       reject(client, 400)
       return
@@ -177,7 +179,7 @@ export async function startClaudeLoginProxy({ path, token, authorize }) {
         return
       }
       upstream.write(
-        `CONNECT ${destination} HTTP/1.1\r\nHost: ${destination}\r\nX-Holi-Connect-Token: ${token}\r\n\r\n`,
+        `CONNECT ${request.url} HTTP/1.1\r\nHost: ${request.url}\r\nX-Holi-Connect-Token: ${token}\r\n\r\n`,
       )
       let header = ''
       const onData = (chunk) => {
@@ -212,7 +214,7 @@ export async function startClaudeLoginProxy({ path, token, authorize }) {
     }
   })
   const lifecycle = createLifecycle(server, active, counters)
-  await listen(server, { host: '127.0.0.1', port: 0 })
+  await listen(server, { host: '127.0.0.1', port: proxyPort })
   return {
     port: server.address().port,
     close: lifecycle.close,

@@ -1,6 +1,6 @@
 # 0096: Claude sign-in connectivity in Linux acceptance
 
-- Status: Accepted
+- Status: Superseded by [0097](0097-claude-sign-in-hosts.md)
 - Date: 2026-12-27
 
 ## Context

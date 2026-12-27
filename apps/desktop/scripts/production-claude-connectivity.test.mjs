@@ -44,9 +44,15 @@ test('login proxy rejects destinations other than the exact Claude endpoint', as
     await endpoint.close()
   })
 
-  const client = await connect(proxy.port, 'example.com:443')
-  assert.match(await response(client), /^HTTP\/1\.1 4/)
-  client.destroy()
+  for (const authority of [
+    'example.com:443',
+    'platform.claude.com:80',
+    'platform.claude.com.example.com:443',
+  ]) {
+    const client = await connect(proxy.port, authority)
+    assert.match(await response(client), /^HTTP\/1\.1 400/)
+    client.destroy()
+  }
 })
 
 test('login proxy denies an unauthorized client without opening the endpoint', async (t) => {
@@ -62,9 +68,11 @@ test('login proxy denies an unauthorized client without opening the endpoint', a
     await endpoint.close()
   })
 
-  const client = await connect(proxy.port, 'api.anthropic.com:443')
-  assert.match(await response(client), /^HTTP\/1\.1 4/)
-  client.destroy()
+  for (const authority of ['api.anthropic.com:443', 'platform.claude.com:443']) {
+    const client = await connect(proxy.port, authority)
+    assert.match(await response(client), /^HTTP\/1\.1 403/)
+    client.destroy()
+  }
 })
 
 test('endpoint rejects missing internal authentication', async (t) => {
@@ -73,11 +81,13 @@ test('endpoint rejects missing internal authentication', async (t) => {
   const endpoint = await startClaudeEndpoint({ path: endpointPath, token })
   t.after(() => endpoint.close())
 
-  const socket = createConnection(endpointPath)
-  await once(socket, 'connect')
-  socket.write('CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n')
-  assert.match(await response(socket), /^HTTP\/1\.1 4/)
-  socket.destroy()
+  for (const authority of ['api.anthropic.com:443', 'platform.claude.com:443']) {
+    const socket = createConnection(endpointPath)
+    await once(socket, 'connect')
+    socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`)
+    assert.match(await response(socket), /^HTTP\/1\.1 403/)
+    socket.destroy()
+  }
 })
 
 test('close waits for and destroys pending authorization handshakes', async (t) => {
