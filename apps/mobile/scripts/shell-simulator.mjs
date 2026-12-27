@@ -1184,7 +1184,9 @@ async function runShellSimulator() {
                 sourceHead: provenance.sourceHead,
                 binaryHash: provenance.binaryHash,
                 bundleHash: provenance.bundleHash,
-                deterministicFixture: 'Simulated explanation output exposes the complete prompt',
+                deterministicFixture: 'Injected explanation and proposed edit; no model inference',
+                approvedEdit: { path: 'Note 02.md', savedBytes: agentBytes.toString('utf8') },
+                bridge: 'Native blank prompt refused on the main thread',
                 noteHashesChangedOnlyForExpectedEditorMutation: true,
                 expectedMutation: {
                   path: 'Note 01.md',
@@ -1557,7 +1559,10 @@ async function runShellSimulator() {
           const resultBundle = join(privateArtifacts, `${phase.name}.xcresult`)
           let phaseError
           const videoDir = join(privateArtifacts, `${phase.name}-video-captures`)
-          const recordVideo = phase.name.startsWith('phase-17') || phase.name.startsWith('phase-18')
+          const recordVideo =
+            phase.name.startsWith('phase-16') ||
+            phase.name.startsWith('phase-17') ||
+            phase.name.startsWith('phase-18')
           if (recordVideo) await mkdir(videoDir, { mode: 0o700 })
           const video = join(videoDir, `${phase.name}.mp4`)
           const stopVideo = recordVideo
