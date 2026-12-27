@@ -548,7 +548,7 @@ export function createNoteDrafts(options: {
           return current && current !== handle ? current.getState() : state()
         },
         approveIfCurrent(expectedBody, expectedSource, body, stillCurrent = () => true) {
-          if (currentHandle(handle)) return Promise.resolve(false)
+          if (fullSource || retired || currentHandle(handle)) return Promise.resolve(false)
           return enqueue(async () => {
             await recoverPending()
             const snapshot = state()
@@ -561,8 +561,10 @@ export function createNoteDrafts(options: {
               !stillCurrent()
             )
               return false
+            const capturedGeneration = generation
             const latest = await options.storage.read(path)
             if (
+              generation !== capturedGeneration ||
               utf8Decode(latest.bytes) !== expectedSource ||
               latest.revision !== revision ||
               !!currentHandle(handle) ||

@@ -8,7 +8,7 @@ import {
 } from '@holi/shared/mobile-path-safety'
 
 type Selection = { body: string; location: number; length: number }
-type State = {
+export type NoteAgentState = {
   phase: 'idle' | 'ready' | 'running' | 'complete' | 'review' | 'saving' | 'error'
   text: string
   source?: string
@@ -25,7 +25,7 @@ type Context = {
   selection?: Selection
 }
 type Run = Context & { cancel(): void; terminal: boolean }
-const initial: State = { phase: 'idle', text: '' }
+const initial: NoteAgentState = { phase: 'idle', text: '' }
 
 export function createNoteAgentController(
   createSession: () => NoteAgentSession,
@@ -37,8 +37,8 @@ export function createNoteAgentController(
   let unsubscribe: (() => void) | undefined
   let proposal: { original: string; replacement: string } | undefined
   let session: NoteAgentSession | undefined
-  const listeners = new Set<(state: State) => void>()
-  const publish = (next: State) => {
+  const listeners = new Set<(state: NoteAgentState) => void>()
+  const publish = (next: NoteAgentState) => {
     state = next
     for (const listener of [...listeners]) listener(state)
   }
@@ -83,11 +83,12 @@ export function createNoteAgentController(
       typeof input.replacement !== 'string' ||
       input.replacement.length > 32000 ||
       !input.replacement.trim() ||
-      input.replacement.includes('\0') ||
+      /[\0\uD800-\uDFFF]/u.test(input.replacement) ||
       input.replacement.includes('\r')
     )
       throw new Error('Invalid proposed edit')
     if (proposal) throw new Error('Only one proposed edit is allowed')
+    if (input.replacement === active.scope) throw new Error('Unchanged proposal')
     const original = active.scope
     proposal = { original, replacement: input.replacement }
     return 'Proposed edit awaiting explicit user approval.'
@@ -114,8 +115,8 @@ export function createNoteAgentController(
     run = active
     try {
       const instruction = improve
-        ? `Improve only the supplied note context. Use the propose tool with a complete replacement for that context. Do not write files.\n\n${active.scope}`
-        : `${prompt}\n\nUse only read/search tools for factual context. Cite sources by their supplied references. Do not propose edits unless asked.\n\n${active.scope}`
+        ? `Improve the following passage. Remove redundant words and correct any grammar errors. Call propose_note_edit with the complete revised passage, not the original. Do not include commentary or sources in the replacement.\n\n${active.scope}`
+        : `${prompt}\n\nUse only the supplied text for factual context. Read or search it if needed. Do not propose edits unless asked.\n\n${active.scope}`
       publish({ phase: 'running', text: '' })
       const request = activeSession.start(
         instruction,
@@ -147,7 +148,7 @@ export function createNoteAgentController(
     }
   }
   return {
-    subscribe(listener: (state: State) => void) {
+    subscribe(listener: (state: NoteAgentState) => void) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
@@ -184,7 +185,7 @@ export function createNoteAgentController(
             throw new Error('Invalid selection')
           scope = selection.body.slice(selection.location, selection.location + selection.length)
         }
-        if (!scope.trim()) throw new Error('Empty note context')
+        if (/[\uD800-\uDFFF]/u.test(scope) || !scope.trim()) throw new Error('Empty note context')
         context = {
           path: normalized,
           draft,
@@ -192,7 +193,7 @@ export function createNoteAgentController(
           body: snapshot.currentLFBody,
           savedSource: snapshot.savedSource,
           scope,
-          selection,
+          selection: selection && { ...selection },
         }
         const opened = context
         const reason = availability()

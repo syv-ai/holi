@@ -74,7 +74,7 @@ private struct HoliSearchTool: Tool {
 
 private struct HoliProposeTool: Tool {
   let name = "propose_note_edit"
-  let description = "Propose replacement text for the current note."
+  let description = "Propose the revised text for only the supplied passage. Omit source references."
   let bridge: HoliNoteToolBridge
   typealias Arguments = HoliProposeArguments
   @MainActor func call(arguments: Arguments) async throws -> String {
@@ -123,7 +123,7 @@ public final class HoliFoundationModelsNoteSession: NSObject, @unchecked Sendabl
     let model: LanguageModelSession
     if let modelSession { model = modelSession }
     else {
-      model = LanguageModelSession(model: SystemLanguageModel.default, tools: [HoliReadTool(bridge: bridge), HoliSearchTool(bridge: bridge), HoliProposeTool(bridge: bridge)])
+      model = LanguageModelSession(model: SystemLanguageModel.default, tools: [HoliReadTool(bridge: bridge), HoliSearchTool(bridge: bridge), HoliProposeTool(bridge: bridge)], instructions: "You are a note editor. Use tools only when needed. Never repeat a tool call. Use propose_note_edit exactly once when asked to improve the passage. Then acknowledge the proposal briefly.")
       modelSession = model
     }
     return (model, bridge)

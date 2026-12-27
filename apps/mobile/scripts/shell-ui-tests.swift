@@ -679,6 +679,17 @@ final class HoliShellAcceptance: XCTestCase {
         let source = app.textViews["note-source"]
         XCTAssertTrue(source.waitForExistence(timeout: 20))
         XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        let passage = source.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 25, dy: 18))
+        passage.doubleTap()
+        app.buttons["note-agent-selection"].tap()
+        app.buttons["note-agent-explain"].tap()
+        let answer = app.staticTexts["note-agent-response"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(answer.label, "Selected text: Public")
+        capture("native-note-agent-selection")
+        app.buttons["note-agent-dismiss"].tap()
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.8)).tap()
+        app.navigationBars["Note 02.md"].staticTexts["Note 02.md"].tap()
         app.buttons["note-agent-open"].tap()
         let improve = app.buttons["note-agent-improve"]
         XCTAssertTrue(improve.waitForExistence(timeout: 10), app.debugDescription)
@@ -686,6 +697,11 @@ final class HoliShellAcceptance: XCTestCase {
         let approve = app.buttons["note-agent-approve"]
         XCTAssertTrue(approve.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        app.buttons["note-agent-dismiss"].tap()
+        XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        app.buttons["note-agent-open"].tap()
+        improve.tap()
+        XCTAssertTrue(approve.waitForExistence(timeout: 10), app.debugDescription)
         capture("native-note-agent-edit-awaits-approval")
         approve.tap()
         let edited = XCTNSPredicateExpectation(

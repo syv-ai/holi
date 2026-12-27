@@ -104,7 +104,9 @@ export function createFixtureMobileShell() {
   const offline = mode === 'offline' || mode?.startsWith('notes-')
   const agentFixture = mode === 'notes-agent-deterministic'
   const summaryFixture =
-    mode === 'notes-summary-deterministic' || mode === 'notes-summary-deterministic-large'
+    agentFixture ||
+    mode === 'notes-summary-deterministic' ||
+    mode === 'notes-summary-deterministic-large'
   const summaryNative = mode === 'notes-summary-native'
   const summaryTimers = new Set<ReturnType<typeof setTimeout>>()
   const summaryEvidence: Array<{ event: string; detail?: string }> = []
@@ -932,7 +934,7 @@ Improved fixture passage.`
             }
             const source = await tool({ kind: 'read' })
             if (cancelled) return
-            const result = `Fixture answer for ${prompt}: ${source.slice(0, 100)}`
+            const result = `Selected text: ${source.slice(source.indexOf('\n') + 1)}`
             onEvent({ kind: 'snapshot', text: result })
             onEvent({ kind: 'complete', text: result })
           }

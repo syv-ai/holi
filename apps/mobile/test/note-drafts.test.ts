@@ -41,6 +41,18 @@ afterEach(async () => {
 })
 
 describe('mobile note drafts', () => {
+  it('refuses approval if storage changed outside the editor', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    const before = draft.getState()
+    const file = await f.storage.read('note.md')
+    await f.storage.save('note.md', utf8Encode('external'), file.revision)
+    expect(
+      await draft.approveIfCurrent?.(before.currentLFBody, before.savedSource, 'obsolete'),
+    ).toBe(false)
+    expect(draft.getState().currentLFBody).toBe(before.currentLFBody)
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('external')
+  })
   it('revalidates storage before an approved replacement and saves it durably', async () => {
     const f = await fixture()
     const draft = await f.create().open('note.md')

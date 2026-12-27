@@ -48,7 +48,9 @@ function fixture(body = 'first passage second') {
     dispose: vi.fn(),
   }
   const controller = createNoteAgentController(() => session)
-  return { controller, draft, runs, change }
+  const states: Array<{ phase: string; text: string; source?: string }> = []
+  controller.subscribe((value) => states.push(value))
+  return { controller, draft, runs, change, states }
 }
 
 describe('createNoteAgentController', () => {
@@ -67,7 +69,12 @@ describe('createNoteAgentController', () => {
       'note.md#character-0',
     )
     f.runs[0]!.event({ kind: 'complete', text: 'Explained' })
-    expect(f.controller).toBeDefined()
+    expect(f.states.at(-1)).toMatchObject({
+      phase: 'complete',
+      text: 'Explained',
+      source: 'note.md',
+    })
+    await expect(f.runs[0]!.tool({ kind: 'read' })).rejects.toThrow()
   })
 
   it('requires explicit one-use approval and saves an edit only while its capture is current', async () => {
@@ -101,6 +108,56 @@ describe('createNoteAgentController', () => {
     f.controller.dismiss()
     f.runs[0]!.event({ kind: 'snapshot', text: 'late' })
     expect(f.change).not.toHaveBeenCalled()
+  })
+
+  it('keeps follow-ups in one context and revokes tools when the draft changes', async () => {
+    const f = fixture()
+    const answers: string[] = []
+    const controller = createNoteAgentController(() => {
+      const history: string[] = []
+      return {
+        start(prompt, _tool, emit) {
+          history.push(prompt.split('\n')[0]!)
+          emit({ kind: 'complete', text: history.join('/') })
+          return { cancel() {} }
+        },
+        dispose() {
+          history.length = 0
+        },
+      }
+    })
+    controller.subscribe((state) => {
+      if (state.phase === 'complete') answers.push(state.text)
+    })
+    controller.open('note.md', f.draft, undefined, () => true)
+    controller.ask('first')
+    controller.ask('next')
+    f.change('new body')
+    controller.open('note.md', f.draft, undefined, () => true)
+    controller.ask('fresh')
+    expect(answers).toEqual(['first', 'first/next', 'fresh'])
+    f.controller.open('note.md', f.draft, undefined, () => true)
+    f.controller.improve()
+    f.change('typed')
+    await expect(f.runs[0]!.tool({ kind: 'read' })).rejects.toThrow()
+    f.runs[0]!.event({ kind: 'complete', text: 'late' })
+    expect(f.states.at(-1)?.phase).toBe('idle')
+  })
+
+  it('does not re-open a dismissed panel when approval finishes', async () => {
+    const f = fixture()
+    f.controller.open('note.md', f.draft, undefined, () => true)
+    f.controller.improve()
+    await expect(
+      f.runs[0]!.tool({ kind: 'propose', replacement: f.draft.getState().currentLFBody }),
+    ).rejects.toThrow()
+    await f.runs[0]!.tool({ kind: 'propose', replacement: 'new' })
+    expect(f.states.at(-1)?.phase).toBe('running')
+    f.runs[0]!.event({ kind: 'complete', text: 'ready' })
+    const saving = f.controller.approve()
+    f.controller.dismiss()
+    await saving
+    expect(f.states.at(-1)?.phase).toBe('idle')
   })
 
   it('rejects unsafe note paths and invalid selections', () => {

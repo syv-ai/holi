@@ -25,7 +25,7 @@ import { vaultRelPath, type VaultRelPath } from '@holi/shared/mobile-path-safety
 import { createCancellation } from './device-auth'
 import type { NoteDraftHandle, NoteDraftState, NoteMoveResult } from './note-drafts'
 import type { createNoteAssistance } from './note-assistance'
-import type { createNoteAgentController } from './note-agent-controller'
+import type { createNoteAgentController, NoteAgentState } from './note-agent-controller'
 import type { NotesBrowser } from './notes-browser'
 import { createNotesSearch, type NotesSearchState } from './notes-search'
 import { useNoteFormViewport } from './note-form-viewport'
@@ -456,13 +456,7 @@ export function createNotesBrowserView(navigation: Navigation) {
         navigation.summary?.getState() ?? { phase: 'idle' as const, text: '' },
       )
       const summaryOwner = {}
-      const agentState = ref<{
-        phase: 'idle' | 'ready' | 'running' | 'complete' | 'review' | 'saving' | 'error'
-        text: string
-        source?: string
-        original?: string
-        replacement?: string
-      }>({ phase: 'idle', text: '' })
+      const agentState = ref<NoteAgentState>({ phase: 'idle', text: '' })
       const agentQuestion = ref('')
       const agentSelection = ref(false)
       let unsubscribeAgent: (() => void) | undefined
@@ -711,6 +705,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       const askAgent = () => {
         if (!agentQuestion.value.trim()) return
         navigation.agent?.ask(agentQuestion.value)
+        agentQuestion.value = ''
       }
       const setFavourite = (desired: boolean) => {
         if (!active || metadataLoading.value || movePending.value || recoveringMove.value) return
@@ -768,6 +763,7 @@ export function createNotesBrowserView(navigation: Navigation) {
               const page = event.object as Page
               if (page.frame?.currentPage === page) return
               leave()
+              navigation.agent?.dismiss()
               navigation.summary?.invalidate(summaryOwner)
             },
           },
@@ -891,7 +887,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                                     'note-summary-start',
                                     startSummary,
                                     eligible.value && Boolean(draft) && !movePending.value,
-                                    'sparkles',
+                                    'text.alignleft',
                                   ),
                                   button(
                                     'Explain selection',
@@ -1173,13 +1169,11 @@ export function createNotesBrowserView(navigation: Navigation) {
                                             ),
                                           ),
                                           button('Explain', 'note-agent-explain', () => {
-                                            if (agentQuestion.value.trim()) askAgent()
-                                            else
-                                              navigation.agent?.ask(
-                                                agentSelection.value
-                                                  ? 'Explain this selected passage.'
-                                                  : 'Explain this note.',
-                                              )
+                                            navigation.agent?.ask(
+                                              agentSelection.value
+                                                ? 'Explain this selected passage.'
+                                                : 'Explain this note.',
+                                            )
                                           }),
                                           button('Improve', 'note-agent-improve', () =>
                                             navigation.agent?.improve(),
