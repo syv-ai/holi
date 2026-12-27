@@ -99,9 +99,9 @@ function writeRuleError(rule: string, spec: string | undefined): string | null {
     return `\`${rule}\` has \`**\` joined to other text in \`${glued}\`. \`**\` stands alone between two \`/\`, and each item holds one path.`
   }
   if (first === '**') {
-    return rest.length === 1 && FILE_NAME.test(rest[0]!)
+    return rest.length === 1 && FILE_NAME.test(rest[0]!) && !RULE_WILDCARD.test(rest[0]!)
       ? null
-      : `\`${rule}\` reaches every folder. After \`**/\` comes one file name that begins with a letter or a digit and holds a dot, as \`Edit(**/journal.md)\`; or begin with the folder a run writes, as ${EXAMPLE}.`
+      : `\`${rule}\` reaches every folder. After \`**/\` use one literal file name, as \`Edit(**/journal.md)\`; to write files by pattern, name the folder instead, as ${EXAMPLE}.`
   }
   if (RULE_WILDCARD.test(first) || first.startsWith('!')) {
     return `\`${rule}\` begins with \`${first}\`. The first folder is written out in full, without a wildcard: ${EXAMPLE}.`
