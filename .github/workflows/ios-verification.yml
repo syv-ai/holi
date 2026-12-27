@@ -1,0 +1,97 @@
+name: iOS verification
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-verification-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Unsigned iOS verification
+    runs-on: macos-26-intel
+    timeout-minutes: 360
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install native build prerequisites
+        run: |
+          brew install cmake
+          gem install xcodeproj --no-document --version 1.27.0
+          xcodebuild -downloadPlatform iOS
+
+      - name: Verify native toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun simctl list runtimes
+          cmake --version
+          ruby -e "require 'xcodeproj'; puts Xcodeproj::VERSION"
+
+      - name: Install filtered mobile and shared dependencies
+        run: pnpm --filter @holi/mobile... install --frozen-lockfile
+
+      - name: Resolve desktop Git fixture's shared package
+        run: |
+          mkdir -p apps/desktop/node_modules/@holi
+          ln -s "$GITHUB_WORKSPACE/packages/shared" apps/desktop/node_modules/@holi/shared
+
+      - name: Verify portable mobile and shared code
+        run: |
+          pnpm --filter @holi/shared typecheck
+          pnpm --filter @holi/shared test
+          pnpm --filter @holi/mobile typecheck
+          pnpm --filter @holi/mobile lint
+          pnpm --filter @holi/mobile test
+
+      - name: Verify native host contracts
+        run: pnpm --filter @holi/mobile test:native-host
+
+      - name: Verify compatibility on iOS Simulator
+        run: pnpm --filter @holi/mobile test:ios
+
+      - name: Verify simulator credentials
+        run: pnpm --filter @holi/mobile test:ios:credentials
+
+      - name: Verify native shell UI
+        run: pnpm --filter @holi/mobile test:ios:shell
+
+      - name: Verify in-place Release upgrade
+        run: pnpm --filter @holi/mobile test:ios:upgrade
+
+      - name: Build and verify unsigned iOS archive
+        run: pnpm --filter @holi/mobile archive:ios
+
+      - name: Add verification receipt to run summary
+        if: always()
+        run: |
+          if [ -f apps/mobile/.artifacts/ios/receipt.json ]; then
+            node --input-type=module -e 'import fs from "node:fs"; const r = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); console.log("## Unsigned iOS archive\n\n- Source: " + r.gitSha + "\n- Bundle: " + r.bundleIdentifier + "\n- Signed: " + r.signed + "\n- Xcode: " + r.xcode.replaceAll("\n", " ") + "\n");' apps/mobile/.artifacts/ios/receipt.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo '## Unsigned iOS archive' >> "$GITHUB_STEP_SUMMARY"
+            echo 'No archive receipt was produced.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: unsigned-ios-archive-receipt-${{ github.run_id }}
+          path: apps/mobile/.artifacts/ios/receipt.json
+          if-no-files-found: ignore
+          retention-days: 7
