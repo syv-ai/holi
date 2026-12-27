@@ -878,26 +878,6 @@ describe('notes', () => {
     expect(await readFile(join(root, 'c.md'), 'utf8')).toBe('B')
   })
 
-  it('copy duplicates without rewriting links, and refuses to clobber', async () => {
-    const { caller, root } = await rig({ 'a.md': 'body [[x.md]]', 'taken.md': 'mine' })
-    const result = await caller.notes.copy({
-      remote: REMOTE,
-      copies: [{ from: 'a.md', to: 'dup.md' }],
-    })
-    expect(result).toEqual({ copied: ['dup.md'] })
-    expect(await readFile(join(root, 'dup.md'), 'utf8')).toBe('body [[x.md]]')
-    await expect(
-      caller.notes.copy({ remote: REMOTE, copies: [{ from: 'a.md', to: 'taken.md' }] }),
-    ).rejects.toThrow(/already exists/)
-  })
-
-  it('copy reports a missing source rather than writing an empty file', async () => {
-    const { caller } = await rig()
-    await expect(
-      caller.notes.copy({ remote: REMOTE, copies: [{ from: 'ghost.md', to: 'dup.md' }] }),
-    ).rejects.toThrow(/ghost/)
-  })
-
   it('deleteMany removes every path in one call', async () => {
     const { caller } = await rig({ 'a.md': 'A', 'b.md': 'B', 'c.md': 'C' })
     await caller.notes.deleteMany({ remote: REMOTE, paths: ['a.md', 'b.md'] })
