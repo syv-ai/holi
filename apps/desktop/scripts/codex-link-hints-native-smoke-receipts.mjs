@@ -499,6 +499,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     admissionWrites.some(
       (write) =>
         !validTerminal(write?.id) ||
+        (adapter?.validAdmissionWrite && !adapter.validAdmissionWrite(write)) ||
         (Object.hasOwn(write, 'remote') && !remotes.includes(write.remote)) ||
         (Object.hasOwn(write, 'applied') && typeof write.applied !== 'boolean') ||
         (Object.hasOwn(write, 'presentationEpoch') &&

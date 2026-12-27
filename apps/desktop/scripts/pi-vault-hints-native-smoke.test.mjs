@@ -1151,10 +1151,32 @@ for (const scenario of ['navigation', 'cancellation']) {
     replay({})
     replay({ presentationEpoch: 1 })
     replay({ applied: false })
+    replay({ leaseId: 'presentation-1' })
+    replay({ attachmentEpoch: 1 })
+    replay({
+      presentationEpoch: Number.MAX_SAFE_INTEGER,
+      leaseId: 'presentation-9007199254740991',
+      attachmentEpoch: Number.MAX_SAFE_INTEGER,
+    })
+    for (const fields of [
+      { presentationEpoch: 1, leaseId: 'presentation-9' },
+      { leaseId: null },
+      { leaseId: ['presentation-1'] },
+      { leaseId: 'retired-1' },
+      { leaseId: 'presentation-0' },
+      { leaseId: 'presentation-01' },
+      { leaseId: 'presentation-9007199254740992' },
+    ]) {
+      assert.throws(() => replay(fields), /Missing immutable pre-navigation input history/)
+    }
     replay({ presentationEpoch: Number.MAX_SAFE_INTEGER, applied: true })
-    for (const presentationEpoch of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
+    for (const epoch of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
       assert.throws(
-        () => replay({ presentationEpoch }),
+        () => replay({ attachmentEpoch: epoch }),
+        /Missing immutable pre-navigation input history/,
+      )
+      assert.throws(
+        () => replay({ presentationEpoch: epoch }),
         /Missing immutable pre-navigation input history/,
       )
     }
