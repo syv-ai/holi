@@ -128,19 +128,14 @@ export function newestUser(request) {
   const message = messages.findLast((entry) => entry.role === 'user')
   if (!message) return null
   if (typeof message.content === 'string') return message.content
-  if (
-    Array.isArray(message.content) &&
-    message.content.every((part) => part?.type === 'text' && typeof part.text === 'string')
-  )
-    return message.content
-      .filter(
-        (part) =>
-          !/^<system-reminder>[\s\S]*<\/system-reminder>\s*$/.test(part.text) &&
-          !/^\[Request interrupted by user\]\n?$/.test(part.text),
-      )
-      .map((part) => part.text)
-      .join('')
-  return null
+  let text = ''
+  for (const part of message.content) {
+    if (part?.type !== 'text' || typeof part.text !== 'string') return null
+    if (/^<system-reminder>[\s\S]*<\/system-reminder>\s*$/.test(part.text)) continue
+    if (/^\[Request interrupted by user\]\n?$/.test(part.text)) continue
+    text += part.text
+  }
+  return text
 }
 
 function validRequestLedger(fixture, firstPrompt, recovery) {
