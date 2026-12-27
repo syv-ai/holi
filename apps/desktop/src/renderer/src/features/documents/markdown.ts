@@ -133,6 +133,22 @@ function unhandledCaptionRanges(
   return outermost
 }
 
+function inlineImagesInParagraphs(document: any) {
+  const convert = (node: any): any => {
+    if (!node || typeof node !== 'object') return node
+    const content = Array.isArray(node.content) ? node.content.map(convert) : node.content
+    if (node.type !== 'paragraph' || !Array.isArray(content))
+      return content === node.content ? node : { ...node, content }
+    return {
+      ...node,
+      content: content.map((child: any) =>
+        child?.type === 'image' ? { ...child, type: 'inlineDocumentImage' } : child,
+      ),
+    }
+  }
+  return { ...document, content: document.content?.map(convert) }
+}
+
 function withDocumentFigures(manager: { parse: (source: string) => any }, source: string) {
   source = source.replace(/\r\n?/g, '\n')
   const protectedRanges = protectedMarkdownRanges(source)
@@ -329,7 +345,8 @@ export const DocumentMarkdown = Markdown.extend({
       references = sourceMarkdown.lexer(source).links
       try {
         const conflicts = readMergeConflicts(source)
-        if (!conflicts.length) return withDocumentFigures({ parse }, source)
+        if (!conflicts.length)
+          return inlineImagesInParagraphs(withDocumentFigures({ parse }, source))
         const blocks: Array<{ from: number; to: number }> = []
         let offset = 0
         for (const token of sourceMarkdown.lexer(source)) {
@@ -394,7 +411,15 @@ export const DocumentMarkdown = Markdown.extend({
       (readMarkdownCaptionEnvelopes(initial).length ||
         standaloneImageBlocks(initial, []).length ||
         Object.keys(sourceMarkdown.lexer(initial).links).length ||
-        readMergeConflicts(initial).length)
+        readMergeConflicts(initial).length ||
+        sourceMarkdown
+          .lexer(initial)
+          .some(
+            (token) =>
+              token.type === 'paragraph' &&
+              token.tokens?.some((child) => child.type === 'image') &&
+              token.tokens.some((child) => child.type !== 'image'),
+          ))
     ) {
       this.editor.options.content = parseDocument(initial)
       this.editor.options.contentType = 'json'
