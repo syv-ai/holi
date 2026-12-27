@@ -2280,6 +2280,19 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
       .protocolReplays.push({ ...replay, ...fields })
     return JSON.parse(JSON.stringify(report))
   }
+  for (const [minimum, fields] of [
+    [4, { focusMode: null }],
+    [8, { queries: [] }],
+    [12, {}],
+    [16, { queries: [cursor, cursor] }],
+  ]) {
+    validateVaultNavigationReceipts(withUnusedReplay({ ...fields, outputBytes: minimum }))
+    assert.throws(
+      () =>
+        validateVaultNavigationReceipts(withUnusedReplay({ ...fields, outputBytes: minimum - 1 })),
+      /Incomplete committed vault navigation evidence/,
+    )
+  }
   validateVaultNavigationReceipts(withUnusedReplay({ queries: [] }))
   validateVaultNavigationReceipts(withUnusedReplay({ queries: [cursor, cursor] }))
   validateVaultNavigationReceipts(
