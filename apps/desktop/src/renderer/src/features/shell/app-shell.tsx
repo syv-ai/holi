@@ -530,7 +530,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         onPointerDownCapture={focus}
         onFocusCapture={focus}
 
-        className="data-pane-focused:before:bg-ring relative flex min-h-0 min-w-0 flex-1 flex-col data-pane-focused:before:absolute data-pane-focused:before:inset-x-0 data-pane-focused:before:top-0 data-pane-focused:before:z-10 data-pane-focused:before:h-px"
+        className="data-pane-focused:before:bg-selected-pane relative flex min-h-0 min-w-0 flex-1 flex-col data-pane-focused:before:absolute data-pane-focused:before:inset-x-0 data-pane-focused:before:top-0 data-pane-focused:before:z-10 data-pane-focused:before:h-px"
       >
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <VaultReadyView

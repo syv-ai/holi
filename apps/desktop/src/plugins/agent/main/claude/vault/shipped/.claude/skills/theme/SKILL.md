@@ -38,6 +38,8 @@ note on the ones whose name is not enough. `theme.css` sets them all; in
   /* --primary-foreground: ; */
   /* The same brand as TEXT. A fill dark enough to carry pale text is too dark to be text. */
   /* --brand: ; */
+  /* The selected tab fill and focused split marker; otherwise foreground at 12% for tabs and ring for the marker. */
+  /* --selected-tab: ; */
   /* --ring: ; */
 }
 ```
@@ -61,7 +63,9 @@ those two blocks. Edit both if the change should apply in either mode.
   In dark mode Holi mixes 92% `--background` with 8% `--foreground` in Oklab. On macOS
   the footer (status bar) shares this colour, and glass can make the surfaces translucent.
 - **Tabs and rail buttons:** hover and active fills overlay `--foreground` at different
-  opacities. Idle rail icons use `--muted-foreground`.
+  opacities. Idle rail icons use `--muted-foreground`. `--selected-tab` optionally
+  recolours the selected top-bar tab and focused split marker only; when unset, the
+  tab uses a 12% foreground fill and the marker follows `--ring`.
 
 You can't recolour just the rail, a single bar or one of those fills. `--sidebar` is
 internal, not a theme token. If a small background change is hard to see, try a more

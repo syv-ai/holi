@@ -183,6 +183,19 @@ describe('resolveTheme — precedence (local over committed)', () => {
     const { dark } = resolveTheme(null, css({ dark: { primary: '#f00' } }))
     expect(dark).toEqual({ primary: '#f00' })
   })
+
+  it('applies and removes a local selected-tab color without changing shared theme values', () => {
+    const committed = css({ dark: { 'selected-tab': '#334455', ring: '#112233' } })
+    const local = css({ dark: { 'selected-tab': '#aabbcc' } })
+    expect(resolveTheme(committed, local).dark).toEqual({
+      'selected-tab': '#aabbcc',
+      ring: '#112233',
+    })
+    expect(resolveTheme(committed, null).dark).toEqual({
+      'selected-tab': '#334455',
+      ring: '#112233',
+    })
+  })
 })
 
 describe('resolveTheme — fallback', () => {
