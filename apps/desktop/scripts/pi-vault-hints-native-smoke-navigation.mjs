@@ -32,11 +32,20 @@ const valueOptions = new Set([
   '-xt',
 ])
 const hasEffectiveLaunchOptions = (argv, model, sessionId) => {
+  const missingIsolation = new Set([
+    '--no-tools',
+    '--no-extensions',
+    '--no-skills',
+    '--no-prompt-templates',
+    '--no-context-files',
+    '--no-mcp',
+  ])
   let selectedModel
   let selectedSession
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
     if (argument === '--') break
+    missingIsolation.delete(argument)
     if (argument === '--model') selectedModel = argv[index + 1]
     if (argument === '--session-id') selectedSession = argv[index + 1]
     if (
@@ -47,7 +56,7 @@ const hasEffectiveLaunchOptions = (argv, model, sessionId) => {
       return false
     if (valueOptions.has(argument)) index += 1
   }
-  return selectedModel === model && selectedSession === sessionId
+  return missingIsolation.size === 0 && selectedModel === model && selectedSession === sessionId
 }
 const ready = (context) => {
   const native = context?.snapshot?.native
