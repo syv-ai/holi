@@ -424,7 +424,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
   let previousReplays = []
   let lastRendererEpoch = 0
   let lastMainEpoch = 0
-  let lastActionOrder = 0
+  let lastAction
   const heldIds = new Set()
   for (const receipt of receipts) {
     const key = `${receipt?.path}:${receipt?.theme}`
@@ -634,6 +634,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       Number.isSafeInteger(output.deliveryOrder) &&
       output.deliveryOrder >= 0
     const events = [
+      ...(lastAction ? [lastAction] : []),
       first.commit,
       first.actionBefore,
       first.actionAfter,
@@ -647,12 +648,16 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       delayed?.released,
       delayed?.disposed,
       recovery?.probe,
+      ...(Array.isArray(recovery?.deliveries) ? recovery.deliveries : []),
+      receipt.stages[3].actionBefore,
+      receipt.stages[3].actionAfter,
+      receipt.stages[4].actionBefore,
+      receipt.stages[4].actionAfter,
     ]
     if (
       !delayed ||
       !isNonemptyString(delayed.id) ||
       heldIds.has(delayed.id) ||
-      first.commit.order <= lastActionOrder ||
       ['remote', 'sessionId', 'terminalId', 'epoch', 'leaseId'].some(
         (field) => delayed[field] !== initial[field],
       ) ||
@@ -702,9 +707,6 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       recovery.deliveries.some(
         (delivery, index) =>
           !sameBinding(delivery, restored) ||
-          !Number.isSafeInteger(delivery.order) ||
-          delivery.order <= recovery.probe.order ||
-          (index > 0 && delivery.order <= recovery.deliveries[index - 1].order) ||
           !Number.isSafeInteger(delivery.bytes) ||
           delivery.bytes <= 0 ||
           !Number.isSafeInteger(delivery.nativeBytes) ||
@@ -742,15 +744,13 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
         )
       }) ||
       recovery.after.deliveryOrder !== recovery.deliveries.at(-1)?.order ||
-      recovery.after.nativeBytes !== recovery.deliveries.at(-1)?.nativeBytes ||
-      receipt.stages[3].actionBefore.order <= recovery.after.deliveryOrder ||
-      receipt.stages[4].actionBefore.order <= receipt.stages[3].actionAfter.order
+      recovery.after.nativeBytes !== recovery.deliveries.at(-1)?.nativeBytes
     )
       throw new Error(`Missing delayed native attachment or renderer recovery evidence for ${key}`)
     heldIds.add(delayed.id)
     lastRendererEpoch = previousEpoch
     lastMainEpoch = previousMainEpoch
-    lastActionOrder = receipt.stages.at(-1).actionAfter.order
+    lastAction = receipt.stages.at(-1).actionAfter
     seen.add(key)
   }
   if (evidence.cancelled === true || evidence.readiness !== undefined) {
