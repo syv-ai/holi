@@ -261,11 +261,13 @@ describe('the seed tables', () => {
     ])
   })
 
-  it('seeds Holi’s whole theme in theme.css and an empty theme.local.css', () => {
+  it('keeps tab and split defaults independent and seeds no local overrides', () => {
     const shared = resolveTheme(SEED_FILES['.holi/settings/theme.css']!, null)
     expect(shared.warnings).toEqual([])
     for (const mode of ['light', 'dark'] as const) {
-      expect(Object.keys(shared[mode]).sort(), mode).toEqual([...THEME_TOKENS].sort())
+      const defaults = THEME_TOKENS.filter((slug) => slug !== 'selected-tab')
+      expect(Object.keys(shared[mode]).sort(), mode).toEqual(defaults.sort())
+      expect(shared[mode]).not.toHaveProperty('selected-tab')
     }
     const local = SEED_FILES['.holi/settings/theme.local.css']!
     expect(resolveTheme(local, null)).toEqual({ dark: {}, light: {}, warnings: [] })
