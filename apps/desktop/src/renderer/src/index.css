@@ -7,6 +7,11 @@
 @theme inline {
   --color-badge-solid-foreground: var(--badge-solid-foreground);
   --color-destructive-solid-foreground: var(--destructive-solid-foreground);
+  --color-selected-tab: var(
+    --selected-tab,
+    color-mix(in oklab, var(--foreground) 12%, transparent)
+  );
+  --color-selected-pane: var(--selected-tab, var(--ring));
 }
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));

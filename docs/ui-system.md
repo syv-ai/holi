@@ -332,7 +332,9 @@ The paint-only whitelist and component ownership contract are recorded in
 - A vault re-skins colours and chrome, never layout, through a whitelisted token map in
   `.holi/settings/theme.css` (committed) and `.holi/settings/theme.local.css` (machine-local,
   overrides per token). The whitelist (`THEME_TOKENS` in `packages/shared/src/theme.ts`) is the
-  colour tokens plus `radius`, `shadow-popover` and `shadow-dialog`.
+  colour tokens plus `radius`, `shadow-popover` and `shadow-dialog`. `selected-tab` recolours
+  selected top-bar tabs, including sticky tabs and split entries, and the focused split pane's
+  hairline; absent the token, those remain foreground at 12% and `ring`, respectively.
 - The file is CSS but is read as data: only `--<token>` declarations under
   `[data-theme='dark'|'light']` are parsed, each value validated. A value is a literal, `var()` of
   another colour token or a palette colour, or a `color-mix()` of two of those; a reference names

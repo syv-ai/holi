@@ -19,6 +19,7 @@ export interface ResolvedTheme {
 export const THEME_COLOR_TOKENS = [
   'background',
   'foreground',
+  'selected-tab',
   'card',
   'card-foreground',
   'popover',
@@ -239,6 +240,7 @@ export const THEME_TOKEN_GROUPS: readonly ThemeTokenGroup[] = [
     tokens: [
       'background',
       'foreground',
+      'selected-tab',
       'card',
       'card-foreground',
       'popover',
@@ -306,11 +308,13 @@ export const THEME_TOKEN_NOTES: Readonly<Record<string, string>> = Object.freeze
   divider: 'The seam between two panes. `border` is the edge of an object.',
   'drawer-edge': 'The line beside a sidebar and under its header. Transparent unless set.',
   selection: 'Highlighted text. Follows the brand unless you set it.',
+  'selected-tab': 'Selected top-bar tab fill and focused split marker.',
 })
 
 export const THEME_TOKEN_ROLES: Readonly<Record<string, string>> = Object.freeze({
   background: 'Page',
   foreground: 'Text',
+  'selected-tab': 'Selected tab and focused split marker',
   card: 'Card',
   'card-foreground': 'Text on a card',
   popover: 'Menus and popovers',

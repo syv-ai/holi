@@ -22,12 +22,11 @@ break the layout.
 
 Both already exist in every vault. Edit them; never create them.
 
-## Read the file — it lists every token
+## Read the file before editing
 
-**The file is the vocabulary, so do not work from memory and do not guess a token
-name.** Every token this vault can set is already in both files, grouped, with a
-note on the ones whose name is not enough. `theme.css` sets them all; in
-`theme.local.css` they are commented out until you override one:
+Use the token names in the file or this guide, not guesses. Older vaults may lack
+`--selected-tab`. Add it inside the relevant block if needed. In `theme.local.css`,
+tokens start commented out:
 
 ```css
 [data-theme='dark'] {
@@ -38,12 +37,14 @@ note on the ones whose name is not enough. `theme.css` sets them all; in
   /* --primary-foreground: ; */
   /* The same brand as TEXT. A fill dark enough to carry pale text is too dark to be text. */
   /* --brand: ; */
+  /* The selected tab fill and focused split marker; otherwise foreground at 12% for tabs and ring for the marker. */
+  /* --selected-tab: ; */
   /* --ring: ; */
 }
 ```
 
 **In `theme.local.css`, overriding a token is uncommenting its declaration.**
-`--primary` above is set; the three below it are not, so `theme.css` shows
+`--primary` above is set; the four below it are not, so `theme.css` shows
 through for them. In `theme.css`, change a value in place. A token commented out
 there falls back to Holi's built-in value. To put a whole mode back to Holi's,
 the user has Reset light and Reset dark in Settings, Appearance.
@@ -61,9 +62,11 @@ those two blocks. Edit both if the change should apply in either mode.
   In dark mode Holi mixes 92% `--background` with 8% `--foreground` in Oklab. On macOS
   the footer (status bar) shares this colour, and glass can make the surfaces translucent.
 - **Tabs and rail buttons:** hover and active fills overlay `--foreground` at different
-  opacities. Idle rail icons use `--muted-foreground`.
+  opacities. Idle rail icons use `--muted-foreground`. `--selected-tab` optionally
+  recolours the selected top-bar tab and focused split marker only; when unset, the
+  tab uses a 12% foreground fill and the marker follows `--ring`.
 
-You can't recolour just the rail, a single bar or one of those fills. `--sidebar` is
+The rail, bar backgrounds and hover fills have no separate tokens. `--sidebar` is
 internal, not a theme token. If a small background change is hard to see, try a more
 distinct shade in the active local block and check text contrast on the page too.
 
