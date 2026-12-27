@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto'
+import { startClaudeEndpoint } from './production-claude-connectivity.mjs'
 import {
   access,
   chmod,
@@ -49,6 +51,7 @@ export async function runLinuxProductionWorker({
   let claudeInstall
   let codexInstall
   let piInstall
+  let endpoint
   let workerStarted = false
   let nativeBackstop
   let namespaceBackstop
@@ -62,7 +65,11 @@ export async function runLinuxProductionWorker({
     await mkdir(dirname(resolve(evidence)), { recursive: true })
     await mkdir(resolve(evidence), { recursive: false })
     evidenceOwned = true
-    if (['claude-inbox', 'claude-banner', 'claude-print-job'].includes(scenario)) {
+    if (
+      ['claude-inbox', 'claude-banner', 'claude-print-job', 'claude-background-banner'].includes(
+        scenario,
+      )
+    ) {
       claudeInstall = await stageProductionClaude({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -110,6 +117,7 @@ export async function runLinuxProductionWorker({
     const display = [
       'claude-banner',
       'claude-print-job',
+      'claude-background-banner',
       'codex-banner',
       'codex-job-banner',
       'pi-rpc-job',
@@ -168,6 +176,14 @@ export async function runLinuxProductionWorker({
         )
       }
       bounded.addEventListener('abort', abort, { once: true })
+      if (
+        process.env.HOLI_ALLOW_CLAUDE_API === '1' &&
+        ['claude-inbox', 'claude-banner'].includes(scenario)
+      ) {
+        const token = randomBytes(32).toString('hex')
+        endpoint = await startClaudeEndpoint({ path: join(runtime, 'claude.sock'), token })
+        await writeFile(join(workerTemp, 'login-capability'), token, { mode: 0o600, flag: 'wx' })
+      }
       workerStarted = true
       try {
         await workerOwned.run(
@@ -193,6 +209,7 @@ export async function runLinuxProductionWorker({
               'claude-inbox',
               'claude-banner',
               'claude-print-job',
+              'claude-background-banner',
               'codex-inbox',
               'codex-inbox-competing',
               'pi-inbox',
@@ -223,6 +240,7 @@ export async function runLinuxProductionWorker({
               USERPROFILE: home,
               LANG: 'C.UTF-8',
               HOLI_LINUX_WORKER: '1',
+              ...(endpoint ? { HOLI_ALLOW_CLAUDE_API: '1' } : {}),
               HOLI_LINUX_POLICY: policy,
               HOLI_LINUX_EVIDENCE_PREPARED: '1',
               ...(process.env.HOLI_XRES_HELPER
@@ -274,6 +292,7 @@ export async function runLinuxProductionWorker({
   } finally {
     try {
       const stops = await Promise.allSettled([
+        endpoint?.close(),
         workerOwned.stopAll(10000, 5000),
         owned.stopAll(10000, 5000),
       ])
@@ -346,6 +365,7 @@ export async function runLinuxProductionWorker({
               ? 'orderly'
               : 'forced-namespace'
           : undefined
+      if (endpoint) result.claudeEndpoint = endpoint.receipt
       result.workerCleanup = {
         confirmed: drained,
         ...(nativeDrainage

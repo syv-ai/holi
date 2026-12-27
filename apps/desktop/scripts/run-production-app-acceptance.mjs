@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { createHash } from 'node:crypto'
+import { startClaudeLoginProxy } from './production-claude-connectivity.mjs'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   access,
   lstat,
@@ -37,6 +38,7 @@ import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
 import { runProductionInboxScenario } from './production-app-inbox-scenario.mjs'
 import { runProductionAppCompetingInboxScenario } from './production-app-competing-inbox-scenario.mjs'
 import { runProductionJobScenario } from './production-app-job-scenario.mjs'
+import { runProductionClaudeBackgroundScenario } from './production-app-claude-background-scenario.mjs'
 
 const deadlineMs = 8 * 60 * 1000
 const claudeFixtureKey = 'synthetic-local-fixture-not-a-credential'
@@ -259,14 +261,22 @@ export async function runProductionAppAcceptance({
   cancelWhenNativeReady = false,
   bannerTarget = 'live',
 } = {}) {
+  const claudeLifecycle = ['stopped-claude', 'removed-claude'].includes(bannerTarget)
   const piHistoryBanner = ['resume-pi', 'unavailable-pi'].includes(bannerTarget)
   const historyBanner =
     piHistoryBanner || ['resume-codex', 'unavailable-codex'].includes(bannerTarget)
-  if (!historyBanner && !['live', 'ended-codex'].includes(bannerTarget))
+  if (!historyBanner && !claudeLifecycle && !['live', 'ended-codex'].includes(bannerTarget))
     throw new TypeError('unknown banner target')
   if (piHistoryBanner && scenario !== 'pi-banner')
     throw new TypeError('Pi banner target requires pi-banner scenario')
-  if (!piHistoryBanner && bannerTarget !== 'live' && scenario !== 'codex-banner')
+  if (claudeLifecycle && scenario !== 'claude-background-banner')
+    throw new TypeError('Claude lifecycle banner target requires claude-background-banner scenario')
+  if (
+    !piHistoryBanner &&
+    bannerTarget !== 'live' &&
+    !claudeLifecycle &&
+    scenario !== 'codex-banner'
+  )
     throw new TypeError('Codex banner target requires codex-banner scenario')
   const resumeScenario =
     historyBanner || ['codex-inbox-resume', 'pi-inbox-resume'].includes(scenario)
@@ -276,6 +286,7 @@ export async function runProductionAppAcceptance({
       'claude-inbox',
       'claude-banner',
       'claude-print-job',
+      'claude-background-banner',
       'codex-inbox',
       'codex-inbox-competing',
       'pi-inbox',
@@ -295,6 +306,7 @@ export async function runProductionAppAcceptance({
       'claude-inbox',
       'claude-banner',
       'claude-print-job',
+      'claude-background-banner',
       'pi-rpc-job',
       'codex-inbox',
       'codex-inbox-competing',
@@ -311,6 +323,7 @@ export async function runProductionAppAcceptance({
       'claude-inbox',
       'claude-banner',
       'claude-print-job',
+      'claude-background-banner',
       'codex-inbox',
       'codex-inbox-competing',
       'pi-inbox',
@@ -366,6 +379,17 @@ export async function runProductionAppAcceptance({
   }
   if (typeof evidence !== 'string' || !evidence || !resolve(evidence))
     throw new TypeError('evidence must be an absolute directory path')
+  let loginToken
+  if (
+    process.platform === 'linux' &&
+    ['claude-inbox', 'claude-banner'].includes(scenario) &&
+    process.env.HOLI_ALLOW_CLAUDE_API === '1'
+  ) {
+    const capability = join(tmpdir(), 'login-capability')
+    loginToken = await readFile(capability, 'utf8')
+    await rm(capability)
+    if (!/^[0-9a-f]{64}$/.test(loginToken)) throw new Error('Invalid Claude login capability')
+  }
   const destination = resolve(evidence)
   if (!isAbsolute(evidence)) throw new TypeError('evidence must be an absolute directory path')
   const deadline = timeoutSignal(timeoutMs, signal)
@@ -376,39 +400,44 @@ export async function runProductionAppAcceptance({
   let navigationDelay
   let pausedInspector
   let client
-  const completion =
-    scenario === 'claude-print-job'
+  const completion = ['claude-print-job', 'claude-background-banner'].includes(scenario)
+    ? {
+        provider: 'claude',
+        background: scenario === 'claude-background-banner',
+        hold: true,
+        turns: [
+          {
+            prompt:
+              scenario === 'claude-background-banner'
+                ? `Holi synthetic Claude background lifecycle ${randomUUID()}`
+                : 'Holi synthetic Claude job notification fixture',
+            reply: 'Synthetic local job completed.',
+          },
+        ],
+      }
+    : resumeScenario
       ? {
-          provider: 'claude',
-          hold: true,
+          provider: scenario.startsWith('pi-') ? 'pi' : 'codex',
           turns: [
-            {
-              prompt: 'Holi synthetic Claude job notification fixture',
-              reply: 'Synthetic local job completed.',
-            },
+            { prompt: 'Holi resume acceptance first turn', reply: 'First local reply.' },
+            { prompt: 'Holi resume acceptance second turn', reply: 'Second local reply.' },
           ],
         }
-      : resumeScenario
+      : scenario === 'pi-rpc-job'
         ? {
-            provider: scenario.startsWith('pi-') ? 'pi' : 'codex',
+            provider: 'pi',
+            hold: true,
             turns: [
-              { prompt: 'Holi resume acceptance first turn', reply: 'First local reply.' },
-              { prompt: 'Holi resume acceptance second turn', reply: 'Second local reply.' },
+              {
+                prompt: 'Holi synthetic Pi RPC job notification fixture',
+                reply: 'Synthetic local Pi RPC completed.',
+              },
             ],
           }
-        : scenario === 'pi-rpc-job'
-          ? {
-              provider: 'pi',
-              hold: true,
-              turns: [
-                {
-                  prompt: 'Holi synthetic Pi RPC job notification fixture',
-                  reply: 'Synthetic local Pi RPC completed.',
-                },
-              ],
-            }
-          : undefined
+        : undefined
   let claude
+  let loginProxy
+  let loginParent
   let claudeConsentPort
   let codex
   let pi
@@ -471,12 +500,13 @@ export async function runProductionAppAcceptance({
     do rendererPort = await reservePort()
     while (rendererPort === bridgePort)
     if (scenario !== 'notes') {
+      const claudeScenario = scenario.startsWith('claude-')
       const stageRoot = dirname(await realpath(tmpdir()))
       const installation = join(
         stageRoot,
         ['pi-inbox', 'pi-banner', 'pi-inbox-resume', 'pi-rpc-job'].includes(scenario)
           ? 'pi-install'
-          : ['claude-inbox', 'claude-banner', 'claude-print-job'].includes(scenario)
+          : claudeScenario
             ? 'claude-install'
             : 'codex-install',
       )
@@ -484,7 +514,7 @@ export async function runProductionAppAcceptance({
         scenario,
       )
         ? 'HOLI_PI_INSTALL'
-        : ['claude-inbox', 'claude-banner', 'claude-print-job'].includes(scenario)
+        : claudeScenario
           ? 'HOLI_CLAUDE_INSTALL'
           : 'HOLI_CODEX_INSTALL'
       if (process.env[installVariable] !== installation)
@@ -492,11 +522,11 @@ export async function runProductionAppAcceptance({
       let port
       do port = await reservePort()
       while (port === bridgePort || port === rendererPort)
-      if (scenario === 'claude-print-job') {
+      if (completion?.provider === 'claude') {
         do claudeConsentPort = await reservePort()
         while ([bridgePort, rendererPort, port].includes(claudeConsentPort))
       }
-      if (['claude-inbox', 'claude-banner', 'claude-print-job'].includes(scenario))
+      if (claudeScenario)
         claude = await prepareProductionClaude({
           root: runtime,
           stageRoot,
@@ -579,7 +609,7 @@ export async function runProductionAppAcceptance({
               env: pi
                 ? { PI_CODING_AGENT_DIR: pi.config }
                 : claude
-                  ? scenario === 'claude-print-job'
+                  ? completion?.provider === 'claude'
                     ? { ANTHROPIC_API_KEY: claudeFixtureKey }
                     : {}
                   : {
@@ -593,6 +623,25 @@ export async function runProductionAppAcceptance({
       )
       await writeFile(harnessPath, JSON.stringify(harnesses, null, 2))
       const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
+      if (claude && loginToken) {
+        loginProxy = await startClaudeLoginProxy({
+          path: join(dirname(await realpath(tmpdir())), 'claude.sock'),
+          token: loginToken,
+          authorize: async (socket) => {
+            if (!loginParent) return false
+            const identity = await claude.processBinding.bind({
+              ppid: loginParent,
+              cwd: alpha.clone,
+              signal: runSignal,
+            })
+            return claude.processBinding.verifyLoginSocket(identity, socket)
+          },
+        })
+        delete claude.fixtureEnv.ANTHROPIC_API_KEY
+        delete claude.fixtureEnv.ANTHROPIC_BASE_URL
+        claude.fixtureEnv.HTTPS_PROXY = 'http://127.0.0.1:' + loginProxy.port
+        claude.fixtureEnv.NO_PROXY = '127.0.0.1,localhost,::1'
+      }
       if (claude && alpha.remote !== 'holi-production/alpha')
         throw new Error('Claude acceptance fixture requires the pinned alpha remote')
       await mkdir(join(alpha.clone, '.holi', 'settings'), { recursive: true })
@@ -618,6 +667,7 @@ export async function runProductionAppAcceptance({
       [
         'claude-banner',
         'claude-print-job',
+        'claude-background-banner',
         'codex-banner',
         'codex-job-banner',
         'pi-banner',
@@ -665,7 +715,11 @@ export async function runProductionAppAcceptance({
       rendererPort,
       additionalAllowedPorts:
         claude || codex || pi
-          ? [(claude ?? codex ?? pi).port, ...(claudeConsentPort ? [claudeConsentPort] : [])]
+          ? [
+              (claude ?? codex ?? pi).port,
+              ...(loginProxy ? [loginProxy.port] : []),
+              ...(claudeConsentPort ? [claudeConsentPort] : []),
+            ]
           : [],
       terminalDomRendering: claude !== undefined || codex !== undefined || pi !== undefined,
       signal: runSignal,
@@ -694,7 +748,8 @@ export async function runProductionAppAcceptance({
           { flag: 'wx' },
         )
         receipt.containment = proof
-        if (scenario === 'claude-print-job' && proof.phase === 'paused-production') {
+        if (loginProxy && proof.phase === 'paused-production') loginParent = proof.process.pid
+        if (completion?.provider === 'claude' && proof.phase === 'paused-production') {
           const request = {
             repository: rootDir,
             port: claudeConsentPort,
@@ -754,9 +809,11 @@ export async function runProductionAppAcceptance({
           scenario,
         )
           ? runProductionJobScenario
-          : scenario === 'codex-inbox-competing'
-            ? runProductionAppCompetingInboxScenario
-            : runProductionInboxScenario
+          : scenario === 'claude-background-banner'
+            ? runProductionClaudeBackgroundScenario
+            : scenario === 'codex-inbox-competing'
+              ? runProductionAppCompetingInboxScenario
+              : runProductionInboxScenario
         await scenarioRunner({
           page: client.page,
           inspector: launched.inspector,
@@ -863,6 +920,12 @@ export async function runProductionAppAcceptance({
     if (error.applicationOutput) receipt.applicationOutput = error.applicationOutput
   } finally {
     try {
+      if (loginProxy) {
+        await loginProxy.close()
+        receipt.claudeLoginProxy = loginProxy.receipt
+        if (!receipt.claudeLoginProxy.accepted)
+          throw new Error('No verified Claude login connection to api.anthropic.com')
+      }
       await navigationDelay?.close()
     } catch (error) {
       cleanupError ??= error
@@ -931,6 +994,7 @@ export async function runProductionAppAcceptance({
             'Production PTY drainage was not confirmed; leaving Codex transport to the owned PID namespace',
           )
         await native.close({ ptySession: pty?.nativeIdentity?.sid })
+        if (scenario === 'claude-background-banner' && pty) pty.nativeDrained = true
         codexTransportClosed = true
       } catch (error) {
         cleanupError ??= error
@@ -941,7 +1005,19 @@ export async function runProductionAppAcceptance({
         .map((request) => ({ ...request }))
       if (native.requestLogOverflow)
         cleanupError ??= new Error('Synthetic Codex request log overflowed')
-      if (scenario === 'claude-print-job') {
+      if (scenario === 'claude-background-banner') {
+        observation.generationReceipt = {
+          completedCount: native.completedCount,
+          validationOutcome: native.validationOutcome,
+        }
+        if (
+          !primaryError &&
+          (native.completedCount !== 1 ||
+            native.pendingCompletionCount !== 0 ||
+            native.validationOutcome !== 'complete')
+        )
+          cleanupError ??= new Error('Claude background turn did not complete')
+      } else if (scenario === 'claude-print-job') {
         observation.generationReceipt = {
           completedCount: native.completedCount,
           validationOutcome: native.validationOutcome,
@@ -1137,6 +1213,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
       'claude-inbox',
       'claude-banner',
       'claude-print-job',
+      'claude-background-banner',
       'codex-inbox',
       'codex-inbox-competing',
       'pi-inbox',
@@ -1150,7 +1227,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
     ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|claude-print-job|codex-inbox|codex-inbox-competing|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner|pi-rpc-job] [--banner-target live|ended-codex|resume-codex|unavailable-codex|resume-pi|unavailable-pi] [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|claude-print-job|claude-background-banner|codex-inbox|codex-inbox-competing|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner|pi-rpc-job] [--banner-target live|stopped-claude|removed-claude|ended-codex|resume-codex|unavailable-codex|resume-pi|unavailable-pi] [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {

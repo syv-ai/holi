@@ -162,7 +162,7 @@ it.runIf(process.platform !== 'win32').each(['session', 'fenced', 'list', 'attac
       await writeFile(join(root, 'fake-codex', 'auth.json'), '{}', { mode: 0o600 })
       await writeFile(
         program,
-        `#!/bin/sh\ncase " $* " in *' --json '*) echo '[]'; exit 0;; esac\nexec /usr/bin/touch '${marker}'\n`,
+        `#!/bin/sh\ncase " $* " in *' --json '*) echo '${JSON.stringify(kind === 'attach' ? [{ kind: 'background', cwd: vault, id: '1a2b3c4d', state: 'stopped' }] : [])}'; exit 0;; esac\nexec /usr/bin/touch '${marker}'\n`,
         { mode: 0o700 },
       )
       vi.stubEnv('TMPDIR', root)

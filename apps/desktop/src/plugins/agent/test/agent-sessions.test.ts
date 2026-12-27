@@ -843,13 +843,41 @@ describe('agent sessions', () => {
   })
 
   it('prints the sign-in notice into the first terminal only', async () => {
-    const t = setup()
+    const t = setup([row('aaaaaaaa')])
     await t.attach()
     await t.sessions.open({}, () => true)
     await t.sessions.open({ attach: 'aaaaaaaa' }, () => true)
     expect(t.opened[0]?.notice).toBe(SIGN_IN_NOTICE)
     expect(t.opened[1]?.notice).toBeUndefined()
     expect(t.opened[1]?.attach).toBe('aaaaaaaa')
+  })
+
+  it('rejects a removed Claude target without allocating a terminal from a stale listing', async () => {
+    const t = setup([row('aaaaaaaa')])
+    await t.attach()
+    t.cli.list.mockResolvedValueOnce('[]')
+    await expect(t.sessions.open({ attach: 'aaaaaaaa' }, () => true)).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining('unavailable'),
+    })
+    expect(t.opened).toEqual([])
+  })
+
+  it('does not treat a failed Claude listing as proof that an attachment is absent', async () => {
+    const t = setup([row('aaaaaaaa')])
+    await t.attach()
+    t.cli.list.mockRejectedValueOnce(new Error('Claude listing failed'))
+
+    await expect(t.sessions.open({ attach: 'aaaaaaaa' }, () => true)).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining('did not say'),
+    })
+    expect(t.opened).toEqual([])
+
+    await expect(t.sessions.open({ attach: 'aaaaaaaa' }, () => true)).resolves.toMatchObject({
+      ok: true,
+    })
+    expect(t.opened.map((terminal) => terminal.attach)).toEqual(['aaaaaaaa'])
   })
 
   it('sends an ask into the window Holi already has on that session, unsent', async () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { createConnection, createServer } from 'node:net'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -279,6 +280,23 @@ test(
       assert.equal(identity.CLAUDE_CONFIG_DIR, config)
       assert.equal(identity.executable, await realpath(executable))
       assert.deepEqual(
+        await api.bind({
+          pid: identity.pid,
+          ppid: child.pid,
+          cwd: workspace,
+          signal: new AbortController().signal,
+        }),
+        identity,
+      )
+      assert.deepEqual(api.ownedGenerations(), [identity])
+      const background = await api.background({ signal: new AbortController().signal })
+      assert(
+        background.some(
+          ({ pid, startTicks, role }) =>
+            pid === identity.pid && startTicks === identity.startTicks && role === 'worker',
+        ),
+      )
+      assert.deepEqual(
         (await api.list({ binding: true })).find(({ pid }) => pid === identity.pid),
         identity,
       )
@@ -303,15 +321,83 @@ test(
           ({ pid, startTicks }) => pid === identity.pid && startTicks === identity.startTicks,
         ),
       )
-      child.stdin.end('done\n')
+      await api.drainBackground()
       await exited
       assert.equal(
         (await api.list({ binding: true })).some(({ pid }) => pid === identity.pid),
         false,
       )
+      assert.deepEqual(api.ownedGenerations(), [identity])
     } finally {
       if (child && child.exitCode === null) child.kill('SIGTERM')
       await exited?.catch(() => {})
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  'Claude login socket ownership rejects an unrelated loopback client',
+  { skip, timeout: 15000 },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-claude-socket-'), { mode: 0o700 })
+    const profile = join(root, 'profile')
+    const workspace = join(root, 'workspace')
+    const config = join(profile, 'agent-config', 'alpha')
+    const executable = join(root, 'node')
+    const fixture = join(root, 'fixture.mjs')
+    let child
+    let exited
+    let server
+    let socket
+    let unrelatedClient
+    let unrelated
+    try {
+      await mkdir(workspace)
+      await mkdir(config, { recursive: true })
+      await copyFile(await realpath(process.execPath), executable)
+      server = createServer()
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const port = server.address().port
+      await writeFile(
+        fixture,
+        `import net from 'node:net'; const s = net.connect(${port}, '127.0.0.1'); process.stdin.once('data', () => s.destroy())\n`,
+      )
+      const api = await prepareClaudeProcessBinding({ root, executable, profile, config })
+      child = spawn(
+        'script',
+        ['-q', '-e', '-c', `exec '${executable}' '${fixture}' /login`, '/dev/null'],
+        {
+          cwd: workspace,
+          env: { PATH: '/usr/bin:/bin', CLAUDE_CONFIG_DIR: config },
+          stdio: ['pipe', 'ignore', 'ignore'],
+        },
+      )
+      exited = once(child, 'exit')
+      socket = await new Promise((resolve, reject) => {
+        server.once('connection', resolve)
+        exited.then(() => reject(new Error('Claude socket fixture exited')))
+      })
+      const identity = await api.bind({
+        ppid: child.pid,
+        cwd: workspace,
+        signal: new AbortController().signal,
+      })
+      assert.equal(await api.verifyLoginSocket(identity, socket), true)
+      const accepted = once(server, 'connection')
+      unrelatedClient = createConnection(port, '127.0.0.1')
+      ;[unrelated] = await accepted
+      await assert.rejects(api.verifyLoginSocket(identity, unrelated), /not owned/)
+      socket.destroy()
+      child.stdin.end('done\n')
+      await exited
+    } finally {
+      socket?.destroy()
+      unrelatedClient?.destroy()
+      unrelated?.destroy()
+      if (child && child.exitCode === null) child.kill('SIGTERM')
+      await exited?.catch(() => {})
+      server?.close()
       await rm(root, { recursive: true, force: true })
     }
   },

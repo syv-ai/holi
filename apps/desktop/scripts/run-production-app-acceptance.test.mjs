@@ -1076,3 +1076,31 @@ test('an already aborted parent creates no evidence and preserves existing evide
   assert.deepEqual(await readdir(evidence), ['receipt.json'])
   assert.equal(await readFile(join(evidence, 'receipt.json'), 'utf8'), 'original evidence')
 })
+
+test('admits Claude background lifecycle banner targets and rejects mismatched targets', async () => {
+  const root = await temporaryRoot()
+  const controller = new AbortController()
+  const reason = new Error('cancel before worker start')
+  controller.abort(reason)
+  for (const bannerTarget of ['live', 'stopped-claude', 'removed-claude']) {
+    await assert.rejects(
+      runProductionAppAcceptance({
+        evidence: join(root, `evidence-${bannerTarget}`),
+        scenario: 'claude-background-banner',
+        bannerTarget,
+        signal: controller.signal,
+      }),
+      (error) =>
+        process.platform === 'linux' ? error === reason : /requires Linux/.test(error.message),
+    )
+  }
+  await assert.rejects(
+    runProductionAppAcceptance({
+      evidence: join(root, 'mismatched'),
+      scenario: 'claude-background-banner',
+      bannerTarget: 'ended-codex',
+    }),
+    /Codex banner target requires codex-banner scenario/,
+  )
+  await assert.rejects(access(join(root, 'mismatched')), { code: 'ENOENT' })
+})

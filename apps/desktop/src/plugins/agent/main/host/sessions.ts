@@ -860,6 +860,21 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (!lease()) return noVault
       if (args.attach !== undefined && inventory.unpublished.has(args.attach))
         return { ok: false, message: `Session ${args.attach} is still changing.` }
+      if (args.attach !== undefined && provider.id === 'claude') {
+        if (!documentCreations.has(args.attach)) {
+          const listed = await refresh()
+          if (!admittedFor(c, owner) || !lease()) return noVault
+          const known = inventory.rows.some((row) => row.id === args.attach)
+          const blocked = admission.inventoryFailure()
+          if (
+            !listed &&
+            !(known && blocked !== undefined && admission.canResume(blocked, args.attach))
+          )
+            return unlisted
+          if (!known)
+            return { ok: false, message: `Claude Code session ${args.attach} is unavailable.` }
+        }
+      }
       if (args.fork !== undefined) {
         const source = inventory.rows.find((row) => row.sessionId === args.fork)
         if (source !== undefined && c.documentAssociations.get(source.id) !== undefined) {
