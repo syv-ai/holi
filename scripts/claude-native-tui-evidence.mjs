@@ -146,6 +146,7 @@ function validFixture(fixture) {
     !positive(recovery.outputOffset) ||
     fixture.navigation?.outcome !== 'verified' ||
     fixture.navigation.stage !== 'complete' ||
+    (Object.hasOwn(fixture, 'nativeRequests') && fixture.nativeRequests !== 3) ||
     fixture.containment?.local !== true ||
     !['EPERM', 'EACCES'].includes(fixture.containment?.denied) ||
     cleanup?.runtimeRemoved !== true ||

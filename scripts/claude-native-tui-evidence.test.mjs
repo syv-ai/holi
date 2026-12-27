@@ -38,6 +38,15 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+test('verified navigation requires exactly three native requests when reported', () => {
+  for (const nativeRequests of [3, 2, 4, null, '3']) {
+    const fixture = { ...fixtureReceipt, nativeRequests }
+    const valid = nativeRequests === 3
+    for (const capture of captures) assert.equal(admit(capture, fixture).admitted, valid)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+  }
+})
+
 test('captures retain the binary identity recorded before the fixture changes', () => {
   const fixture = structuredClone(fixtureReceipt)
   const receipts = captures.map((capture) =>
