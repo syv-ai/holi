@@ -112,7 +112,12 @@ export function validatePointerActivationReceipts(
           !Array.isArray(item.writesBefore) ||
           !Array.isArray(item.writes) ||
           item.writesBefore.some(
-            (write) => !write || typeof write.id !== 'string' || typeof write.data !== 'string',
+            (write) =>
+              !write ||
+              write.id !== receipt.terminalId ||
+              (write.sessionId !== undefined && write.sessionId !== receipt.sessionId) ||
+              (write.remote !== undefined && write.remote !== receipt.remote) ||
+              typeof write.data !== 'string',
           ) ||
           JSON.stringify(item.writes) !== JSON.stringify(item.writesBefore) ||
           (cmd && !isDeepStrictEqual(item.writesBefore, activation[0].writes)) ||
