@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { rename } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { CapabilityError, jsonFileStore } from '../../../main/plugin-api'
+import { join } from 'node:path'
+import { CapabilityError, JsonFileUnreadableError, jsonFileStore } from '../../../main/plugin-api'
 import { GoogleApiError, isUncertainGoogleWrite } from './api'
 import type { DraftBody } from './gmail'
 import {
@@ -17,8 +16,6 @@ const VERSION = 1
 export const SEND_GRACE_MS = 20_000
 /** @public */
 export const UNCONFIRMED_SETTLE_MS = 60_000
-
-const recoveryTails = new Map<string, Promise<void>>()
 
 const HOLDS: readonly ScheduledSendHold[] = [
   'missed',
@@ -39,13 +36,6 @@ export class ScheduledSendNotDispatched extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'ScheduledSendNotDispatched'
-  }
-}
-
-class UnreadableSchedule extends Error {
-  constructor(readonly newer: boolean) {
-    super('invalid Google scheduled sends')
-    this.name = 'UnreadableSchedule'
   }
 }
 
@@ -159,17 +149,16 @@ function isEntry(value: unknown): value is ScheduledSend {
 function parse(raw: unknown, text: string | null): ScheduleFile {
   if (raw === null && text === null) return { version: VERSION, vaults: {} }
   const file = raw as { version?: unknown; vaults?: unknown } | null
-  if (typeof file?.version === 'number' && file.version > VERSION)
-    throw new UnreadableSchedule(true)
   if (
     typeof file !== 'object' ||
     file === null ||
     file.version !== VERSION ||
     typeof file.vaults !== 'object' ||
     file.vaults === null ||
+    Array.isArray(file.vaults) ||
     !Object.values(file.vaults).every((list) => Array.isArray(list) && list.every(isEntry))
   )
-    throw new UnreadableSchedule(false)
+    throw new JsonFileUnreadableError()
   return file as ScheduleFile
 }
 
@@ -202,6 +191,11 @@ const DRAFT_GONE = 'The draft is no longer in Gmail. It may already have been se
 const unreadable = (error: unknown): boolean =>
   error instanceof CapabilityError && (error.message === NEWER || error.message === STUCK)
 
+const storageFailure = (error: unknown): never => {
+  if (!(error instanceof JsonFileUnreadableError)) throw error
+  throw new CapabilityError('UNAVAILABLE', error.reason === 'newer' ? NEWER : STUCK)
+}
+
 const MAY_HAVE_GONE =
   'This message may already have been sent, so it cannot be given a new time. Check Sent, ' +
   'then send it now or remove it under Scheduled.'
@@ -217,70 +211,67 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
   const zone = deps.zone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone)
   const log = deps.log ?? ((message: string) => console.warn(`[google scheduled send] ${message}`))
   const file = join(deps.userData, 'google-scheduled-sends.json')
-  const store = jsonFileStore<ScheduleFile>(file, parse, { mode: 0o600, guard: false })
-  const recoveryKey = resolve(file)
   const listeners = new Set<(remote: string) => void>()
   const heldListeners = new Set<(remote: string) => void>()
   const lostListeners = new Set<() => void>()
   const inFlight = new Map<string, symbol>()
   const ticks = new Map<string, { pending: Promise<void>; rerun: boolean; signal?: AbortSignal }>()
+  const recoveryNeeded = new Set<string>()
   const recoveries = new Map<string, Promise<void>>()
   const recoveryGenerations = new Map<string, number>()
   let lostUntold = false
   const refusalsLogged = new Set<string>()
-  const invalidatedConnections = new Set<string>()
-
-  async function recovering<T>(work: () => Promise<T>): Promise<T> {
-    const previous = recoveryTails.get(recoveryKey) ?? Promise.resolve()
-    let release!: () => void
-    const gate = new Promise<void>((resolveGate) => {
-      release = resolveGate
-    })
-    const tail = previous.then(() => gate)
-    recoveryTails.set(recoveryKey, tail)
-    await previous
-    try {
-      try {
-        return await work()
-      } catch (error) {
-        if (!(error instanceof UnreadableSchedule)) throw error
-        if (error.newer) throw new CapabilityError('UNAVAILABLE', NEWER)
-        const setAside = await rename(file, `${file}.unreadable-${now()}`).then(
-          () => true,
-          () => false,
-        )
-        if (!setAside) throw new CapabilityError('UNAVAILABLE', STUCK)
+  const connections = new Map<string, { pending: boolean; failed: boolean }>()
+  const changedSince = (id: string) => {
+    const before = connections.get(id)
+    return () => before !== connections.get(id) || before?.pending === true
+  }
+  const store = jsonFileStore<ScheduleFile>(file, parse, {
+    mode: 0o600,
+    orderedReads: true,
+    skipUnchanged: true,
+    guard: {
+      version: VERSION,
+      onSetAside: () => {
         log('the list of scheduled messages was unreadable and has been set aside')
         if (lostListeners.size === 0) lostUntold = true
         for (const listener of lostListeners) listener()
-        return await work()
-      }
-    } finally {
-      release()
-      if (recoveryTails.get(recoveryKey) === tail) recoveryTails.delete(recoveryKey)
+      },
+    },
+  })
+
+  const readFile = async (): Promise<ScheduleFile> => {
+    try {
+      for (const [id, revision] of connections) if (revision.failed) await holdConnection(id)
+      return await store.read()
+    } catch (error) {
+      return storageFailure(error)
     }
   }
 
   const entriesOf = async (remote: string): Promise<ScheduledSend[]> =>
-    (await recovering(() => store.read())).vaults[remote] ?? []
+    (await readFile()).vaults[remote] ?? []
 
   async function change(
     remote: string,
     edit: (entries: ScheduledSend[]) => ScheduledSend[] | null,
   ): Promise<void> {
     let wrote = false
-    await recovering(() =>
-      store.update((current) => {
+    try {
+      await store.update((current) => {
         wrote = false
-        const next = edit(current.vaults[remote] ?? [])
-        if (next === null) return current
+        const existing = current.vaults[remote] ?? []
+        const next = edit(existing)
+        if (next === null || next === existing) return current
         wrote = true
         const vaults = { ...current.vaults }
         if (next.length === 0) delete vaults[remote]
         else vaults[remote] = next
         return { version: VERSION, vaults }
-      }),
-    )
+      })
+    } catch (error) {
+      storageFailure(error)
+    }
     if (wrote) {
       for (const listener of listeners) listener(remote)
     }
@@ -358,15 +349,46 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     return draftFingerprint(draft) === entry.fingerprint ? null : 'draft-changed'
   }
 
+  async function holdConnection(connectionId: string) {
+    const revision = { pending: true, failed: false }
+    connections.set(connectionId, revision)
+    const mine = (item: ScheduledSend) =>
+      item.connectionId === connectionId && item.state === 'scheduled'
+    const affected: string[] = []
+    await store
+      .update((current) => {
+        const vaults = { ...current.vaults }
+        for (const [remote, entries] of Object.entries(vaults)) {
+          if (!entries.some(mine)) continue
+          affected.push(remote)
+          vaults[remote] = entries.map((item) =>
+            mine(item) ? held(item, 'account-changed', 'untold') : item,
+          )
+        }
+        return affected.length === 0 ? current : { ...current, vaults }
+      })
+      .catch((error: unknown) => {
+        revision.failed = true
+        return storageFailure(error)
+      })
+    revision.pending = false
+    for (const remote of affected) {
+      for (const listener of listeners) listener(remote)
+      toldHeld(remote)
+    }
+  }
+
   async function deliver(
     remote: string,
     seen: ScheduledSend,
     options: { onTime: boolean; signal?: AbortSignal },
   ): Promise<ScheduledSendOutcome> {
+    const changed = changedSince(seen.connectionId)
     const told = (): 'told' | 'untold' =>
       options.onTime || options.signal?.aborted ? 'untold' : 'told'
     const putBack = (from: ScheduledSend) =>
       move(remote, from, () => {
+        if (seen.state === 'scheduled' && changed()) return held(seen, 'account-changed', 'untold')
         const { announced, ...untold } = seen
         return announced && told() === 'told' ? seen : untold
       })
@@ -434,8 +456,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         if (options.signal?.aborted)
           throw new ScheduledSendNotDispatched('It was stopped before it left.')
         if (generation !== (recoveryGenerations.get(remote) ?? 0)) stopped = 'missed'
-        else if (invalidatedConnections.has(seen.connectionId) || !mailbox.isCurrent())
-          stopped = 'account-changed'
+        else if (changed() || !mailbox.isCurrent()) stopped = 'account-changed'
         else if (options.onTime) {
           const timing = sendTiming(seen.sendAt, now())
           if (timing === 'early') stopped = 'early'
@@ -450,6 +471,8 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         const cancelled =
           options.signal?.aborted === true && error instanceof ScheduledSendNotDispatched
         if (cancelled) return await takeBack(claimed)
+        if (error instanceof ScheduledSendNotDispatched && changed() && seen.state === 'scheduled')
+          return await hold(claimed, 'account-changed')
         if (reason === 'early') {
           await putBack(claimed)
           return { outcome: 'unchanged' }
@@ -478,7 +501,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     let newlyHeld = false
     try {
       for (const entry of await entriesOf(remote)) {
-        if (signal?.aborted) break
+        if (signal?.aborted || recoveryNeeded.has(remote)) break
         if (entry.state === 'sending') {
           if (inFlight.has(entry.id)) continue
           if (await move(remote, entry, (current) => held(current, 'unconfirmed', 'untold')))
@@ -518,6 +541,8 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     },
 
     async schedule(remote, request) {
+      if (connections.get(request.connectionId)?.failed) await holdConnection(request.connectionId)
+      const changed = changedSince(request.connectionId)
       const mailbox = await deps.mailbox(remote, request.connectionId)
       if (mailbox === null) throw new CapabilityError('UNAVAILABLE', RECONNECT)
       let draft: DraftBody
@@ -567,7 +592,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       } else sendAt = request.sendAt
       if (!Number.isFinite(sendAt) || sendAt <= now())
         throw new CapabilityError('BAD_REQUEST', 'Choose a time in the future.')
-      if (!mailbox.isCurrent()) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      if (changed() || !mailbox.isCurrent()) throw new CapabilityError('UNAVAILABLE', RECONNECT)
       const entry: ScheduledSend = {
         id: randomUUID(),
         connectionId: request.connectionId,
@@ -610,10 +635,11 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       const entry = await find(remote, id)
       if (entry.state === 'sending') throw new CapabilityError('CONFLICT', SENDING)
       if (entry.hold === 'unconfirmed') throw new CapabilityError('CONFLICT', MAY_HAVE_GONE)
+      const changed = changedSince(entry.connectionId)
       const mailbox = await deps.mailbox(remote, entry.connectionId)
       if (mailbox === null) throw new CapabilityError('UNAVAILABLE', RECONNECT)
       const problem = await approvedDraft(entry, mailbox)
-      if (!mailbox.isCurrent()) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      if (changed() || !mailbox.isCurrent()) throw new CapabilityError('UNAVAILABLE', RECONNECT)
       const next = await move(remote, entry, (current) =>
         problem !== null
           ? held(current, problem, 'told')
@@ -664,6 +690,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     runDue(remote, signal) {
       const recovery = recoveries.get(remote)
       if (recovery) return recovery.then(() => this.runDue(remote, signal))
+      if (recoveryNeeded.has(remote)) return this.recoverMissed(remote)
       const running = ticks.get(remote)
       if (running) {
         running.rerun = true
@@ -686,7 +713,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
             if (!refusalsLogged.has(message)) log(message)
             refusalsLogged.add(message)
           }
-        } while (tick.rerun && tick.signal?.aborted !== true)
+        } while (tick.rerun && !recoveryNeeded.has(remote) && tick.signal?.aborted !== true)
       })().finally(() => {
         ticks.delete(remote)
       })
@@ -695,6 +722,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     },
 
     recoverMissed(remote) {
+      recoveryNeeded.add(remote)
       recoveryGenerations.set(remote, (recoveryGenerations.get(remote) ?? 0) + 1)
       const existing = recoveries.get(remote)
       if (existing) return existing
@@ -708,33 +736,24 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
             if (await move(remote, entry, (current) => held(current, 'missed', 'untold')))
               newlyHeld = true
           }
+          recoveryNeeded.delete(remote)
         } finally {
           if (newlyHeld) toldHeld(remote)
         }
-      })().finally(() => {
-        if (recoveries.get(remote) === recovery) recoveries.delete(remote)
-      })
+      })()
+        .catch((error: unknown) => {
+          const message = error instanceof CapabilityError ? error.message : describe(error)
+          if (!refusalsLogged.has(message)) log(message)
+          refusalsLogged.add(message)
+        })
+        .finally(() => {
+          if (recoveries.get(remote) === recovery) recoveries.delete(remote)
+        })
       recoveries.set(remote, recovery)
       return recovery
     },
 
-    async holdConnection(connectionId) {
-      invalidatedConnections.add(connectionId)
-      const mine = (item: ScheduledSend) =>
-        item.connectionId === connectionId && item.state === 'scheduled'
-      const vaults = (await recovering(() => store.read())).vaults
-      for (const remote of Object.keys(vaults)) {
-        if (!vaults[remote]!.some(mine)) continue
-        let newlyHeld = false
-        await change(remote, (entries) => {
-          newlyHeld = entries.some(mine)
-          return newlyHeld
-            ? entries.map((item) => (mine(item) ? held(item, 'account-changed', 'untold') : item))
-            : null
-        })
-        if (newlyHeld) toldHeld(remote)
-      }
-    },
+    holdConnection,
 
     async leaving<T>(
       connectionId: string,
@@ -745,7 +764,8 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     ): Promise<T> {
       const mine = (item: ScheduledSend) =>
         item.connectionId === connectionId && item.draftId === draftId
-      const vaults = await recovering(() => store.read()).then(
+      const changed = changedSince(connectionId)
+      const vaults = await readFile().then(
         (read) => read.vaults,
         (error: unknown) => {
           if (unreadable(error)) return null
@@ -785,11 +805,14 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         try {
           result = await work()
         } catch (error) {
-          await move(remote, claimed, (current) =>
+          const restored = await move(remote, claimed, (current) =>
             how === 'send' && isUncertainGoogleWrite(error)
               ? held(current, 'unconfirmed', 'told')
-              : seen,
+              : seen.state === 'scheduled' && changed()
+                ? held(seen, 'account-changed', 'untold')
+                : seen,
           )
+          if (seen.state === 'scheduled' && restored?.hold === 'account-changed') toldHeld(remote)
           throw error
         }
         await move(remote, claimed, () => null)

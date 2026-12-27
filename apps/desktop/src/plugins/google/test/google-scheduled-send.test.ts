@@ -181,6 +181,15 @@ describe('scheduled sends', () => {
     expect(world.sent).toEqual(['r1'])
   })
 
+  it('does not send on a pending clock read or rerun when recovery starts', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.now = AT
+    await Promise.all([sends.runDue(VAULT), sends.runDue(VAULT), sends.recoverMissed(VAULT)])
+    expect(world.sent).toEqual([])
+    expect(await only()).toMatchObject({ hold: 'missed' })
+  })
+
   it('fences a token-waiting delivery when recovery begins', async () => {
     const { world, sends, schedule, only } = await rig()
     await schedule()
@@ -322,6 +331,116 @@ describe('scheduled sends', () => {
     expect(await announced(restarted)).toEqual(['unconfirmed'])
     await restarted.runDue(VAULT)
     expect(world.sent).toEqual([])
+  })
+
+  it.each(['account', 'send', 'discard'] as const)(
+    'orders %s after an in-progress schedule save',
+    async (how) => {
+      const { world, sends, schedule, open, only } = await rig()
+      let action!: Promise<void>
+      world.onClock = () => {
+        world.onClock = null
+        queueMicrotask(() => {
+          action =
+            how === 'account'
+              ? sends.holdConnection(ACCOUNT)
+              : sends.leaving(ACCOUNT, 'r1', how, async () => {})
+        })
+      }
+      await schedule()
+      await action
+      const restarted = open()
+      if (how === 'account')
+        expect(await only(restarted)).toMatchObject({ hold: 'account-changed' })
+      else expect(await restarted.list(VAULT)).toEqual([])
+      world.now = AT
+      await restarted.runDue(VAULT)
+      expect(world.sent).toEqual([])
+    },
+  )
+
+  it.each(['schedule', 'reschedule'])(
+    'rejects a stale %s approval after an account change during verification',
+    async (how) => {
+      const { world, sends, schedule, only } = await rig()
+      const entry = how === 'reschedule' ? await schedule() : null
+      if (entry) await sends.holdConnection(ACCOUNT)
+      world.afterRead = () => sends.holdConnection(ACCOUNT)
+      const approval = entry ? sends.reschedule(VAULT, entry.id, AT + MINUTE) : schedule()
+      await expect(approval).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+      if (entry) expect(await only()).toMatchObject({ hold: 'account-changed' })
+      else expect(await only()).toBeUndefined()
+    },
+  )
+
+  it.each(['clock', 'now'])('lets a reconnected account send again via %s', async (how) => {
+    const { world, sends, schedule } = await rig()
+    const entry = await schedule()
+    await sends.holdConnection(ACCOUNT)
+    if (how === 'now') await sends.sendNow(VAULT, entry.id)
+    else {
+      await sends.reschedule(VAULT, entry.id, AT + MINUTE)
+      world.now = AT + MINUTE
+      await sends.runDue(VAULT)
+    }
+    expect(world.sent).toEqual(['r1'])
+  })
+
+  it('retries an account hold after the schedule becomes readable again', async () => {
+    const { world, sends, schedule, file, only } = await rig()
+    const entry = await schedule()
+    const saved = await readFile(file, 'utf8')
+    await writeFile(file, '{"version":2}')
+    expect(await refusal(sends.holdConnection(ACCOUNT))).toBe('UNAVAILABLE')
+    await writeFile(file, saved)
+    world.now = AT
+    await sends.runDue(VAULT)
+    expect(world.sent).toEqual([])
+    expect(await only()).toMatchObject({ hold: 'account-changed' })
+    await sends.sendNow(VAULT, entry.id)
+    expect(world.sent).toEqual(['r1'])
+  })
+
+  it('does not restore an automatic send after an account change during discard', async () => {
+    const { world, sends, schedule, open, only } = await rig()
+    await schedule()
+    await expect(
+      sends.leaving(ACCOUNT, 'r1', 'discard', async () => {
+        await sends.holdConnection(ACCOUNT)
+        throw new Error('discard failed')
+      }),
+    ).rejects.toThrow('discard failed')
+    expect(world.signals).toBe(1)
+    expect(await only(open())).toMatchObject({ hold: 'account-changed' })
+  })
+
+  it('holds a claim that outlives the account change', async () => {
+    const { world, sends, schedule, open, only } = await rig()
+    await schedule()
+    world.beforeDispatch = () => sends.holdConnection(ACCOUNT)
+    world.now = AT
+    await sends.runDue(VAULT)
+    expect(world.sent).toEqual([])
+    expect(await only(open())).toMatchObject({ hold: 'account-changed' })
+  })
+
+  it('does not create a file to acknowledge an empty inbox of holds', async () => {
+    const { sends, userData } = await rig()
+    expect(await sends.announceHeld(VAULT)).toEqual([])
+    expect(await readdir(userData)).toEqual([])
+  })
+
+  it('recovers missed sends before resuming the clock after a failed startup', async () => {
+    const { world, sends, schedule, file, only } = await rig()
+    await schedule()
+    const saved = await readFile(file, 'utf8')
+    await writeFile(file, '{"version":2}')
+    world.now = AT
+    await sends.recoverMissed(VAULT)
+    await writeFile(file, saved)
+    await sends.runDue(VAULT)
+    expect(world.sent).toEqual([])
+    expect(await only()).toMatchObject({ hold: 'missed' })
   })
 
   it('holds everything scheduled on an account once that account changes', async () => {

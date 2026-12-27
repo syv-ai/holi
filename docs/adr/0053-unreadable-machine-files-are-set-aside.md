@@ -143,7 +143,6 @@ These callers pass `guard: false`:
   markers, the invitation journal, reminder receipts, commit provenance, subscriptions and seen
   revisions, the agent harness file, and the vault's `.claude/settings.json`, which is the person's
   own file.
-- Scheduled send, which has its own copy of the rule.
 - The speech service, for the reason above.
 - Starting over costs little: link previews, the browser zoom, the turn log, the agent's inbox and
   update preferences. A newer file must not stop the last two: an inbox that refuses its file raises
@@ -166,8 +165,11 @@ sentence of their own, so the CLI and the renderer get a reason. Removing a Holi
 reads the store before it deletes anything in the vault, so it refuses with that reason and the
 files stay.
 
-Scheduled send keeps its own copy of the rule for now. Moving it is a change of its own, to be
-reviewed alone.
+Scheduled send now uses the guard and opts into ordered reads. Those reads join the
+same queue as writes, so account changes and manual draft actions see saves already
+started. Other stores keep concurrent reads. Scheduled send also opts into skipping
+writes when an edit returns the original object unchanged. This is not the default:
+a caller may mutate the object before returning it.
 
 Both plugins write one line to the activity log when a file is set aside (`ctx.log`, level
 `warn`, the path of the file set aside as the detail). Every other guarded file gets the store's
@@ -187,7 +189,8 @@ A person whose speech service file is damaged has to choose a service before the
 if they never used another service than the default. Deleting the file by hand means the default
 again, also for audio that waits. Choosing a service replaces a newer Holi's file.
 
-A log line is the only notice, except for the agent's session history, where History says it too.
+Scheduled send keeps its lost-schedule notice (ADR 0046). For other files a log line is
+the only notice, except for the agent’s session history, where History says it too.
 For the two approval files it lands in the activity log of the vault
 that was active when the file was read, and for the others in the Logs. Both logs are rings in
 memory, shown in the bottom panel and gone when Holi quits. After a restart only the `.unreadable-`

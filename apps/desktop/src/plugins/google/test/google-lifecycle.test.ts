@@ -205,6 +205,15 @@ async function rig(activation?: AbortSignal) {
 }
 
 describe('production Google attachments in two explicit vault lifetimes', () => {
+  it('keeps Calendar available when a newer schedule refuses to load', async () => {
+    const r = await rig()
+    await writeFile(join(dir, 'google-scheduled-sends.json'), '{"version":2}')
+    await r.enter(A)
+    expect(r.host.failures(A)).toEqual({})
+    expect(await r.call(A, 'agenda', WINDOW)).toEqual([expect.objectContaining({ title: 'one' })])
+    await expect(r.call(A, 'scheduled')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+  })
+
   it('keeps connection caches separate and B usable after A stops and restarts', async () => {
     const r = await rig()
     await Promise.all([r.enter(A), r.enter(B)])
