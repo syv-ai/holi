@@ -144,7 +144,8 @@ export function assertClaudeBackgroundIdentity(report) {
   if (!Array.isArray(launches)) throw new Error('Missing native Claude launches')
   if (launches[0]?.kind !== 'containment')
     throw new Error('Claude containment must precede all other native launches')
-  for (const launch of launches) {
+  const snapshot = report.context.native
+  for (const [index, launch] of launches.entries()) {
     if (
       !LAUNCH_KINDS.has(launch?.kind) ||
       launch.failure !== undefined ||
@@ -154,6 +155,12 @@ export function assertClaudeBackgroundIdentity(report) {
       (launch.receipt.started !== undefined && launch.receipt.started !== true)
     )
       throw new Error('Incomplete native Claude launch cleanup')
+    const priorOutput = snapshot?.[index]?.rawOutput
+    if (
+      (launch.rawOutput !== undefined || priorOutput !== undefined) &&
+      !preservesRawOutput(priorOutput === undefined ? '' : priorOutput, launch.rawOutput)
+    )
+      throw new Error('Invalid native Claude PTY output')
     const { nativeExit, supervisorPid, anchorPid, nativePid } = launch.receipt
     const pids = [supervisorPid, anchorPid, nativePid]
     if (
@@ -181,7 +188,6 @@ export function assertClaudeBackgroundIdentity(report) {
       throw new Error('Invalid native Claude launch exit')
     }
   }
-  const snapshot = report.context.native
   if (
     snapshot !== undefined &&
     (!Array.isArray(snapshot) ||
@@ -191,8 +197,6 @@ export function assertClaudeBackgroundIdentity(report) {
         return (
           prior?.kind !== launch.kind ||
           prior.failure !== undefined ||
-          (prior.rawOutput !== undefined &&
-            !preservesRawOutput(prior.rawOutput, launch.rawOutput)) ||
           (prior.receipt !== undefined && !isDeepStrictEqual(prior.receipt, launch.receipt))
         )
       }))

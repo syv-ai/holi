@@ -525,6 +525,27 @@ test('serialized native launches preserve earlier PTY bytes at cleanup', () => {
   }
 })
 
+test('final PTY recordings must be canonical even without earlier bytes', () => {
+  for (const evidence of [report(), consentReport()]) {
+    const launches = evidence.owners[0].diagnostics.native
+    const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+    for (const snapshot of [undefined, launches.map(({ kind }) => ({ kind }))]) {
+      evidence.context.native = snapshot
+      for (const launch of launches) {
+        for (const rawOutput of ['', '/wA=', undefined]) {
+          launch.rawOutput = rawOutput
+          assert.doesNotThrow(verify, launch.kind)
+        }
+        for (const rawOutput of [null, 42, '%bad%', '/wA', '/wB=', '/wA=\n']) {
+          launch.rawOutput = rawOutput
+          assert.throws(verify, launch.kind)
+        }
+        delete launch.rawOutput
+      }
+    }
+  }
+})
+
 test('reported process IDs must identify three distinct roles per native launch', () => {
   const evidence = consentReport()
   const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
