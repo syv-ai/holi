@@ -134,8 +134,17 @@ describe('runRuleError', () => {
     ])
   })
 
-  it('takes `**/` and one file-name pattern that begins with a name', () => {
-    expectTaken(['Edit(**/task.*.md)', 'Edit(**/kladde-*.md)', 'Edit(**/journal.md)'])
+  it('takes only a literal file name after `**/` for every write tool', () => {
+    expectTaken(['Edit(**/journal.md)', 'Write(**/journal.md)'])
+    expectRefused(
+      RUN_WRITE_TOOLS.flatMap((tool) => [
+        `${tool}(**/a*.md)`,
+        `${tool}(**/task.*.md)`,
+        `${tool}(./**/a*.md)`,
+        `${tool}(/**/a*.md)`,
+        `${tool}(./a*.md)`,
+      ]),
+    )
     expectRefused([
       'Edit(**/*.md)',
       'Edit(**/*.*)',

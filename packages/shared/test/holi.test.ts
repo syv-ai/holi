@@ -150,9 +150,9 @@ describe('Holi files', () => {
     for (const rule of ['Edit', 'Write', 'MultiEdit', 'Edit(**)', 'Edit(*)', 'Edit(**/*)']) {
       expect(error(`allow: ['${rule}']\ninstructions: x\n`)).toEqual(expect.any(String))
     }
-    expect(def(`allow: ['Edit(**/task.*.md)']\ninstructions: x\n`).allow).toEqual([
-      'Edit(**/task.*.md)',
-    ])
+    expect(error(`allow: ['Edit(**/task.*.md)']\ninstructions: x\n`)).toContain(
+      'use one literal file name',
+    )
   })
 
   it('refuses names that would split a session title', () => {

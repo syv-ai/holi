@@ -94,7 +94,7 @@ function AllowPill({
         <Textarea
           aria-label="Allowed without asking"
           className="min-h-28 font-mono text-xs"
-          placeholder={'Bash(holi google read:*)\nEdit(**/task.*.md)'}
+          placeholder={'Bash(holi google read:*)\nEdit(Projects/task.*.md)'}
           value={text}
           onChange={(e) => {
             const rules = e.target.value
