@@ -176,6 +176,13 @@ export function assertClaudeBackgroundIdentity(report) {
       throw new Error(
         'Claude setup consent requires one version probe followed by one consent before supervisor launch',
       )
+    const { executableVersion } = report.context
+    if (
+      typeof executableVersion !== 'string' ||
+      !executableVersion.trim() ||
+      executableVersion !== diagnostics.executableVersion
+    )
+      throw new Error('Missing or inconsistent Claude setup executable version')
   }
   const observed = workerGenerations(workers, true)
   const now = Date.now()
