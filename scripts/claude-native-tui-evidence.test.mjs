@@ -180,6 +180,10 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
   ].map(([action, data]) => ({ ...type, action, bytes: [...Buffer.from(data)] }))
   for (const [navigation, valid] of [
     [[...help, clear, clearEnter], true],
+    [help.map((input) => ({ ...input, outputOffset: first.bytes })), true],
+    [help.with(0, { ...help[0], outputOffset: first.bytes - 1 }), false],
+    [help.map((input) => ({ ...input, outputOffset: first.bytes - 1 })), false],
+    [help.with(-1, { ...help.at(-1), outputOffset: second.bytes + 1 }), false],
     [help.with(0, { ...help[0], bytes: [...Buffer.from('/exit')] }), false],
     [help.with(2, { ...help[2], bytes: [27, 91, 68] }), false],
     [help.slice(1), false],
