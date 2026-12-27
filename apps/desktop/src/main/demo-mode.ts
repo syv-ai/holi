@@ -44,10 +44,6 @@ export function enterDemoMode(
     throw new Error('HOLI_DEMO_BRIDGE_PORT must be an integer from 1 to 65535')
   }
   const google = googleStandIn(env['HOLI_DEMO_GOOGLE'])
-  env['GIT_AUTHOR_NAME'] = 'Ada Holm'
-  env['GIT_AUTHOR_EMAIL'] = 'ada@syv.ai'
-  env['GIT_COMMITTER_NAME'] = 'Ada Holm'
-  env['GIT_COMMITTER_EMAIL'] = 'ada@syv.ai'
   app.setPath('userData', profile)
   app.setPath('sessionData', profile)
   global.fetch = answerGoogleFrom(google, global.fetch)

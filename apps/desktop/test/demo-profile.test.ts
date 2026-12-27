@@ -19,14 +19,21 @@ describe('demo profile', () => {
   it('seeds production ignore rules and keeps the fixture authors', async () => {
     root = await mkdtemp(join(tmpdir(), 'holi-demo-profile-'))
     const desktop = dirname(dirname(fileURLToPath(import.meta.url)))
-    const { vaults } = await buildProfile(root, desktop)
+    const { vaults, env } = await buildProfile(root, desktop, {
+      PATH: process.env.PATH,
+      GIT_DIR: join(root, 'not-a-repository'),
+      GIT_AUTHOR_NAME: 'Recorder',
+      GIT_AUTHOR_EMAIL: 'host@example.com',
+      GIT_COMMITTER_NAME: 'Recorder',
+      GIT_COMMITTER_EMAIL: 'host@example.com',
+    })
     const clone = join(vaults, 'syv-demo', 'garden')
     const { stdout: ignored } = await exec(
       'git',
       ['check-ignore', 'Private.local.md', '.holi-tmp-123', 'Thumbs.db', '.DS_Store', 'Shared.md'],
-      { cwd: clone },
+      { cwd: clone, env },
     )
-    const { stdout } = await exec('git', ['log', '-2', '--format=%an <%ae>'], { cwd: clone })
+    const { stdout } = await exec('git', ['log', '-2', '--format=%an <%ae>'], { cwd: clone, env })
 
     expect(ignored.trim().split('\n')).toEqual([
       'Private.local.md',
@@ -38,5 +45,11 @@ describe('demo profile', () => {
       'Ada Holm <ada@syv.ai>',
       'Grace Lind <grace@syv.ai>',
     ])
+    await exec('git', ['commit', '--allow-empty', '-m', 'Recording'], { cwd: clone, env })
+    const { stdout: author } = await exec('git', ['log', '-1', '--format=%an <%ae> %cn <%ce>'], {
+      cwd: clone,
+      env,
+    })
+    expect(author.trim()).toBe('Ada Holm <ada@syv.ai> Ada Holm <ada@syv.ai>')
   })
 })

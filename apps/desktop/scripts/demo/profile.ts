@@ -38,10 +38,26 @@ const git = (cwd: string, args: string[], [name, email]: Author, env: NodeJS.Pro
     { cwd, env },
   )
 
+function inheritedEnv(parent: NodeJS.ProcessEnv): Record<string, string> {
+  const dropped = new Set([
+    'ELECTRON_RENDERER_URL',
+    'ELECTRON_RUN_AS_NODE',
+    'HOLI_GOOGLE_CLIENT_ID',
+    'HOLI_GOOGLE_CLIENT_SECRET',
+  ])
+  return Object.fromEntries(
+    Object.entries(parent).filter(
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined && !dropped.has(entry[0]) && !/^git_/i.test(entry[0]),
+    ),
+  )
+}
+
 export async function buildProfile(
   root: string,
   desktop: string,
-): Promise<{ profile: string; vaults: string }> {
+  parent: NodeJS.ProcessEnv = process.env,
+): Promise<{ profile: string; vaults: string; env: Record<string, string> }> {
   if (!isAbsolute(root) || resolve(root) !== root)
     throw new Error('Demo fixture root must be an absolute normalized path')
   const rootStat = await lstat(root)
@@ -58,10 +74,7 @@ export async function buildProfile(
   const clone = join(vaults, ...DEMO_REMOTE.split('/'))
   const home = join(root, 'home')
   const gitconfig = join(root, 'gitconfig')
-  const env = {
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
-    HOME: home,
-    USERPROFILE: home,
+  const gitEnv = {
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: gitconfig,
     GIT_TERMINAL_PROMPT: '0',
@@ -69,14 +82,15 @@ export async function buildProfile(
     SSH_ASKPASS: '/usr/bin/false',
     GIT_CONFIG_COUNT: '4',
     GIT_CONFIG_KEY_0: 'user.name',
-    GIT_CONFIG_VALUE_0: 'Holi Demo Fixture',
+    GIT_CONFIG_VALUE_0: ADA[0],
     GIT_CONFIG_KEY_1: 'user.email',
-    GIT_CONFIG_VALUE_1: 'fixture@holi.invalid',
+    GIT_CONFIG_VALUE_1: ADA[1],
     GIT_CONFIG_KEY_2: 'commit.gpgsign',
     GIT_CONFIG_VALUE_2: 'false',
     GIT_CONFIG_KEY_3: 'core.hooksPath',
     GIT_CONFIG_VALUE_3: '/dev/null',
   }
+  const env = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: home, USERPROFILE: home, ...gitEnv }
   await mkdir(profile, { recursive: true })
   await mkdir(vaults, { recursive: true })
   await mkdir(home, { recursive: true })
@@ -105,5 +119,5 @@ export async function buildProfile(
   await writeFile(join(profile, 'vaults.json'), serializeDemoVaults([entry]))
   await writeFile(join(profile, 'github-auth.json'), serializeDemoSession())
   await writeGoogleProfile(profile, GOOGLE_BY_VAULT)
-  return { profile, vaults }
+  return { profile, vaults, env: { ...inheritedEnv(parent), ...gitEnv } }
 }

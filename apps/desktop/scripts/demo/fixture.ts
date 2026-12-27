@@ -50,11 +50,11 @@ export const test = base.extend<{ page: Page; electronApp: ElectronApplication }
     let google: GoogleStandIn | null = null
     try {
       google = await startGoogleStandIn(Object.values(GOOGLE_BY_VAULT))
-      const { profile, vaults } = await buildProfile(root, desktop)
+      const { profile, vaults, env } = await buildProfile(root, desktop)
       const app = await _electron.launch({
         args: [desktop],
         env: {
-          ...inheritedEnv(),
+          ...env,
           HOLI_DEMO_PROFILE: profile,
           HOLI_VAULT_ROOT: vaults,
           HOLI_DEMO_GOOGLE: google.origin,
@@ -121,20 +121,6 @@ export const test = base.extend<{ page: Page; electronApp: ElectronApplication }
     }
   },
 })
-
-function inheritedEnv(): Record<string, string> {
-  const dropped = new Set([
-    'ELECTRON_RENDERER_URL',
-    'ELECTRON_RUN_AS_NODE',
-    'HOLI_GOOGLE_CLIENT_ID',
-    'HOLI_GOOGLE_CLIENT_SECRET',
-  ])
-  return Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined && !dropped.has(entry[0]),
-    ),
-  )
-}
 
 const step = test.step
 test.step = Object.assign(
