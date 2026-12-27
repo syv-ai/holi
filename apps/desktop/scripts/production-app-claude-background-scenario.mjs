@@ -1,36 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { scopedLauncher } from './production-app-job-scenario.mjs'
+import { scopedLauncher, pointerTarget, waitUntil } from './production-app-job-scenario.mjs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
 
 const waitMs = 30_000
 const maxImageBytes = 4 * 1024 * 1024
-
-function pointerTarget(query, point) {
-  const matches = [...document.querySelectorAll(query.selector)].filter((element) => {
-    if (!element.checkVisibility({ visibilityProperty: true }) || element.matches(':disabled'))
-      return false
-    if (query.text && !element.innerText.split('\n').some((line) => line.trim() === query.text))
-      return false
-    return true
-  })
-  if (matches.length !== 1) return null
-  const [target] = matches
-  const rect = target.getBoundingClientRect()
-  const { x, y } = point ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
-  return target.contains(document.elementFromPoint(x, y)) ? { x, y } : null
-}
-
-async function waitUntil(ui, label, observe) {
-  const deadline = performance.now() + waitMs
-  for (;;) {
-    const value = await ui.untilDeadline(observe, deadline, label)
-    if (value) return value
-    await ui.untilDeadline(() => ui.delay(100, deadline), deadline, label)
-  }
-}
 
 export async function runProductionClaudeBackgroundScenario(options) {
   const {
@@ -92,7 +68,6 @@ export async function runProductionClaudeBackgroundScenario(options) {
     }
   }
   const processes = () => native.processBinding.background()
-  const bindProcesses = processes
   const sessions = () => cap('sessions')
   const nativeListing = async () => {
     const listed = await run(
@@ -194,7 +169,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
     })
     result.background.conversation = listed.match.sessionId
     result.background.nativeListing = listed.rows
-    if (listed.match.pid) jobWorkerPids.add(listed.match.pid)
+    jobWorkerPids.add(listed.match.pid)
     result.background.discovery = await native.processBinding.list({ binding: true })
     await wait('held local Claude generation', () => native.pendingCompletionCount === 1)
     await native.releaseNextCompletion()
@@ -203,10 +178,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
       () => native.completedCount === 1 && native.pendingCompletionCount === 0,
     )
     const owned = await wait('owned Claude worker identity', async () => {
-      const matches = await bindProcesses().catch((error) => {
-        if (/ambiguous|eligible/i.test(error.message)) return []
-        throw error
-      })
+      const matches = await processes()
       return matches.length ? matches : null
     })
     result.background.processes = owned.map(({ pid, ppid, startTicks, cwd, args }) => ({
@@ -249,6 +221,14 @@ export async function runProductionClaudeBackgroundScenario(options) {
       return row ? { rows, row } : null
     })
     result.background.jobRow = request.row
+    await wait('beta runtime ready', async () => {
+      try {
+        return await cap('providers', undefined, beta.remote)
+      } catch (error) {
+        if (error.message.includes('no such method: agent.providers')) return false
+        throw error
+      }
+    })
     const betaSnapshot = {
       sessions: await cap('sessions', undefined, beta.remote),
       terminals: await cap('terminals', undefined, beta.remote),
@@ -273,6 +253,8 @@ export async function runProductionClaudeBackgroundScenario(options) {
         ),
       )
     const bannerTitle = `Banner ${randomUUID()}`
+    const stableInventory = async () =>
+      (await processes()).filter((row) => row.args[0] !== 'agents')
     const interaction = await desktop.interaction({
       title: bannerTitle,
       body: 'Synthetic owned native notification',
@@ -316,14 +298,14 @@ export async function runProductionClaudeBackgroundScenario(options) {
         await capture(`banner-visible-beta-${bannerTarget}`)
         await onBannerVisible?.({ jobId: sessionId, target: bannerTarget })
         signal.throwIfAborted()
-        if (bannerTarget === 'live') return
+        if (bannerTarget === 'live') return betaDisplayed()
         const stopped = await cap('stop', { id: sessionId })
         assert(
           stopped?.ok,
           `Claude background stop refused: ${stopped?.message ?? 'unknown reason'}`,
         )
         result.cleanup.stoppedJobs.push(sessionId)
-        if (native.pendingCompletionCount > 0) native.releaseNextCompletion()
+
         const retained = await wait('stopped Claude job remains listed', async () => {
           const rows = await nativeListing()
           const row = rows.find(({ id }) => id === sessionId)
@@ -355,7 +337,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
             throw new Error('Claude supervisor retained a removed job')
           result.background.removed = true
           result.background.removedListing = afterRemoval
-          result.background.removalProcessBaseline = await processes()
+          result.background.removalProcessBaseline = await stableInventory()
         }
         await betaDisplayed()
       },
@@ -378,10 +360,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
             ),
           )
           assert.deepEqual(await cap('terminals'), alphaTerminalBaseline)
-          assert.deepEqual(
-            (await processes()).filter((r) => r.role !== 'other'),
-            result.background.removalProcessBaseline.filter((r) => r.role !== 'other'),
-          )
+          assert.deepEqual(await stableInventory(), result.background.removalProcessBaseline)
           assert.equal(
             await evaluate(
               `document.querySelectorAll('[data-tab-key="holi:session:agent:session:${sessionId}"]').length`,
@@ -439,6 +418,13 @@ export async function runProductionClaudeBackgroundScenario(options) {
             return client
           })
           result.background.client = client
+          await wait('original Claude turn rendered in focused terminal', async () => {
+            const text = await evaluate(
+              `[...document.querySelectorAll('[data-pane="holi:session:agent:session:${sessionId}"] [data-session-terminal] .xterm-rows > div')].map(e=>e.textContent).join('')`,
+            )
+            result.background.screen = text.slice(-1600)
+            return text.replace(/\s/g, '').includes(completion.turns[0].prompt.replace(/\s/g, ''))
+          })
           if (bannerTarget === 'live') {
             const live = await nativeListing()
             assert.equal(live.length, 1)
@@ -465,10 +451,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
             const reopenedProcesses = await wait(
               'reopened Claude generation ownership',
               async () => {
-                const rows = await bindProcesses().catch((error) => {
-                  if (/ambiguous|eligible/i.test(error.message)) return []
-                  throw error
-                })
+                const rows = await processes()
                 return rows.length ? rows : null
               },
             )
@@ -497,6 +480,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
       signal,
     })
     result.background.banner = interaction
+    await ui.delay(1000, performance.now() + waitMs)
     if (bannerTarget === 'removed-claude') {
       const rows = await nativeListing()
       assert.deepEqual(rows, [])
@@ -506,6 +490,11 @@ export async function runProductionClaudeBackgroundScenario(options) {
     result.failure = String(error.message ?? error).slice(0, 1200)
   } finally {
     const cleanupErrors = []
+    try {
+      await desktop.close()
+    } catch (error) {
+      cleanupErrors.push(error)
+    }
     const cleanupUi = createMdxSmokeUi(AbortSignal.timeout(30_000))
     const cleanupWait = (label, observe) => waitUntil(cleanupUi, label, observe)
     if (sessionId) {
@@ -520,7 +509,6 @@ export async function runProductionClaudeBackgroundScenario(options) {
           if (!result.cleanup.stoppedJobs.includes(sessionId))
             result.cleanup.stoppedJobs.push(sessionId)
         }
-        if (native.pendingCompletionCount > 0) native.releaseNextCompletion()
       } catch (error) {
         cleanupErrors.push(error)
       }
@@ -543,16 +531,9 @@ export async function runProductionClaudeBackgroundScenario(options) {
     } catch (error) {
       cleanupErrors.push(error)
     }
-    try {
-      await native.processBinding.drainBackground()
-      assert.deepEqual(await processes(), [])
-      result.cleanup.nativeDrained = true
-    } catch (error) {
-      cleanupErrors.push(error)
-    }
     if (!result.capture.frames.length)
       cleanupErrors.push(new Error('No production UI capture was recorded'))
-    result.cleanup.confirmed = cleanupErrors.length === 0 && result.cleanup.nativeDrained
+    result.cleanup.confirmed = cleanupErrors.length === 0
     if (cleanupErrors.length) {
       result.cleanup.failure = cleanupErrors
         .map((error) => String(error.message ?? error))

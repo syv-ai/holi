@@ -11,7 +11,7 @@ import { closeToasts } from './production-toasts.mjs'
 const waitMs = 30_000
 const maxImageBytes = 4 * 1024 * 1024
 
-function pointerTarget(query, point) {
+export function pointerTarget(query, point) {
   const matches = [...document.querySelectorAll(query.selector)].filter((element) => {
     if (!element.checkVisibility({ visibilityProperty: true }) || element.matches(':disabled'))
       return false
@@ -26,7 +26,7 @@ function pointerTarget(query, point) {
   return target.contains(document.elementFromPoint(x, y)) ? { x, y } : null
 }
 
-async function waitUntil(ui, label, observe, deadline = performance.now() + waitMs) {
+export async function waitUntil(ui, label, observe, deadline = performance.now() + waitMs) {
   for (;;) {
     const value = await ui.untilDeadline(observe, deadline, label)
     if (value) return value

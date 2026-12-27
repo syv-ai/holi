@@ -223,7 +223,7 @@ export async function prepareClaudeProcessBinding({
     for (;;) {
       const rows = await background()
       if (!rows.length) return
-      for (const row of rows.sort((a, b) => b.pid - a.pid)) {
+      for (const row of rows.sort((a, b) => a.pid - b.pid)) {
         const current = (await observe(true)).find(({ pid }) => pid === row.pid)
         if (!current || current.startTicks !== row.startTicks) continue
         if (
@@ -234,7 +234,7 @@ export async function prepareClaudeProcessBinding({
         )
           continue
         try {
-          process.kill(row.pid, 'SIGTERM')
+          process.kill(row.pid, Date.now() >= deadline - 1500 ? 'SIGKILL' : 'SIGTERM')
         } catch (error) {
           if (error.code !== 'ESRCH') throw error
         }

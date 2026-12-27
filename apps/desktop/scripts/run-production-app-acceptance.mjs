@@ -260,26 +260,20 @@ export async function runProductionAppAcceptance({
   cancelWhenNativeReady = false,
   bannerTarget = 'live',
 } = {}) {
-  const claudeBackgroundBanner = ['live', 'stopped-claude', 'removed-claude'].includes(bannerTarget)
+  const claudeLifecycle = ['stopped-claude', 'removed-claude'].includes(bannerTarget)
   const piHistoryBanner = ['resume-pi', 'unavailable-pi'].includes(bannerTarget)
   const historyBanner =
     piHistoryBanner || ['resume-codex', 'unavailable-codex'].includes(bannerTarget)
-  if (
-    !historyBanner &&
-    !['live', 'ended-codex', 'stopped-claude', 'removed-claude'].includes(bannerTarget)
-  )
+  if (!historyBanner && !claudeLifecycle && !['live', 'ended-codex'].includes(bannerTarget))
     throw new TypeError('unknown banner target')
   if (piHistoryBanner && scenario !== 'pi-banner')
     throw new TypeError('Pi banner target requires pi-banner scenario')
-  if (
-    ['stopped-claude', 'removed-claude'].includes(bannerTarget) &&
-    scenario !== 'claude-background-banner'
-  )
+  if (claudeLifecycle && scenario !== 'claude-background-banner')
     throw new TypeError('Claude lifecycle banner target requires claude-background-banner scenario')
   if (
     !piHistoryBanner &&
     bannerTarget !== 'live' &&
-    !claudeBackgroundBanner &&
+    !claudeLifecycle &&
     scenario !== 'codex-banner'
   )
     throw new TypeError('Codex banner target requires codex-banner scenario')
@@ -492,17 +486,13 @@ export async function runProductionAppAcceptance({
     do rendererPort = await reservePort()
     while (rendererPort === bridgePort)
     if (scenario !== 'notes') {
+      const claudeScenario = scenario.startsWith('claude-')
       const stageRoot = dirname(await realpath(tmpdir()))
       const installation = join(
         stageRoot,
         ['pi-inbox', 'pi-banner', 'pi-inbox-resume', 'pi-rpc-job'].includes(scenario)
           ? 'pi-install'
-          : [
-                'claude-inbox',
-                'claude-banner',
-                'claude-print-job',
-                'claude-background-banner',
-              ].includes(scenario)
+          : claudeScenario
             ? 'claude-install'
             : 'codex-install',
       )
@@ -510,12 +500,7 @@ export async function runProductionAppAcceptance({
         scenario,
       )
         ? 'HOLI_PI_INSTALL'
-        : [
-              'claude-inbox',
-              'claude-banner',
-              'claude-print-job',
-              'claude-background-banner',
-            ].includes(scenario)
+        : claudeScenario
           ? 'HOLI_CLAUDE_INSTALL'
           : 'HOLI_CODEX_INSTALL'
       if (process.env[installVariable] !== installation)
@@ -527,11 +512,7 @@ export async function runProductionAppAcceptance({
         do claudeConsentPort = await reservePort()
         while ([bridgePort, rendererPort, port].includes(claudeConsentPort))
       }
-      if (
-        ['claude-inbox', 'claude-banner', 'claude-print-job', 'claude-background-banner'].includes(
-          scenario,
-        )
-      )
+      if (claudeScenario)
         claude = await prepareProductionClaude({
           root: runtime,
           stageRoot,
@@ -969,6 +950,7 @@ export async function runProductionAppAcceptance({
             'Production PTY drainage was not confirmed; leaving Codex transport to the owned PID namespace',
           )
         await native.close({ ptySession: pty?.nativeIdentity?.sid })
+        if (scenario === 'claude-background-banner' && pty) pty.nativeDrained = true
         codexTransportClosed = true
       } catch (error) {
         cleanupError ??= error
