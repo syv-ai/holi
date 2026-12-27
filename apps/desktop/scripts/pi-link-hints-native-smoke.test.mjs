@@ -485,6 +485,16 @@ for (const field of ['sessionId', 'terminalId']) {
   }
 }
 
+for (const directory of ['/opt/.', '/opt//pi', '/opt/pkg/../pi']) {
+  test(`rejects a shared noncanonical Pi bundle directory: ${directory}`, () => {
+    const receipts = interruptionMatrix()
+    for (const { held, interrupted, recovery } of receipts)
+      for (const stage of [held, interrupted, recovery])
+        stage.launch.argv[2] = `${directory}/dist/bundle/cli.js`
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
 test('requires the same Pi bundle path across interruption cases', () => {
   const receipts = interruptionMatrix()
   for (const receipt of receipts)

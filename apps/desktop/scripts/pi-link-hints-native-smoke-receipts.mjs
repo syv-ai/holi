@@ -129,6 +129,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       typeof argv[2] !== 'string' ||
       !argv[2].startsWith('/') ||
       !argv[2].endsWith('/dist/bundle/cli.js') ||
+      posix.normalize(argv[2]) !== argv[2] ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(argv[16]) ||
       !isNonemptyString(argv[18]) ||
       argv[18].startsWith('-') ||
