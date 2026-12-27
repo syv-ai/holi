@@ -6,10 +6,11 @@ afterEach(() => vi.useRealTimers())
 
 function agent(
   provider: string,
-  options: { outcome?: string; output?: string; stop?: boolean } = {},
+  options: { outcome?: string; output?: string; stop?: boolean; unknownFirst?: boolean } = {},
 ) {
   let started = false
   let stopped = false
+  let statusCalls = 0
   const call = vi.fn(async (name: string, params: unknown): Promise<unknown> => {
     if (name === 'agent.launch' || name === 'agent.job') {
       if (started) throw new Error('Already started')
@@ -22,11 +23,20 @@ function agent(
       return { ok: options.stop !== false }
     }
     if (!started || stopped) throw new Error('Run not live')
-    if (name === 'agent.sessions')
-      return [
-        { id: 'unrelated', provider, state: 'working' },
-        { id: 'owned', provider, state: 'idle', outcome: options.outcome ?? 'completed' },
-      ]
+    if (name === 'agent.runStatus') {
+      statusCalls++
+      if (options.unknownFirst && statusCalls === 1) return { kind: 'unknown' }
+      return {
+        kind: 'live',
+        session: {
+          id: 'owned',
+          name: 'Mail labels',
+          provider,
+          state: 'idle',
+          outcome: options.outcome ?? 'completed',
+        },
+      }
+    }
     if (name === 'agent.reply') return { output: options.output ?? '{"labels":["reply-needed"]}' }
     throw new Error(`Unknown capability: ${name}`)
   })
@@ -55,6 +65,19 @@ it.each(['claude', 'pi', 'codex'])(
     expect(call).toHaveBeenCalledWith('agent.stop', { id: 'owned' })
   },
 )
+
+it('waits through an unknown status before reading the completed run', async () => {
+  const { ctx, call } = agent('claude', { unknownFirst: true })
+  await expect(
+    runMailLabelAgent({
+      ctx,
+      provider: 'claude',
+      prompt: 'mail',
+      signal: new AbortController().signal,
+    }),
+  ).resolves.toContain('reply-needed')
+  expect(call.mock.calls.filter(([name]) => name === 'agent.runStatus')).toHaveLength(2)
+})
 
 it('never reads failed output and still stops its run', async () => {
   const { ctx, call } = agent('pi', { outcome: 'failed' })

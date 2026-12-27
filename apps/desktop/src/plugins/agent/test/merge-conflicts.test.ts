@@ -46,8 +46,17 @@ describe('resolveMergeConflicts', () => {
     const call = vi.fn(async (name: string) => {
       if (name === 'agent.job' || name === 'agent.launch')
         return { ok: true, sessionId: 'merge-session' }
-      if (name === 'agent.sessions')
-        return [{ id: 'merge-session', provider, state: 'idle', outcome: 'completed' }]
+      if (name === 'agent.runStatus')
+        return {
+          kind: 'live',
+          session: {
+            id: 'merge-session',
+            name: 'Merge agent',
+            provider,
+            state: 'idle',
+            outcome: 'completed',
+          },
+        }
       if (name === 'agent.reply') return { output: 'resolved' }
       if (name === 'agent.stop') return { ok: true }
       throw new Error('Unsupported agent operation')
