@@ -110,6 +110,24 @@ function rig(
 }
 
 describe('the working set', () => {
+  it('does not report the safety cap as Stop, but reports a later real Stop', async () => {
+    vi.useFakeTimers()
+    const ended: string[] = []
+    const coordinator = createTurnCoordinator({
+      vault: () => null,
+      turnSafetyMs: 20,
+      readSessions: async () => {},
+      onTurnEnd: (id) => ended.push(id),
+      log: () => {},
+    })
+    coordinator.begin('claude-run')
+    await vi.advanceTimersByTimeAsync(21)
+    expect(ended).toEqual([])
+    await coordinator.end('claude-run')
+    expect(ended).toEqual(['claude-run'])
+    await coordinator.drain()
+    vi.useRealTimers()
+  })
   it('reports a bounded failure when admitted turn persistence stalls', async () => {
     const r = rig({ commitNow: () => new Promise(() => {}), drainCapMs: 10 })
     r.coordinator.begin('a')

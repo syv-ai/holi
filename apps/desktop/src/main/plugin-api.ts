@@ -19,6 +19,21 @@ import type { NativeNotice } from './notifications'
 
 export type Disposer = () => void | Promise<void>
 
+export type AgentRunStatus =
+  | { kind: 'unknown' }
+  | { kind: 'gone' }
+  | {
+      kind: 'live'
+      session: {
+        id: string
+        name: string
+        provider: string
+        state: 'working' | 'idle' | 'needs-you'
+        outcome?: 'completed' | 'failed' | 'aborted'
+        error?: string
+      }
+    }
+
 export interface LiveVault {
   remote: string
   root: string

@@ -199,6 +199,14 @@ function setup(
   }
 }
 
+it('rechecks Claude status against a fresh listing instead of its cached session', async () => {
+  const { sessions, attach, setListing } = setup([row('live0001', { status: 'busy' })])
+  await attach()
+  setListing([])
+  await expect(sessions.runStatus('live0001')).resolves.toEqual({ kind: 'gone' })
+  await sessions.leave()
+})
+
 it
   .runIf(process.platform !== 'win32')
   .each([

@@ -135,6 +135,7 @@ async function setup() {
       message: unexpected,
       stop: unexpected,
       goneRuns: unexpected,
+      runStatus: unexpected,
       stopRuns: unexpected,
       respawn: unexpected,
       duplicate: unexpected,

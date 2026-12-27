@@ -2,6 +2,7 @@ import type { RunPermissions } from '@holi/shared'
 import {
   CapabilityError,
   UnconfirmedOwnedProgramError,
+  type AgentRunStatus,
   type EndedRuns,
   type PluginCtx,
 } from '../../../../main/plugin-api'
@@ -115,6 +116,7 @@ export interface AgentSessions {
   ): Promise<OpenResult>
   stop(id: string): Promise<ActionResult>
   goneRuns(ids: readonly string[]): Promise<string[]>
+  runStatus(id: string): Promise<AgentRunStatus>
   stopRuns(ids: readonly string[]): Promise<EndedRuns>
   respawn(id: string, lease: PresentationLease): Promise<ActionResult>
   duplicate(
@@ -1007,7 +1009,29 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       const c = await ensureCurrent()
       if (!admittedFor(c, owner)) return []
       const read = await refresh()
-      return read || !provider.installed() ? ids.filter((id) => !running(id)) : []
+      return read ? ids.filter((id) => !running(id)) : []
+    },
+
+    async runStatus(id) {
+      const owner = attached
+      const c = await ensureCurrent()
+      if (!admittedFor(c, owner)) return { kind: 'unknown' }
+      const read = await refresh()
+      if (!read || !admittedFor(c, owner)) return { kind: 'unknown' }
+      const row = inventory.rows.find((item) => item.id === id)
+      if (row === undefined || !bg.isLive(row)) return { kind: 'gone' }
+      const session = bg.summarise(row, coordinator.working)
+      return {
+        kind: 'live',
+        session: {
+          id: row.id,
+          name: session.name,
+          provider: provider.id,
+          state: session.state,
+          ...(session.outcome === undefined ? {} : { outcome: session.outcome }),
+          ...(session.error === undefined ? {} : { error: session.error }),
+        },
+      }
     },
 
     async stopRuns(ids) {

@@ -132,6 +132,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
   const now = deps.now ?? (() => Date.now())
 
   const turns = new Map<string, Turn>()
+  const safetyReleased = new Set<string>()
   let settling: Turn[] = []
   let release: (() => void) | null = null
   let writing: Promise<void> = Promise.resolve()
@@ -381,7 +382,8 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       for (const turn of [...turns.values()]) {
         if (!mayYield(turn) || now() < turn.seenAt + turnSafetyMs) continue
         log(`session ${turn.sessionId} released by the ${turnSafetyMs}ms safety cap`)
-        void leave(turn.sessionId, true)
+        safetyReleased.add(turn.sessionId)
+        void leave(turn.sessionId, true, false)
       }
       const open = [...turns.values()]
       const ready = (turn: Turn): boolean =>
@@ -502,6 +504,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     begin(sessionId) {
       if (closed) return
       if (turns.has(sessionId)) return
+      safetyReleased.delete(sessionId)
       const vault = deps.vault()
       const wasEmpty = turns.size === 0
       if (!wasEmpty) for (const open of turns.values()) open.overlapped = true
@@ -564,7 +567,11 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
     end(sessionId) {
       const turn = turns.get(sessionId)
-      return turn?.managed || turn?.ptyDraining ? Promise.resolve(null) : leave(sessionId, true)
+      if (turn?.managed || turn?.ptyDraining) return Promise.resolve(null)
+      if (turn !== undefined) return leave(sessionId, true)
+      if (!safetyReleased.delete(sessionId)) return Promise.resolve(null)
+      deps.onTurnEnd?.(sessionId)
+      return Promise.resolve(null)
     },
 
     noteBusy(sessionId, atWork) {
