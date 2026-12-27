@@ -589,21 +589,26 @@ for (const os of ['darwin', 'linux', 'win32']) {
   }
 }
 
-for (const field of ['terminal', 'origin']) {
-  test(`rejects matching blank ${field} claims during capture and replay`, () => {
+const blank = ' \t\u00a0'
+for (const [field, value] of [
+  ['terminal', blank],
+  ['origin', blank],
+  ['terminal', '??'],
+  ['terminal', ' ??\t'],
+]) {
+  test(`rejects matching ${field} claims of ${JSON.stringify(value)} during capture and replay`, () => {
     const fixture = structuredClone(fixtureReceipt)
     const receipts = structuredClone(captures)
-    const blank = ' \t\u00a0'
     if (field === 'terminal') {
-      for (const checkpoint of fixture.ownership.checkpoints) checkpoint.terminal = blank
-      for (const stage of ['first', 'second', 'resumed']) fixture.navigation[stage].terminal = blank
+      for (const checkpoint of fixture.ownership.checkpoints) checkpoint.terminal = value
+      for (const stage of ['first', 'second', 'resumed']) fixture.navigation[stage].terminal = value
       for (const receipt of receipts) {
-        receipt.ptyId = blank
-        receipt.checkpoint.terminal = blank
+        receipt.ptyId = value
+        receipt.checkpoint.terminal = value
       }
     } else {
-      fixture.provenance.origin = blank
-      for (const receipt of receipts) receipt.provenance.origin = blank
+      fixture.provenance.origin = value
+      for (const receipt of receipts) receipt.provenance.origin = value
     }
     for (const receipt of receipts) {
       const bytes = output.subarray(0, receipt.bytes)
