@@ -945,6 +945,7 @@ test('replays supplied Claude hook ancestry only when it reaches the terminal ow
     [first.identity, row(32000, 32000), row(32000, processId), owner],
     [first.identity, row(32000, processId).replace('00:00:00', '99:99:99'), owner],
     [first.identity, row(32000, processId), owner.replace(terminal, '??')],
+    [first.identity, row(32000, processId), owner.replace('00:00:00', '00:01:00')],
   ])
     check(ancestry, false)
 })

@@ -91,6 +91,7 @@ function processIdentity(identity, pid) {
     return null
   return { identity, parent: Number(parent), group: Number(group), tty }
 }
+
 function validAncestry(ancestry, hook, tui, terminal) {
   if (
     !Array.isArray(ancestry) ||
@@ -118,6 +119,7 @@ function validAncestry(ancestry, hook, tui, terminal) {
   }
   return false
 }
+
 function validHookCleanup(hooks, nativeEvidence, outputBytes, tui, terminal) {
   const ownerPid = tui.nativePid
   if (!Array.isArray(hooks) || hooks.length === 0 || hooks.length > 32) return false
@@ -134,6 +136,7 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, tui, terminal) {
   if (!Array.isArray(observations) || observations.length > 32) return false
   const observed = new Set()
   let vault
+  let ownerIdentity
   let previousGeneration = 0
   let previousEpoch = 0
   for (const observation of observations) {
@@ -154,11 +157,12 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, tui, terminal) {
       vault ??= cwd
       if (cwd !== vault) return false
     }
-    if (
-      Object.hasOwn(observation, 'ancestry') &&
-      !validAncestry(observation.ancestry, hook, tui, terminal)
-    )
-      return false
+    if (Object.hasOwn(observation, 'ancestry')) {
+      const { ancestry } = observation
+      if (!validAncestry(ancestry, hook, tui, terminal)) return false
+      ownerIdentity ??= ancestry.at(-1)
+      if (ancestry.at(-1) !== ownerIdentity) return false
+    }
     observed.add(observation.hookPid)
     if (Object.hasOwn(observation, 'generation')) {
       const { generation } = observation
