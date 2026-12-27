@@ -2,6 +2,7 @@
 
 - Status: Proposed. The rule for whom the memory commands answer is the owner's decision of
   2026-12-23; the rest is proposed.
+  Superseded for reports without a job by [ADR 0094](0094-reports-require-a-job.md).
 - Date: 2026-12-23
 
 ## Context

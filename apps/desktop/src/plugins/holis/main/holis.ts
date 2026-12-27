@@ -232,8 +232,6 @@ export interface HoliEdits {
   allow?: string[]
 }
 
-const NAMES_ITS_RUNS: ReadonlySet<AgentProviderId> = new Set(['claude', 'pi'])
-
 type MemoryWriter = { by: 'person' } | { by: 'run'; job: string | null }
 
 export interface Holis {
@@ -1095,7 +1093,7 @@ export function createHolis(deps: HolisDeps): Holis {
       if (clean === '') throw new CapabilityError('BAD_REQUEST', 'Say what came of the run.')
       const entry = find(await readHolis(vault.root), ref)
       const id = holiIdOf(entry.path)
-      if (job === null && NAMES_ITS_RUNS.has(await deps.provider(vault.root))) {
+      if (job === null) {
         throw new CapabilityError(
           'FORBIDDEN',
           `Only a run of the Holi ${id} reports for it, and this call names no run.`,
@@ -1105,37 +1103,26 @@ export function createHolis(deps: HolisDeps): Holis {
       assertActive()
       let reported!: HoliRun
       await changeVault(vault.remote, (states) => {
-        if (job !== null) {
-          const caller = callerOf(states, job)
-          if (caller.retired) {
-            throw new CapabilityError(
-              'FORBIDDEN',
-              `This run's Holi has been removed: it has no run of ${id} to report on.`,
-            )
-          }
-          if (!caller.owners.includes(id)) {
-            throw new CapabilityError(
-              'FORBIDDEN',
-              caller.owners.length > 0
-                ? `This run is the Holi ${caller.owners[0]}: it reports its own runs, not ${id}'s.`
-                : `Only a run of the Holi ${id} reports for it, and this session is not one.`,
-            )
-          }
-        }
-        const state = states[entry.path]
-        const run = job === null ? state?.runs[0] : state?.runs.find((r) => r.jobId === job)
-        if (state === undefined || run === undefined) {
-          throw job === null
-            ? new CapabilityError('BAD_REQUEST', `${id} has no run to report on.`)
-            : new CapabilityError(
-                'UNAVAILABLE',
-                `This run is not in ${id}'s history, so there is nothing to report on.`,
-              )
-        }
-        if (job === null && run.lastMessage !== undefined) {
+        const caller = callerOf(states, job)
+        if (caller.retired) {
           throw new CapabilityError(
             'FORBIDDEN',
-            `The latest run of the Holi ${id} reports by its last message, and this call names no run. Say it to the person in this session instead.`,
+            `This run's Holi has been removed: it has no run of ${id} to report on.`,
+          )
+        }
+        if (!caller.owners.includes(id)) {
+          throw new CapabilityError(
+            'FORBIDDEN',
+            caller.owners.length > 0
+              ? `This run is the Holi ${caller.owners[0]}: it reports its own runs, not ${id}'s.`
+              : `Only a run of the Holi ${id} reports for it, and this session is not one.`,
+          )
+        }
+        const run = states[entry.path]?.runs.find((r) => r.jobId === job)
+        if (run === undefined) {
+          throw new CapabilityError(
+            'UNAVAILABLE',
+            `This run is not in ${id}'s history, so there is nothing to report on.`,
           )
         }
         reported = { ...settled(run), report }
