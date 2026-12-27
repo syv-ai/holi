@@ -106,7 +106,7 @@ export interface PluginHost {
   report(remote: string, report: UiReport): void
   mentioned(remote: string, mentions: readonly Mention[]): void
   snapshot(remote: string, snapshot: VaultSnapshot): void
-  quitQuestions(): QuitQuestion[]
+  quitQuestions(): Promise<QuitQuestion[]>
   invalidate(remote?: string): void
   syncBackground(): Promise<void>
   stopBackground(): Promise<void>
@@ -134,7 +134,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const appFrames = deps.appFrames ?? createAppFrameLeases()
   const infos = deps.plugins.map((p) => p.info)
   const readSettings = deps.readSettings ?? readVaultSettings
-  const quitGuards = new Set<() => QuitQuestion | null>()
+  const quitGuards = new Set<() => QuitQuestion | null | Promise<QuitQuestion | null>>()
   type VaultRun = {
     vault: OpenVault
     started: Started[]
@@ -572,7 +572,11 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         appFrames.validate({ token, nonce, window: frameWindow, remote, bundle }),
       guardQuit: (check) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        const guarded = (): QuitQuestion | null => (valid() ? check() : null)
+        const guarded = async () => {
+          if (!valid()) return null
+          const question = await check()
+          return valid() ? question : null
+        }
         quitGuards.add(guarded)
         return keep(() => void quitGuards.delete(guarded))
       },
@@ -1299,10 +1303,9 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       }
     },
 
-    quitQuestions: () =>
-      [...quitGuards].flatMap((check) => {
-        const question = check()
-        return question === null ? [] : [question]
-      }),
+    quitQuestions: async () =>
+      (await Promise.all([...quitGuards].map((check) => check()))).filter(
+        (question): question is QuitQuestion => question !== null,
+      ),
   }
 }

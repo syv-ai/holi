@@ -333,6 +333,45 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     expect(stopped).toBe(true)
   })
 
+  it('checks the next pending send again on each quit, even with another vault open', async () => {
+    const r = await rig()
+    const answer = fetcher.getMockImplementation()!
+    fetcher.mockImplementation(async (input, init) => {
+      const id = new URL(String(input)).pathname.split('/drafts/')[1]
+      if (!id) return answer(input, init)
+      return Response.json({
+        id,
+        message: {
+          id: 'm-' + id,
+          payload: { headers: [{ name: 'To', value: 'ada@syv.ai' }] },
+        },
+      })
+    })
+    await r.enter(A)
+    await r.enter(B)
+    expect(await r.host.quitQuestions()).toEqual([])
+    const { scheduledSends } = await getGoogleOwner(dir, testCredentials)
+    const schedule = (draftId: string, sendAt: number) =>
+      scheduledSends.schedule(A, {
+        connectionId: manager.list(A)[0]!.sub,
+        draftId,
+        origin: 'ui',
+        sendAt,
+      })
+    const later = await schedule('r1', Date.now() + 7_200_000)
+    const first = await schedule('r2', Date.now() + 3_600_000)
+    const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    const questions = await r.host.quitQuestions()
+    expect(questions).toHaveLength(1)
+    expect(questions[0]?.message).toContain('2')
+    expect(questions[0]?.detail).toContain(date.format(first.sendAt))
+    expect(JSON.stringify(questions)).not.toContain('ada@syv.ai')
+    await scheduledSends.cancel(A, first.id, 'agent')
+    expect((await r.host.quitQuestions())[0]?.detail).toContain(date.format(later.sendAt))
+    await scheduledSends.cancel(A, later.id, 'person')
+    expect(await r.host.quitQuestions()).toEqual([])
+  })
+
   it('stops a vault while the draft of a scheduled send is being read', async () => {
     const r = await rig()
     const answered = fetcher.getMockImplementation()!

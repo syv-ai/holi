@@ -757,7 +757,8 @@ its id (`PluginInfo.settings`). Each vault is its own world: a plugin activates 
 not only the displayed vault (`MainPlugin.activate`, with one context bound to that vault: register
 capabilities, emit, hold sync, commit, read the head, hear the renderer's focus report,
 hear a pulled comment or task that mentions the person, serve a bridge route, ask before
-quit, raise a native notification while no Holi window has focus) and nothing it starts
+quit (including asynchronous checks against fresh vault state), raise a native notification
+while no Holi window has focus) and nothing it starts
 outlives the vault, so nothing carries from one vault to the next. The plugin host
 (`src/main/plugin-host/`) keeps what is started in step with the vault's resolution
 (`reconcile`): at the open, on a settings write and on any change to the files, so a
