@@ -19,6 +19,7 @@ import { MergeConflict } from './rich-text/merge-conflict'
 import { FootnoteDefinition, FootnoteList, FootnoteReference } from './footnotes'
 import { DocumentCaption, DocumentFigure, renderImageMarkdown } from './rich-text/document-figure'
 import { HtmlBlockView } from './rich-text/html-block'
+import { safeCodeFence } from './rich-text/document-figure'
 
 const DocumentImage = Image.extend<{ folder: string }>({
   addOptions() {
@@ -230,7 +231,12 @@ export function createNoteFieldExtensions({
 }) {
   return [
     ...noteTextExtensions(placeholder),
-    CodeBlock,
+    CodeBlock.extend({
+      renderMarkdown(node) {
+        const code = node.content?.map((part: { text?: string }) => part.text ?? '').join('') ?? ''
+        return safeCodeFence(String(node.attrs?.language ?? ''), code)
+      },
+    }),
     TableKit,
     WikiLink,
     MemberMention.configure({ members }),

@@ -700,6 +700,18 @@ describe('document code captions', () => {
     expect(reopened.state.doc.firstChild?.firstChild?.textContent).toContain('```')
   })
 
+  it('saves captions on source fences with a framing newline and reopens them', () => {
+    const source = '~~~ts\nconst value = 1\n~~~\n'
+    const instance = open(source)
+    expect(addCodeCaption(instance, 0)).toBe(true)
+    instance.commands.insertContent('saved caption')
+    const saved = instance.getMarkdown()
+    expect(readMarkdownCodeCaptions(saved)).toHaveLength(1)
+    const reopened = open(saved)
+    expect(reopened.state.doc.firstChild?.lastChild?.textContent).toBe('saved caption')
+    expect(reopened.state.doc.firstChild?.firstChild?.textContent).toBe('const value = 1')
+  })
+
   it('round-trips an authored caption with leading spaces and literal brackets', () => {
     const instance = open('```ts\nx\n```')
     expect(addCodeCaption(instance, 0)).toBe(true)
