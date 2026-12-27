@@ -626,7 +626,7 @@ export async function runProductionAppAcceptance({
       if (claude && loginToken) {
         let proxyPort
         do proxyPort = await reservePort()
-        while ([bridgePort, rendererPort, port, claudeConsentPort].includes(proxyPort))
+        while ([bridgePort, rendererPort, claude.port, claudeConsentPort].includes(proxyPort))
         loginProxy = await startClaudeLoginProxy({
           proxyPort,
           path: join(dirname(await realpath(tmpdir())), 'claude.sock'),
