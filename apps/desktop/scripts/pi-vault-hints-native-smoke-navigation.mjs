@@ -99,7 +99,9 @@ const adapter = {
     /^pi-[0-9a-f]{12}:codex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       id,
     ),
-  distinctOwners: (a, b) => a.physicalIds[0].stateDirectory !== b.physicalIds[0].stateDirectory,
+  distinctOwners: (a, b) =>
+    a.physicalIds[0].stateDirectory !== b.physicalIds[0].stateDirectory &&
+    a.pi.conversationId.toLowerCase() !== b.pi.conversationId.toLowerCase(),
   validPhysical: (owner) => {
     const physical = owner.physicalIds[0]
     const probe = owner.pi?.containment?.[0]
@@ -114,7 +116,7 @@ const adapter = {
       physical.argv.filter((arg) => arg === '--model').length === 1 &&
       physical.argv.filter((arg) => arg === '--session-id').length === 1 &&
       hasEffectiveLaunchOptions(physical.argv, 'openai/fixture-model', owner.pi?.conversationId) &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
         owner.pi?.conversationId,
       ) &&
       physical.failure === null &&

@@ -317,6 +317,26 @@ const navigationCancellation = () => {
 }
 
 for (const scenario of ['navigation', 'cancellation']) {
+  test(`requires distinct UUIDv4 Pi conversations during ${scenario}`, () => {
+    const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const [first, second] = report.owners ?? report.receipts[0].stages[0].owners
+    const validate = (conversationId) => {
+      const serialized = JSON.stringify(report, (_, value) =>
+        value === second.pi.conversationId ? conversationId : value,
+      )
+      validateVaultNavigationReceipts(JSON.parse(serialized))
+    }
+    validate('abcdef01-2345-4678-Babc-def012345678')
+    for (const invalid of [
+      first.pi.conversationId,
+      first.pi.conversationId.toUpperCase(),
+      'abcdef01-2345-1678-8abc-def012345678',
+      'abcdef01-2345-4678-cabc-def012345678',
+    ]) {
+      assert.throws(() => validate(invalid), /Missing distinct retained native owners/, invalid)
+    }
+  })
+
   for (const [problem, extra] of [
     ['non-string argument', [null]],
     ['duplicate model', ['--model', 'openai/fixture-model-two']],
