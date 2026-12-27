@@ -108,10 +108,12 @@ async function vault(
   await sleep(QUIESCE)
   const snaps = snapshots()
   const committed: (string[] | null)[] = []
+  const onHeldBack = vi.fn()
   const active = await openActiveVault({
     claims: CLAIMS,
     remote: 'syv-ai/notes',
     repo: await preparedRepo(dir),
+    onHeldBack,
     onSnapshot: snaps.push,
     onSyncState: () => {},
     onCommitted: (paths) => committed.push(paths),
@@ -119,7 +121,7 @@ async function vault(
     ...(activity === undefined ? {} : { activity }),
   })
   open.push(active)
-  return { active, snaps, dir, origin, committed }
+  return { active, snaps, dir, origin, committed, onHeldBack }
 }
 
 describe('ActiveVault — snapshot', () => {
@@ -633,8 +635,11 @@ describe('ActiveVault — commit', () => {
     expect(await count(dir)).toBe(before + 1)
   })
 
-  it('joins a resume retry commit and still pulls', async () => {
-    const { active, dir } = await vault({ commitQuietMs: 60_000, healIntervalMs: 60_000 })
+  it('settles the turn with one autosave on resume and still pulls', async () => {
+    const { active, dir, onHeldBack } = await vault({
+      commitQuietMs: 60_000,
+      healIntervalMs: 60_000,
+    })
     const repo = active.repo
     const commit = repo.commitAll.bind(repo)
     let started!: () => void
@@ -646,34 +651,26 @@ describe('ActiveVault — commit', () => {
       await gate
       return commit(...args)
     }
-    const status = repo.status.bind(repo)
-    let statusCalls = 0
-    repo.status = async (...args) => {
-      statusCalls++
-      return status(...args)
-    }
     const pull = repo.pull.bind(repo)
-    let statusCallsBeforePull = 0
     let finished!: (result: Awaited<ReturnType<typeof pull>>) => void
     const pulled = new Promise<Awaited<ReturnType<typeof pull>>>((resolve) => (finished = resolve))
     repo.pull = async (...args) => {
-      statusCallsBeforePull = statusCalls
       const result = await pull(...args)
       finished(result)
       return result
     }
     active.pause('the assistant is working')
     await writeFile(join(dir, 'turn.md'), 'the work\n', 'utf8')
-    const statusCallsBeforeResume = statusCalls
+    onHeldBack.mockClear()
 
     active.resume()
     await entered
-    const settling = active.commitNow()
+    const settling = active.commitNow('turn')
     release()
     expect(await settling).not.toBeNull()
 
     expect(await pulled).toMatchObject({ kind: 'up-to-date' })
-    expect(statusCallsBeforePull - statusCallsBeforeResume).toBeLessThanOrEqual(7)
+    expect(onHeldBack).toHaveBeenCalledOnce()
     await active.drainSync()
   })
 
@@ -707,8 +704,10 @@ describe('ActiveVault — commit', () => {
       return commit(...args)
     }
     await writeFile(join(dir, 'turn.md'), 'more work\n', 'utf8')
-    const third = active.commitNow()
+    active.pause('the assistant is working')
+    active.resume()
     await entered2
+    const third = active.commitNow('turn')
     await writeFile(join(dir, 'saved.md'), 'flushed\n', 'utf8')
     const fourth = active.commitNow()
     release()

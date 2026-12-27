@@ -142,7 +142,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   pauseSync(reason: string, options?: SyncHoldOptions): () => void
   pauseSyncAndDrain(reason: string, options?: SyncHoldOptions): Promise<() => void>
   syncUnderHold(hold: () => void, signal: AbortSignal): Promise<{ from: string; to: string } | null>
-  commitNow(): Promise<string | null | 'busy'>
+  commitNow(source?: 'turn'): Promise<string | null | 'busy'>
   head(): Promise<string | null>
   captureFinalization(): <T>(work: () => Promise<T>) => Promise<T>
   onReport(cb: (report: UiReport) => void): () => void

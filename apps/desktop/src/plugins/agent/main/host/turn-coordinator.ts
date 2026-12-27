@@ -301,12 +301,12 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
     const { commit, end } = await batch[0]!.finalize(async () => {
       if (!hasRecordableTurn()) return empty
-      let asked = await vault.commitNow()
+      let asked = await vault.commitNow('turn')
       if (!hasRecordableTurn()) return empty
       if (asked === 'busy') {
         await new Promise((r) => setTimeout(r, deps.settleRetryMs ?? 1_000))
         if (!hasRecordableTurn()) return empty
-        asked = await vault.commitNow()
+        asked = await vault.commitNow('turn')
         if (!hasRecordableTurn()) return empty
       }
       const commit = asked === 'busy' ? null : asked

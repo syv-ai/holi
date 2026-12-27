@@ -632,10 +632,10 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         }
         return alone() ? vault.syncUnderHold(alone, signal) : null
       },
-      commitNow: async () => {
+      commitNow: async (source) => {
         if (!valid() && !draining() && !finalizing())
           throw new Error(`${remote} plugin context is no longer active`)
-        return vault.commitNow()
+        return vault.commitNow(source)
       },
       head: async () => {
         if (!valid() && !draining() && !finalizing())
