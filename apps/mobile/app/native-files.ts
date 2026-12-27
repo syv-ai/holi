@@ -21,6 +21,11 @@ export interface NativeFiles {
   canonicalRoot(root: string): Promise<string>
   list(root: string): Promise<Entry[]>
   read(root: string, relativePath: string): Promise<Uint8Array>
+  readBounded(
+    root: string,
+    relativePath: string,
+    maxBytes: number,
+  ): Promise<{ bytes: Uint8Array; oversized: boolean }>
   readOptional(root: string, relativePath: string): Promise<Uint8Array | null>
   checkMovePath(root: string, relativePath: string): Promise<void>
   confirm(root: string, relativePath: string, expected: Uint8Array | null): Promise<void>

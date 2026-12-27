@@ -77,6 +77,19 @@ describe('notes browser', () => {
     expect(await browser.search('fresh')).toEqual({ paths: ['new.md'], unreadableCount: 1 })
   })
 
+  it('marks oversized notes incomplete and continues searching later notes', async () => {
+    const base = await root()
+    await writeFile(join(base, 'a-large.md'), `needle ${'x'.repeat(300 * 1024)}`)
+    await writeFile(join(base, 'z-small.md'), 'needle in a small note')
+    const browser = createNotesBrowser(
+      createVaultStorage(nodeFiles, { remote: 'holi/bounded-search', root: base }),
+    )
+    await expect(browser.searchPassages('needle', { aborted: false })).resolves.toEqual({
+      sources: [{ path: 'z-small.md', excerpt: 'needle in a small note' }],
+      incomplete: true,
+    })
+  })
+
   it('retrieves ranked saved-body passages within a bounded public context', async () => {
     const storage = {
       async entries() {
@@ -92,6 +105,12 @@ describe('notes browser', () => {
             ? 'The topic appears once.'
             : '---\ntitle: topic topic topic\n---\nThe saved body discusses topic and retrieval.'
         return { path, bytes: new TextEncoder().encode(body) }
+      },
+      async readBounded(path: ReturnType<typeof vaultRelPath>, maxBytes: number) {
+        const document = await this.read(path)
+        return document.bytes.length > maxBytes
+          ? { bytes: document.bytes.slice(0, maxBytes), oversized: true }
+          : { bytes: document.bytes, oversized: false }
       },
     }
     const browser = createNotesBrowser(storage)
