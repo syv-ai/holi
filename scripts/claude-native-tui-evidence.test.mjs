@@ -245,6 +245,29 @@ test('reported consent must approve the native API key', () => {
   }
 })
 
+test('embedded Claude captures must form the same complete replay', () => {
+  const evidence = { outcome: 'unverified', captures: structuredClone(captures) }
+  const fixture = { ...fixtureReceipt, evidence }
+  assert.deepEqual(validateNativeTuiEvidenceSequence(evidence.captures, fixture), { valid: true })
+  for (const receipt of captures) assert.equal(admit(receipt, fixture).admitted, true)
+  const wrongSession = structuredClone(captures)
+  wrongSession[1].sessionId = captures[0].sessionId
+  for (const invalid of [
+    null,
+    {},
+    { captures: [] },
+    { captures: captures.toReversed() },
+    { captures: wrongSession },
+  ]) {
+    const conflicting = { ...fixtureReceipt, evidence: invalid }
+    assert.equal(admit(captures[0], conflicting).admitted, false)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, conflicting).valid, false)
+  }
+  evidence.captures[1].outputSha256 = captures[0].outputSha256
+  assert.equal(admit(captures[1], fixture).admitted, false)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
+})
+
 test('completed Claude replay cannot claim verified link and control provenance', () => {
   const outcome = 'unverified'
   const remaining = ['native link/control provenance and consumed integration']
