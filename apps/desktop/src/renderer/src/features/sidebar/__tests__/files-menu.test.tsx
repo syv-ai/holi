@@ -39,6 +39,7 @@ const unreadQuery = vi.hoisted(() =>
   vi.fn(async (): Promise<UnreadResponse> => ({ paths: [], receipt: null, histories: [] })),
 )
 const deleteMany = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
+const moveNotes = vi.hoisted(() => vi.fn(async () => ({ rewritten: [] })))
 const createNote = vi.hoisted(() =>
   vi.fn(async (input: { folder: string }): Promise<{ path: string } | undefined> => ({
     path: input.folder === '' ? 'Untitled.md' : `${input.folder}/Untitled.md`,
@@ -107,6 +108,7 @@ vi.mock('@/lib/trpc', () => ({
     files: { unread: { query: unreadQuery } },
     notes: {
       deleteMany: { mutate: deleteMany },
+      move: { mutate: moveNotes },
       createDocument: { mutate: createNote },
       write: { mutate: writeNote },
     },
@@ -1828,6 +1830,36 @@ test('a newer file arrival retires a directory waiting for its snapshot', async 
     off()
     fake.restore()
   }
+})
+
+test.each([
+  ['a dotted stem', 'release.candidate', 'kunder/release.candidate.md'],
+  ['an explicit markdown suffix', 'release.candidate.MD', 'kunder/release.candidate.MD'],
+  ['a local note', 'private', 'kunder/private.local.md'],
+])('renaming a note preserves its note path rules for %s', async (_label, entered, expected) => {
+  const { store } = mount()
+  if (expected.includes('.local.'))
+    act(() =>
+      store.set(snapshotAtom, {
+        ...store.get(snapshotAtom)!,
+        docs: [
+          ...store.get(snapshotAtom)!.docs,
+          { path: 'kunder/brief.local.md', title: 'brief', updatedAt: '2026-10-23T10:00:00Z' },
+        ] as never,
+      }),
+    )
+  fireEvent.click(await screen.findByRole('treeitem', { name: 'kunder' }))
+  const target = expected.includes('.local.') ? 'brief.local.md' : 'brief.md'
+  fireEvent.contextMenu(await screen.findByText(target.replace(/\.md$/i, '')))
+  await userEvent.click(await screen.findByRole('menuitem', { name: /^Rename/ }))
+  const input = await screen.findByLabelText(`Rename ${target}`)
+  await userEvent.clear(input)
+  await userEvent.type(input, entered)
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => expect(moveNotes).toHaveBeenCalled())
+  expect(moveNotes).toHaveBeenCalledWith(
+    expect.objectContaining({ moves: [{ from: `kunder/${target}`, to: expected }] }),
+  )
 })
 
 test('renaming a local folder warns that all of its contents will be shared', async () => {
