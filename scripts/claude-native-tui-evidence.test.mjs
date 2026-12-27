@@ -341,6 +341,36 @@ test('admits reordered cleanup through the final allowed listing retry', () => {
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
 })
 
+test('reported Claude commands identify one binary across probes, sessions and retries', () => {
+  const fixture = withListings(4)
+  const processes = fixture.cleanup.processes.reverse()
+  processes.find((p) => p.label === 'containment').command = '/fixture/node'
+  processes.find((p) => p.label === 'listing-3').nativeExit = { code: 1, signal: null }
+  const launches = processes.filter((p) => p.label !== 'containment')
+  const binary = '/fixture/Claude Code/claude'
+  for (const launch of launches) {
+    launch.command = binary
+    assert.equal(admit(captures[0], fixture).admitted, true)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+  }
+  for (const launch of launches) {
+    launch.command = '/other/claude'
+    assert.equal(admit(captures[0], fixture).admitted, false, launch.label)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false, launch.label)
+    launch.command = binary
+  }
+})
+
+test('a lone reported Claude command must be an absolute executable path', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  const tui = fixture.cleanup.processes.find((p) => p.label === 'tui')
+  for (const command of [null, 42, '', '  ', 'claude', 'C:\claude', '/fixture/claude\0other']) {
+    tui.command = command
+    assert.equal(admit(captures[0], fixture).admitted, false)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
+  }
+})
+
 test('reported listing arguments must identify session discovery even on failed retries', () => {
   const fixture = withListings(4)
   const listings = fixture.cleanup.processes.filter((p) => p.label.startsWith('listing-'))
