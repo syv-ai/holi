@@ -170,6 +170,20 @@ for (const token of [
   })
 }
 
+for (const field of ['x', 'y', 'left', 'top', 'right', 'bottom']) {
+  test(`rejects pointer geometry changes between clicks: ${field}`, () => {
+    const receipts = pointerMatrix().reverse()
+    const cmd = receipts[2].activations[1]
+    if (field === 'x' || field === 'y') {
+      cmd.target[field] += 1
+      cmd[field] = cmd.observations[0][field] = cmd.target[field]
+    } else {
+      cmd.bounds[field] += 1
+    }
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
+
 for (const [edge, axis, offset] of [
   ['left', 'x', -1],
   ['top', 'y', -1],
@@ -178,11 +192,12 @@ for (const [edge, axis, offset] of [
 ]) {
   test(`rejects a pointer target outside the ${edge} edge despite rounding tolerance`, () => {
     const receipts = pointerMatrix().reverse()
-    const { bounds, target } = receipts[0].activations[1]
-    target[axis] += offset
-    bounds[edge] = target[axis] + (offset < 0 ? 0 : 1)
+    for (const { bounds, target } of receipts[0].activations) {
+      target[axis] += offset
+      bounds[edge] = target[axis] + (offset < 0 ? 0 : 1)
+    }
     assert.doesNotThrow(() => validatePointerActivationReceipts(receipts))
-    bounds[edge] -= offset
+    for (const { bounds } of receipts[0].activations) bounds[edge] -= offset
     assert.throws(() => validatePointerActivationReceipts(receipts))
   })
 }

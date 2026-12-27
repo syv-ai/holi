@@ -56,8 +56,10 @@ export function validatePointerActivationReceipts(
           item.button !== 0 ||
           item.terminalId !== receipt.terminalId ||
           !item.bounds ||
-          !['left', 'top', 'right', 'bottom'].every((field) =>
-            Number.isFinite(item.bounds[field]),
+          !['left', 'top', 'right', 'bottom'].every(
+            (field) =>
+              Number.isFinite(item.bounds[field]) &&
+              item.bounds[field] === activation[0].bounds[field],
           ) ||
           item.bounds.left < 0 ||
           item.bounds.top < 0 ||
@@ -66,6 +68,8 @@ export function validatePointerActivationReceipts(
           !item.target ||
           !Number.isFinite(item.target.x) ||
           !Number.isFinite(item.target.y) ||
+          item.target.x !== activation[0].target.x ||
+          item.target.y !== activation[0].target.y ||
           item.target.x < item.bounds.left ||
           item.target.x >= item.bounds.right ||
           item.target.y < item.bounds.top ||
