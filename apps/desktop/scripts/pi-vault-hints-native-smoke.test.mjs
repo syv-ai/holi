@@ -333,6 +333,40 @@ for (const scenario of ['navigation', 'cancellation']) {
   })
 }
 
+test('accounts for every native recovery delivery after the redraw probe', () => {
+  const report = navigationEvidence()
+  const { recovery, stages } = report.receipts.at(-1)
+  const [first] = recovery.deliveries
+  first.bytes = 8
+  first.nativeBytes = recovery.before.nativeBytes + first.bytes
+  recovery.rendererDeliveries[0].bytes = first.bytes
+  recovery.deliveries.push({
+    ...first,
+    order: ++recovery.after.deliveryOrder,
+    bytes: 12,
+    nativeBytes: recovery.after.nativeBytes,
+  })
+  for (const stage of stages.slice(3)) {
+    stage.actionBefore.order++
+    stage.actionAfter.order++
+  }
+  validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  for (const corrupt of [
+    (r) => (r.before.deliveryOrder = r.probe.deliveryBefore = r.probe.order),
+    (r) => (r.before.deliveryOrder = r.probe.deliveryBefore = r.after.deliveryOrder),
+    (r) => r.deliveries[0].nativeBytes++,
+    (r) => r.deliveries[1].bytes++,
+    (r) => r.after.nativeBytes++,
+  ]) {
+    const invalid = structuredClone(report)
+    corrupt(invalid.receipts.at(-1).recovery)
+    assert.throws(
+      () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(invalid))),
+      /Missing delayed native attachment or renderer recovery evidence/,
+    )
+  }
+})
+
 test('requires complete retained owner snapshots before navigation and each action', () => {
   const report = navigationEvidence()
   const first = report.receipts[0].stages[0]
