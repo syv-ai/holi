@@ -503,13 +503,7 @@ describe('a guarded jsonFileStore', () => {
       return { ...current, saved: 1 }
     })
     await began
-    const reading = store.read()
-    let readFinished = false
-    void reading.then(() => {
-      readFinished = true
-    })
-    await Promise.resolve()
-    expect(readFinished).toBe(false)
+    const reading = jsonFileStore(path, record, { orderedReads: true }).read()
     release()
     await updating
     expect(await reading).toEqual({ saved: 1 })

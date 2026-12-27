@@ -62,7 +62,13 @@ interface ReplaceableJsonFileStore<T> extends JsonFileStore<T> {
 export function jsonFileStore<T>(
   path: string,
   parse: (raw: unknown, text: string | null) => T,
-  options: { cache?: boolean; mode?: number; guard?: Partial<JsonFileGuard> | false } = {},
+  options: {
+    orderedReads?: boolean
+    skipUnchanged?: boolean
+    cache?: boolean
+    mode?: number
+    guard?: Partial<JsonFileGuard> | false
+  } = {},
 ): ReplaceableJsonFileStore<T> {
   const filename = resolve(path)
   const state = stateFor(filename)
@@ -193,10 +199,12 @@ export function jsonFileStore<T>(
   }
 
   return {
-    read: () => enqueue(() => read(true)),
+    read: () => (options.orderedReads ? enqueue(() => read(true)) : read()),
     update: (change, stillOwned, publishOwned) =>
       enqueue(async () => {
-        const next = await change(await read(true))
+        const current = await read(true)
+        const next = await change(current)
+        if (options.skipUnchanged && next === current) return current
         await write(next, stillOwned, publishOwned)
         return next
       }),

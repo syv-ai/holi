@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { CapabilityError } from '../../../main/plugin-api'
-import { JsonFileUnreadableError, jsonFileStore } from '../../../main/json-file-store'
+import { CapabilityError, JsonFileUnreadableError, jsonFileStore } from '../../../main/plugin-api'
 import { GoogleApiError, isUncertainGoogleWrite } from './api'
 import type { DraftBody } from './gmail'
 import {
@@ -150,8 +149,6 @@ function isEntry(value: unknown): value is ScheduledSend {
 function parse(raw: unknown, text: string | null): ScheduleFile {
   if (raw === null && text === null) return { version: VERSION, vaults: {} }
   const file = raw as { version?: unknown; vaults?: unknown } | null
-  if (typeof file?.version === 'number' && file.version > VERSION)
-    throw new JsonFileUnreadableError('newer')
   if (
     typeof file !== 'object' ||
     file === null ||
@@ -191,8 +188,7 @@ const SEND_MAY_REPEAT =
   'anyway, use Send now under Scheduled in Mail.'
 const DRAFT_GONE = 'The draft is no longer in Gmail. It may already have been sent: check Sent.'
 const unreadable = (error: unknown): boolean =>
-  error instanceof JsonFileUnreadableError ||
-  (error instanceof CapabilityError && (error.message === NEWER || error.message === STUCK))
+  error instanceof CapabilityError && (error.message === NEWER || error.message === STUCK)
 
 const storageFailure = (error: unknown): never => {
   if (!(error instanceof JsonFileUnreadableError)) throw error
@@ -219,6 +215,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
   const lostListeners = new Set<() => void>()
   const inFlight = new Map<string, symbol>()
   const ticks = new Map<string, { pending: Promise<void>; rerun: boolean; signal?: AbortSignal }>()
+  const recoveryNeeded = new Set<string>()
   const recoveries = new Map<string, Promise<void>>()
   const recoveryGenerations = new Map<string, number>()
   let lostUntold = false
@@ -226,6 +223,8 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
   const invalidatedConnections = new Set<string>()
   const store = jsonFileStore<ScheduleFile>(file, parse, {
     mode: 0o600,
+    orderedReads: true,
+    skipUnchanged: true,
     guard: {
       version: VERSION,
       onSetAside: () => {
@@ -440,7 +439,6 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
           await putBack(claimed)
           return { outcome: 'unchanged' }
         }
-        if (reason === 'account-changed') return await hold(claimed, reason)
         if (reason !== null && options.onTime) return await hold(claimed, reason)
         if (error instanceof ScheduledSendNotDispatched) {
           await putBack(claimed)
@@ -651,6 +649,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     runDue(remote, signal) {
       const recovery = recoveries.get(remote)
       if (recovery) return recovery.then(() => this.runDue(remote, signal))
+      if (recoveryNeeded.has(remote)) return this.recoverMissed(remote)
       const running = ticks.get(remote)
       if (running) {
         running.rerun = true
@@ -682,6 +681,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     },
 
     recoverMissed(remote) {
+      recoveryNeeded.add(remote)
       recoveryGenerations.set(remote, (recoveryGenerations.get(remote) ?? 0) + 1)
       const existing = recoveries.get(remote)
       if (existing) return existing
@@ -695,12 +695,19 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
             if (await move(remote, entry, (current) => held(current, 'missed', 'untold')))
               newlyHeld = true
           }
+          recoveryNeeded.delete(remote)
         } finally {
           if (newlyHeld) toldHeld(remote)
         }
-      })().finally(() => {
-        if (recoveries.get(remote) === recovery) recoveries.delete(remote)
-      })
+      })()
+        .catch((error: unknown) => {
+          const message = error instanceof CapabilityError ? error.message : describe(error)
+          if (!refusalsLogged.has(message)) log(message)
+          refusalsLogged.add(message)
+        })
+        .finally(() => {
+          if (recoveries.get(remote) === recovery) recoveries.delete(remote)
+        })
       recoveries.set(remote, recovery)
       return recovery
     },
