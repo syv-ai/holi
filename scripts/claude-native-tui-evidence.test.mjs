@@ -330,6 +330,30 @@ test('admits reordered cleanup through the final allowed listing retry', () => {
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
 })
 
+test('reported listing arguments must identify session discovery even on failed retries', () => {
+  const fixture = withListings(4)
+  const listings = fixture.cleanup.processes.filter((p) => p.label.startsWith('listing-'))
+  const expected = ['agents', '--json', '--all']
+  for (const listing of listings) listing.args = expected
+  listings.find((p) => p.label === 'listing-3').nativeExit = { code: 1, signal: null }
+  assert.equal(admit(captures[0], fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+  for (const listing of listings) {
+    for (const args of [
+      null,
+      '--help',
+      ['--help'],
+      ['agents', '--json'],
+      [...expected, '--help'],
+    ]) {
+      listing.args = args
+      assert.equal(admit(captures[0], fixture).admitted, false, listing.label)
+      assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false, listing.label)
+    }
+    listing.args = expected
+  }
+})
+
 function hookReceipt(pid) {
   const hook = fixtureReceipt.cleanup.hooks[0]
   return { ...hook, pid, identity: hook.identity.replace(/^\d+/, String(pid)) }
