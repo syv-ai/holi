@@ -84,7 +84,7 @@ export interface ActiveVault {
   snapshot(): VaultSnapshot
   syncState(): SyncState
   refresh(): Promise<void>
-  commitNow(): Promise<string | null | 'busy'>
+  commitNow(source?: 'turn'): Promise<string | null | 'busy'>
   deliverNow(path: string, verify: () => Promise<boolean>): Promise<boolean>
   pushNow(): Promise<void>
   onFocus(): void
@@ -257,6 +257,7 @@ export async function openActiveVault(args: {
   let rescanTimer: NodeJS.Timeout | null = null
   let committing = false
   let commitRun: Promise<string | null> | null = null
+  let resumeRun: Promise<string | null> | null = null
   let commitTimer: NodeJS.Timeout | null = null
   let pushTimer: NodeJS.Timeout | null = null
   let manualPause: string | null = null
@@ -531,6 +532,7 @@ export async function openActiveVault(args: {
       return null
     } finally {
       committing = false
+      resumeRun = null
       commitRun = null
       landed(sha)
     }
@@ -875,6 +877,21 @@ export async function openActiveVault(args: {
 
     void pushNow()
 
+    async function retry(source?: 'resume') {
+      if (!reconciling) conflictPaths = null
+      while (commitRun !== null) await commitRun
+      if (source === 'resume' && commitTimer !== null) {
+        clearTimeout(commitTimer)
+        commitTimer = null
+      }
+      const attempt = maybeCommit()
+      if (source === 'resume') resumeRun = commitRun
+      await attempt
+      while (commitRun !== null) await commitRun
+      await maybePull()
+      await refreshState()
+    }
+
     const api: ActiveVault = {
       remote: args.remote,
       root,
@@ -943,13 +960,17 @@ export async function openActiveVault(args: {
         }
       },
       refresh: () => rescan(true),
-      async commitNow() {
-        if (commitTimer !== null) {
+      async commitNow(source) {
+        if (commitTimer !== null && !(source === 'turn' && resumeRun !== null)) {
           clearTimeout(commitTimer)
           commitTimer = null
         }
         let ran: string | null = null
-        while (commitRun !== null) ran = (await commitRun) ?? ran
+        while (commitRun !== null) {
+          const settling = source === 'turn' && commitRun === resumeRun
+          ran = (await commitRun) ?? ran
+          if (settling && commitFailure === null) return ran
+        }
         const busy = pullInFlight || deliveryVerifying
         return (await maybeCommit()) ?? ran ?? (busy ? 'busy' : null)
       },
@@ -1051,6 +1072,7 @@ export async function openActiveVault(args: {
         return caughtUp
       },
       pause(reason) {
+        resumeRun = null
         manualPause = reason
         setState({ kind: 'paused', reason, manual: true })
       },
@@ -1074,16 +1096,9 @@ export async function openActiveVault(args: {
       },
       resume() {
         manualPause = null
-        void api.retry().catch((err) => console.error('[vault] retry failed:', err))
+        void retry('resume').catch((err) => console.error('[vault] retry failed:', err))
       },
-      async retry() {
-        if (!reconciling) conflictPaths = null
-        while (commitRun !== null) await commitRun
-        await maybeCommit()
-        while (commitRun !== null) await commitRun
-        await maybePull()
-        await refreshState()
-      },
+      retry,
       async reconcile() {
         if (closed || manualPause !== null) return { paths: [] }
         maintenanceInFlight++
