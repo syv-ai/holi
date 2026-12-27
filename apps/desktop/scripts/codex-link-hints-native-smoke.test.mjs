@@ -239,6 +239,36 @@ for (const change of ['truncate', 'replace', 'reorder', 'redirect']) {
   })
 }
 
+for (const [field, value] of [
+  ['id', ''],
+  ['id', 'other-terminal'],
+  ['sessionId', 'pabcdef012345'],
+  ['remote', 'fixture/other'],
+]) {
+  test(`rejects consistent pointer write ownership mismatch: ${field}=${value}`, () => {
+    const receipts = pointerMatrix().reverse()
+    const { terminalId, sessionId, remote } = receipts[0]
+    const write = {
+      id: terminalId,
+      data: 'more input',
+      sessionId,
+      remote,
+      presentationEpoch: 1,
+      applied: true,
+      protocol: null,
+    }
+    for (const receipt of receipts) {
+      for (const activation of receipt.activations) {
+        activation.writesBefore.push(write)
+        activation.writes.push(write)
+      }
+    }
+    validatePointerActivationReceipts(receipts)
+    write[field] = value
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
+
 test('accepts empty pointer histories in unordered reports', () => {
   const receipts = pointerMatrix().reverse()
   for (const receipt of receipts) {
