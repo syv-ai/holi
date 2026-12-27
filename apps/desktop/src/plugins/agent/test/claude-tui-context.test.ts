@@ -186,6 +186,12 @@ describe('Claude context admission and cleanup', () => {
     cancelled: 'setup cancelled',
     'wrong-key': 'API-key selector',
     'unexpected-request': 'Unexpected request before native trust selection',
+    'unlogged-request': expect.objectContaining({
+      errors: [
+        new Error('Unexpected request before native trust selection'),
+        expect.any(AggregateError),
+      ],
+    }),
     containment: 'Loopback-only containment was not physically established',
     version: 'Native Claude version observation failed',
     'version-conflict': 'Native Claude version observation failed',
@@ -286,6 +292,14 @@ describe('Claude context admission and cleanup', () => {
                   await fetch('http://127.0.0.1:' + model!.port + '/probe')
                   await fetch('http://127.0.0.1:' + model!.port + '/probe')
                 }
+                if (kind === 'setup-consent' && scenario === 'unlogged-request') {
+                  const response = await fetch('http://127.0.0.1:' + model!.port + '/v1/messages', {
+                    method: 'POST',
+                    body: 'x'.repeat(2_000_001),
+                  })
+                  await response.text()
+                  expect(response.status).toBe(500)
+                }
                 const handle = {
                   closed: false,
                   output: Buffer.from(
@@ -338,6 +352,14 @@ describe('Claude context admission and cleanup', () => {
         expect(handles.every((handle) => handle.closed)).toBe(true)
         expect(model!.server.listening).toBe(false)
         expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
+        if (scenario === 'unlogged-request') {
+          expect(deliveries).toEqual([])
+          expect(model!.requestCount).toBe(3)
+          expect(model!.requests).toHaveLength(2)
+          expect(owner!.nativeDrained).toBe(false)
+          expect(owner!.removed).toBe(false)
+          return
+        }
         expect(owner!.nativeDrained).toBe(true)
         expect(owner!.removed).toBe(!retain)
         expect(deliveries.filter((text) => text === '\r')).toHaveLength(
