@@ -25,6 +25,29 @@ import { createManagedGitFixture } from './managed-git-fixture.mjs'
 import { publishShellEvidence, validateRequestedTests } from './shell-evidence.mjs'
 export { validateRequestedTests } from './shell-evidence.mjs'
 
+export function selectShellPhases(phases, selectors) {
+  const names = phases.map(({ name }) => name)
+  const selected = new Set()
+  for (const selector of selectors) {
+    if (
+      typeof selector !== 'string' ||
+      !selector ||
+      (selector.includes('*') && !selector.endsWith('*'))
+    )
+      throw new Error('Invalid shell phase selector')
+    const prefix = selector.endsWith('*') ? selector.slice(0, -1) : undefined
+    const matches = names.filter((name) =>
+      prefix ? name.startsWith(prefix) : name === selector,
+    )
+    if (!matches.length) throw new Error(`Unknown shell phase selector: ${selector}`)
+    for (const name of matches) {
+      if (selected.has(name)) throw new Error(`Duplicate shell phase selection: ${name}`)
+      selected.add(name)
+    }
+  }
+  return phases.filter(({ name }) => selected.has(name))
+}
+
 const cwd = fileURLToPath(new URL('..', import.meta.url))
 const bundleId = 'ai.syv.holi.compatibility'
 
@@ -1323,17 +1346,8 @@ async function runShellSimulator() {
           },
         ]
         const selectedPhases = selectedPhaseNames.length
-          ? phases.filter(({ name }) => selectedPhaseNames.includes(name))
+          ? selectShellPhases(phases, selectedPhaseNames)
           : phases
-        assert.ok(
-          selectedPhases.length === (selectedPhaseNames.length || phases.length),
-          'HOLI_IOS_PHASE contains an unknown phase name',
-        )
-        assert.equal(
-          new Set(selectedPhaseNames).size,
-          selectedPhaseNames.length,
-          'Duplicate phase selection',
-        )
         const selectedNames = new Set(selectedPhases.map(({ name }) => name))
         if (selectedNames.has('phase-3b-partial-pack-retry'))
           assert.ok(
@@ -1377,9 +1391,11 @@ async function runShellSimulator() {
           const resultBundle = join(privateArtifacts, `${phase.name}.xcresult`)
           let phaseError
           const videoDir = join(privateArtifacts, `${phase.name}-video-captures`)
-          if (phase.name.startsWith('phase-17')) await mkdir(videoDir, { mode: 0o700 })
+          const recordVideo =
+            phase.name.startsWith('phase-17') || phase.name.startsWith('phase-18')
+          if (recordVideo) await mkdir(videoDir, { mode: 0o700 })
           const video = join(videoDir, `${phase.name}.mp4`)
-          const stopVideo = phase.name.startsWith('phase-17')
+          const stopVideo = recordVideo
             ? await recordSimulatorVideo({ simulator, video, signal })
             : undefined
           try {
@@ -1488,7 +1504,7 @@ async function runShellSimulator() {
             status: 'passed',
             requestedTests,
             captures,
-            ...(phase.name.startsWith('phase-17') ? { video } : {}),
+            ...(recordVideo ? { video } : {}),
           })
         }
       },
