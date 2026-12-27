@@ -34,6 +34,7 @@ beforeEach(async () => {
     '---\nname: Inbox\ncron: "*/30 * * * *"\n---\nCheck my mail.\n',
   )
   scheduler = createScheduler({
+    signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     store: schedulesStore(data, (level, _message, detail) => logged.push({ level, detail })),
     provider: async () => 'claude',
     onPowerChange: () => () => {},
@@ -59,6 +60,19 @@ afterEach(async () => {
 })
 
 const status = async (): Promise<string> => (await listed(scheduler.list(vault())))[0]!.status
+
+it('preserves unknown state and literal special keys but rejects array-shaped entries', async () => {
+  const sample = {
+    ['__proto__']: { ['__proto__']: { runs: [], future: { enabled: false } }, invalid: [] },
+  }
+  await writeFile(file, JSON.stringify(sample))
+  await scheduler.enable(vault(), 'inbox')
+  const stored = JSON.parse(await readFile(file, 'utf8'))
+  expect(Object.hasOwn(stored, '__proto__')).toBe(true)
+  expect(Object.hasOwn(stored.__proto__, '__proto__')).toBe(true)
+  expect(stored.__proto__.__proto__.future).toEqual({ enabled: false })
+  expect(stored.__proto__).not.toHaveProperty('invalid')
+})
 
 it('keeps the approvals and runs a damaged file held when an automation is turned on', async () => {
   const damaged = JSON.stringify(OTHER_VAULT).slice(0, -2)

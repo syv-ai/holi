@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import {
+  quoteIdentifier,
   RUN_PERMISSIONS,
   shownPathOrNull,
   merge3,
@@ -329,7 +330,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...deps.jobs.sessions(),
         ]
       },
-      text: (sessions) => sessions.map((s) => `${s.state}\t${s.name}`).join('\n'),
+      text: (sessions) => sessions.map((s) => `${s.state}\t${quoteIdentifier(s.name)}`).join('\n'),
     }),
 
     'agent.history': cap({

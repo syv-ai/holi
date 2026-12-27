@@ -116,6 +116,7 @@ beforeEach(async () => {
   mkdirSync(join(out, 'memory'))
   writeFileSync(join(out, 'memory', 'prices.md'), OUTSIDE)
   holis = createHolis({
+    signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
     store: jsonFileStore(join(top, 'holis.json'), parseHolisFile),
     files,

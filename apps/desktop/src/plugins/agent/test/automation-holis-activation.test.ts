@@ -6,6 +6,34 @@ import { A, B, rig, adapters, deferred } from './activation-fixture'
 import { describe, expect, it, vi } from 'vitest'
 
 describe('automation and Holi activation contexts', () => {
+  it('does not authorize a public review fingerprint copied into either approval file', async () => {
+    const { enter, call, userData } = await rig(undefined, undefined, true)
+    await enter(A)
+    const holi = (await call(A, 'holis.create', { name: 'Scout' })) as {
+      id: string
+      path: string
+      fingerprint: string
+    }
+    await call(A, 'holis.approve', { holi: holi.id, fingerprint: holi.fingerprint })
+    const schedule = (await call(A, 'schedules.save', {
+      draft: { name: 'Check', crons: ['0 9 * * *'], prompt: 'Check.', allow: [] },
+    })) as { path: string; fingerprint: string }
+    await call(A, 'schedules.enable', {
+      schedule: schedule.path,
+      fingerprint: schedule.fingerprint,
+    })
+    for (const [file, entry] of [
+      ['holis.json', holi],
+      ['schedules.json', schedule],
+    ] as const) {
+      const target = join(userData, file)
+      const state = JSON.parse(await readFile(target, 'utf8'))
+      state[A][entry.path].approved = entry.fingerprint
+      await writeFile(target, JSON.stringify(state))
+    }
+    expect(await call(A, 'holis.list')).toMatchObject([{ status: 'changed' }])
+    expect(await call(A, 'schedules.list')).toMatchObject({ schedules: [{ status: 'changed' }] })
+  })
   it('keeps real capability dispatch scoped to the selected vault and denies CLI approval', async () => {
     const { enter, call, capabilities, roots, setActive } = await rig(undefined, undefined, true)
 

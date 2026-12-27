@@ -9,6 +9,7 @@ import { readDefaultAgent, type EndedRuns, type MainPlugin } from '../../../main
 import { HOLIS_INFO } from '../info'
 import { holisSeed } from './seed'
 import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
+import { approvalSigner } from '../../../main/plugin-api'
 import { createHolis, type Launched, type NeedsYou } from './holis'
 import { holisStore } from './store'
 
@@ -39,6 +40,7 @@ export const holisMain: MainPlugin = {
     const vaultRun = async (provider: AgentProviderId): Promise<VaultRun | null> =>
       (await ctx.call('agent.vaultRun', { provider })) as VaultRun | null
     const holis = createHolis({
+      signApproval: approvalSigner(ctx.userData, ctx.credentials, 'holis'),
       store: holisStore(ctx.userData, ctx.log),
       provider: readDefaultAgent,
       vaultRun,
@@ -91,6 +93,9 @@ export const holisMain: MainPlugin = {
       received = true
       void holis.hearSessions(vault, list as Parameters<typeof holis.hearSessions>[1])
     }
+    const unlisten = ctx.events.on((event) => {
+      if (event.type === 'schedules-changed') ctx.emit(ctx.remote, 'habits', null)
+    })
     ctx.hear('agent', 'sessions', hear)
     const firstSessions = ctx
       .call('agent.sessions', {})
@@ -103,6 +108,7 @@ export const holisMain: MainPlugin = {
     return async () => {
       draining = true
       beginDrain()
+      unlisten()
       const [stopped] = await Promise.allSettled([holis.stop(), firstSessions])
       if (stopped.status === 'rejected') throw stopped.reason
     }

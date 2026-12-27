@@ -20,6 +20,7 @@ let log: ReturnType<typeof vi.fn<(msg: string) => void>>
 
 function scheduler(timing: Pick<SchedulerDeps, 'tickMs' | 'firstTickMs'> = {}): Scheduler {
   const made = createScheduler({
+    signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     store: { read: reads, update: async (change) => change({}) },
     provider: async () => 'claude',
     sessions: {

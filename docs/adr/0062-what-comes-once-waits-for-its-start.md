@@ -1,6 +1,6 @@
 # 0062: What comes once waits for its start
 
-- Status: Proposed
+- Status: Superseded in part by [ADR 0098](0098-machine-approvals-and-event-delivery.md)
 - Date: 2026-12-22
 
 ## Context

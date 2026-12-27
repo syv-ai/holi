@@ -39,9 +39,7 @@ export function RunHistory({ runs }: { runs: readonly RunRecord[] }): React.JSX.
         <li key={`${r.at}-${i}`} className="flex min-h-11 items-center gap-3 text-sm">
           <span className="min-w-0 flex-1 truncate">
             {r.trigger === 'manual' ? 'Run now' : r.trigger === 'event' ? 'Event' : 'Scheduled'}
-            {r.trigger === 'event' && r.cause !== undefined && (
-              <span className="text-muted-foreground"> · {r.cause}</span>
-            )}
+            {r.cause !== undefined && <span className="text-muted-foreground"> · {r.cause}</span>}
             {r.message !== undefined && (
               <span className="text-muted-foreground"> · {r.message}</span>
             )}

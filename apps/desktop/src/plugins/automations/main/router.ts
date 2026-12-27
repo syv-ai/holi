@@ -36,6 +36,7 @@ type Cause =
 type FileCause = Extract<Cause, { source: 'file' }>
 
 export interface Batch {
+  progress?: Partial<Record<MomentSource, string>>
   causes: Cause[]
 }
 
@@ -63,15 +64,18 @@ export interface TriggerRouter {
   running(path: string, working: boolean): void
   settle(path: string, span: RunSpan | null, now: number): number
   due(path: string, now: number): boolean
-  holds(path: string, source: MomentSource): boolean
+  count(path: string): number
   batch(path: string): Batch
   started(path: string, batch: Batch): void
   reset(path: string): void
   keep(paths: ReadonlySet<string>): void
 }
 
-export function createTriggerRouter(): TriggerRouter {
-  const held = new Map<string, { first: number; causes: Map<string, Cause> }>()
+export function createTriggerRouter(changed?: () => void): TriggerRouter {
+  const held = new Map<
+    string,
+    { first: number; causes: Map<string, Cause>; progress: Partial<Record<MomentSource, string>> }
+  >()
   const seen = new Map<string, number>()
   const moments = new Map<string, { heard: number; list: Moment[]; unavailable?: boolean }>()
   const floors = new Map<string, number>()
@@ -82,10 +86,16 @@ export function createTriggerRouter(): TriggerRouter {
   function hold(path: string, key: string, cause: Cause, now: number): void {
     let batch = held.get(path)
     if (batch === undefined) {
-      batch = { first: now, causes: new Map() }
+      batch = { first: now, causes: new Map(), progress: {} }
       held.set(path, batch)
     }
+    const added = !batch.causes.has(key)
     batch.causes.set(key, cause)
+    if (cause.source === 'task' || cause.source === 'calendar') {
+      const source = cause.source === 'task' ? 'task' : (`calendar:${cause.account}` as const)
+      batch.progress[source] = new Date(now).toISOString()
+    }
+    if (added) changed?.()
   }
 
   return {
@@ -218,14 +228,12 @@ export function createTriggerRouter(): TriggerRouter {
       return batch !== undefined && now - batch.first >= BATCH_MS
     },
 
-    holds(path, source) {
-      const prefix = `${source}\u0000`
-      for (const key of held.get(path)?.causes.keys() ?? []) if (key.startsWith(prefix)) return true
-      return false
+    count(path) {
+      return held.get(path)?.causes.size ?? 0
     },
-
     batch(path) {
-      return { causes: [...(held.get(path)?.causes.values() ?? [])] }
+      const pending = held.get(path)
+      return { causes: [...(pending?.causes.values() ?? [])], progress: { ...pending?.progress } }
     },
 
     started(path, batch) {
@@ -234,6 +242,7 @@ export function createTriggerRouter(): TriggerRouter {
       const told = new Set(batch.causes)
       for (const [key, cause] of waiting.causes) if (told.has(cause)) waiting.causes.delete(key)
       if (waiting.causes.size === 0) held.delete(path)
+      else waiting.progress = {}
     },
 
     reset(path) {

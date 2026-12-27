@@ -207,6 +207,9 @@ const refreshHolisAtom = atom(
 )
 
 export const holiEvents: Readonly<Record<string, PluginEventHandler>> = {
+  habits: ({ remote }, store) => {
+    if (remote === store.get(activeRemoteAtom)) store.set(holisEpochAtom, (n) => n + 1)
+  },
   holis: ({ remote }, store) => {
     if (remote !== store.get(activeRemoteAtom)) return
     store.set(holisEpochAtom, (n) => n + 1)

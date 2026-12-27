@@ -125,6 +125,7 @@ function make(
   overrides: Partial<SchedulerDeps> = {},
 ): Scheduler {
   const deps: SchedulerDeps = {
+    signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     store: jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile),
     provider: async () => selectedProvider,
     googleAccounts: async () => ownedAccounts,
@@ -314,6 +315,49 @@ describe('while the default agent is unknown', () => {
     clock = at(11, 0)
     await scheduler.tick()
     expect(launched).toHaveLength(1)
+  })
+})
+
+it('shows a waiting event once and sends it with the next clock run without waiting for debounce', async () => {
+  await writeSchedule(
+    'inbox.local.md',
+    "cron: '*/5 * * * *'\non:\n  - mail: 'from:@example.com'\n    account: a",
+  )
+  await scheduler.enable(vault(), 'inbox')
+  clock = at(10, 5)
+  for (const version of ['1', '2'])
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      account: 'a',
+      id: 'held-message',
+      version,
+      query: 'from:@example.com',
+      from: 'sender@example.com',
+    })
+  const row = async () => (await listed(scheduler.list(vault())))[0]!
+  expect((await row()).pendingEvents).toBe(1)
+  await scheduler.tick()
+  expect(launched).toHaveLength(1)
+  expect(launched[0]!.prompt).toContain('held-message')
+  expect((await row()).runs[0]).toMatchObject({
+    trigger: 'schedule',
+    cause: expect.stringContaining('held-message'),
+  })
+  expect((await row()).pendingEvents).toBe(0)
+  idleAll()
+  clock = at(10, 10)
+  await scheduler.tick()
+  expect(launched[1]!.prompt).not.toContain('held-message')
+})
+
+it('refuses to activate a different clock than the one the user reviewed', async () => {
+  await writeSchedule('inbox.local.md', 'cron: "0 9 * * *"')
+  const [shown] = await listed(scheduler.list(vault()))
+  await writeSchedule('inbox.local.md', 'cron: "0 10 * * *"')
+  await expect(scheduler.enable(vault(), 'inbox', shown!.fingerprint!)).rejects.toMatchObject({
+    code: 'BAD_REQUEST',
   })
 })
 
@@ -825,7 +869,11 @@ describe('running on schedule', () => {
     await scheduler.tick()
     expect(launched).toHaveLength(1)
     const [entry] = await listed(scheduler.list(vault()))
-    expect(entry!.runs[0]).toMatchObject({ outcome: 'skipped', message: /waiting on you/ })
+    expect(entry!.runs[0]).toMatchObject({
+      outcome: 'skipped',
+      message: expect.stringMatching(/wait/i),
+    })
+    expect(entry!.live).toMatchObject({ state: 'needs-you' })
   })
 
   const halfHoursAfterStart = (moment: number) =>
@@ -2691,7 +2739,10 @@ describe('a file someone else changed while the run worked', () => {
     clock = at(10, 6)
     live[0]!.state = 'idle'
     turnEnd!(id, 0)
-    await vi.waitFor(() => expect(stopped).toEqual([id]))
+    await vi.waitFor(() => {
+      expect(stopped).toEqual([id])
+      expect(workLog).toHaveLength(1)
+    })
     lastTurn = { at: at(10, 6).getTime() + 2_000, brought: new Map() }
     clock = at(10, 8)
     await scheduler.tick()
@@ -2811,8 +2862,10 @@ describe('closing a run when it is done', () => {
         finishedAt: expect.any(String),
       }),
     )
-    expect(stopped).toEqual([id])
-    expect(workLog.join('\n')).toContain('failed: worker crashed')
+    await vi.waitFor(() => {
+      expect(stopped).toEqual([id])
+      expect(workLog.join('\n')).toContain('failed: worker crashed')
+    })
     const next = await scheduler.run(vault(), 'inbox')
     expect(next.outcome).toBe('started')
   })
@@ -2992,7 +3045,12 @@ describe('closing a run when it is done', () => {
 
   it('closes a run whose Stop it never heard, once it is a minute old and idle', async () => {
     const id = await started()
-    clock = new Date(clock.getTime() + 61_000)
+    live[0]!.state = 'idle'
+    clock = new Date(clock.getTime() + 59_999)
+    await scheduler.tick()
+    expect(stopped).toEqual([])
+    live[0]!.state = 'working'
+    clock = new Date(clock.getTime() + 1)
     await scheduler.tick()
     expect(stopped).toEqual([])
     live[0]!.state = 'idle'
@@ -3555,6 +3613,52 @@ it('stops a late Google-trigger launch if its selected connection disappears whi
   expect(result.outcome).toBe('skipped')
   expect(stopped).toContain('late-account-run')
   expect((await listed(scheduler.list(vault())))[0]!.status).toBe('invalid')
+})
+
+it('can reapprove continuing events after a one-off date has passed without replaying it', async () => {
+  await writeSchedule('inbox.local.md', "at: '2026-10-07T10:30'\non:\n  - file: inbox/**")
+  await scheduler.enable(vault(), 'inbox')
+  expect(launched).toHaveLength(0)
+  scheduler.hear({
+    type: 'happened',
+    source: 'file',
+    kind: 'added',
+    id: 'inbox/now.md',
+    version: '1',
+  })
+  clock = at(10, 2)
+  await scheduler.tick()
+  expect(launched).toHaveLength(1)
+  expect(launched[0]!.prompt).toContain('inbox/now.md')
+})
+
+it('does not skip an unseen calendar moment when the source was unavailable at launch', async () => {
+  await writeSchedule('calendar.local.md', 'on:\n  - calendar: 0\n    account: a')
+  await scheduler.enable(vault(), 'calendar')
+  const publish = (id: string, minute: number) =>
+    scheduler.hear({
+      type: 'upcoming',
+      source: 'calendar',
+      account: 'a',
+      moments: [{ id, kind: 'starts', account: 'a', at: at(10, minute).toISOString() }],
+    })
+  clock = at(10, 2)
+  publish('first', 2)
+  await scheduler.tick()
+  scheduler.hear({ type: 'upcoming', source: 'calendar', account: 'a', moments: null })
+  clock = at(10, 4)
+  await scheduler.tick()
+  expect(launched[0]!.prompt).toContain('first')
+  await scheduler.dispose()
+  live = []
+  scheduler = make()
+  scheduler.attach(vault())
+  clock = at(10, 10)
+  publish('unseen', 3)
+  await scheduler.tick()
+  clock = at(10, 11)
+  await scheduler.tick()
+  expect(launched[1]!.prompt).toContain('unseen')
 })
 
 it('persists independent calendar watermarks and does not repeat either account after restart', async () => {

@@ -44,13 +44,26 @@ async function refusal(root: string, path: string): Promise<SchedulePath> {
     : {
         fault: 'spelled',
         onDisk: spelled,
-        message: `${shown} is stored as ${quoteIdentifier(spelled)} in this vault. Holi uses the exact spelling only: rename what is stored.`,
+        message:
+          spelled.normalize() === path.normalize()
+            ? shown +
+              ' uses a different Unicode normalization on disk. Rename it using the exact spelling.'
+            : `${shown} is stored as ${quoteIdentifier(spelled)} in this vault. Holi uses the exact spelling only: rename what is stored.`,
       }
 }
 
 export async function schedulePath(root: string, path: string): Promise<SchedulePath> {
   const abs = await exactPath(root, path)
-  return abs === null ? refusal(root, path) : { abs }
+  if (abs === null) return refusal(root, path)
+  if (path !== SCHEDULES_DIR) {
+    const info = await lstat(abs).catch(() => null)
+    if (info?.isFile() && info.nlink !== 1)
+      return {
+        fault: 'linked',
+        message: quoteIdentifier(path) + ' has another link. Use a separate file.',
+      }
+  }
+  return { abs }
 }
 
 const UNLISTED: Readonly<Record<string, string>> = {

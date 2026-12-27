@@ -114,11 +114,11 @@ describe('on:', () => {
     }
     expect(error('inbox/**')).toMatch(/list/)
     expect(error([{ file: 'a', mail: 'b' }])).toMatch(/one of/)
-    expect(error([{ file: '../outside/**' }])).toMatch(/inside the vault/)
+    expect(error([{ file: '../outside/**' }])).toMatch(/file.*vault/)
     expect(error([{ task: 'soon' }])).toMatch(/due.*overdue/)
     expect(error([{ task: 'overdue', before: 5 }])).toMatch(/before/)
-    expect(error([{ calendar: -5 }])).toMatch(/minutes/)
-    expect(error([{ mail: 'x', label: 'y' }])).toMatch(/unknown key/)
+    expect(error([{ calendar: -5 }])).toMatch(/calendar.*min/)
+    expect(error([{ mail: 'x', label: 'y' }])).toMatch(/mail.*label/)
   })
 
   it('is part of what turning the schedule on approves', () => {

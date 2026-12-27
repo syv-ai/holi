@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   CapabilityError,
@@ -24,12 +25,25 @@ export function schedulesStore(
   userData: string,
   log: (level: ActivityLevel, message: string, detail?: string) => void,
 ): JsonFileStore<SchedulesFile> {
-  const store = jsonFileStore(join(userData, 'schedules.json'), parseSchedulesFile, {
+  const path = join(userData, 'schedules.json')
+  const store = jsonFileStore(path, parseSchedulesFile, {
     guard: { version: 1, onSetAside: (aside) => log('warn', SET_ASIDE, aside) },
   })
+  let cached: { stamp: string; value: SchedulesFile } | undefined
   return {
-    read: () => store.read().catch(unavailable),
-    update: (change, stillOwned, publishOwned) =>
-      store.update(change, stillOwned, publishOwned).catch(unavailable),
+    async read() {
+      const info = await stat(path, { bigint: true }).catch(() => null)
+      const stamp =
+        info === null ? null : [info.dev, info.ino, info.size, info.ctimeNs, info.mtimeNs].join(':')
+      if (cached?.stamp === stamp) return cached.value
+      const value = await store.read().catch(unavailable)
+      cached = stamp === null ? undefined : { stamp, value }
+      return value
+    },
+    async update(change, stillOwned, publishOwned) {
+      const next = await store.update(change, stillOwned, publishOwned).catch(unavailable)
+      cached = undefined
+      return next
+    },
   }
 }

@@ -558,11 +558,15 @@ Every other call (`enable`, `disable`, `run`, `save`, `remove`) answers the faul
 `schedules.json`. The clock warns through the plugin's log once for each fault, and again when
 a fault that had cleared comes back.
 
-Inside the folder a file is listed only when `lstat` finds a regular file, so a file that is a
-symbolic link is not listed; `schedules.save` asks `schedulePath` for the file it writes and
-refuses with the same three reasons. A hard link is a regular file and is read and written
-like one. The check and the write are two steps: a folder or file swapped for a link between
-them is written through, and `schedules.remove` deletes the listed file the same way.
+Schedules must be regular files with one link. Save checks the path and the previous
+contents before atomic replacement. A one-off's existing date is read-only in the editor.
+Opening Automations refreshes the list. Schedule changes reach Habits through the vault
+event bus, including folder faults and repairs.
+
+The review fingerprint in a schedule or Holi summary is not the stored approval.
+Main signs approvals with a machine key protected by system credential storage. Existing
+unsigned approvals no longer match; history is retained. See
+[ADR 0098](adr/0098-machine-approvals-and-event-delivery.md).
 
 A schedule or a Holi whose file does not read is listed with the reason and `unread`, the file's path
 and whether its text or the file itself (its name, a link, its permissions) is to be put right, and
@@ -615,7 +619,10 @@ from the schedule. A present invalid value does not enable that fallback. Final 
 rechecks the current schedule, provider, Holi and account readiness, approved state,
 fresh time, live sessions, ownership, awake continuity and clock eligibility after awaited
 prerequisites; it reads a held event batch only immediately before dispatch and the batch
-is removed once the run has started.
+is removed once the run has started. Clock runs include the waiting events and record
+their cause; the editor shows the waiting count. Task and calendar progress is written
+with the run instead of on empty checks. The scheduler records outcomes in the agent's
+machine-local work log through the UI capability door.
 Successful timestamps share that admission time, and power changes after dispatch do not
 cancel launch ownership. A temporary Google account lookup failure prevents routing,
 interest, sweeps and launches but retains already-held causes while the current schedule,

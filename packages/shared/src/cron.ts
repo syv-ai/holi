@@ -246,13 +246,32 @@ export function neverComes(cron: Cron): boolean {
   return nextWallTime(cron, 0) === null
 }
 
+function consecutiveDates(cron: Cron): boolean {
+  for (const month of cron.months) {
+    for (const year of [2023, 2024]) {
+      const end = lastDayOfMonth(year, month)
+      for (let day = 1; day <= end; day++) {
+        if (day === end && !cron.months.has((month % 12) + 1)) continue
+        for (let weekday = 0; weekday < 7; weekday++) {
+          if (
+            dayMatches(cron, day, weekday) &&
+            dayMatches(cron, day === end ? 1 : day + 1, (weekday + 1) % 7)
+          )
+            return true
+        }
+      }
+    }
+  }
+  return false
+}
+
 export function shortestGapMinutes(cron: Cron): number {
   const times: number[] = []
   for (const h of [...cron.hours].sort((a, b) => a - b)) {
     for (const m of [...cron.minutes].sort((a, b) => a - b)) times.push(h * 60 + m)
   }
   if (times.length < 2) return 24 * 60
-  let gap = 24 * 60 - times[times.length - 1]! + times[0]!
+  let gap = consecutiveDates(cron) ? 24 * 60 - times[times.length - 1]! + times[0]! : 24 * 60
   for (let i = 1; i < times.length; i++) gap = Math.min(gap, times[i]! - times[i - 1]!)
   return gap
 }
