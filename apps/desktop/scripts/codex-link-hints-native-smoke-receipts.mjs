@@ -95,6 +95,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       posix.normalize(stage.launch.argv[1]) === stage.launch.argv[1] &&
       stage.launch.argv[2]?.startsWith('/') &&
       stage.launch.argv[2].endsWith('/codex') &&
+      stage.launch.argv[2] !== '/codex' &&
+      posix.normalize(stage.launch.argv[2]) === stage.launch.argv[2] &&
       stage.launch.argv[3] === '--no-daemon' &&
       stage.launch.argv.length === 10 &&
       stage.launch.argv[4] === '-c' &&
