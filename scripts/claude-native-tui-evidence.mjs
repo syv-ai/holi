@@ -6,6 +6,12 @@ import { isNativeSessionId } from './claude-native-session-ownership.mjs'
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const stages = ['settled-a', 'owned-b', 'resumed-a']
 const maximumBytes = 262144
+const launchArgs = {
+  version: ['--version'],
+  help: ['--help'],
+  'agents-help': ['agents', '--help'],
+  tui: [],
+}
 const positive = (value) => Number.isSafeInteger(value) && value > 0
 const nonempty = (value) =>
   typeof value === 'string' && value.length <= 4096 && value.trim().length > 0
@@ -249,13 +255,11 @@ function validFixture(fixture) {
   const tuiPids = new Set(processPids(tui))
   if (cleanup.hooks.some((hook) => tuiPids.has(hook.pid))) return false
   for (const process of cleanup.processes) {
-    if (process.label.startsWith('listing-')) {
-      if (
-        Object.hasOwn(process, 'args') &&
-        !isDeepStrictEqual(process.args, ['agents', '--json', '--all'])
-      )
-        return false
-    } else if (process.label !== 'agents-help') continue
+    const listing = process.label.startsWith('listing-')
+    const expected = listing ? ['agents', '--json', '--all'] : launchArgs[process.label]
+    if (expected && Object.hasOwn(process, 'args') && !isDeepStrictEqual(process.args, expected))
+      return false
+    if (!listing && process.label !== 'agents-help') continue
     if (processPids(process).some((pid) => tuiPids.has(pid))) return false
   }
   return (

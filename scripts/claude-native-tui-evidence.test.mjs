@@ -354,6 +354,33 @@ test('reported listing arguments must identify session discovery even on failed 
   }
 })
 
+test('reported probe and interactive arguments must match their native commands', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  const processes = fixture.cleanup.processes.reverse()
+  const commands = {
+    version: ['--version'],
+    help: ['--help'],
+    'agents-help': ['agents', '--help'],
+    tui: [],
+  }
+  for (const [label, args] of Object.entries(commands)) {
+    const process = processes.find((p) => p.label === label)
+    for (const invalid of [
+      null,
+      args.join(' '),
+      ['--version', '--help'],
+      args.length ? [] : ['--help'],
+    ]) {
+      process.args = invalid
+      assert.equal(admit(captures[0], fixture).admitted, false, label)
+      assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false, label)
+    }
+    process.args = args
+    assert.equal(admit(captures[0], fixture).admitted, true, label)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true, label)
+  }
+})
+
 function hookReceipt(pid) {
   const hook = fixtureReceipt.cleanup.hooks[0]
   return { ...hook, pid, identity: hook.identity.replace(/^\d+/, String(pid)) }
