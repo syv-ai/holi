@@ -222,6 +222,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const current = ordered[i].held
     if (current.launchCount - previous.launchCount < 2 * probeAndPi)
       throw new Error('Inconsistent Pi interruption launch count')
+    if (current.opened.length - previous.opened.length < 4)
+      throw new Error('Inconsistent Pi interruption opening count')
     for (const field of ['writes', 'opened']) {
       if (!sameJson(previous[field], current[field].slice(0, previous[field].length)))
         throw new Error('Inconsistent Pi interruption history: ' + field)
