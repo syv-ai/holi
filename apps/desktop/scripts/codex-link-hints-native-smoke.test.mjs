@@ -318,6 +318,29 @@ for (const [name, identity] of [
   })
 }
 
+test('limits each serialized account write to 65536 UTF-16 code units', () => {
+  const receipts = matrix().reverse()
+  const stage = receipts[0].stages.at(-1)
+  const paste = { id: stage.terminalId, data: '😀'.repeat(32768) }
+  stage.writesBefore = stage.writes = [{ id: stage.terminalId, data: 'earlier input' }, paste]
+  validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts)))
+  paste.data += 'x'
+  assert.throws(() => validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts))))
+})
+
+test('limits each serialized pointer write to 65536 UTF-16 code units', () => {
+  const receipts = pointerMatrix().reverse()
+  const { terminalId, sessionId, remote, activations } = receipts[0]
+  const paste = { id: terminalId, sessionId, remote, data: '😀'.repeat(32768) }
+  for (const activation of activations) {
+    activation.writesBefore.push(paste)
+    activation.writes.push(paste)
+  }
+  validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts)))
+  paste.data += 'x'
+  assert.throws(() => validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts))))
+})
+
 for (const change of ['truncate', 'replace', 'reorder', 'redirect']) {
   test(`rejects a pointer history change across presentations: ${change}`, () => {
     const receipts = pointerMatrix()
