@@ -187,6 +187,10 @@ function validRequestLedger(fixture, firstPrompt, recovery) {
   )
 }
 
+const readinessReplies = ['\x1b[?0u', '\x1b[?1;2c', '\x1bP>|holi-fixture(1)\x1b\\', '\x1b[I'].map(
+  (reply) => [...Buffer.from(reply)],
+)
+
 const consentInputs = [
   { action: 'select-native-workspace-consent', bytes: [27, 91, 66] },
   { action: 'confirm-native-workspace-consent', bytes: [13] },
@@ -244,6 +248,11 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
     for (const byte of input.bytes)
       if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false
     previousOffset = input.outputOffset
+    if (
+      input.action === 'terminal-readiness' &&
+      !readinessReplies.some((reply) => isDeepStrictEqual(reply, input.bytes))
+    )
+      return false
     if (consentInputs.some(({ action }) => action === input.action)) {
       const expected = consentInputs[consentIndex++]
       if (

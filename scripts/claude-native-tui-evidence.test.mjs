@@ -138,8 +138,26 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
   ].map(([action, bytes]) => ({ action, bytes, outputOffset: 0, delivery: 'delivered' }))
   const [workspace, confirm, key, approve] = consent
   const ready = { ...workspace, action: 'terminal-readiness', bytes: [27, 91, 73] }
+  for (const reply of [
+    [27, 91, 63, 48, 117],
+    [27, 91, 63, 49, 59, 50, 99],
+    [27, ...Buffer.from('P>|holi-fixture(1)'), 27, 92],
+    ready.bytes,
+  ]) {
+    for (const [bytes, valid] of [
+      [reply, true],
+      [reply.with(0, 13), false],
+      [reply.slice(0, -1), false],
+      [[...reply, 13], false],
+    ]) {
+      const replay = { ...fixture, inputs: [{ ...ready, bytes }, ...fixture.inputs] }
+      assert.equal(admit(captures[0], replay).admitted, valid)
+      assert.equal(validateNativeTuiEvidenceSequence(captures, replay).valid, valid)
+    }
+  }
   for (const [inputs, valid] of [
     [[workspace, confirm, ready, key, approve, ...fixture.inputs], true],
+    [[workspace, confirm, { ...ready, bytes: [13] }, key, approve, ...fixture.inputs], false],
     [[workspace, confirm, { ...key, bytes: workspace.bytes }, approve, ...fixture.inputs], false],
     [[workspace, { ...confirm, bytes: [10] }, key, approve, ...fixture.inputs], false],
     [[...consent.slice(0, -1), ...fixture.inputs], false],
