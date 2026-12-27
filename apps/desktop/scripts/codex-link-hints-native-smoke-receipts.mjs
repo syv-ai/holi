@@ -528,6 +528,8 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
             replay.outputBytes < 0 ||
             (replay.focusMode !== null && replay.focusMode !== '[?1004h') ||
             !Array.isArray(replay.queries) ||
+            (replay.outputBytes === 0 &&
+              (replay.focusMode !== null || replay.queries.length > 0)) ||
             replay.queries.some(
               (entry) =>
                 entry?.query !== '\x1b[6n' ||
