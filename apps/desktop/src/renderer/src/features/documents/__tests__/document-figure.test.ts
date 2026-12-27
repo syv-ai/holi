@@ -912,6 +912,27 @@ describe('document code captions', () => {
     expect(serialized).toContain('A **portable** caption. Updated')
   })
 
+  it('preserves source fence style when a caption is added and removed', () => {
+    for (const fence of ['~~~typescript extra', '````typescript extra']) {
+      let instance = open(
+        `${fence}\nconst value = 1\n${fence.slice(0, fence.startsWith('~') ? 3 : 4)}\n`,
+      )
+      expect(addCodeCaption(instance, 0)).toBe(true)
+      instance.commands.insertContent('A caption')
+      let markdown = instance.getMarkdown()
+      expect(markdown).toContain(
+        `${fence}\nconst value = 1\n${fence.slice(0, fence.startsWith('~') ? 3 : 4)}`,
+      )
+      expect(removeCodeCaption(instance, 0)).toBe(true)
+      markdown = instance.getMarkdown()
+      expect(markdown).toContain(
+        `${fence}\nconst value = 1\n${fence.slice(0, fence.startsWith('~') ? 3 : 4)}`,
+      )
+      instance.destroy()
+      editor = null
+    }
+  })
+
   it('preserves a parsed source fence when a caption is added to an existing code block', () => {
     const instance = open('~~~typescript extra\nconst value = 1\n~~~')
     expect(addCodeCaption(instance, 0)).toBe(true)
