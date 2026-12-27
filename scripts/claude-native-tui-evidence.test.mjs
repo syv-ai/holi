@@ -207,6 +207,31 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
   }
 })
 
+test('replay counts compact UTF-8 body bytes across the entire request ledger', () => {
+  const turns = ['f held-open cancellation', 'f native recovery', 'f second native session'].map(
+    (content) => ({
+      body: { messages: [{ role: 'user', content }], system: '界'.repeat(200_000) },
+    }),
+  )
+  const check = (extra, expected) => {
+    const fixture = {
+      ...fixtureReceipt,
+      requests: [{ url: '/probe', status: 404 }, ...turns, ...extra],
+    }
+    for (const capture of captures) assert.equal(admit(capture, fixture).admitted, expected)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, expected)
+  }
+  const used = turns.reduce((total, { body }) => total + Buffer.byteLength(JSON.stringify(body)), 0)
+  turns[0].body.system += 'x'.repeat(2_000_000 - used)
+  check([], true)
+  turns[2].body.system += 'x'
+  check([], false)
+  turns[2].body.system = turns[2].body.system.slice(0, -1)
+  check([{ url: '/other', body: 0 }], false)
+  turns[0].body.system = turns[0].body
+  check([], false)
+})
+
 test('replay distinguishes accepted and rejected loopback model requests', async (t) => {
   for (const model of ['fixture', '', null]) {
     const { server, port, requests } = await startModelServer()
