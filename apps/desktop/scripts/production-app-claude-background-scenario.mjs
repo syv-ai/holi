@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { scopedLauncher } from './production-app-job-scenario.mjs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
@@ -55,7 +56,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
   assert.equal(native.provider, 'claude')
   assert(native.config && native.executable && native.fixtureEnv)
   assert(completion?.provider === 'claude' && completion?.hold === true)
-  assert(typeof completion.prompt === 'string' && completion.prompt.length > 0)
+  assert(typeof completion.turns?.[0]?.prompt === 'string' && completion.turns[0].prompt.length > 0)
   const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
   const beta = profile.vaults.find(({ remote }) => remote.endsWith('/beta'))
   assert(alpha && beta)
@@ -92,31 +93,8 @@ export async function runProductionClaudeBackgroundScenario(options) {
       }
     }
   }
-  const processes = () => native.processBinding.list({ binding: true })
-  const bindProcesses = async () => {
-    const rows = await processes()
-    const candidates = rows.filter(
-      (row) =>
-        row.CLAUDE_CONFIG_DIR === native.config &&
-        row.executable === native.executable &&
-        row.sid === row.pid &&
-        row.group === row.pid &&
-        row.stdin?.startsWith('/dev/pts/') &&
-        row.networkNamespace,
-    )
-    const bound = []
-    for (const row of candidates) {
-      bound.push(
-        await native.processBinding.bind({
-          pid: row.pid,
-          ppid: row.ppid,
-          cwd: row.cwd,
-          signal,
-        }),
-      )
-    }
-    return bound
-  }
+  const processes = () => native.processBinding.background({ signal })
+  const bindProcesses = processes
   const sessions = () => cap('sessions')
   let job
   const session = async () => (await sessions()).find(({ id }) => id === job)
@@ -190,7 +168,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
       provider: 'claude',
       permissions: 'asking',
       name: title,
-      prompt: completion.prompt,
+      prompt: completion.turns[0].prompt,
     })
     assert(started?.ok, `Claude background launch refused: ${started?.message ?? 'unknown reason'}`)
     sessionId = started.sessionId
@@ -258,18 +236,13 @@ export async function runProductionClaudeBackgroundScenario(options) {
         `document.hasFocus() && [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim()==="beta")`,
       ),
     )
-    const bannerTitle = `Alpha Claude ${bannerTarget} ${randomUUID()}`
+    const bannerTitle = `Banner ${randomUUID()}`
     const interaction = await desktop.interaction({
       title: bannerTitle,
-      body: 'Synthetic owned Claude notification',
+      body: 'Synthetic owned native notification',
       appPid: app.pid,
       publish: async () => {
-        const launcherDir = join(
-          profile.profile,
-          'vault-cli',
-          ...alpha.remote.split('/').map((part) => Buffer.from(part).toString('hex')),
-        )
-        const launcher = join(launcherDir, 'bin', 'holi')
+        const { entry: launcher } = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
         const notified = await run(
           policyExecutable,
           [
@@ -278,7 +251,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
             'agent',
             'notify',
             bannerTitle,
-            'Synthetic owned Claude notification',
+            'Synthetic owned native notification',
             '--session',
             sessionId,
           ],
@@ -298,7 +271,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
       },
       onVisible: async () => {
         await capture(`banner-visible-beta-${bannerTarget}`)
-        onBannerVisible?.({ jobId: sessionId, target: bannerTarget })
+        await onBannerVisible?.({ jobId: sessionId, target: bannerTarget })
         signal.throwIfAborted()
         if (bannerTarget === 'live') return
         const stopped = await cap('stop', { id: sessionId })
@@ -307,6 +280,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
           `Claude background stop refused: ${stopped?.message ?? 'unknown reason'}`,
         )
         result.cleanup.stoppedJobs.push(sessionId)
+        if (native.pendingCompletionCount > 0) native.releaseNextCompletion()
         const retained = await wait('stopped Claude job remains listed', async () => {
           const rows = await nativeListing()
           const row = rows.find(({ id }) => id === sessionId)
@@ -321,22 +295,13 @@ export async function runProductionClaudeBackgroundScenario(options) {
           )
         })
         if (bannerTarget === 'removed-claude') {
-          const launcherDir = join(
-            profile.profile,
-            'vault-cli',
-            ...alpha.remote.split('/').map((part) => Buffer.from(part).toString('hex')),
-          )
-          const removed = await run(
-            policyExecutable,
-            [String(bridgePort), join(launcherDir, 'bin', 'holi'), 'agent', 'rm', sessionId],
-            {
-              cwd: alpha.clone,
-              env: profile.env,
-              signal,
-              timeoutMs: 10_000,
-              label: 'owned vault CLI Claude supervisor removal',
-            },
-          )
+          const removed = await run(native.executable, ['rm', sessionId], {
+            cwd: alpha.clone,
+            env: { ...profile.env, ...native.fixtureEnv, CLAUDE_CONFIG_DIR: native.config },
+            signal,
+            timeoutMs: 10_000,
+            label: 'native Claude supervisor removal',
+          })
           if (removed.code !== 0) throw new Error('Claude supervisor removal failed')
           const afterRemoval = await nativeListing()
           if (afterRemoval.some(({ id }) => id === sessionId))
@@ -357,7 +322,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
           assert.deepEqual(await processes(), result.background.removalProcessBaseline)
           assert.equal(
             await evaluate(
-              `document.querySelector('[data-tab-key*="${sessionId}"]')?.checkVisibility() ?? false`,
+              `(() => { const terminal = document.querySelector('[data-session="${sessionId}"]:not([hidden]) [data-session-terminal]'); return !!terminal && terminal.checkVisibility() && terminal.contains(document.activeElement) })()`,
             ),
             false,
           )
@@ -369,7 +334,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
             )
             if (!selected) return false
             const tab = await evaluate(
-              `document.querySelector('[data-tab-key*="${sessionId}"]')?.checkVisibility() ?? false`,
+              `(() => { const terminal = document.querySelector('[data-session="${sessionId}"]:not([hidden]) [data-session-terminal]'); return !!terminal && terminal.checkVisibility() && terminal.contains(document.activeElement) })()`,
             )
             const terminals = await cap('terminals')
             return tab && terminals.length > alphaTerminalBaseline.length
@@ -448,6 +413,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
           if (!result.cleanup.stoppedJobs.includes(sessionId))
             result.cleanup.stoppedJobs.push(sessionId)
         }
+        if (native.pendingCompletionCount > 0) native.releaseNextCompletion()
       } catch (error) {
         cleanupErrors.push(error)
       }
@@ -467,6 +433,11 @@ export async function runProductionClaudeBackgroundScenario(options) {
         )
         return true
       })
+    } catch (error) {
+      cleanupErrors.push(error)
+    }
+    try {
+      await native.processBinding.drainBackground()
       result.cleanup.nativeDrained = true
     } catch (error) {
       cleanupErrors.push(error)
