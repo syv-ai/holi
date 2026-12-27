@@ -135,6 +135,13 @@ export function assertClaudeBackgroundIdentity(report) {
       (launch.receipt.started !== undefined && launch.receipt.started !== true)
     )
       throw new Error('Incomplete native Claude launch cleanup')
+    const { nativeExit } = launch.receipt
+    if (
+      launch.exit !== undefined &&
+      nativeExit !== undefined &&
+      (launch.exit?.code !== nativeExit?.code || launch.exit?.signal !== nativeExit?.signal)
+    )
+      throw new Error('Contradictory native Claude launch exits')
     if (launch.kind === 'containment' || launch.kind === 'version') {
       if (launch.exit === undefined && launch.receipt.nativeExit === undefined)
         throw new Error('Missing native Claude probe exit')
