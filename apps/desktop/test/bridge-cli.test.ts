@@ -832,11 +832,11 @@ describe('report-token transport', () => {
   const received = vi.fn<(caller: unknown) => void>()
   const report = cap({
     doors: ['cli'],
-    cli: { args: ['id', 'text'], summary: 'report' },
+    cli: { args: ['id', 'text'], summary: 'report', stdin: 'text' },
     params: (raw) => raw as Record<string, string>,
-    run: async (ctx) => {
+    run: async (ctx, params) => {
       received(ctx.caller)
-      return 'ok'
+      return params.text!
     },
     text: (value: string) => value,
   })
@@ -853,6 +853,11 @@ describe('report-token transport', () => {
   it('passes the report token outside command parameters on POSIX and Windows', async () => {
     const token = 'a'.repeat(64)
     const tokenEnv = { ...env, HOLI_REPORT_TOKEN: token }
+    expect(await run(bin, ['holis', 'report', 'proposal'], tokenEnv, 'Piped draft')).toMatchObject({
+      code: 0,
+      stdout: 'Piped draft\n',
+    })
+    expect(received).toHaveBeenLastCalledWith(expect.objectContaining({ reportToken: token }))
     expect(
       await run(bin, ['holis', 'report', 'proposal', 'done', '--job', 'abcd1234'], tokenEnv),
     ).toMatchObject({ code: 0 })

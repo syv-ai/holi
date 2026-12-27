@@ -944,9 +944,10 @@ that there is one. See
 [ADR 0086](adr/0086-removing-an-automation-or-a-holi-stops-its-runs.md).
 
 A report by command (`holi holis report`) must name a job recorded for that Holi.
-Main writes it only to the retained run with that job id. A missing job is refused
-before any notification, even after a change of agent. Main matches the supplied
-job; it does not authenticate its sender. See
+The job id selects a retained run. Its private report credential authorizes the
+write. Main checks both before saving the report or notifying the person, even after
+a change of agent. It stores only the credential's digest outside the public history.
+See [ADR 0100](adr/0100-a-job-id-is-not-report-authority.md),
 [ADR 0094](adr/0094-reports-require-a-job.md) and
 [ADR 0059](adr/0059-a-holis-report-belongs-to-its-run.md).
 

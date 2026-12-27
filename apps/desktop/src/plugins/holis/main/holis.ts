@@ -1050,7 +1050,8 @@ export function createHolis(deps: HolisDeps): Holis {
         const base = shownIdentifier(path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, ''))
         const model = provider === 'pi' && !def.model?.includes('/') ? undefined : def.model
         const agentRun = await deps.vaultRun(provider)
-        const reportToken = randomBytes(32).toString('hex')
+        const awaited = agentRun?.reports === 'last-message'
+        const reportToken = awaited ? undefined : randomBytes(32).toString('hex')
         const system = await systemFor(vault, entry, true, agentRun, def.allow)
         if (stopping || deps.activationSignal?.aborted) {
           throw new CapabilityError('UNAVAILABLE', 'This Holi activation has stopped.')
@@ -1064,7 +1065,7 @@ export function createHolis(deps: HolisDeps): Holis {
             ? {}
             : { allow: [...def.allow, ...holiMemoryRules(def.id), holiReportRule(def.id)] }),
           system,
-          reportToken,
+          ...(reportToken === undefined ? {} : { reportToken }),
         })
         if (
           stopping ||
@@ -1076,7 +1077,6 @@ export function createHolis(deps: HolisDeps): Holis {
           throw new CapabilityError('UNAVAILABLE', REMOVED_WHILE_STARTING)
         }
         if (!res.ok) throw new CapabilityError('UNAVAILABLE', res.message)
-        const awaited = agentRun?.reports === 'last-message'
         const run: HoliRun = {
           jobId: res.sessionId,
           at: now().toISOString(),
@@ -1084,20 +1084,16 @@ export function createHolis(deps: HolisDeps): Holis {
           ...(awaited ? { lastMessage: 'awaited' } : {}),
         }
         try {
-          await changeState(vault.remote, entry.path, (s) => ({
-            ...s,
-            runs: [run, ...s.runs].slice(0, RUNS_KEPT),
-            jobs: jobsWith(s.jobs, run.jobId),
-            reportTokens: Object.fromEntries(
-              [run, ...s.runs].slice(0, RUNS_KEPT).flatMap((kept) => {
-                const digest =
-                  kept.jobId === run.jobId
-                    ? createHash('sha256').update(reportToken).digest('hex')
-                    : s.reportTokens?.[kept.jobId]
-                return digest === undefined ? [] : [[kept.jobId, digest]]
-              }),
-            ),
-          }))
+          await changeState(vault.remote, entry.path, (s) => {
+            const runs = [run, ...s.runs].slice(0, RUNS_KEPT)
+            const reportTokens = { ...s.reportTokens }
+            for (const id of Object.keys(reportTokens)) {
+              if (!runs.some((r) => r.jobId === id)) delete reportTokens[id]
+            }
+            if (reportToken === undefined) delete reportTokens[run.jobId]
+            else reportTokens[run.jobId] = createHash('sha256').update(reportToken).digest('hex')
+            return { ...s, runs, jobs: jobsWith(s.jobs, run.jobId), reportTokens }
+          })
         } catch (error) {
           await cleanup(vault, entry.path, res.sessionId)
           throw error
@@ -1206,10 +1202,7 @@ export function createHolis(deps: HolisDeps): Holis {
           )
         }
         if (expected === undefined || received !== expected) {
-          throw new CapabilityError(
-            'FORBIDDEN',
-            `This command does not have the report proof for ${id}'s run.`,
-          )
+          throw new CapabilityError('FORBIDDEN', `Only the original run can report for ${id}.`)
         }
         reported = { ...settled(run), report }
         return withRun(states, entry.path, run.jobId, (r) => ({ ...settled(r), report }))

@@ -85,7 +85,7 @@ export function bindAgentBinEnv(
   const env = { ...base }
   for (const key of Object.keys(env)) {
     const normalized = platform === 'win32' ? key.toUpperCase() : key
-    if (normalized === 'HOLI_BIN' || normalized === JOB_ENV) delete env[key]
+    if (HOLI_OWNED_ENV.has(normalized)) delete env[key]
   }
   if (!binDir) return env
   env.HOLI_BIN = holiExecutable(binDir, platform)
@@ -205,13 +205,7 @@ export function parseBackgrounded(stdout: string, retained = false): string | nu
   return id
 }
 
-const ASK_RULE_ARGS = ['--settings', JSON.stringify({ permissions: { ask: RUN_ASK_RULES } })]
-
-const PERMISSION_ARGS: Record<RunPermissions, readonly string[]> = {
-  asking: ['--permission-mode', 'default', ...ASK_RULE_ARGS],
-  guarded: ASK_RULE_ARGS,
-  unguarded: [],
-}
+const ASK_SETTINGS = { permissions: { ask: RUN_ASK_RULES } }
 
 function promptArgs(prompt: string | undefined): string[] {
   return prompt ? ['--', prompt] : []
@@ -465,10 +459,11 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
       try {
         const settingsPath =
           settingsDir === undefined ? undefined : join(settingsDir, 'settings.json')
+        const settings = permissions === 'unguarded' ? {} : ASK_SETTINGS
         if (settingsPath !== undefined) {
           await writeFile(
             settingsPath,
-            JSON.stringify({ env: { HOLI_REPORT_TOKEN: reportToken } }),
+            JSON.stringify({ ...settings, env: { HOLI_REPORT_TOKEN: reportToken } }),
             {
               mode: 0o600,
               flag: 'wx',
@@ -477,13 +472,15 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
         }
         return await start(target, [
           '--bg',
-          ...(settingsPath === undefined ? [] : ['--settings', settingsPath]),
           ...(model === undefined ? [] : ['--model', model]),
           ...(appendSystemPrompt === undefined
             ? []
             : ['--append-system-prompt', appendSystemPrompt]),
           ...(mcpConfig === undefined ? [] : [`--mcp-config=${mcpConfig}`]),
-          ...PERMISSION_ARGS[permissions],
+          ...(permissions === 'asking' ? ['--permission-mode', 'default'] : []),
+          ...(settingsPath === undefined && permissions === 'unguarded'
+            ? []
+            : ['--settings', settingsPath ?? JSON.stringify(settings)]),
           ...allow.map((rule) => `--allowedTools=${rule}`),
           ...deny.map((rule) => `--disallowedTools=${rule}`),
           ...(label === null

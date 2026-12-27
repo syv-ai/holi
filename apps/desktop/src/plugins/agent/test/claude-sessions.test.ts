@@ -56,13 +56,16 @@ describe('Claude report-token launch settings', () => {
         settingsPath = args[index + 1]!
         expect(JSON.parse(await readFile(settingsPath, 'utf8'))).toEqual({
           env: { HOLI_REPORT_TOKEN: token },
+          permissions: { ask: RUN_ASK_RULES },
         })
         expect((await stat(settingsPath)).mode & 0o777).toBe(0o600)
         expect(args.join(' ')).not.toContain(token)
         return 'backgrounded · 1234abcd\n'
       },
     })
-    await expect(cli.startBg(target, { prompt: 'go', reportToken: token })).resolves.toMatchObject({
+    await expect(
+      cli.startBg(target, { prompt: 'go', reportToken: token, permissions: 'asking' }),
+    ).resolves.toMatchObject({
       ok: true,
       id: '1234abcd',
     })

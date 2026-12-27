@@ -384,6 +384,10 @@ cleanup() { rm -f "\$out" "\$config"; }
 trap cleanup EXIT
 trap 'cleanup; exit 1' HUP INT TERM
 printf 'header = "x-holi-cli-token: %s"\\n' "\$token" > "\$config"
+if [ -n "$reportToken" ]; then
+  printf 'header = "x-holi-report-token: %s"\\n' "\$reportToken" >> "\$config"
+fi
+unset HOLI_REPORT_TOKEN reportToken
 unset token parsed
 
 cwd=\$(pwd -P) || { echo "holi: cannot determine physical working directory." >&2; exit 1; }
@@ -399,14 +403,8 @@ if [ -n "\${HOLI_ANSWER:-}" ]; then
 fi
 
 send() {
-  if [ -n "$reportToken" ]; then
-    { cat "\$config"; printf 'header = "x-holi-report-token: %s"\\n' "$reportToken"; } |
-      curl -q --noproxy '*' -sS --config - -X POST -o "\$out" -w '%{http_code}' \\
-        "http://127.0.0.1:\$port/cli" "\$@"
-  else
-    curl -q --noproxy '*' -sS --config "\$config" -X POST -o "\$out" -w '%{http_code}' \\
-      "http://127.0.0.1:\$port/cli" "\$@"
-  fi
+  curl -q --noproxy '*' -sS --config "\$config" -X POST -o "\$out" -w '%{http_code}' \\
+    "http://127.0.0.1:\$port/cli" "\$@"
 }
 code=\$(send "\$@") || { echo "holi: could not reach the running Holi app." >&2; exit 1; }
 if [ "\$code" = 428 ]; then

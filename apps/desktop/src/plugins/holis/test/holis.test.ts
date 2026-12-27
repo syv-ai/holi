@@ -1010,6 +1010,7 @@ describe('reports', () => {
     const reportToken = launched[0]?.reportToken
     expect(reportToken).toMatch(/^[a-f0-9]{64}$/)
     expect(JSON.stringify(await holis.list(vault()))).not.toContain(reportToken)
+    expect(await readFile(join(data, 'holis.json'), 'utf8')).not.toContain(reportToken)
     const beforeRejectedReports = emitted.length
     await expect(
       reportAs(sent.sessionId, 'proposal', 'No proof.', true, null),
@@ -1048,7 +1049,9 @@ describe('reports', () => {
     await approved()
     const first = await holis.send(vault(), 'proposal', 'kunder/a.md')
     const second = await holis.send(vault(), 'proposal', 'kunder/b.md')
-    expect(caps['holis.report'].cli?.job).toBe('job')
+    await expect(
+      reportAs(first.sessionId, 'proposal', 'Wrong run.', true, launched[1]!.reportToken),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await reportAs(first.sessionId, 'proposal', 'Draft in tilbud/a.pdf.')
     await reportAs(second.sessionId, 'proposal', 'Draft in tilbud/b.pdf; prices need you.', true)
     expect(await runsOf()).toMatchObject([
@@ -2239,8 +2242,8 @@ describe('the last message of a run as its report', () => {
       signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
       stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
-      provider: async () => 'codex',
-      vaultRun: async () => ON_CODEX,
+      provider: async () => selectedProvider,
+      vaultRun: async (provider) => (provider === 'codex' ? ON_CODEX : REACHING),
       async launch(args) {
         launched.push(args)
         const sessionId = `j${launched.length}`
@@ -2266,6 +2269,7 @@ describe('the last message of a run as its report', () => {
     results = new Map()
     duringLaunch = undefined
     duringRead = undefined
+    selectedProvider = 'codex'
     holis = open()
     await approved()
   })
@@ -2348,19 +2352,22 @@ describe('the last message of a run as its report', () => {
     expect(asked).toEqual([])
   })
 
-  it('gives way to a report that names the run', async () => {
+  it('does not let a command claim a last-message run by naming it', async () => {
     const id = await send()
-    await holis.report(
-      vault(),
-      'proposal',
-      id,
-      'Sent by the run.',
-      false,
-      launched[Number(id.slice(1)) - 1]?.reportToken,
-    )
+    await expect(
+      holis.report(
+        vault(),
+        'proposal',
+        id,
+        'Sent by another session.',
+        true,
+        launched[0]?.reportToken,
+      ),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
     said.set(id, 'Goodbye.')
     await holis.hearSessions(vault(), [ended(id)])
-    expect((await runs())[0]!.report?.text).toBe('Sent by the run.')
+    expect((await runs())[0]!.report?.text).toBe('Goodbye.')
+    expect(asked).toEqual([])
   })
 
   it('keeps why a run failed apart from a report, and an empty message as neither', async () => {
@@ -2419,7 +2426,10 @@ describe('the last message of a run as its report', () => {
   it('is held to the same text rules as a report a run sends', async () => {
     const secret = `ghp_${'a1B2c3D4e5'.repeat(4)}`
     const text = `\u001b[31mDraft\u0000 ready\n${secret}\n${'x'.repeat(5_000)}`
-    const [first, second] = [await send(), await send('kunder/b.md')]
+    const first = await send()
+    selectedProvider = 'claude'
+    await approved()
+    const second = await send('kunder/b.md')
     said.set(first, text)
     await holis.hearSessions(vault(), [ended(first), working(second)])
     await holis.report(

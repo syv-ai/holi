@@ -23,7 +23,6 @@ export interface Route {
     query: URLSearchParams,
     body: string,
     signal: AbortSignal,
-    reportToken?: string,
   ): Reply | Promise<Reply>
 }
 
@@ -422,6 +421,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     remote: string,
     machine: boolean,
     asks: boolean,
+    reportToken?: string,
   ): RouteLease | undefined => {
     const exact = scopedRoutes.get(remote)?.get(pathname) ?? routes.get(pathname)
     if (exact !== undefined) return exact
@@ -429,8 +429,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     return {
       route: {
         body: 'text',
-        handle: (remote, _query, body, _signal, reportToken) =>
-          runCli(remote, body, machine, asks, reportToken),
+        handle: (remote, _query, body) => runCli(remote, body, machine, asks, reportToken),
       },
     }
   }
@@ -530,7 +529,14 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       return
     }
     const remote = vault?.remote ?? ''
-    const route = routeFor(url.pathname, remote, machineAuth, vault?.asks ?? machineAuth)
+    const reportToken = req.headers['x-holi-report-token']
+    const route = routeFor(
+      url.pathname,
+      remote,
+      machineAuth,
+      vault?.asks ?? machineAuth,
+      typeof reportToken === 'string' ? reportToken : undefined,
+    )
     if (route === undefined) {
       req.resume()
       res.writeHead(404).end()
@@ -557,15 +563,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       void Promise.resolve()
         .then(() => {
           if (!routeIsCurrent(url.pathname, remote, route)) return { status: 404 }
-          return route.route.handle(
-            remote,
-            new URLSearchParams(url.search),
-            body,
-            hungUp.signal,
-            typeof req.headers['x-holi-report-token'] === 'string'
-              ? req.headers['x-holi-report-token']
-              : undefined,
-          )
+          return route.route.handle(remote, new URLSearchParams(url.search), body, hungUp.signal)
         })
         .then((reply) => {
           if (hungUp.signal.aborted) return
