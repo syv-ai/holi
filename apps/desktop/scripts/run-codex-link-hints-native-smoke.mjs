@@ -340,6 +340,7 @@ try {
     await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
   }
   const hints = async (deadline = Date.now() + 10000, beforeDiscovery) => {
+    await page.locator('#host-focus').focus()
     await pause(550)
     assert(Date.now() < deadline, 'Native hint discovery did not settle')
     let last = -1
@@ -351,7 +352,7 @@ try {
     await page.evaluate(
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     )
-    await page.locator('#host-focus').focus()
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
     if (beforeDiscovery) beforeDiscovery(await proof())
     await page.keyboard.press('f')
     await link.waitFor({ state: 'visible', timeout: Math.max(1, deadline - Date.now()) })
