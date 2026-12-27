@@ -1928,6 +1928,15 @@ test('accounts for every native recovery delivery after the redraw probe', () =>
     stage.actionAfter.order += 2
   }
   validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  const [initial, overlapping] = recovery.rendererDeliveries
+  const token = (revision) => recovery.before.token.replace(/^[0-9]+/, String(revision))
+  initial.beforeToken = overlapping.beforeToken = token(9)
+  overlapping.afterToken = token(9)
+  validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  overlapping.afterToken = null
+  overlapping.invalidatedDuringDispatch = true
+  validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  overlapping.invalidatedDuringDispatch = false
   for (const corrupt of [
     (r) => (r.before.deliveryOrder = r.probe.deliveryBefore = r.probe.order),
     (r) => (r.before.deliveryOrder = r.probe.deliveryBefore = r.after.deliveryOrder),
@@ -1935,6 +1944,19 @@ test('accounts for every native recovery delivery after the redraw probe', () =>
     (r) => r.deliveries[0].nativeBytes++,
     (r) => r.deliveries[1].bytes++,
     (r) => r.after.nativeBytes++,
+    (r) => (r.rendererDeliveries[1].beforeToken = token(8)),
+    (r) => (r.rendererDeliveries[1].beforeToken = token(11)),
+    (r) => (r.rendererDeliveries[1].afterToken = token(8)),
+    (r) => (r.rendererDeliveries[1].afterToken = token(11)),
+    (r) => {
+      r.rendererDeliveries[1].invalidatedDuringDispatch = true
+      r.rendererDeliveries[1].afterToken = token(9)
+    },
+    (r) => {
+      r.rendererDeliveries[0].beforeToken = token(7)
+      r.rendererDeliveries[1].invalidatedDuringDispatch = true
+      r.rendererDeliveries[1].afterToken = token(10)
+    },
     (r) => (r.rendererDeliveries[1].beforeToken = null),
     (r) => (r.rendererDeliveries[1].beforeToken = 'invalid'),
     (r) => (r.rendererDeliveries[1].invalidatedDuringDispatch = 'yes'),
