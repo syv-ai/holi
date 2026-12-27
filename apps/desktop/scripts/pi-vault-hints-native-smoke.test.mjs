@@ -490,7 +490,15 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
   )
   const earlier = receipt.stages[0].mainPresentation
   validateVaultNavigationReceipts(withUnusedReplay({ ...earlier, live: false, queries: [] }))
+  validateVaultNavigationReceipts(withUnusedReplay({ attachmentEpoch: replay.attachmentEpoch + 1 }))
+  const otherOwner = {
+    remote: earlier.remote,
+    sessionId: earlier.sessionId,
+    terminalId: earlier.terminalId,
+  }
   for (const fields of [
+    otherOwner,
+    { ...otherOwner, attachmentEpoch: replay.attachmentEpoch + 1 },
     { remote: earlier.remote },
     { sessionId: earlier.sessionId },
     { terminalId: earlier.terminalId },
