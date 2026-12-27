@@ -5,7 +5,7 @@ import { Provider, createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
 import { NewSessionButton } from '../renderer/sessions/new-session-button'
-import { pickedProviderAtom, providersAtom } from '../renderer/state/providers'
+import { loadProvidersAtom, pickedProviderAtom, providersAtom } from '../renderer/state/providers'
 
 const starts = vi.hoisted(() =>
   vi.fn(async () => ({ ok: true, sessionId: 'p0123456789ab', terminalId: 't1' })),
@@ -67,6 +67,48 @@ test('opens choices on click without launching and orders the default first', as
   expect(items[0]).toHaveTextContent('Claude Code')
   expect(items[1]).toHaveTextContent('Codex')
   expect(items[2]).toHaveTextContent('Pi')
+})
+
+test('does not publish an older vault provider list after switching vaults', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, 'o/first')
+  let resolveFirst!: (value: readonly (typeof providers)[number][]) => void
+  let resolveSecond!: (value: readonly (typeof providers)[number][]) => void
+  providerListing.mockImplementation(
+    (remote: string) =>
+      new Promise((resolve) => {
+        if (remote === 'o/first') resolveFirst = resolve
+        else resolveSecond = resolve
+      }),
+  )
+  const first = store.set(loadProvidersAtom)
+  store.set(activeRemoteAtom, 'o/second')
+  const second = store.set(loadProvidersAtom)
+  await act(async () => resolveSecond(providers.slice(1)))
+  await act(async () => resolveFirst(providers))
+  await Promise.all([first, second])
+  expect(store.get(providersAtom)).toMatchObject({
+    kind: 'ready',
+    providers: [{ id: 'codex' }, { id: 'pi' }],
+  })
+})
+
+test('refreshes agent availability whenever the menu is reopened', async () => {
+  setup()
+  const trigger = screen.getByRole('button', { name: /^New .*session/ })
+  await userEvent.click(trigger)
+  await waitFor(() => expect(providerListing).toHaveBeenCalledTimes(1))
+  await userEvent.keyboard('{Escape}')
+  providerListing.mockImplementation(async () =>
+    providers.map((provider) =>
+      provider.id === 'pi' ? { ...provider, installed: true } : provider,
+    ),
+  )
+  await userEvent.click(trigger)
+  await waitFor(() =>
+    expect(screen.getByRole('menuitem', { name: /Pi/ })).not.toHaveAttribute('data-disabled'),
+  )
+  expect(providerListing).toHaveBeenCalledTimes(2)
 })
 
 test('puts a non-first default before other providers without launching', async () => {

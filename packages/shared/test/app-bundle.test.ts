@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   appBundleOf,
+  appParentRefusal,
   appSuffix,
   isAppBundlePath,
   isAppFencedPath,
@@ -52,6 +53,29 @@ describe('appBundleOf', () => {
     expect(appBundleOf('notes/x.md')).toBe(null)
     expect(appBundleOf('notes/x.app')).toBe(null)
     expect(appBundleOf('.claude/x.app/index.html')).toBe(null)
+  })
+})
+
+describe('appParentRefusal', () => {
+  it('refuses app requests in protected, ignored or noncanonical folders', () => {
+    for (const path of [
+      '.git',
+      'node_modules',
+      '.holi',
+      '.holi/memory',
+      '.HOLI/settings',
+      '.Claude/skills',
+      'Projects/Notes.APP',
+      'Projects/Notes.app',
+      '.app',
+      'Projects//Notes',
+      './Projects',
+      'Projects/./Notes',
+    ]) {
+      expect(appParentRefusal(path), path).not.toBeNull()
+    }
+    expect(appParentRefusal('Projects')).toBeNull()
+    expect(appParentRefusal('')).toBeNull()
   })
 })
 

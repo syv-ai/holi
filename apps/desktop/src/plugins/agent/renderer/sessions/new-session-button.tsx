@@ -44,10 +44,6 @@ export function NewSessionButton(): React.JSX.Element {
   const byDefault = list.find((p) => p.id === fallback)
 
   useEffect(() => {
-    if (open && providers.kind === 'loading') void load()
-  }, [open, providers.kind, load])
-
-  useEffect(() => {
     const pending = retryFocus.current
     if (!pending || providers.kind === 'loading') return
     retryFocus.current = null
@@ -82,6 +78,12 @@ export function NewSessionButton(): React.JSX.Element {
         if (!nextOpen) {
           menuGeneration.current += 1
           retryFocus.current = null
+        } else {
+          if (
+            providers.kind === 'loading' ||
+            (providers.kind === 'ready' && providers.providers.length > 0)
+          )
+            void load()
         }
         setOpen(nextOpen)
       }}

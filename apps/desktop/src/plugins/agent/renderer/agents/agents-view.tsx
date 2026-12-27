@@ -34,7 +34,12 @@ import { newSessionAtom, sessionRowsAtom } from '../state/session-list'
 import { SessionCard } from '../sessions/session-card'
 import { SessionSearch } from '../sessions/session-filters'
 import { SessionHistory } from '../sessions/session-list'
-import { agentGeometryAtom, agentSessionsAtom, type AgentSession } from '../state/sessions'
+import {
+  agentGeometryAtom,
+  agentSessionsAtom,
+  agentTerminalsAtom,
+  type AgentSession,
+} from '../state/sessions'
 import { InboxEntries } from './inbox-entries'
 import { MemoryList } from './memory-list'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -364,12 +369,18 @@ export function AgentsView({
           ? { name: 'Memory', enabled: settings?.agentMemory }
           : null
   const sessions = useAtomValue(agentSessionsAtom)
+  const viewTerminals = useAtomValue(viewTerminalsAtom)
+  const terminals = useAtomValue(agentTerminalsAtom)
   const slots = useAtomValue(agentsSlotsAtom)
   const slot = view.kind === 'slot' ? slots.find((s) => s.plugin === view.owner) : undefined
   const Home = slots.find((s) => s.home !== undefined)?.home ?? HomeView
 
   const missing =
-    (view.kind === 'session' && !sessions.some((s) => s.id === view.id)) ||
+    (view.kind === 'session' &&
+      !sessions.some((s) => s.id === view.id) &&
+      !terminals.some(
+        (terminal) => terminal.id === viewTerminals[view.id] && terminal.launchedFor === view.id,
+      )) ||
     (view.kind === 'slot' && slot?.main === undefined)
 
   if (optional !== null && settings === null) {

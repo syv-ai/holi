@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+  appBundleRefusal,
   appParentRefusal,
   isAppBundlePath,
   showsNothing,
@@ -46,8 +47,10 @@ export async function openAppOp(
 }
 
 export async function initAppOp(root: string, path: string): Promise<AppInitResult> {
-  const bundle = tidy(path)
-  if (!isAppBundlePath(bundle)) return { ok: false, error: `${path}: ${BUNDLE_RULE}` }
+  const bundle = path
+  if (appBundleRefusal(bundle) !== null || (await exactPath(root, bundle)) === null) {
+    return { ok: false, error: `${path}: ${BUNDLE_RULE}` }
+  }
 
   const created: string[] = []
   for (const [file, content] of [

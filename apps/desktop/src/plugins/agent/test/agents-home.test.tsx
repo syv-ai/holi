@@ -1,4 +1,4 @@
-import { render, screen } from '@/test/render'
+import { act, render, screen } from '@/test/render'
 import { Provider, createStore, type WritableAtom } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import {
@@ -8,7 +8,7 @@ import {
 } from '@holi/shared'
 import { activeRemoteAtom, type RendererPlugin } from '@/plugin-api'
 import { AGENT_INFO } from '../info'
-import { agentSessionsAtom } from '../renderer/state/sessions'
+import { agentSessionsAtom, agentTerminalsAtom } from '../renderer/state/sessions'
 import { viewTerminalsAtom } from '../renderer/state/agents-view'
 import { AgentsView } from '../renderer/agents/agents-view'
 
@@ -67,6 +67,26 @@ test("a vault with chat: false pinned still opens on the agent's home", () => {
   expect(screen.getByRole('button', { name: 'New session' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'History' })).toBeInTheDocument()
   expect(screen.queryByText('Nothing needs you')).not.toBeInTheDocument()
+})
+
+test('keeps a just-started session visible before its session list event', () => {
+  const store = vaultPinning('plugins: {}\n')
+  store.set(viewTerminalsAtom, { 'pending-session': 'terminal-pending' })
+  store.set(agentTerminalsAtom, [
+    { id: 'terminal-pending', launchedFor: 'pending-session', title: '' },
+  ])
+
+  render(
+    <Provider store={store}>
+      <AgentsView selection={{ owner: 'agent', id: 'session:pending-session' }} />
+    </Provider>,
+  )
+
+  expect(screen.getByTestId('session-terminal')).toBeInTheDocument()
+  expect(screen.queryByText('No session here')).not.toBeInTheDocument()
+  act(() => store.set(agentTerminalsAtom, []))
+  expect(screen.queryByTestId('session-terminal')).not.toBeInTheDocument()
+  expect(screen.getByText('No session here')).toBeInTheDocument()
 })
 
 test('the main Agents view passes the session provider to its terminal', () => {

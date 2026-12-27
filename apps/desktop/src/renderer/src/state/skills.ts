@@ -6,8 +6,9 @@ import type {
   vaultCapabilities,
 } from '../../../main/capabilities/vault-caps'
 import { capClient } from '@/lib/cap-client'
+import { toast } from '@/lib/toast'
 import { agentSourceAtom } from './plugins'
-import { activeRemoteAtom } from './vaults'
+import { activeRemoteAtom, activeRemoteRevisionValueAtom } from './vaults'
 
 const skills =
   capClient<Pick<ReturnType<typeof vaultCapabilities>, 'skills.update' | 'skills.status'>>('skills')
@@ -50,9 +51,21 @@ export const dismissSkillsNoticeAtom = atom(null, (_get, set) => set(skillsNotic
 export const mergeSkillsConflictsAtom = atom(null, async (get, set): Promise<void> => {
   const notice = get(skillsNoticeStateAtom)
   const agent = get(agentSourceAtom)
-  if (notice?.conflicts == null || agent === null) return
-  const started = await set(agent.start, { name: 'Update skills', prompt: notice.conflicts.prompt })
-  if (started.ok) set(skillsNoticeStateAtom, null)
+  if (notice?.conflicts == null || notice.remote !== get(activeRemoteAtom)) return
+  try {
+    if (agent === null) throw new Error('No agent is available.')
+    const started = await set(agent.start, {
+      name: 'Update skills',
+      prompt: notice.conflicts.prompt,
+    })
+    if (!started.ok) throw new Error(started.message)
+    if (get(skillsNoticeStateAtom) === notice) set(skillsNoticeStateAtom, null)
+  } catch (err) {
+    if (get(skillsNoticeStateAtom) === notice)
+      toast.error(
+        `Couldn’t start the skills merge. ${err instanceof Error ? err.message : String(err)}`,
+      )
+  }
 })
 
 const refreshSkillsAtom = atom(null, async (get, set): Promise<void> => {
@@ -97,18 +110,18 @@ function notify(body: string): void {
 export const updateSkillsAtom = atom(null, async (get, set): Promise<void> => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return
+  const revision = get(activeRemoteRevisionValueAtom)
   let body: string
   try {
     const result = await skills.update(remote)
-    set(skillsNoticeStateAtom, null)
+    if (get(activeRemoteRevisionValueAtom) !== revision) return
     body = result.summary
-    const agent = get(agentSourceAtom)
-    if (result.conflicts !== null && agent !== null) {
-      const started = await set(agent.start, {
-        name: 'Update skills',
-        prompt: result.conflicts.prompt,
-      })
-      if (started.ok) body = result.conflicts.summary
+    if (result.conflicts === null) set(skillsNoticeStateAtom, null)
+    else {
+      set(skillsNoticeStateAtom, { ...result, remote })
+      await set(mergeSkillsConflictsAtom)
+      if (get(activeRemoteRevisionValueAtom) !== revision) return
+      if (get(skillsNoticeStateAtom) === null) body = result.conflicts.summary
     }
   } catch (err) {
     body = err instanceof Error ? err.message : String(err)

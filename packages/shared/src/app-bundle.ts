@@ -42,11 +42,36 @@ export type AppParentRefusal = 'folder-not-for-apps' | 'folder-name'
 
 export function appParentRefusal(parent: string): AppParentRefusal | null {
   if (parent === '') return null
-  if (!isAppBundlePath(`${parent}/New.app`)) return 'folder-not-for-apps'
+  let normalized: string
+  try {
+    normalized = vaultRelPath(parent)
+  } catch {
+    return 'folder-not-for-apps'
+  }
+  if (
+    normalized !== parent ||
+    parent.split('/')[0]!.toLowerCase() === '.claude' ||
+    parent
+      .split('/')
+      .some(
+        (segment) =>
+          ['.git', 'node_modules', '.holi'].includes(segment.toLowerCase()) ||
+          segment.toLowerCase().endsWith(APP_SUFFIX),
+      ) ||
+    !isAppBundlePath(`${parent}/New.app`)
+  )
+    return 'folder-not-for-apps'
   if (!isWholeIdentifier(parent) || defuseTags(parent, [NEW_APP_REQUEST_TAG]) !== parent) {
     return 'folder-name'
   }
   return null
+}
+
+export function appBundleRefusal(bundle: string): AppParentRefusal | null {
+  if (!isAppBundlePath(bundle)) return 'folder-not-for-apps'
+  const slash = bundle.lastIndexOf('/')
+  const parent = slash === -1 ? '' : bundle.slice(0, slash)
+  return appParentRefusal(parent)
 }
 
 export function appBundleOf(filePath: string): string | null {

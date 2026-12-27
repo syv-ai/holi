@@ -472,6 +472,18 @@ describe('where a meeting goes', () => {
     await expect(rig.meetings.start({ path })).rejects.toMatchObject({ code: 'CONFLICT' })
   })
 
+  it('numbers the next untitled meeting independently of app folders', async () => {
+    const rig = await engineRig()
+    await mkdir(join(rig.root, 'Untitled.app'))
+    const draft = { folder: '', title: 'Untitled' }
+    const first = await rig.meetings.prepare(draft)
+    expect(first.path).toMatch(/ Untitled[.]meeting$/)
+    await mkdir(join(rig.root, first.path), { recursive: true })
+    const second = await rig.meetings.prepare(draft)
+    expect(second.path).toBe(first.path.replace('.meeting', ' (2).meeting'))
+    expect(rig.writes.get(second.path + '/transcript.local.md')).toContain('# Untitled (2)')
+  })
+
   it('starts in a folder made with a long title in any script', async () => {
     const rig = await engineRig()
     const title = '会議'.repeat(55)
