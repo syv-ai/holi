@@ -10,6 +10,7 @@ import { installSignalCommand, registerSignalRoute } from '../src/plugins/agent/
 import { codexProvider, notifyOverride, registerCodexRoutes } from '../src/plugins/agent/main/codex'
 import { reconcileCodexSessionStart } from '../src/plugins/agent/main/codex/hook-config'
 import { installHoliCli } from '../src/main/bridge/cli'
+import { buildAgentEnv } from '../src/plugins/agent/main/claude/cli'
 import { resolveBundledWindowsNode } from '../src/main/windows-node-runtime'
 import { bridgeLines, writeVaultEnv } from './helpers/bridge-env'
 
@@ -220,7 +221,8 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
         descriptorPath: join(x.userData, 'vault-cli-endpoint.json'),
         binDir: join(x.userData, 'vault-bin'),
       }
-      const cli = await installHoliCli(x.userData, 'win32', binding)
+      await installHoliCli(x.userData, 'win32', binding)
+      const agentEnv = buildAgentEnv(x.env, { binDir: binding.binDir, platform: 'win32' })
       await writeFile(
         binding.descriptorPath,
         JSON.stringify({ host: '127.0.0.1', port: x.server.port(), token: x.token }, null, 2) +
@@ -240,7 +242,7 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
       const result = await new Promise<{ stdout: string }>((resolve, reject) => {
         const child = spawn(x.nodePath, [hook], {
           cwd: x.root,
-          env: { ...x.env, HOLI_BIN: cli },
+          env: agentEnv,
           timeout: 10000,
         })
         let stdout = ''
@@ -266,7 +268,7 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
       x.acceptRecord()
       await writeFile(app, '{"name":"valid"}')
       const valid = await new Promise<string>((resolve, reject) => {
-        const child = spawn(x.nodePath, [hook], { cwd: x.root, env: { ...x.env, HOLI_BIN: cli } })
+        const child = spawn(x.nodePath, [hook], { cwd: x.root, env: agentEnv })
         let stdout = ''
         child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')))
         child.on('error', reject)
@@ -278,6 +280,25 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
       })
       expect(valid).toBe('')
       expect(x.dispatched.slice(1)).toContainEqual(expect.objectContaining({ name: 'store.check' }))
+
+      const brokenEnv = buildAgentEnv(x.env, {
+        binDir: join(x.userData, 'missing-holi-bin'),
+        platform: 'win32',
+      })
+      const failed = await new Promise<string>((resolve, reject) => {
+        const child = spawn(x.nodePath, [hook], { cwd: x.root, env: brokenEnv })
+        let stdout = ''
+        child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')))
+        child.on('error', reject)
+        child.on('close', (code) =>
+          code === 0 ? resolve(stdout) : reject(new Error(`hook exited ${code}`)),
+        )
+        child.stdin.on('error', reject)
+        child.stdin.end(JSON.stringify({ cwd: x.root, tool_input: { file_path: app } }))
+      })
+      expect(failed).toContain('holi store check could not run')
+      expect(failed).toContain('check that HOLI_BIN points to the Holi CLI')
+      expect(failed).not.toContain(brokenEnv.HOLI_BIN)
     } finally {
       await x.server.stop()
     }

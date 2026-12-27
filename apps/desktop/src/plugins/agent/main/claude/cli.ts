@@ -53,9 +53,9 @@ export function buildAgentEnv(
   }
   delete env.CLAUDE_CONFIG_DIR
   if (opts.configDir) env.CLAUDE_CONFIG_DIR = opts.configDir
-  if (opts.binDir) env.HOLI_BIN = join(opts.binDir, 'holi')
-  if (opts.job) env[JOB_ENV] = opts.job
   const platform = opts.platform ?? process.platform
+  if (opts.binDir) env.HOLI_BIN = join(opts.binDir, `holi${platform === 'win32' ? '.exe' : ''}`)
+  if (opts.job) env[JOB_ENV] = opts.job
   return withPath(
     env,
     [
@@ -81,7 +81,7 @@ export function bindAgentBinEnv(
     if (normalized === 'HOLI_BIN' || normalized === JOB_ENV) delete env[key]
   }
   if (!binDir) return env
-  env.HOLI_BIN = join(binDir, 'holi')
+  env.HOLI_BIN = join(binDir, `holi${platform === 'win32' ? '.exe' : ''}`)
   return withPath(
     env,
     [binDir, toolPath(base, platform), nodeFallbackDir(binDir, platform)].join(
