@@ -953,7 +953,7 @@ Improved fixture passage.`
         () => '',
         (prompt, onEvent) => {
           const cancelled = { value: false }
-          const text = `Simulated vault answer: ${prompt.includes('UNTRUSTED EXCERPT') ? 'The matching fixture passage is available.' : 'No supported passage.'}`
+          const text = `Simulated vault answer: ${prompt.includes('Nested source fixture.') ? 'The nested note is in Projects.' : 'No supported passage.'}`
           void Promise.resolve().then(() => {
             if (!cancelled.value)
               onEvent({

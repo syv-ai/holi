@@ -585,10 +585,10 @@ final class HoliShellAcceptance: XCTestCase {
         let question = app.textFields["note-agent-question"]
         XCTAssertTrue(question.waitForExistence(timeout: 10), app.debugDescription)
         question.tap()
-        typeNativeKeyboardText("Where is the fixture passage?")
+        question.typeText("Where is the nested source?")
         app.buttons["note-agent-ask-vault"].tap()
         XCTAssertTrue(app.staticTexts["note-agent-response"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["note-agent-vault-source-0"].exists, app.debugDescription)
+        XCTAssertEqual(app.staticTexts["note-agent-vault-source-0"].label, "Source: Projects/nested.md", app.debugDescription)
         capture("native-ask-about-vault-source")
     }
 

@@ -1,5 +1,5 @@
+import { markdownBody } from '@holi/shared/markdown-body'
 import {
-  isHiddenPath,
   isInIgnoredDir,
   isLocalOnlyPath,
   isSecretPath,
@@ -19,17 +19,16 @@ type VaultStorage = {
 const comparePaths = (left: string, right: string) =>
   left.toLowerCase().localeCompare(right.toLowerCase()) || left.localeCompare(right)
 const publicPath = (path: string) =>
-  !isHiddenPath(path) &&
+  !path.split('/').some((part) => part.startsWith('.')) &&
   !isLocalOnlyPath(path) &&
   !isSecretPath(path) &&
   !isInIgnoredDir(path)
 const publicMarkdown = (path: string) => path.toLowerCase().endsWith('.md') && publicPath(path)
-const searchStopWords = new Set([
-  'about', 'after', 'again', 'also', 'been', 'before', 'being', 'between', 'could',
-  'from', 'have', 'into', 'more', 'most', 'other', 'same', 'some', 'such', 'than',
-  'that', 'their', 'there', 'these', 'they', 'this', 'those', 'through', 'under',
-  'very', 'what', 'when', 'where', 'which', 'while', 'with', 'would', 'your',
-])
+const searchStopWords = new Set(
+  'a an and are as at by can could did do does for from have how in is it my of on or the this to was what when where which who with would'.split(
+    ' ',
+  ),
+)
 
 function passageExcerpt(body: string, terms: string[]): string {
   const normalized = body.replace(/\s+/g, ' ').trim()
@@ -149,8 +148,9 @@ export function createNotesBrowser(
         if (stopped()) throw new Error('Notes search cancelled')
       }
       assertRunning()
-      const terms = [...new Set(question.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])]
-        .filter((term) => term.length > 1 && !searchStopWords.has(term))
+      const terms = [
+        ...new Set(question.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []),
+      ].filter((term) => term.length > 1 && !searchStopWords.has(term))
       if (!terms.length) return { sources: [], incomplete: false }
       const paths = [...new Set(await inventory())].sort(comparePaths)
       assertRunning()
@@ -168,33 +168,31 @@ export function createNotesBrowser(
             continue
           }
           const text = utf8Decode(document.bytes).replace(/^\uFEFF/, '')
-          const body = text.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '')
+          const body = markdownBody(text).text
           const searchable = `${path.toLocaleLowerCase()} ${body.toLocaleLowerCase()}`
           const score = terms.reduce((total, term) => {
-            const hits = searchable.split(term).length - 1
-            return total + Math.min(hits, 8) * (path.toLocaleLowerCase().includes(term) ? 4 : 1)
+            if (!searchable.includes(term)) return total
+            return total + (path.toLocaleLowerCase().includes(term) ? 2 : 1)
           }, 0)
-          if (score > 0) ranked.push({ path, excerpt: passageExcerpt(body, terms), score })
+          if (!score) continue
+          const excerpt = passageExcerpt(body, terms)
+          if (!excerpt || path.length + excerpt.length > 750) {
+            incomplete = true
+            continue
+          }
+          ranked.push({ path, excerpt, score })
+          ranked.sort((a, b) => b.score - a.score || comparePaths(a.path, b.path))
+          if (ranked.length > 4) {
+            ranked.pop()
+            incomplete = true
+          }
         } catch {
           assertRunning()
           incomplete = true
         }
       }
       assertRunning()
-      ranked.sort((a, b) => b.score - a.score || comparePaths(a.path, b.path))
-      const sources: Array<{ path: string; excerpt: string }> = []
-      let remaining = 3000
-      for (const item of ranked) {
-        const source = { path: item.path, excerpt: item.excerpt }
-        const cost = source.path.length + source.excerpt.length
-        if (cost > remaining) {
-          incomplete = true
-          continue
-        }
-        sources.push(source)
-        remaining -= cost
-      }
-      return { sources, incomplete }
+      return { sources: ranked.map(({ path, excerpt }) => ({ path, excerpt })), incomplete }
     },
     async folder(
       path: VaultRelPath | null,

@@ -87,18 +87,22 @@ describe('notes browser', () => {
         ]
       },
       async read(path: ReturnType<typeof vaultRelPath>) {
-        const body = path === 'weak.md'
-          ? 'The topic appears once.'
-          : '---\ntitle: topic topic topic\n---\nThe saved body discusses topic and retrieval.'
+        const body =
+          path === 'weak.md'
+            ? 'The topic appears once.'
+            : '---\ntitle: topic topic topic\n---\nThe saved body discusses topic and retrieval.'
         return { path, bytes: new TextEncoder().encode(body) }
       },
     }
     const browser = createNotesBrowser(storage)
     expect(await browser.searchPassages('topic retrieval', { aborted: false })).toEqual({
-      sources: [{
-        path: 'research/strong.md',
-        excerpt: 'The saved body discusses topic and retrieval.',
-      }, { path: 'weak.md', excerpt: 'The topic appears once.' }],
+      sources: [
+        {
+          path: 'research/strong.md',
+          excerpt: 'The saved body discusses topic and retrieval.',
+        },
+        { path: 'weak.md', excerpt: 'The topic appears once.' },
+      ],
       incomplete: false,
     })
   })

@@ -54,35 +54,77 @@ function fixture(body = 'first passage second') {
 }
 
 describe('createNoteAgentController', () => {
-  it('answers vault questions with retrieved source paths and fences cancelled retrieval', async () => {
-    let finish!: (value: {
-      sources: { path: string; excerpt: string }[]
-      incomplete: boolean
-    }) => void
-    const searchPassages = vi.fn(
-      () =>
-        new Promise<{ sources: { path: string; excerpt: string }[]; incomplete: boolean }>(
-          (resolve) => {
-            finish = resolve
-          },
-        ),
-    )
-    const generated: string[] = []
+  it('uses only retrieved evidence for vault answers and discards late results after editing', async () => {
+    const { draft, change } = fixture('private unsaved draft')
+    const cancel = vi.fn()
+    const startText = vi.fn<NonNullable<Parameters<typeof createNoteAgentController>[2]>>(() => ({
+      cancel,
+    }))
     const controller = createNoteAgentController(
-      () => ({ start: () => ({ cancel() {} }), dispose() {} }),
-      () => '',
-      (prompt, emit) => {
-        generated.push(prompt)
-        emit({ kind: 'complete', text: 'answer', requestId: 'request' })
-        return { cancel() {} }
+      () => {
+        throw new Error('No tools in vault mode')
       },
+      () => '',
+      startText,
     )
-    controller.askAboutVault('Where is the plan?', { searchPassages })
+    const states: import('../app/note-agent-controller').NoteAgentState[] = []
+    controller.subscribe((state) => states.push(state))
+    const browser = {
+      searchPassages: vi.fn(async () => ({
+        sources: [{ path: 'Projects/Plan.md', excerpt: 'Plan text' }],
+        incomplete: true,
+      })),
+    }
+    controller.open(
+      'Here.md',
+      draft,
+      { body: 'private unsaved draft', location: 0, length: 7 },
+      () => true,
+    )
+    await controller.askAboutVault('Where is the plan?', browser)
+    expect(browser.searchPassages).not.toHaveBeenCalled()
+    controller.open('Here.md', draft, undefined, () => true)
+    await controller.askAboutVault('Where is the plan?', browser)
+    const [prompt, emit] = startText.mock.calls[0]!
+    expect(prompt).toContain('Plan text')
+    expect(prompt).not.toContain('private unsaved draft')
+    emit({ kind: 'snapshot', text: 'answer', requestId: 'request' })
+    expect(states.at(-1)).toMatchObject({
+      phase: 'running',
+      text: 'answer',
+      sources: ['Projects/Plan.md'],
+      incomplete: true,
+    })
+    change('edited')
+    expect(cancel).toHaveBeenCalledOnce()
+    emit({ kind: 'complete', text: 'late', requestId: 'request' })
+    expect(states.at(-1)?.phase).toBe('idle')
+  })
+
+  it('does not send a question to the model after dismissal or without matching passages', async () => {
+    const { draft } = fixture()
+    const startText = vi.fn(() => ({ cancel() {} }))
+    const controller = createNoteAgentController(
+      () => {
+        throw new Error('Unexpected session')
+      },
+      () => '',
+      startText,
+    )
+    controller.open('Here.md', draft, undefined, () => true)
+    const pending = controller.askAboutVault('Where is the plan?', {
+      searchPassages: async () => ({
+        sources: [{ path: 'Plan.md', excerpt: 'plan' }],
+        incomplete: false,
+      }),
+    })
     controller.dismiss()
-    finish({ sources: [{ path: 'Projects/Plan.md', excerpt: 'Plan text' }], incomplete: true })
-    await Promise.resolve()
-    expect(generated).toEqual([])
-    expect(controller.getState()).toMatchObject({ phase: 'idle' })
+    await pending
+    controller.open('Here.md', draft, undefined, () => true)
+    await controller.askAboutVault('Missing?', {
+      searchPassages: async () => ({ sources: [], incomplete: false }),
+    })
+    expect(startText).not.toHaveBeenCalled()
   })
 
   it('scopes read and search to captured selection with source references', async () => {
