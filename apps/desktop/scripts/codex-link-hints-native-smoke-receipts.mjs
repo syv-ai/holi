@@ -608,6 +608,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
                 replay.terminalId === owner.terminalId,
             ) ||
             !validBinding(replay) ||
+            replay.epoch > main.epoch ||
             !Number.isSafeInteger(replay.outputBytes) ||
             replay.outputBytes < 0 ||
             (replay.focusMode !== null && replay.focusMode !== '[?1004h') ||
