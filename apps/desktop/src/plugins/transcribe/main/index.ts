@@ -3,6 +3,7 @@ import {
   jsonFileStore,
   readVaultEnv,
   readDefaultAgent,
+  type AgentRunStatus,
   type MainPlugin,
 } from '../../../main/plugin-api'
 import { TRANSCRIBE_INFO } from '../info'
@@ -56,6 +57,8 @@ export const transcribeMain: MainPlugin = {
       agent: {
         launch: async (args) => (await ctx.call('agent.launch', args)) as Launched,
         start: async (args) => (await ctx.call('agent.start', args)) as Launched,
+        runStatus: async (session) =>
+          (await ctx.call('agent.runStatus', { id: session })) as AgentRunStatus,
         message: (session, text) => ctx.call('agent.message', { session, text }),
         reply: async (session) =>
           ((await ctx.call('agent.reply', { session })) as { output: string | null }).output,

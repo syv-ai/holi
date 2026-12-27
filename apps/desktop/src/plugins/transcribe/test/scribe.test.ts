@@ -32,13 +32,31 @@ async function meetingRig(opts: Parameters<typeof engineRig>[0] = {}) {
     })
     await until(() => meeting.segments.some((s) => s.chunk === n))
   }
-  const sessions = (state: string) => scribe.hearSessions([{ id: SCRIBE, state }])
+  const sessions = (state: string) => {
+    if (state === 'working' || state === 'idle' || state === 'needs-you')
+      rig.agent.setRunState(state)
+    scribe.hearSessions([{ id: SCRIBE, state }])
+  }
   const sentTo = (session: string) =>
     rig.agent.message.mock.calls.filter(([s]) => s === session).map(([, text]) => text)
   return { ...rig, meetingId, meeting, scribe, say, sessions, sentTo }
 }
 
 describe('the scribe', () => {
+  it('rechecks authoritative status instead of treating an absent session-list row as gone', async () => {
+    const rig = await meetingRig()
+    rig.agent.runStatus.mockResolvedValue({ kind: 'unknown' })
+    rig.scribe.hearSessions([])
+    await settle()
+    expect(rig.meeting.scribeState).toBe('starting')
+    rig.agent.runStatus.mockResolvedValue({
+      kind: 'live',
+      session: { id: SCRIBE, name: 'Scribe', provider: 'claude', state: 'idle' },
+    })
+    rig.scribe.hearSessions([])
+    await until(() => rig.meeting.scribeState === 'idle')
+    expect(rig.meeting.scribeState).toBe('idle')
+  })
   it('starts with its brief, its rules and the profile’s model and MCP config', async () => {
     const rig = await meetingRig({
       profile: { scribeModel: 'sonnet', mcpConfig: '/Users/me/mcp.json', focus: 'Exports' },

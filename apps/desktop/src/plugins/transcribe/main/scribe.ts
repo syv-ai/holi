@@ -1,5 +1,5 @@
 import type { AgentProviderId, RunPermissions } from '@holi/shared'
-import { CapabilityError } from '../../../main/plugin-api'
+import { CapabilityError, type AgentRunStatus } from '../../../main/plugin-api'
 import {
   lineAt,
   type MeetingProfile,
@@ -42,6 +42,7 @@ const FAILED_RETRY_MS = 45_000
 const MESSAGE_RETRY_MS = [1000, 2000, 4000, 8000, 15_000] as const
 const UNREACHABLE_RETRY_MS = 60_000
 const LAUNCH_WAIT_MS = 60_000
+const STATUS_POLL_MS = 1000
 
 export type Launched = { ok: true; sessionId: string } | { ok: false; message: string }
 
@@ -61,6 +62,7 @@ export interface LaunchArgs {
 }
 
 export interface AgentCalls {
+  runStatus(session: string): Promise<AgentRunStatus>
   launch(args: LaunchArgs): Promise<Launched>
   start(args: { name: string; prompt: string; provider: AgentProviderId }): Promise<Launched>
   message(session: string, text: string): Promise<unknown>
@@ -116,12 +118,6 @@ export interface ScribeHost {
   changed(id: string): void
 }
 
-interface SessionRow {
-  id: string
-  state: string
-  outcome?: string
-}
-
 export type TellKind = 'note' | 'minutes'
 
 export interface Scribe {
@@ -143,10 +139,12 @@ interface Runtime {
   sending: boolean
   inflight: number | null
   timer: ReturnType<typeof setTimeout> | null
+  statusTimer: ReturnType<typeof setTimeout> | null
   final: {
     sent: boolean
     sawWorking: boolean
     done: () => void
+    timer?: ReturnType<typeof setTimeout>
   } | null
   report: ScribeReport
   refused: string[]
@@ -212,6 +210,7 @@ export function createScribe(deps: {
         sending: false,
         inflight: null,
         timer: null,
+        statusTimer: null,
         final: null,
         report: 'bash',
         refused: [],
@@ -254,7 +253,7 @@ export function createScribe(deps: {
     const entry = deps.host.get(id)
     const r = rt(id)
     const session = entry?.meeting.scribeSessionId
-    if (entry === undefined || session === undefined) return false
+    if (entry === undefined || session === undefined || r.sending) return false
     const { meeting, notes } = entry
     const fresh = meeting.segments.filter((s) => s.i > meeting.scribeCursor)
     const last = fresh.at(-1)?.i ?? meeting.scribeCursor
@@ -373,6 +372,36 @@ export function createScribe(deps: {
     deps.host.changed(meeting.id)
   }
 
+  async function observe(
+    id: string,
+  ): Promise<'unknown' | 'gone' | 'working' | 'idle' | 'needs-you'> {
+    const meeting = deps.host.get(id)?.meeting
+    const session = meeting?.scribeSessionId
+    if (meeting === undefined || session === undefined) return 'unknown'
+    try {
+      const status = await deps.agent.runStatus(session)
+      if (status.kind === 'unknown') return 'unknown'
+      if (
+        status.kind === 'gone' ||
+        (status.kind === 'live' &&
+          status.session.outcome !== undefined &&
+          status.session.outcome !== 'completed')
+      ) {
+        setState(meeting, 'gone')
+        dropWaiting(runtimes.get(id))
+        settleFinal(id, 'gone', false)
+        return 'gone'
+      }
+      if (status.kind === 'live') {
+        const state = status.session.outcome === 'completed' ? 'idle' : status.session.state
+        setState(meeting, state)
+        settleFinal(id, state, false)
+        return state
+      }
+    } catch {}
+    return 'unknown'
+  }
+
   function feed(id: string): void {
     const entry = deps.host.get(id)
     const r = rt(id)
@@ -383,7 +412,9 @@ export function createScribe(deps: {
     if (meeting.scribeState !== 'idle' || meeting.scribeSessionId === undefined) return
     if (now() < r.retryAt) return
     if (!r.now && !transcriptDue(meeting)) return
-    void sendBatch(id)
+    void observe(id).then((state) => {
+      if (state === 'idle') void sendBatch(id)
+    })
   }
 
   function tryFinal(id: string): void {
@@ -391,12 +422,18 @@ export function createScribe(deps: {
     const r = runtimes.get(id)
     const final = r?.final
     if (entry === undefined || r === undefined || final == null || final.sent || r.sending) return
-    const { meeting } = entry
-    if (meeting.scribeState === 'gone' || meeting.scribeState === 'off') return final.done()
-    if (meeting.scribeState !== 'idle') return
-    final.sent = true
-    void sendBatch(id, true).then((ok) => {
-      if (!ok) final.done()
+    void observe(id).then((state) => {
+      if (r.final !== final || final.sent) return
+      if (state === 'gone') return final.done()
+      if (state === 'unknown' || state === 'working' || state === 'needs-you') {
+        final.timer = setTimeout(() => tryFinal(id), STATUS_POLL_MS)
+        return
+      }
+      if (state !== 'idle') return
+      final.sent = true
+      void sendBatch(id, true).then((ok) => {
+        if (!ok) final.done()
+      })
     })
   }
 
@@ -404,7 +441,8 @@ export function createScribe(deps: {
     const final = runtimes.get(id)?.final
     if (final == null || !final.sent) return
     if (state === 'working') final.sawWorking = true
-    if (turnEnded || state === 'gone' || (final.sawWorking && state === 'idle')) final.done()
+    if (turnEnded || state === 'gone' || (final.sent && final.sawWorking && state === 'idle'))
+      final.done()
   }
 
   function launchArgs(
@@ -530,49 +568,45 @@ export function createScribe(deps: {
       return run
     },
 
-    hearSessions(rows) {
-      if (!Array.isArray(rows)) return
-      const list = rows as SessionRow[]
+    hearSessions(_rows) {
       for (const meeting of deps.host.live()) {
-        const session = meeting.scribeSessionId
-        if (session === undefined) continue
-        const row = list.find((r) => r?.id === session)
-        const state: ScribeState =
-          row === undefined || row.outcome === 'failed' || row.outcome === 'aborted'
-            ? 'gone'
-            : row.state === 'working' || row.state === 'idle' || row.state === 'needs-you'
-              ? row.state
-              : meeting.scribeState
-        if (
-          state === 'idle' &&
-          rt(meeting.id).report === 'reply' &&
-          meeting.scribeState === 'working'
-        ) {
-          continue
-        }
-        setState(meeting, state)
-        settleFinal(meeting.id, state, false)
-        if (state === 'gone') dropWaiting(runtimes.get(meeting.id))
-        if (state === 'idle' || state === 'gone') feed(meeting.id)
+        if (meeting.scribeSessionId === undefined) continue
+        void observe(meeting.id).then((state) => {
+          if (state === 'idle' || state === 'gone') feed(meeting.id)
+        })
       }
     },
 
     hearTurnEnd(sessionId) {
       const meeting = scribed(sessionId)
       if (meeting === undefined) return
-      const ended = () => {
-        setState(meeting, 'idle')
-        settleFinal(meeting.id, 'idle', true)
-        feed(meeting.id)
-      }
       const r = rt(meeting.id)
-      if (r.report === 'bash') return ended()
-      void answered(sessionId, meeting)
-        .catch(() => {})
-        .then(() => sendWaiting(meeting.id))
-        .then((went) => {
-          if (!went) ended()
-        })
+      const recheck = async (): Promise<void> => {
+        const state = await observe(meeting.id)
+        if (state === 'unknown' || state === 'working' || state === 'needs-you') {
+          r.statusTimer = setTimeout(() => {
+            r.statusTimer = null
+            void recheck()
+          }, STATUS_POLL_MS)
+          return
+        }
+        if (state !== 'idle') return
+        if (r.report === 'reply') {
+          await answered(sessionId, meeting).catch(() => {})
+          await sendWaiting(meeting.id)
+        }
+        const confirmed = await observe(meeting.id)
+        if (confirmed === 'idle') {
+          settleFinal(meeting.id, 'idle', true)
+          feed(meeting.id)
+        } else if (confirmed === 'unknown' || confirmed === 'working') {
+          r.statusTimer = setTimeout(() => {
+            r.statusTimer = null
+            void recheck()
+          }, STATUS_POLL_MS)
+        }
+      }
+      void recheck()
     },
 
     feed,
@@ -633,7 +667,6 @@ export function createScribe(deps: {
       if (
         meeting === undefined ||
         meeting.scribeSessionId === undefined ||
-        meeting.scribeState === 'gone' ||
         meeting.scribeState === 'off'
       ) {
         return Promise.resolve()
@@ -644,6 +677,9 @@ export function createScribe(deps: {
         const timer = setTimeout(() => done(), Math.max(0, deadline - now()))
         const done = () => {
           clearTimeout(timer)
+          if (r.final?.timer !== undefined) clearTimeout(r.final.timer)
+          if (r.statusTimer !== null) clearTimeout(r.statusTimer)
+          r.statusTimer = null
           if (r.final !== null) r.final = null
           resolve()
         }
@@ -659,6 +695,7 @@ export function createScribe(deps: {
       const r = runtimes.get(id)
       if (r === undefined) return
       if (r.timer !== null) clearTimeout(r.timer)
+      if (r.statusTimer !== null) clearTimeout(r.statusTimer)
       r.final?.done()
       dropWaiting(r)
       runtimes.delete(id)
@@ -671,6 +708,7 @@ export function createScribe(deps: {
       disposed = true
       for (const [id, r] of runtimes) {
         if (r.timer !== null) clearTimeout(r.timer)
+        if (r.statusTimer !== null) clearTimeout(r.statusTimer)
         r.final?.done()
         dropWaiting(r)
         const session = deps.host.get(id)?.meeting.scribeSessionId
