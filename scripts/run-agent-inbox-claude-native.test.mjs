@@ -299,6 +299,40 @@ for (const kind of ['foreground-supervisor', 'version', 'setup-consent']) {
   })
 }
 
+function consentReport() {
+  const evidence = report()
+  const { native } = evidence.owners[0].diagnostics
+  native.splice(
+    1,
+    0,
+    { kind: 'version', exit: { code: 0, signal: null }, receipt: { drained: true } },
+    { kind: 'setup-consent', receipt: { drained: true } },
+  )
+  evidence.context.executableVersion = '2.1.0 (Claude Code)'
+  evidence.owners[0].diagnostics.executableVersion = evidence.context.executableVersion
+  return evidence
+}
+
+test('requires matching nonblank executable versions for serialized setup consent', () => {
+  const evidence = consentReport()
+  const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+  const { context } = evidence
+  const { diagnostics } = evidence.owners[0]
+  const version = context.executableVersion
+  assert.doesNotThrow(verify)
+  for (const invalid of [undefined, null, 42, '', '  ']) {
+    context.executableVersion = diagnostics.executableVersion = invalid
+    assert.throws(verify)
+  }
+  for (const snapshot of [context, diagnostics]) {
+    context.executableVersion = diagnostics.executableVersion = version
+    for (const other of [undefined, '2.1.1 (Claude Code)', version + ' ']) {
+      snapshot.executableVersion = other
+      assert.throws(verify)
+    }
+  }
+})
+
 for (const [scenario, order] of [
   ['after two version probes', ['version', 'version', 'setup-consent', 'foreground-supervisor']],
   ['between version probes', ['version', 'setup-consent', 'version', 'foreground-supervisor']],
@@ -312,11 +346,11 @@ for (const [scenario, order] of [
   ['recorded twice', ['version', 'setup-consent', 'setup-consent', 'foreground-supervisor']],
 ]) {
   test(`rejects setup consent ${scenario}`, () => {
-    const evidence = report()
+    const evidence = consentReport()
     const { native } = evidence.owners[0].diagnostics
     native.splice(
       1,
-      1,
+      native.length - 1,
       ...order.map((kind) => ({
         kind,
         receipt: { drained: true },
@@ -328,14 +362,8 @@ for (const [scenario, order] of [
 }
 
 test('requires explicit drainage without failure for every native launch including optional setup', () => {
-  const evidence = report()
+  const evidence = consentReport()
   const { native } = evidence.owners[0].diagnostics
-  native.splice(
-    1,
-    0,
-    { kind: 'version', exit: { code: 0, signal: null }, receipt: { drained: true } },
-    { kind: 'setup-consent', receipt: { drained: true } },
-  )
   assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
   for (const [index, launch] of native.entries()) {
     for (const change of [
@@ -358,14 +386,8 @@ test('requires explicit drainage without failure for every native launch includi
 
 for (const kind of ['setup-consent', 'foreground-supervisor']) {
   test(`requires consistent ${kind} exits after serialization`, () => {
-    const evidence = report()
+    const evidence = consentReport()
     const { native } = evidence.owners[0].diagnostics
-    native.splice(
-      1,
-      0,
-      { kind: 'version', exit: { code: 0, signal: null }, receipt: { drained: true } },
-      { kind: 'setup-consent', receipt: { drained: true } },
-    )
     const launch = native.find((entry) => entry.kind === kind)
     const validate = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
     const maxSignal = process.platform === 'darwin' ? 31 : 64
