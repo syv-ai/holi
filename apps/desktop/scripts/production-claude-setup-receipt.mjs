@@ -66,23 +66,12 @@ export function hasWorkspaceAndKeyConsent(consent) {
   )
 }
 
-function hasNativeConsentEvidence(item) {
-  if (
-    !hasWorkspaceAndKeyConsent(item.consent) ||
-    !Array.isArray(item.decisions) ||
-    item.decisions.length !== 1 ||
-    item.decisions[0]?.kind !== 'native-api-key-consent' ||
-    item.decisions[0]?.approved !== true ||
-    !Number.isSafeInteger(item.consentOutputBytes) ||
-    item.consentOutputBytes > 262144 ||
-    !Array.isArray(item.inputs) ||
-    item.inputs.length !== nativeInputs.length
-  )
-    return false
+export function hasClaudeSetupInputs(inputs, consentOutputBytes) {
+  if (!Array.isArray(inputs) || inputs.length !== nativeInputs.length) return false
   let previousOffset = 0
   let queryBytes = 0
   for (let index = 0; index < nativeInputs.length; index += 1) {
-    const input = item.inputs[index]
+    const input = inputs[index]
     const expected = nativeInputs[index]
     if (index < readinessQueries.length) queryBytes += Buffer.byteLength(readinessQueries[index])
     if (
@@ -93,16 +82,30 @@ function hasNativeConsentEvidence(item) {
       input.bytes.some((byte, byteIndex) => byte !== expected.bytes[byteIndex]) ||
       !Number.isSafeInteger(input.outputOffset) ||
       input.outputOffset < queryBytes ||
-      input.outputOffset >= item.consentOutputBytes ||
+      input.outputOffset >= consentOutputBytes ||
       input.outputOffset < previousOffset ||
       (index === 3 &&
-        input.outputOffset <
-          Math.max(queryBytes, item.inputs[0].outputOffset) + readinessAckBytes) ||
+        input.outputOffset < Math.max(queryBytes, inputs[0].outputOffset) + readinessAckBytes) ||
       (index > 3 && input.outputOffset === previousOffset)
     )
       return false
     previousOffset = input.outputOffset
   }
+  return true
+}
+
+function hasNativeConsentEvidence(item) {
+  if (
+    !hasWorkspaceAndKeyConsent(item.consent) ||
+    !Array.isArray(item.decisions) ||
+    item.decisions.length !== 1 ||
+    item.decisions[0]?.kind !== 'native-api-key-consent' ||
+    item.decisions[0]?.approved !== true ||
+    !Number.isSafeInteger(item.consentOutputBytes) ||
+    item.consentOutputBytes > 262144 ||
+    !hasClaudeSetupInputs(item.inputs, item.consentOutputBytes)
+  )
+    return false
   return true
 }
 

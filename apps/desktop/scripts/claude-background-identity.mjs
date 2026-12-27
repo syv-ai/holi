@@ -1,6 +1,10 @@
 import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { hasWorkspaceAndKeyConsent, validNativeExit } from './production-claude-setup-receipt.mjs'
+import {
+  hasClaudeSetupInputs,
+  hasWorkspaceAndKeyConsent,
+  validNativeExit,
+} from './production-claude-setup-receipt.mjs'
 
 const LAUNCH_KINDS = new Set(['containment', 'version', 'setup-consent', 'foreground-supervisor'])
 const JOB_ID = /^[0-9a-f]{8}$/
@@ -200,6 +204,28 @@ export function assertClaudeBackgroundIdentity(report) {
       throw new Error('Missing or duplicate native Claude launch')
   }
   const consent = kinds.indexOf('setup-consent')
+  const contextInputs = report.context.setupInputs
+  const finalInputs = diagnostics.setupInputs
+  if (!isDeepStrictEqual(contextInputs, finalInputs))
+    throw new Error('Claude setup input history changed at cleanup')
+  if (contextInputs !== undefined) {
+    if (consent === -1) {
+      if (!Array.isArray(contextInputs) || contextInputs.length !== 0)
+        throw new Error('Claude setup inputs require a setup-consent launch')
+    } else {
+      const rawOutput = snapshot?.[consent].rawOutput ?? launches[consent].rawOutput
+      let outputBytes = 524288
+      if (rawOutput !== undefined) {
+        if (typeof rawOutput !== 'string') throw new Error('Invalid Claude setup PTY output')
+        const output = Buffer.from(rawOutput, 'base64')
+        if (output.length > outputBytes || output.toString('base64') !== rawOutput)
+          throw new Error('Invalid Claude setup PTY output')
+        outputBytes = output.length
+      }
+      if (!hasClaudeSetupInputs(contextInputs, outputBytes))
+        throw new Error('Invalid Claude setup input history')
+    }
+  }
   if (consent !== -1) {
     const version = kinds.indexOf('version')
     if (
