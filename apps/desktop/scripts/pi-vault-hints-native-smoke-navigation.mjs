@@ -60,9 +60,10 @@ const adapter = {
       physical.stateDirectory.startsWith('/') &&
       physical.stateDirectory.endsWith('/pty-state-1') &&
       Array.isArray(physical.argv) &&
-      physical.argv.includes('--model') &&
+      physical.argv.every((arg) => typeof arg === 'string') &&
+      physical.argv.filter((arg) => arg === '--model').length === 1 &&
       physical.argv[physical.argv.indexOf('--model') + 1] === 'openai/fixture-model' &&
-      physical.argv.includes('--session-id') &&
+      physical.argv.filter((arg) => arg === '--session-id').length === 1 &&
       physical.argv[physical.argv.indexOf('--session-id') + 1] === owner.pi?.conversationId &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
         owner.pi?.conversationId,
