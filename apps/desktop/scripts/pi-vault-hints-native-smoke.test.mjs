@@ -491,12 +491,30 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
   const earlier = receipt.stages[0].mainPresentation
   validateVaultNavigationReceipts(withUnusedReplay({ ...earlier, live: false, queries: [] }))
   validateVaultNavigationReceipts(withUnusedReplay({ attachmentEpoch: replay.attachmentEpoch + 1 }))
+  const rendererEpoch = receipt.stages[0].presentation.epoch
+  validateVaultNavigationReceipts(
+    withUnusedReplay({ epoch: rendererEpoch, leaseId: `presentation-${rendererEpoch}` }),
+  )
+  const replayFirst = JSON.parse(serialized)
+  const later = replayFirst.receipts[1].stages[0].mainPresentation
+  for (const stage of replayFirst.receipts.flatMap((row) => row.stages).slice(2)) {
+    stage.protocolReplays.push({ ...replay, epoch: later.epoch, leaseId: later.leaseId })
+  }
+  assert.throws(
+    () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(replayFirst))),
+    /Incomplete committed vault navigation evidence/,
+  )
   const otherOwner = {
     remote: earlier.remote,
     sessionId: earlier.sessionId,
     terminalId: earlier.terminalId,
   }
   for (const fields of [
+    {
+      epoch: earlier.epoch,
+      leaseId: earlier.leaseId,
+      attachmentEpoch: earlier.attachmentEpoch + 1,
+    },
     otherOwner,
     { ...otherOwner, attachmentEpoch: replay.attachmentEpoch + 1 },
     { remote: earlier.remote },

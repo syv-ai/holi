@@ -565,13 +565,14 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       )
         throw new Error(`Incomplete committed vault navigation evidence for ${key}:${names[index]}`)
       allWrites = stage.writes
-      for (const replay of stage.protocolReplays.slice(previousReplays.length)) {
-        const terminal = terminalByEpoch.get(replay.epoch)
-        if (terminal !== undefined && terminal !== replay.terminalId)
+      const newReplays = stage.protocolReplays.slice(previousReplays.length)
+      for (const { epoch, terminalId } of [main, ...newReplays]) {
+        const terminal = terminalByEpoch.get(epoch)
+        if (terminal !== undefined && terminal !== terminalId)
           throw new Error(
             `Incomplete committed vault navigation evidence for ${key}:${names[index]}`,
           )
-        terminalByEpoch.set(replay.epoch, replay.terminalId)
+        terminalByEpoch.set(epoch, terminalId)
       }
       previousReplays = stage.protocolReplays
       previousEpoch = presentation.epoch
