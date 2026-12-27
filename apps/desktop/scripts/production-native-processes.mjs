@@ -94,7 +94,8 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
   const expectedConfig = resolve(config)
   if (!expectedConfig.startsWith(`${ownedProfile}/agent-config/`))
     throw new Error('Claude expected config escaped its owned production profile')
-  let original
+  const generations = new Map()
+  const generationKey = ({ pid, startTicks }) => `${pid}:${startTicks}`
   const observe = (binding) =>
     listNativeProcesses(
       { executable: ownedExecutable, configVariable: 'CLAUDE_CONFIG_DIR' },
@@ -102,8 +103,11 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
     )
   const list = async ({ binding = false } = {}) => {
     const rows = await observe(binding)
-    if (!binding || !original) return rows
-    return rows.map((row) => (sameIdentity(row, original) ? { ...original } : row))
+    if (!binding || generations.size === 0) return rows
+    return rows.map((row) => {
+      const owned = generations.get(generationKey(row))
+      return owned && sameIdentity(row, owned) ? { ...owned } : row
+    })
   }
   const eligible = (row) =>
     row.CLAUDE_CONFIG_DIR === expectedConfig &&
@@ -113,16 +117,22 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
     row.group === row.pid &&
     row.stdin?.startsWith('/dev/pts/') &&
     row.networkNamespace
-  const bind = async ({ ppid, cwd, signal }) => {
+  const bind = async ({ ppid, cwd, pid, signal }) => {
     signal?.throwIfAborted()
     const expectedCwd = await realpath(cwd)
     if (!expectedCwd.startsWith(`${ownedRoot}/`))
       throw new Error('Claude workspace escaped its owned production root')
     const candidates = (await observe(true)).filter(
-      (row) => eligible(row) && row.ppid === ppid && row.cwd === expectedCwd,
+      (row) =>
+        eligible(row) &&
+        row.ppid === ppid &&
+        row.cwd === expectedCwd &&
+        (pid === undefined || row.pid === pid),
     )
     if (candidates.length !== 1) throw new Error('Claude process identity is ambiguous')
     const candidate = candidates[0]
+    const known = generations.get(generationKey(candidate))
+    if (known && sameIdentity(known, candidate)) return { ...known }
     if (candidate.networkNamespace !== (await readlink('/proc/self/ns/net')))
       throw new Error('Claude process is outside its admitted network namespace')
     const config = candidate.CLAUDE_CONFIG_DIR
@@ -138,10 +148,11 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
     const fresh = (await observe(true)).filter((row) => row.pid === candidate.pid)
     if (fresh.length !== 1 || !sameIdentity(candidate, fresh[0]))
       throw new Error('Claude process identity changed')
-    original = { ...candidate }
-    return { ...original }
+    generations.set(generationKey(candidate), { ...candidate })
+    return { ...candidate }
   }
-  return { list, bind }
+  const ownedGenerations = () => [...generations.values()].map((row) => ({ ...row }))
+  return { list, bind, ownedGenerations }
 }
 
 export async function listPidNamespace(namespace) {

@@ -279,6 +279,16 @@ test(
       assert.equal(identity.CLAUDE_CONFIG_DIR, config)
       assert.equal(identity.executable, await realpath(executable))
       assert.deepEqual(
+        await api.bind({
+          pid: identity.pid,
+          ppid: child.pid,
+          cwd: workspace,
+          signal: new AbortController().signal,
+        }),
+        identity,
+      )
+      assert.deepEqual(api.ownedGenerations(), [identity])
+      assert.deepEqual(
         (await api.list({ binding: true })).find(({ pid }) => pid === identity.pid),
         identity,
       )
@@ -309,6 +319,7 @@ test(
         (await api.list({ binding: true })).some(({ pid }) => pid === identity.pid),
         false,
       )
+      assert.deepEqual(api.ownedGenerations(), [identity])
     } finally {
       if (child && child.exitCode === null) child.kill('SIGTERM')
       await exited?.catch(() => {})
