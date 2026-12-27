@@ -197,8 +197,9 @@ function validFixture(fixture) {
     ) &&
     a.sessionId === resumed.sessionId &&
     a.sessionId !== b.sessionId &&
-    a.generation < b.generation &&
-    b.generation < resumed.generation &&
+    a.generation === 0 &&
+    b.generation === 2 &&
+    resumed.generation === 3 &&
     a.outputEpoch < b.outputEpoch &&
     b.outputEpoch < resumed.outputEpoch
   )

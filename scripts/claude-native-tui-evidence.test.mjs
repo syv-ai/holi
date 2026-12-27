@@ -726,6 +726,27 @@ test('accepts growing short prefixes only with exact lengths, encoding and diges
   }
 })
 
+for (const generations of [
+  [1, 2, 3],
+  [0, 1, 3],
+  [0, 2, 4],
+  [0, 1, 2],
+]) {
+  test(`rejects consistent but impossible navigation generations ${generations}`, () => {
+    const snapshots = structuredClone(captures)
+    const fixture = structuredClone(fixtureReceipt)
+    for (const [index, stage] of ['first', 'second', 'resumed'].entries()) {
+      const generation = generations[index]
+      snapshots[index].generation = generation
+      snapshots[index].checkpoint.generation = generation
+      fixture.ownership.checkpoints[index].generation = generation
+      fixture.navigation[stage].generation = generation
+    }
+    assert.equal(validateNativeTuiEvidenceSequence(snapshots, fixture).valid, false)
+    for (const snapshot of snapshots) assert.equal(admit(snapshot, fixture).admitted, false)
+  })
+}
+
 test('rejects invalid ordering, stale generations and different resumed sessions', () => {
   for (const receipts of [
     null,
