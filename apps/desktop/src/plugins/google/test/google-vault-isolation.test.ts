@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -267,9 +267,10 @@ describe('Google vault isolation', () => {
     })
     const link = vaults.link.bind(vaults)
     vi.spyOn(vaults, 'link').mockImplementationOnce(async (remote, sub) => {
-      const undo = await link(remote, sub)
-      await mkdir(`${vaultPath}.tmp`)
-      return async () => undo()
+      await link(remote, sub)
+      return async () => {
+        throw new Error('durable link rollback failed')
+      }
     })
     vi.spyOn(tokenStore, 'write').mockImplementation(async (accounts) => {
       if (
@@ -283,7 +284,6 @@ describe('Google vault isolation', () => {
 
     const first = await manager({ fetch: transport })
     await expect((await first.connect('owner/one')).wait()).rejects.toThrow()
-    await rm(`${vaultPath}.tmp`, { recursive: true, force: true })
     expect(await vaults.subFor('owner/one')).not.toBeNull()
     tokenStore = new GoogleTokenStore(join(dir, 'tokens.enc'), syntheticSafeStorage)
     vaults = createVaultAccounts(vaultPath)

@@ -461,7 +461,7 @@ it.each(['approve', 'send'] as const)(
       await writeVaultNote(roots[A], 'A')
     }
     adapters.writeGates.push({
-      fragment: join(userData, 'holis.json.tmp'),
+      fragment: join(userData, '.holis.json.'),
       entered: entered.resolve,
       wait: release.promise,
     })
@@ -515,7 +515,7 @@ it('uses the original host presentation lease and immutable notification navigat
   const release = deferred()
   adapters.cleanupReleases.push(release.resolve)
   adapters.writeGates.push({
-    fragment: join(userData, 'holis.json.tmp'),
+    fragment: join(userData, '.holis.json.'),
     entered: entered.resolve,
     wait: release.promise,
   })

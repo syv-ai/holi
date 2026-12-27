@@ -141,6 +141,14 @@ vi.mock('node:fs/promises', async (original) => {
   }
   return {
     ...fs,
+    open: async (...args: Parameters<typeof fs.open>) => {
+      const handle = await fs.open(...args)
+      if (String(args[0]).includes('.agent-pty-history.json.')) {
+        const write = handle.writeFile.bind(handle)
+        handle.writeFile = (...data) => gated([args[0], ...data], () => write(...data))
+      }
+      return handle
+    },
     writeFile: (...args: Parameters<typeof fs.writeFile>) =>
       gated(args, () => fs.writeFile(...args)),
     rm: (...args: Parameters<typeof fs.rm>) => {
@@ -980,7 +988,9 @@ it('drains retained pty conversation history publication before restarting vault
     ])
     expect(await history()).toEqual(before)
     const hold = f.holdFs(
-      (args) => args[0] === `${historyPath}.tmp` && args[1]!.includes('retained a'),
+      (args) =>
+        args[0]!.startsWith(join(f.userData, '.agent-pty-history.json.')) &&
+        args[1]!.includes('retained a'),
     )
     let stopped = false
     const stopping = f.stop(f.A).then(() => {
@@ -1026,7 +1036,9 @@ it('drains retained pty conversation history publication before restarting vault
     await f.settle(f.B, bFence)
     expect(await history()).toEqual(after)
     expect(native.operations.size).toBe(0)
-    await expect(access(`${historyPath}.tmp`)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(
+      (await readdir(f.userData)).filter((name) => name.startsWith('.agent-pty-history.json.')),
+    ).toEqual([])
   } finally {
     onTestFinished(() => f.dispose())
   }
