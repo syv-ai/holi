@@ -2332,6 +2332,22 @@ const setAdmissionHistory = (evidence, history) => {
 }
 
 for (const scenario of ['navigation', 'cancellation']) {
+  test('checks historical vault remotes at admission for ' + scenario, () => {
+    const evidence = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const owners = evidence.owners ?? evidence.receipts[0].stages[0].owners
+    const write = { id: earlierTerminal, data: 'input' }
+    setAdmissionHistory(evidence, [write])
+    const replay = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
+    for (const owner of owners) {
+      write.remote = owner.remote
+      replay()
+    }
+    for (const remote of ['native-fixture/pi-links', null, [owners[0].remote]]) {
+      write.remote = remote
+      assert.throws(replay, /Missing immutable pre-navigation input history/)
+    }
+  })
+
   test('checks historical session IDs at admission for ' + scenario, () => {
     const evidence = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     const current = (evidence.owners ?? evidence.receipts[0].stages[0].owners)[0].sessionId
