@@ -5,6 +5,7 @@ import {
   fixtureSessionId,
   validFixtureTerminalId,
   validNative,
+  validProcessText,
 } from './native-process-identity.mjs'
 
 const codexNotifyOverrideSha256 = '1bac04b3485b1ea6fd7ab207b12dae6f684aab4fe2c7c0e3289efea63e35720c'
@@ -84,11 +85,10 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
         (request, index) =>
           request?.index === index + 1 &&
           ['user', 'thread_title'].includes(request.source) &&
-          isNonemptyString(request.threadId),
+          validProcessText(request.threadId),
       ) &&
       Number.isSafeInteger(stage.stream.requestIndex) &&
       stage.stream.requestIndex > 0 &&
-      isNonemptyString(stage.stream.threadId) &&
       stage.stream.threadId === stagesForReceipt[0]?.stream?.threadId &&
       stage.requests[stage.stream.requestIndex - 1]?.source === 'user' &&
       stage.requests[stage.stream.requestIndex - 1]?.threadId === stage.stream.threadId &&
