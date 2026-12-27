@@ -369,7 +369,13 @@ parsed=\$(awk '
 }
 port=\${parsed%% *}
 token=\${parsed#* }
-
+reportToken=
+if [ "\${1:-}" = holis ] && [ "\${2:-}" = report ] && [ "\${HOLI_REPORT_TOKEN:-}" ]; then
+  case "$HOLI_REPORT_TOKEN" in
+    *[!0-9a-f]*|'') ;;
+    *) [ "\${#HOLI_REPORT_TOKEN}" -eq 64 ] && reportToken=$HOLI_REPORT_TOKEN ;;
+  esac
+fi
 
 umask 077
 out=\$(mktemp) || { echo "holi: cannot create a private response file." >&2; exit 1; }
@@ -393,8 +399,14 @@ if [ -n "\${HOLI_ANSWER:-}" ]; then
 fi
 
 send() {
-  curl -q --noproxy '*' -sS --config "\$config" -X POST -o "\$out" -w '%{http_code}' \\
-    "http://127.0.0.1:\$port/cli" "\$@"
+  if [ -n "$reportToken" ]; then
+    { cat "\$config"; printf 'header = "x-holi-report-token: %s"\\n' "$reportToken"; } |
+      curl -q --noproxy '*' -sS --config - -X POST -o "\$out" -w '%{http_code}' \\
+        "http://127.0.0.1:\$port/cli" "\$@"
+  else
+    curl -q --noproxy '*' -sS --config "\$config" -X POST -o "\$out" -w '%{http_code}' \\
+      "http://127.0.0.1:\$port/cli" "\$@"
+  fi
 }
 code=\$(send "\$@") || { echo "holi: could not reach the running Holi app." >&2; exit 1; }
 if [ "\$code" = 428 ]; then

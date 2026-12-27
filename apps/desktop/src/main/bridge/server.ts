@@ -23,6 +23,7 @@ export interface Route {
     query: URLSearchParams,
     body: string,
     signal: AbortSignal,
+    reportToken?: string,
   ): Reply | Promise<Reply>
 }
 
@@ -113,6 +114,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     body: string,
     machine: boolean,
     asks: boolean,
+    reportToken?: string,
   ): Promise<Reply> {
     const cli = deps.cli!
     const form = new URLSearchParams(body)
@@ -298,6 +300,11 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
           ...(answered && { answered }),
           inHoliSession: !machine,
           cwd: form.get('cwd'),
+          ...(request.name === 'holis.report' &&
+          reportToken !== undefined &&
+          /^[0-9a-f]{64}$/.test(reportToken)
+            ? { reportToken }
+            : {}),
         },
         remote: targetRemote,
         name: request.name,
@@ -422,7 +429,8 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     return {
       route: {
         body: 'text',
-        handle: (remote, _query, body) => runCli(remote, body, machine, asks),
+        handle: (remote, _query, body, _signal, reportToken) =>
+          runCli(remote, body, machine, asks, reportToken),
       },
     }
   }
@@ -549,7 +557,15 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       void Promise.resolve()
         .then(() => {
           if (!routeIsCurrent(url.pathname, remote, route)) return { status: 404 }
-          return route.route.handle(remote, new URLSearchParams(url.search), body, hungUp.signal)
+          return route.route.handle(
+            remote,
+            new URLSearchParams(url.search),
+            body,
+            hungUp.signal,
+            typeof req.headers['x-holi-report-token'] === 'string'
+              ? req.headers['x-holi-report-token']
+              : undefined,
+          )
         })
         .then((reply) => {
           if (hungUp.signal.aborted) return

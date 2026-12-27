@@ -50,7 +50,10 @@ async function run(
 
 type Called = (name: string, params: Record<string, string>) => Promise<{ text: string }>
 
-function recording(called: Called): Record<string, AnyCapability> {
+function recording(
+  called: Called,
+  caller?: (name: string, value: unknown) => void,
+): Record<string, AnyCapability> {
   const real: Record<string, AnyCapability> = {
     ...vaultCapabilities({
       updateSkills: async () => ({ summary: '', conflicts: null }),
@@ -91,7 +94,10 @@ function recording(called: Called): Record<string, AnyCapability> {
       {
         ...entry,
         params: (raw: unknown) => raw,
-        run: (_ctx, p) => called(name, p),
+        run: (ctx, p) => {
+          caller?.(name, ctx.caller)
+          return called(name, p)
+        },
         cliValue: (result) => result,
         text: (r: { text: string }) => r.text,
       },
@@ -819,6 +825,54 @@ describe('a command whose arguments are positional only', () => {
     expect(resolveArgv(['x', 'call', 'a', '--method=POST'], commands, null)).toMatchObject({
       kind: 'usage',
     })
+  })
+})
+
+describe('report-token transport', () => {
+  const received = vi.fn<(caller: unknown) => void>()
+  const report = cap({
+    doors: ['cli'],
+    cli: { args: ['id', 'text'], summary: 'report' },
+    params: (raw) => raw as Record<string, string>,
+    run: async (ctx) => {
+      received(ctx.caller)
+      return 'ok'
+    },
+    text: (value: string) => value,
+  })
+
+  beforeEach(async () => {
+    await endpoint?.dispose()
+    endpoint = undefined
+    await server.stop()
+    received.mockClear()
+    server = bridge({ 'holis.report': report }, ['holis'])
+    await startBridge()
+  })
+
+  it('passes the report token outside command parameters on POSIX and Windows', async () => {
+    const token = 'a'.repeat(64)
+    const tokenEnv = { ...env, HOLI_REPORT_TOKEN: token }
+    expect(
+      await run(bin, ['holis', 'report', 'proposal', 'done', '--job', 'abcd1234'], tokenEnv),
+    ).toMatchObject({ code: 0 })
+    expect(received).toHaveBeenLastCalledWith(expect.objectContaining({ reportToken: token }))
+    const client = join(dir, 'holi-client.cjs')
+    await writeFile(client, windowsClient(join(dir, 'cli-endpoint.json'), false))
+    expect(
+      await run(
+        process.execPath,
+        [client, 'holis', 'report', 'proposal', 'done', '--job', 'abcd1234'],
+        tokenEnv,
+      ),
+    ).toMatchObject({ code: 0 })
+    expect(received).toHaveBeenLastCalledWith(expect.objectContaining({ reportToken: token }))
+    expect(
+      await run(bin, ['holis', 'report', 'proposal', 'done', '--job', 'abcd1234'], env),
+    ).toMatchObject({ code: 0 })
+    expect(received).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ reportToken: expect.anything() }),
+    )
   })
 })
 

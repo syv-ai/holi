@@ -44,13 +44,14 @@ function input() {
   });
 }
 
-function request(endpoint, fields) {
+function request(endpoint, fields, reportToken) {
   return new Promise((resolve, reject) => {
     const body = new URLSearchParams(fields).toString();
     const req = http.request({
       host: '127.0.0.1', port: endpoint.port, path: '/cli', method: 'POST', agent: false,
       headers: {
         'x-holi-cli-token': endpoint.token,
+        ...(reportToken ? { 'x-holi-report-token': reportToken } : {}),
         'content-type': 'application/x-www-form-urlencoded',
         'content-length': Buffer.byteLength(body),
       },
@@ -79,9 +80,12 @@ function request(endpoint, fields) {
   const job = ownJob || jobPath.slice(jobPath.lastIndexOf('/') + 1);
   if (/^[0-9a-f]{8}$/.test(job) || (ownJob && /^r[0-9a-f]{12}$/.test(job))) fields.push(['job', job]);
   if (process.env.HOLI_ANSWER) fields.push(['answer', process.env.HOLI_ANSWER]);
+  const reportToken = process.argv[2] === 'holis' && process.argv[3] === 'report' && /^[0-9a-f]{64}$/.test(process.env.HOLI_REPORT_TOKEN || '')
+    ? process.env.HOLI_REPORT_TOKEN
+    : undefined;
   let response;
   try {
-    response = await request(endpoint, fields);
+    response = await request(endpoint, fields, reportToken);
   } catch {
     fail('could not reach the running Holi app.');
   }
@@ -89,7 +93,7 @@ function request(endpoint, fields) {
   if (response.status === 428) {
     try {
       contents = await input();
-      response = await request(endpoint, [...fields, ['stdin', contents]]);
+      response = await request(endpoint, [...fields, ['stdin', contents]], reportToken);
     } catch {
       fail('could not reach the running Holi app.');
     }
