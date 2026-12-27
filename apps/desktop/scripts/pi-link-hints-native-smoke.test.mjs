@@ -259,7 +259,7 @@ const interruptionReceipt = (path, theme, contextIndex) => {
     remote: 'native-fixture/pi-links',
     provider: 'pi',
     sessionId: `session-${contextIndex}`,
-    terminalId: `terminal-${contextIndex}`,
+    terminalId: `codex-b051100a-7b6e-4d38-9520-${String(contextIndex).padStart(12, '0')}`,
   }
   const pid = 123 + contextIndex
   const native = { pid, ppid: 1, pgid: pid, start: 'same-second', command: 'pi', alive: true }
@@ -392,6 +392,26 @@ for (const index of [2, 18]) {
       if (value === '�🌍') assert.doesNotThrow(validate)
       else assert.throws(validate)
     }
+  })
+}
+
+for (const terminalId of [
+  'not-a-terminal',
+  'pi-b051100a-7b6e-4d38-9520-123456789abc',
+  'codex-B051100A-7B6E-4D38-9520-123456789ABC',
+  'codex-b051100a-7b6e-1d38-9520-123456789abc',
+  'codex-b051100a-7b6e-4d38-7520-123456789abc',
+]) {
+  test('rejects a consistent but impossible Pi terminal owner: ' + terminalId, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery, escape } = receipts[0]
+    const original = held.owner.terminalId
+    for (const stage of [held, interrupted, recovery]) {
+      stage.owner.terminalId = terminalId
+      for (const write of stage.writes) if (write.id === original) write.id = terminalId
+    }
+    escape.terminalId = terminalId
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
   })
 }
 
