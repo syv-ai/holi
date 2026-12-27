@@ -968,12 +968,15 @@ export async function runProductionAppAcceptance({
       await owned.stopAll()
       drained = owned.size === 0
       if (!drained) throw new Error('owned processes remain after cleanup')
-      if (bannerTarget === 'ended-codex') {
+      if (
+        bannerTarget === 'ended-codex' ||
+        (scenario === 'claude-banner' && receipt.cancellation?.trigger === 'visible-native-banner')
+      ) {
         const cleanup = receipt.interaction?.cleanup
         const terminalId = cleanup?.terminalId
         const stdout = app?.output().stdout
         if (!terminalId || !stdout || stdout.truncated)
-          throw new Error('owned Codex terminal exit evidence is unavailable or truncated')
+          throw new Error('owned terminal exit evidence is unavailable or truncated')
         const exits = stdout.tail
           .split(/\r?\n/u)
           .map((line) => /^\[agent-terminals\] terminal (.+) exited \(code (-?\d+)\)$/u.exec(line))
@@ -984,7 +987,7 @@ export async function runProductionAppAcceptance({
           cleanup.nativeExitAck.exitCode !== Number(exits[0][2]) ||
           cleanup.nativeExitAck.source !== 'owned-main-stdout'
         )
-          throw new Error('owned Codex terminal exit acknowledgement did not survive cleanup')
+          throw new Error('owned terminal exit acknowledgement did not survive cleanup')
       }
     } catch (error) {
       cleanupError ??= error

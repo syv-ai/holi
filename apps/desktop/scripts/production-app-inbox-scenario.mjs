@@ -302,6 +302,9 @@ export async function runProductionInboxScenario({
     return { terminalId: id, exitCode: Number(diagnostics[0][2]), source: 'owned-main-stdout' }
   }
   const stop = async () => {
+    const useMainExit =
+      bannerTarget === 'ended-codex' ||
+      (signal.aborted && result.banner?.clicked === false && native.provider === 'claude')
     const cleanupSignal = AbortSignal.timeout(waitMs)
     const cleanup = createMdxSmokeUi(cleanupSignal)
     const deadline = performance.now() + waitMs
@@ -313,10 +316,9 @@ export async function runProductionInboxScenario({
         const sessions = await cap('sessions')
         const live = findSession(sessions)
         if (!live) {
-          const exited =
-            bannerTarget === 'ended-codex'
-              ? terminalId && observeNativeExit(terminalId)
-              : (await observed()).exits.includes(terminalId)
+          const exited = useMainExit
+            ? terminalId && observeNativeExit(terminalId)
+            : (await observed()).exits.includes(terminalId)
           return sessionId && terminalId && exited ? { stopped: true } : null
         }
         sessionId = live.id
@@ -363,12 +365,11 @@ export async function runProductionInboxScenario({
       assert(stopped?.ok, `Production stop refused: ${stopped?.message ?? 'unknown reason'}`)
     }
     assert(nativeIdentity, 'No native PTY identity was confirmed for drainage')
-    const endedCodex = bannerTarget === 'ended-codex'
     const drained = await waitUntil(
       cleanup,
       'production PTY exit, retired session and terminal, and native process drainage',
       async () => {
-        const event = endedCodex
+        const event = useMainExit
           ? observeNativeExit(terminalId)
           : (await observed()).exits.includes(terminalId)
         const sessions = await cap('sessions')
@@ -382,7 +383,7 @@ export async function runProductionInboxScenario({
           ptyMembers.length === 0
           ? {
               ptyExit: terminalId,
-              ...(endedCodex ? { nativeExitAck: event } : {}),
+              ...(useMainExit ? { nativeExitAck: event } : {}),
               stoppedByCapability: !pending.stopped,
               sessions,
               terminals,
