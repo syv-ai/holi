@@ -548,7 +548,14 @@ final class HoliShellAcceptance: XCTestCase {
                 return cell.buttons[identifier]
             }
             guard attempt < 40, let swipingUp else { break }
-            if swipingUp { app.tables[table].swipeUp() } else { app.tables[table].swipeDown() }
+            let list = app.tables[table]
+            if !app.launchArguments.contains("UICTContentSizeCategoryAccessibilityXXXL") {
+                if swipingUp { list.swipeUp() } else { list.swipeDown() }
+                continue
+            }
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: swipingUp ? 0.8 : 0.2))
+            let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: swipingUp ? 0.2 : 0.8))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         return try XCTUnwrap(nil as XCUIElement?, "No visible notes row: \(identifier)")
     }
