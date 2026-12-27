@@ -152,6 +152,13 @@ function validRequestLedger(fixture, firstPrompt, recovery) {
   )
   return (
     messages.length === 3 &&
+    messages.every(
+      (request) =>
+        (!Object.hasOwn(request, 'method') || request.method === 'POST') &&
+        (!Object.hasOwn(request, 'url') ||
+          (typeof request.url === 'string' &&
+            /^\/v1\/messages(?:\?[^#\s\p{Cc}]*)?$/u.test(request.url))),
+    ) &&
     newestUser(messages[0]) === firstPrompt.text &&
     newestUser(messages[1]) === recovery.text &&
     newestUser(messages[2]) === 'f second native session'

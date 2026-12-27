@@ -58,9 +58,12 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
       { type: 'text', text: 'native session' },
     ]),
   )
-  const valid = [probe, held, recovery, navigation]
+  const valid = [
+    [probe, held, recovery, navigation],
+    [held, recovery, { ...navigation, method: 'POST', url: '/v1/messages?beta=true' }],
+  ]
   for (const requests of [
-    valid,
+    ...valid,
     null,
     [],
     [probe],
@@ -68,7 +71,13 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
     [held, recovery],
     [held, recovery, recovery],
     [held, recovery, request(user('f second native session'), user('wrong'))],
-    [...valid, navigation],
+    [held, recovery, navigation, navigation],
+    [{ ...held, method: 'GET' }, recovery, navigation],
+    [held, { ...recovery, url: '/v1/messages/count_tokens' }, navigation],
+    [held, recovery, { ...navigation, url: '/probe' }],
+    [held, recovery, { ...navigation, method: null }],
+    [held, recovery, { ...navigation, url: ['/v1/messages'] }],
+    [held, recovery, { ...navigation, url: '/v1/messages?beta=true#fragment' }],
     [recovery, held, navigation],
     [held, request(user('f native recovery'), user('native recovery')), navigation],
     [held, { url: '/v1/messages?beta=true', body: { messages: null } }, recovery, navigation],
@@ -79,8 +88,11 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
   ]) {
     const fixture = { ...fixtureReceipt, requests }
     for (const capture of captures)
-      assert.equal(admit(capture, fixture).admitted, requests === valid)
-    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, requests === valid)
+      assert.equal(admit(capture, fixture).admitted, valid.includes(requests))
+    assert.equal(
+      validateNativeTuiEvidenceSequence(captures, fixture).valid,
+      valid.includes(requests),
+    )
   }
 })
 
