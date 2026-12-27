@@ -8,6 +8,7 @@ import {
   discoverHostHintTargets,
   activateHostHint,
   captureHostHintAdapters,
+  vimCodeEditingAtom,
 } from '@/plugin-api'
 import { agentSessionsAtom, agentTerminalsAtom } from '../renderer/state/sessions'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -104,6 +105,41 @@ afterEach(() => {
   fixture.linkProvider = null
   vi.unstubAllGlobals()
   delete (document as Partial<Document>).elementFromPoint
+})
+
+test('Vim exposes an explicit agent hint action that requests only its terminal adapter', async () => {
+  vi.stubGlobal('holi', { plugin: { send: fixture.send } })
+  const store = createStore()
+  store.set(sessionAtom, { login: 'fixture-person' })
+  store.set(activeRemoteAtom, 'fixture/hints-action')
+  store.set(vimCodeEditingAtom, true)
+  store.set(agentSessionsAtom, [
+    { id: 'hint-action-session', name: 'Fixture', provider: 'pi', state: 'idle' },
+  ])
+  store.set(agentTerminalsAtom, [
+    { id: 'hint-action-terminal', launchedFor: 'hint-action-session', title: '' },
+  ])
+  const requests: Event[] = []
+  const capture = (event: Event) => requests.push(event)
+  window.addEventListener('holi:vim-host-hints', capture)
+  const ui = render(
+    <Provider store={store}>
+      <SessionTerminal
+        terminalId="hint-action-terminal"
+        sessionId="hint-action-session"
+        provider="pi"
+        visible
+      />
+    </Provider>,
+  )
+  await waitFor(() => expect(fixture.terminals).toHaveLength(1))
+  const action = ui.getByRole('button', { name: 'Show agent hints' })
+  await act(async () => action.click())
+  expect(requests).toHaveLength(1)
+  expect((requests[0] as CustomEvent).detail.scoped).toBe(true)
+  expect((requests[0] as CustomEvent).detail.adapter).toBeDefined()
+  window.removeEventListener('holi:vim-host-hints', capture)
+  ui.unmount()
 })
 
 test('native OSC 8 HTTP links activate through the external browser helper', async () => {
