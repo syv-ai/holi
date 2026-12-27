@@ -38,6 +38,39 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+test('a request ledger binds the first two message requests to the recorded prompts', () => {
+  const request = (...messages) => ({ body: { messages } })
+  const user = (content) => ({ role: 'user', content })
+  const probe = { method: 'GET', url: '/probe', status: 404 }
+  const held = request(user('f held-open cancellation'))
+  const recovery = request(
+    user('f held-open cancellation'),
+    user([
+      { type: 'text', text: '<system-reminder>context</system-reminder>' },
+      { type: 'text', text: '[Request interrupted by user]' },
+      { type: 'text', text: 'f native ' },
+      { type: 'text', text: 'recovery' },
+    ]),
+  )
+  const valid = [probe, held, recovery, request(user('navigation'))]
+  for (const requests of [
+    valid,
+    null,
+    [],
+    [probe],
+    [held],
+    [recovery, held],
+    [held, request(user('f native recovery'), user('native recovery'))],
+    [held, request(user([null]))],
+    [held, { body: { messages: {} } }, recovery],
+  ]) {
+    const fixture = { ...fixtureReceipt, requests }
+    for (const capture of captures)
+      assert.equal(admit(capture, fixture).admitted, requests === valid)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, requests === valid)
+  }
+})
+
 test('reported consent must approve the native API key', () => {
   const approved = { kind: 'native-api-key-consent', approved: true }
   for (const [decisionNeeded, valid] of [
