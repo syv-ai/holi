@@ -419,6 +419,21 @@ const interruptionMatrix = () => {
   return [last, first, third, second]
 }
 
+for (const stageName of ['held', 'interrupted', 'recovery']) {
+  test('requires exact Pi interruption write fields from ' + stageName, () => {
+    const receipts = JSON.parse(JSON.stringify(interruptionMatrix())).reverse()
+    const index = receipts[0][stageName].writes.length - 1
+    const { id, data } = receipts[0][stageName].writes[index]
+    const snapshots = receipts
+      .flatMap(({ held, interrupted, recovery }) => [held, interrupted, recovery])
+      .filter((stage) => stage.writes.length > index)
+    for (const stage of snapshots) stage.writes[index] = { data, id }
+    assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+    for (const stage of snapshots) stage.writes[index].applied = false
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
 test('rejects a non-fixture URL repeated throughout Pi interruption history', () => {
   const receipts = interruptionMatrix()
   for (const { held, interrupted, recovery } of receipts)

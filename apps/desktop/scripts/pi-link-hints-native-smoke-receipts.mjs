@@ -48,6 +48,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       writes.every(
         (write) =>
           validFixtureTerminalId(write?.id) &&
+          Object.keys(write).length === 2 &&
+          Object.hasOwn(write, 'id') &&
+          Object.hasOwn(write, 'data') &&
           typeof write.data === 'string' &&
           write.data.length <= 65536,
       )
