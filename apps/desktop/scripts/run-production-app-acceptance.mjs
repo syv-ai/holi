@@ -397,6 +397,7 @@ export async function runProductionAppAcceptance({
   const completion = ['claude-print-job', 'claude-background-banner'].includes(scenario)
     ? {
         provider: 'claude',
+        background: scenario === 'claude-background-banner',
         hold: true,
         turns: [
           {

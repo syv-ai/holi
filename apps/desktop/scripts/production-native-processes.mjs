@@ -65,6 +65,7 @@ export async function listNativeProcesses(
       if (config && identity[configVariable] !== config) return null
       identity.networkNamespace = await readlink(`${directory}/ns/net`)
       identity.stdin = await readlink(`${directory}/fd/0`)
+      if (configVariable === 'CLAUDE_CONFIG_DIR') identity.command = command[0]
       identity.args = command.slice(1)
       const sessionIndex = identity.args.indexOf('--session-id')
       identity.conversation = sessionIndex >= 0 ? identity.args[sessionIndex + 1] : undefined
@@ -85,10 +86,10 @@ export async function listClaudeProcesses({ executable, config, cwd }, { binding
 
 function claudeProcessRole(row) {
   const args = row.args ?? []
-  const text = args.join(' ')
-  if (/daemon|supervisor/i.test(text)) return 'supervisor'
-  if (/attach/i.test(text)) return 'attach'
-  if (/spare/i.test(text)) return 'spare'
+  const text = [row.command, ...args].join(' ')
+  if (/(?:^| )attach /.test(text)) return 'attach'
+  if (/bg-spare|bg-pty-host/.test(text)) return 'spare'
+  if (/(?:^| )(?:daemon|supervisor)(?: |$)/.test(text)) return 'supervisor'
   if (/worker|agent/i.test(text) || row.stdin?.startsWith('/dev/pts/')) return 'worker'
   if (row.sid === row.pid && row.group === row.pid) return 'supervisor'
   return 'other'
@@ -172,7 +173,8 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
       (row) =>
         row.CLAUDE_CONFIG_DIR === expectedConfig &&
         row.executable === ownedExecutable &&
-        row.cwd?.startsWith(`${ownedRoot}/`) &&
+        (row.cwd?.startsWith(`${ownedRoot}/`) ||
+          (row.cwd === '/' && ['supervisor', 'spare'].includes(claudeProcessRole(row)))) &&
         row.networkNamespace === awaitNetworkNamespace,
     )
     for (const row of owned) generations.set(generationKey(row), { ...row })
@@ -196,7 +198,8 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
         if (
           current.CLAUDE_CONFIG_DIR !== expectedConfig ||
           current.executable !== ownedExecutable ||
-          !current.cwd?.startsWith(`${ownedRoot}/`)
+          current.cwd !== row.cwd ||
+          current.networkNamespace !== awaitNetworkNamespace
         )
           continue
         try {

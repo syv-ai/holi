@@ -852,6 +852,17 @@ describe('agent sessions', () => {
     expect(t.opened[1]?.attach).toBe('aaaaaaaa')
   })
 
+  it('rejects a removed Claude target without allocating a terminal from a stale listing', async () => {
+    const t = setup([row('aaaaaaaa')])
+    await t.attach()
+    t.cli.list.mockResolvedValueOnce('[]')
+    await expect(t.sessions.open({ attach: 'aaaaaaaa' }, () => true)).resolves.toMatchObject({
+      ok: false,
+      message: expect.stringContaining('unavailable'),
+    })
+    expect(t.opened).toEqual([])
+  })
+
   it('does not treat a failed Claude listing as proof that an attachment is absent', async () => {
     const t = setup([row('aaaaaaaa')])
     await t.attach()

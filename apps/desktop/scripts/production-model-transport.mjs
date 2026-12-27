@@ -508,7 +508,16 @@ export async function prepareProductionModelTransport({
                   item.content.every(
                     (block) => block && block.type === 'text' && typeof block.text === 'string',
                   ))) &&
-              textOf(item.content) === expectedText[index],
+              (claude && completion.background === true && Array.isArray(item.content)
+                ? item.content.at(-1)?.text === expectedText[index] &&
+                  item.content
+                    .slice(0, -1)
+                    .every(
+                      (block) =>
+                        block.text.trim().startsWith('<system-reminder>') &&
+                        block.text.trim().endsWith('</system-reminder>'),
+                    )
+                : textOf(item.content) === expectedText[index]),
           )
         if (!valid) {
           entry.generation = 'refused'

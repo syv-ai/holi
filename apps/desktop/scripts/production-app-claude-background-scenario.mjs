@@ -97,13 +97,17 @@ export async function runProductionClaudeBackgroundScenario(options) {
   const bindProcesses = processes
   const sessions = () => cap('sessions')
   const nativeListing = async () => {
-    const listed = await run(native.executable, ['agents', '--json', '--all'], {
-      cwd: alpha.clone,
-      env: { ...profile.env, ...native.fixtureEnv, CLAUDE_CONFIG_DIR: native.config },
-      signal,
-      timeoutMs: 10_000,
-      label: 'native Claude supervisor listing',
-    })
+    const listed = await run(
+      policyExecutable,
+      [String(native.port), native.executable, 'agents', '--json', '--all'],
+      {
+        cwd: alpha.clone,
+        env: { ...profile.env, ...native.fixtureEnv, CLAUDE_CONFIG_DIR: native.config },
+        signal,
+        timeoutMs: 10_000,
+        label: 'native Claude supervisor listing',
+      },
+    )
     if (listed.status !== 0) throw new Error('Claude supervisor listing failed')
     let rows
     try {
@@ -174,6 +178,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
         `document.hasFocus() && [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim()==="alpha")`,
       ),
     )
+    await capture('ready')
     const title = `Claude lifecycle ${randomUUID()}`
     const started = await cap('launch', {
       provider: 'claude',
@@ -194,6 +199,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
     result.background.conversation = listed.match.sessionId
     result.background.nativeListing = listed.rows
     if (listed.match.pid) jobWorkerPids.add(listed.match.pid)
+    result.background.discovery = await native.processBinding.list({ binding: true })
     await wait('held local Claude generation', () => native.pendingCompletionCount === 1)
     await native.releaseNextCompletion()
     await wait(
@@ -246,6 +252,12 @@ export async function runProductionClaudeBackgroundScenario(options) {
         `document.hasFocus() && [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim()==="beta")`,
       ),
     )
+    const betaDisplayed = async () =>
+      assert(
+        await evaluate(
+          `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim()==="beta")`,
+        ),
+      )
     const bannerTitle = `Banner ${randomUUID()}`
     const interaction = await desktop.interaction({
       title: bannerTitle,
@@ -280,6 +292,13 @@ export async function runProductionClaudeBackgroundScenario(options) {
         return notified.stdout.trim()
       },
       onVisible: async () => {
+        await betaDisplayed()
+        const original = (await cap('inbox')).entries.filter(
+          (entry) => entry.title === bannerTitle && entry.session === sessionId,
+        )
+        assert.equal(original.length, 1)
+        assert(original[0].id)
+        result.background.noticeId = original[0].id
         await capture(`banner-visible-beta-${bannerTarget}`)
         await onBannerVisible?.({ jobId: sessionId, target: bannerTarget })
         signal.throwIfAborted()
@@ -305,13 +324,17 @@ export async function runProductionClaudeBackgroundScenario(options) {
           )
         })
         if (bannerTarget === 'removed-claude') {
-          const removed = await run(native.executable, ['rm', sessionId], {
-            cwd: alpha.clone,
-            env: { ...profile.env, ...native.fixtureEnv, CLAUDE_CONFIG_DIR: native.config },
-            signal,
-            timeoutMs: 10_000,
-            label: 'native Claude supervisor removal',
-          })
+          const removed = await run(
+            policyExecutable,
+            [String(native.port), native.executable, 'rm', sessionId],
+            {
+              cwd: alpha.clone,
+              env: { ...profile.env, ...native.fixtureEnv, CLAUDE_CONFIG_DIR: native.config },
+              signal,
+              timeoutMs: 10_000,
+              label: 'native Claude supervisor removal',
+            },
+          )
           if (removed.status !== 0) throw new Error('Claude supervisor removal failed')
           const afterRemoval = await nativeListing()
           if (afterRemoval.some(({ id }) => id === sessionId))
@@ -320,6 +343,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
           result.background.removedListing = afterRemoval
           result.background.removalProcessBaseline = await processes()
         }
+        await betaDisplayed()
       },
       verifyOpened: async () => {
         await wait('alpha selected by native click', () =>
@@ -331,11 +355,12 @@ export async function runProductionClaudeBackgroundScenario(options) {
           (entry) => entry.title === bannerTitle && entry.session === sessionId,
         )
         assert.equal(entries.length, 1)
+        assert.equal(entries[0].id, result.background.noticeId)
         result.background.notice = entries[0]
         if (bannerTarget === 'removed-claude') {
           const unavailable = await wait('removed Claude job unavailable notice', () =>
             evaluate(
-              `[...document.querySelectorAll('[data-sonner-toast]')].find(e=>e.checkVisibility() && /unavailable|could not open|could not open agent session|not found/i.test(e.innerText))?.innerText`,
+              `[...document.querySelectorAll('[data-sonner-toast]')].find(e=>e.checkVisibility() && e.innerText.includes("Claude Code session ${sessionId} is unavailable."))?.innerText`,
             ),
           )
           assert.deepEqual(await cap('terminals'), alphaTerminalBaseline)
@@ -418,8 +443,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
     result.background.banner = interaction
     if (bannerTarget === 'removed-claude') {
       const rows = await nativeListing()
-      if (rows.some(({ id }) => id === sessionId))
-        throw new Error('Removed Claude job remained in the native supervisor listing')
+      assert.deepEqual(rows, [])
     }
   } catch (error) {
     primaryError = error
