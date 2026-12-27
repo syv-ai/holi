@@ -144,6 +144,8 @@ export function newestUser(request) {
   return text
 }
 
+const secondSessionPrompt = 'f second native session'
+
 function validRequestLedger(fixture, firstPrompt, recovery) {
   if (!Object.hasOwn(fixture, 'requests')) return true
   if (!Array.isArray(fixture.requests) || fixture.requests.length > maximumModelRequests)
@@ -181,7 +183,7 @@ function validRequestLedger(fixture, firstPrompt, recovery) {
     ) &&
     newestUser(messages[0]) === firstPrompt.text &&
     newestUser(messages[1]) === recovery.text &&
-    newestUser(messages[2]) === 'f second native session'
+    newestUser(messages[2]) === secondSessionPrompt
   )
 }
 
@@ -202,8 +204,9 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
   const { inputs, output } = fixture
   if (!Array.isArray(inputs)) return false
   const [first, second, resumed] = fixture.ownership.checkpoints
+  let promptTyped = false
   let resumeTyped = false
-  let resumeSubmitted = false
+  let pendingSubmit
   let clearAllowed = true
   let awaitingClearSubmit = false
   let previousOffset = 0
@@ -246,35 +249,36 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
       clearAllowed = false
       continue
     }
-    if (
-      ['type-second-session-prompt', 'submit-second-session-prompt', 'type-native-resume'].includes(
-        input.action,
-      )
-    )
-      clearAllowed = false
-    if (input.action === 'type-native-resume') {
+    if (pendingSubmit) {
       if (
-        resumeTyped ||
-        index !== requiredInputs.length ||
-        input.outputOffset < second.outputEpoch ||
-        !isDeepStrictEqual(input.bytes, [...Buffer.from('/resume ' + first.sessionId)])
-      )
-        return false
-      resumeTyped = true
-      continue
-    }
-    if (input.action === 'submit-native-resume') {
-      if (
-        !resumeTyped ||
-        resumeSubmitted ||
+        input.action !== pendingSubmit ||
         input.outputOffset > resumed.outputEpoch ||
         !isDeepStrictEqual(input.bytes, [13])
       )
         return false
-      resumeSubmitted = true
+      pendingSubmit = undefined
       continue
     }
-    if (resumeTyped && !resumeSubmitted) return false
+    const prompt = input.action === 'type-second-session-prompt'
+    if (prompt || input.action === 'type-native-resume') {
+      if (
+        resumeTyped ||
+        (prompt && promptTyped) ||
+        index !== requiredInputs.length ||
+        input.outputOffset < second.outputEpoch ||
+        !isDeepStrictEqual(input.bytes, [
+          ...Buffer.from(prompt ? secondSessionPrompt : '/resume ' + first.sessionId),
+        ])
+      )
+        return false
+      clearAllowed = false
+      if (prompt) promptTyped = true
+      else resumeTyped = true
+      pendingSubmit = prompt ? 'submit-second-session-prompt' : 'submit-native-resume'
+      continue
+    }
+    if (input.action === 'submit-second-session-prompt' || input.action === 'submit-native-resume')
+      return false
     if (!requiredInputs.some(({ action }) => action === input.action)) {
       if (index && index < requiredInputs.length) return false
       continue
@@ -295,7 +299,7 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
     if (input.action === 'submit-recovery-prompt' && input.outputOffset > recovery.outputOffset)
       return false
   }
-  return !awaitingClearSubmit && index === requiredInputs.length && resumeTyped === resumeSubmitted
+  return !awaitingClearSubmit && index === requiredInputs.length && !pendingSubmit
 }
 
 function validFixture(fixture) {
