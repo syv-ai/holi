@@ -141,8 +141,25 @@ function inlineImagesInParagraphs(node: JSONContent) {
   }
 }
 
+function splitHeadingImages(source: string) {
+  let offset = 0
+  const replacements: Array<{ from: number; to: number; value: string }> = []
+  for (const token of sourceMarkdown.lexer(source)) {
+    const from = offset
+    offset += token.raw.length
+    if (token.type !== 'heading') continue
+    const image = token.tokens?.find((part) => part.type === 'image')
+    if (image?.type !== 'image') continue
+    const heading = token.raw.replace(image.raw, '').trimEnd()
+    replacements.push({ from, to: offset, value: `${heading}\n\n${image.raw}` })
+  }
+  for (const replacement of replacements.reverse())
+    source = source.slice(0, replacement.from) + replacement.value + source.slice(replacement.to)
+  return source
+}
+
 function withDocumentFigures(manager: { parse: (source: string) => any }, source: string) {
-  source = source.replace(/\r\n?/g, '\n')
+  source = splitHeadingImages(source.replace(/\r\n?/g, '\n'))
   const protectedRanges = protectedMarkdownRanges(source)
   const codeFrames = readMarkdownCodeCaptions(source).filter(
     (frame) =>
@@ -398,6 +415,19 @@ export const DocumentMarkdown = Markdown.extend({
     manager.parse = (source) => {
       const parsed = parseDocument(source)
       inlineImagesInParagraphs(parsed)
+      const linkedImages = [...source.matchAll(/\[(!\[[^\]]*\]\([^)]*\))\]\(([^)]+)\)/g)]
+      for (const match of linkedImages) {
+        const imageSource = /\]\(([^)]+)\)/.exec(match[1]!)?.[1]
+        if (!imageSource) continue
+        const findImage = (node: any): boolean => {
+          if (node.type === 'inlineDocumentImage' && node.attrs?.src === imageSource) {
+            node.attrs.sourceMarkdownLinkHref = match[2]
+            return true
+          }
+          return (node.content ?? []).some(findImage)
+        }
+        findImage(parsed)
+      }
       return parsed
     }
     if (typeof initial !== 'string') return
