@@ -1,5 +1,7 @@
 import { createServer as createHttpServer } from 'node:http'
 
+export const maximumModelRequests = 8
+
 function anthropicEvent(response, event, data) {
   response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }
@@ -32,7 +34,7 @@ export function startModelServer({
         return
       }
       requestCount += 1
-      if (requestCount > 8) throw new Error('Model request count exceeded')
+      if (requestCount > maximumModelRequests) throw new Error('Model request count exceeded')
       const chunks = []
       for await (const chunk of request) {
         requestBytes += chunk.length
