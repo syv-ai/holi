@@ -230,12 +230,21 @@ function assertWritable(topic: string | undefined): void {
   )
 }
 
+export interface HoliFileIssue {
+  path: string
+  message: string
+  next?: string
+}
+
 export interface HoliFiles {
   soul: string
   soulHash: string
+  soulIssue?: HoliFileIssue
   memory: string
   memoryHash: string
+  memoryIssue?: HoliFileIssue
   topics: string[]
+  topicsIssue?: HoliFileIssue
 }
 
 export function holiMemory(files: HoliFileAccess = diskFiles) {
@@ -612,12 +621,53 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
   }
 
   async function readFiles(root: string, dir: string): Promise<HoliFiles> {
-    const [soul, memory, topics] = await Promise.all([
-      readText(root, `${dir}/${SOUL_FILE}`),
-      readText(root, `${dir}/${MEMORY_FILE}`),
-      memoryTopics(root, dir),
+    const read = async (path: string) => {
+      try {
+        return { text: await readText(root, path) }
+      } catch (error) {
+        if (!(error instanceof HoliFileFault)) throw error
+        return {
+          text: null,
+          issue: {
+            path: error.path,
+            message: error.message,
+            ...(error.next === undefined ? {} : { next: error.next }),
+          },
+        }
+      }
+    }
+    const [soul, memory, topics]: [
+      { text: string | null; issue?: HoliFileIssue },
+      { text: string | null; issue?: HoliFileIssue },
+      { names: string[]; issue?: HoliFileIssue },
+    ] = await Promise.all([
+      read(`${dir}/${SOUL_FILE}`),
+      read(`${dir}/${MEMORY_FILE}`),
+      memoryTopics(root, dir).then(
+        (names) => ({ names }),
+        (error: unknown) => {
+          if (!(error instanceof HoliFileFault)) throw error
+          return {
+            names: [],
+            issue: {
+              path: error.path,
+              message: error.message,
+              ...(error.next === undefined ? {} : { next: error.next }),
+            },
+          }
+        },
+      ),
     ])
-    return { soul, soulHash: hashOf(soul), memory, memoryHash: hashOf(memory), topics }
+    return {
+      soul: soul.text ?? '',
+      soulHash: soul.text === null ? '' : hashOf(soul.text),
+      ...(soul.issue === undefined ? {} : { soulIssue: soul.issue }),
+      memory: memory.text ?? '',
+      memoryHash: memory.text === null ? '' : hashOf(memory.text),
+      ...(memory.issue === undefined ? {} : { memoryIssue: memory.issue }),
+      topics: topics.names,
+      ...(topics.issue === undefined ? {} : { topicsIssue: topics.issue }),
+    }
   }
 
   function saveFile(
