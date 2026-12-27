@@ -41,8 +41,7 @@ export async function runProductionAppCompetingInboxScenario({
       await waitUi.untilDeadline(() => waitUi.delay(100, deadline), deadline, label)
     }
   }
-  const click = async (selector, text) => {
-    const deadline = performance.now() + waitMs
+  const click = async (selector, text, deadline = performance.now() + waitMs) => {
     const query =
       selector.startsWith('li[data-inbox-entry]') || selector === '[role="menuitem"]'
         ? { selector, title: text }
@@ -77,8 +76,22 @@ export async function runProductionAppCompetingInboxScenario({
       ),
     )
   const switchVault = async (from, to) => {
-    await click('button[aria-label="Switch vault"]', from)
-    await click('[role="menuitem"]', to)
+    const trigger = 'button[aria-label="Switch vault"]'
+    const deadline = performance.now() + waitMs
+    await selected(from)
+    await wait(
+      'vault menu open',
+      async () => {
+        const expanded = () =>
+          evaluate(`document.querySelector('${trigger}')?.getAttribute('aria-expanded')`)
+        if ((await expanded()) === 'false') await click(trigger, from, deadline)
+        await ui.settledPaint(page, deadline)
+        return (await expanded()) === 'true'
+      },
+      ui,
+      deadline,
+    )
+    await click('[role="menuitem"]', to, deadline)
     await selected(to)
   }
   const switchInbox = async (remote, name) => {
