@@ -169,6 +169,17 @@ describe('a date a fact holds until', () => {
 describe('the line revise and forget change', () => {
   const struck = '- ~~2026-10-01 · Prices in DKK~~ · superseded 2026-10-02'
 
+  it('keeps expired CRLF history out of the prompt after revision', () => {
+    const text = supersedeMemoryEntry(
+      '- 2026-10-01 · Temporary · until 2026-10-03  \r\nOther\r\n',
+      'Temporary',
+      memoryEntry('Permanent', '2026-10-04'),
+      '2026-10-04',
+      true,
+    )
+    expect(loadedMemory(text, '2026-10-04').text).toBe('- 2026-10-04 · Permanent\nOther\n')
+  })
+
   it('keeps expiry on a superseded line and does not load it after expiry', () => {
     const old = memoryEntry('Temporary fact', '2026-10-01', '2026-10-03')
     const text = supersedeMemoryEntry(
@@ -176,8 +187,13 @@ describe('the line revise and forget change', () => {
       'Temporary fact',
       memoryEntry('Replacement fact', '2026-10-04'),
       '2026-10-04',
+      true,
     )
-    expect(memoryLines(text)[0]).toMatchObject({ until: '2026-10-03', struck: true })
+    expect(memoryLines(text)[0]).toMatchObject({
+      text: 'Temporary fact',
+      until: '2026-10-03',
+      struck: true,
+    })
     expect(memoryLines(text)[1]).not.toHaveProperty('until')
     expect(loadedMemory(text, '2026-10-04').text).not.toContain('Temporary fact')
     expect(loadedMemory(text, '2026-10-04').text).toContain('Replacement fact')
@@ -216,7 +232,7 @@ describe('the line revise and forget change', () => {
           'Deploys',
           memoryEntry('Deploys paused', '2026-10-04'),
           '2026-10-04',
-          null,
+          true,
         ),
       )[1],
     ).not.toHaveProperty('until')

@@ -267,6 +267,7 @@ export function holisVault(remote: string, store: PluginStore): () => void {
     offProvider()
     offRemote()
     invalidate()
+    if (store.get(approvalRequestAtom)?.remote === remote) store.set(pendingApprovalAtom, null)
     store.set(holisAtom, [])
     store.set(holisLoadedAtom, 'loading')
   }
@@ -281,13 +282,17 @@ export const failed = (err: unknown): { ok: false; message: string } => ({
   message: err instanceof Error ? err.message : String(err),
 })
 
-const approvalRequestAtom = atom<{ holi: HoliSummary; path?: string } | null>(null)
+const approvalRequestAtom = atom<{
+  remote: string | null
+  holi: HoliSummary
+  path?: string
+} | null>(null)
 const approvalRequestVersionAtom = atom(0)
 
 export const pendingApprovalAtom = atom(
   (get) => {
     const pending = get(approvalRequestAtom)
-    if (pending === null) return null
+    if (pending === null || pending.remote !== get(activeRemoteAtom)) return null
     const current = get(holisAtom).find((h) => h.id === pending.holi.id)
     if (current === undefined) return pending
     return {
@@ -299,9 +304,12 @@ export const pendingApprovalAtom = atom(
       },
     }
   },
-  (_get, set, pending: { holi: HoliSummary; path?: string } | null) => {
+  (get, set, pending: { holi: HoliSummary; path?: string } | null) => {
     set(approvalRequestVersionAtom, (version) => version + 1)
-    set(approvalRequestAtom, pending)
+    set(
+      approvalRequestAtom,
+      pending === null ? null : { ...pending, remote: get(activeRemoteAtom) },
+    )
   },
 )
 

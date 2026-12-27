@@ -216,6 +216,8 @@ test.each(['same vault', 'another vault and back'] as const)(
       await store.set(loadVaultSettingsAtom, { force: true })
       cleanups.push(holisRenderer.vault!('o/vault', store))
       await store.set(loadHolisAtom)
+      expect(store.get(pendingApprovalAtom)).toBeNull()
+      store.set(pendingApprovalAtom, { holi: store.get(holisAtom)[0]! })
     })
     notices(false)
     await act(async () => {

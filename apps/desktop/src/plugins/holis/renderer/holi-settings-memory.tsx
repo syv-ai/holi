@@ -35,10 +35,11 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
   if (error && !typing) return <ReadError retry={retry} />
   const words = memoryWords(holi.agentRun)
   const lines = memoryLines(files.memory)
-  const count = files.memory.trim() === '' ? 0 : files.memory.trimEnd().split('\n').length
-  const bytes = new TextEncoder().encode(files.memory).length
-  const overBudget = count > MEMORY_MAX_LINES || bytes > MEMORY_MAX_BYTES
-  const dropped = loadedMemory(files.memory, memoryDate()).dropped
+  const today = memoryDate()
+  const { text: loaded, dropped } = loadedMemory(files.memory, today)
+  const count = loaded === '' ? 0 : loaded.split('\n').length - 1
+  const bytes = new TextEncoder().encode(loaded).length
+  const overBudget = dropped > 0
 
   const write = (next: string, expected = files.memoryHash) => {
     if (remote === null) return Promise.resolve(false)

@@ -89,6 +89,21 @@ describe('activity log', () => {
 })
 
 describe('scrubSecrets', () => {
+  it('does not expose a credential suffix or erase a boundary before detection', () => {
+    const prefix = 'ghp_' + 'a'.repeat(19)
+    const tail = 'fghijklmnopqrstuv'
+    for (const text of [prefix + '\u200b' + tail, 'key\x1b[31m' + prefix + tail + '\x1b[0m'])
+      expect(scrubSecrets(text)).not.toContain(tail)
+  })
+  it('masks credentials even with formatting adjacent to or within the value', () => {
+    const token = 'ghp_' + 'a'.repeat(36)
+    for (const text of [
+      'key\u200b' + token,
+      '\x1b[31m' + token + '\x1b[0m',
+      token.slice(0, 8) + '\u200b' + token.slice(8),
+    ])
+      expect(scrubSecrets(text)).toContain('***')
+  })
   it.each([
     [
       'https://x-access-token:ghs_1234567890abcdefghij@github.com/o/r',

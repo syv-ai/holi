@@ -142,6 +142,15 @@ test('a refused send says why', async () => {
   expect(await screen.findByText('It is busy.')).toBeVisible()
 })
 
+test('switching vaults before approval cannot approve the next vault’s Holi', async () => {
+  const store = setup()
+  store.set(pendingApprovalAtom, { holi: holi({ id: 'proposal', status: 'new' }) })
+  store.set(activeRemoteAtom, 'o/other')
+  await store.set(approvePendingAtom)
+  expect(approve).not.toHaveBeenCalled()
+  expect(store.get(pendingApprovalAtom)).toBeNull()
+})
+
 test('an approval does not dispatch after its request is replaced', async () => {
   let finishApproval!: (value: HoliSummary) => void
   approve.mockImplementationOnce(
@@ -192,6 +201,8 @@ test('an approval does not dispatch into a different active vault', async () => 
   finishApproval(holi({ id: 'proposal', status: 'approved' }))
   await result
   expect(send).not.toHaveBeenCalled()
+  expect(store.get(pendingApprovalAtom)).toBeNull()
+  store.set(activeRemoteAtom, 'o/vault')
   expect(store.get(pendingApprovalAtom)?.holi.id).toBe('proposal')
 })
 

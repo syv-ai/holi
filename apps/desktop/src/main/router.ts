@@ -2086,7 +2086,10 @@ export function createRouter(deps: RouterDeps) {
           if (err instanceof CapabilityError) {
             throw new TRPCError({
               code: trpcCodeOf(err.code),
-              message: err.message,
+              message:
+                err.next && !err.message.includes(err.next)
+                  ? err.message + '\n' + err.next
+                  : err.message,
             })
           }
           throw err

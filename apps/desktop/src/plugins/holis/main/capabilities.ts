@@ -325,7 +325,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       cli: {
         args: ['holi', 'find', 'fact'],
         summary: 'replace a remembered fact; keep its --until date unless changed or cleared',
-        values: ['until'],
+        values: ['until', 'topic'],
         flags: ['clear-until'],
         job: 'job',
       },

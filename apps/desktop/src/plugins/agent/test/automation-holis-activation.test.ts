@@ -51,9 +51,13 @@ describe('automation and Holi activation contexts', () => {
     expect(a.id).toBe(b.id)
     expect(a.fingerprint).toBe(b.fingerprint)
 
-    await expect(call(A, 'holis.send', { holi: a.id, path: 'note.md' })).rejects.toThrow()
+    await expect(call(A, 'holis.send', { holi: a.id, path: 'note.md' })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
     await call(A, 'holis.approve', { holi: a.id, fingerprint: a.fingerprint })
-    await expect(call(B, 'holis.send', { holi: b.id, path: 'note.md' })).rejects.toThrow()
+    await expect(call(B, 'holis.send', { holi: b.id, path: 'note.md' })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
     await call(B, 'holis.approve', { holi: b.id, fingerprint: b.fingerprint })
 
     const adapters = await import('./activation-fixture').then(({ adapters }) => adapters)

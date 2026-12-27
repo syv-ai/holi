@@ -137,18 +137,26 @@ describe('Holi files', () => {
   })
 
   it('refuses any key that would choose how Claude Code asks: its prompts stay', () => {
-    for (const fm of ['permissions: auto', 'permission-mode: bypassPermissions']) {
-      expect(error(`${fm}\ninstructions: x\n`)).toContain("Claude Code's own prompts")
+    for (const fm of [
+      'permissions: auto',
+      'permission-mode: bypassPermissions',
+      ...['bypass', 'skip', 'danger', 'dontask', 'yolo'].map((key) => key + ': true'),
+    ]) {
+      expect(error(`${fm}\ninstructions: x\n`)).toContain(fm.split(':')[0])
     }
   })
 
   it('refuses a rule that lets a run write anywhere', () => {
-    for (const rule of ['Edit', 'Write', 'Edit(**)', 'Edit(*)', 'Edit(**/*)']) {
+    for (const rule of ['Edit', 'Write', 'MultiEdit', 'Edit(**)', 'Edit(*)', 'Edit(**/*)']) {
       expect(error(`allow: ['${rule}']\ninstructions: x\n`)).toEqual(expect.any(String))
     }
     expect(def(`allow: ['Edit(**/task.*.md)']\ninstructions: x\n`).allow).toEqual([
       'Edit(**/task.*.md)',
     ])
+  })
+
+  it('refuses names that would split a session title', () => {
+    expect(error('name: |-\n  Proposal\n  Another line\ninstructions: x\n')).toContain('name')
   })
 
   it('names paths and ids', () => {
@@ -161,6 +169,7 @@ describe('Holi files', () => {
     expect(isHoliFolderFile('.holi/holis/ada/holi.yaml')).toBe(true)
     expect(holiIdOf('.holi/holis/ada.local.yaml')).toBe('ada')
     expect(holiIdOf('.holi/holis/ada/holi.yaml')).toBe('ada')
+    expect(holiSlug('Æblegrød')).toBe('aeblegroed')
     expect(holiSlug('Ådå the Great!')).toBe('ada-the-great')
     expect(isAgentSurfacePath('.holi/holis/ada.yaml')).toBe(true)
   })
