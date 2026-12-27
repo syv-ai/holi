@@ -314,6 +314,39 @@ const navigationCancellation = () => {
   return evidence
 }
 
+for (const scenario of ['restored presentation', 'readiness', 'cancellation']) {
+  test(`requires native attachment and lease evidence for ${scenario}`, () => {
+    const report = scenario === 'cancellation' ? navigationCancellation() : navigationEvidence()
+    if (scenario === 'readiness') report.readiness = navigationCancellation().readiness
+    const restored = report.receipts[0]?.stages[2].mainPresentation
+    const withBinding = (fields) => {
+      const copy = JSON.parse(JSON.stringify(report), (_, value) =>
+        scenario === 'restored presentation' && value?.leaseId === restored.leaseId
+          ? { ...value, ...fields }
+          : value,
+      )
+      if (copy.readiness) Object.assign(copy.readiness[1].mainPresentation, fields)
+      return JSON.parse(JSON.stringify(copy))
+    }
+    validateVaultNavigationReceipts(withBinding({ attachmentEpoch: 3 }))
+    for (const fields of [
+      { attachmentEpoch: 0 },
+      { attachmentEpoch: -1 },
+      { attachmentEpoch: 1.5 },
+      { attachmentEpoch: '2' },
+      { attachmentEpoch: Number.MAX_SAFE_INTEGER + 1 },
+      { attachmentEpoch: undefined },
+      { leaseId: 'presentation-999' },
+      { leaseId: undefined },
+    ]) {
+      assert.throws(
+        () => validateVaultNavigationReceipts(withBinding(fields)),
+        /Incomplete committed vault navigation evidence|Cancellation did not observe/,
+      )
+    }
+  })
+}
+
 test('admits native-ready cancellation only after both exact owners were committed and fully drained', () => {
   const evidence = navigationCancellation()
   assert.equal(validateVaultNavigationReceipts(evidence), evidence)
