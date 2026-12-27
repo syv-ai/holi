@@ -69,7 +69,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       stage.requests[stage.stream.requestIndex - 1]?.source === 'user' &&
       stage.requests[stage.stream.requestIndex - 1]?.threadId === stage.stream.threadId &&
       Array.isArray(stage.opened) &&
-      stage.opened.every(isNonemptyString) &&
+      stage.opened.every((link) => link === url) &&
       sameJson(stage.opened, stagesForReceipt[0]?.opened) &&
       validWrites(stage.writes) &&
       Array.isArray(stage.recognized) &&

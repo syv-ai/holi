@@ -622,7 +622,7 @@ const interruptionReceipt = (
       { index: 2, source: 'thread_title', threadId: 'title-thread' },
       ...(requestCount === 2 ? [{ index: 3, source: 'user', threadId }] : []),
     ],
-    opened: [...(previous?.opened ?? []), `https://example.invalid/${contextIndex}`],
+    opened: [...(previous?.opened ?? []), 'https://example.invalid/fixture'],
     writes: structuredClone(writes),
     recognized,
   })
@@ -707,6 +707,14 @@ for (const field of ['writes', 'opened']) {
     })
   }
 }
+
+test('rejects a non-fixture URL repeated throughout Codex interruption history', () => {
+  const receipts = interruptionMatrix()
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery])
+      stage.opened[0] = 'https://example.invalid/fixture?other'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
 
 test('bounds historical Codex interruption writes in UTF-16 code units', () => {
   const receipts = interruptionMatrix()
