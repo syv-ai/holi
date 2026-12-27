@@ -793,6 +793,28 @@ for (const [field, invalid] of [
   })
 }
 
+test('binds each Codex interruption presentation epoch to one terminal in reordered JSON', () => {
+  const receipts = interruptionMatrix().reverse()
+  const earlier = { id: accountTerminal, data: 'earlier', presentationEpoch: 7 }
+  for (const { held, interrupted, recovery } of receipts) {
+    for (const stage of [held, interrupted, recovery]) {
+      stage.writes.unshift(
+        earlier,
+        { ...earlier, data: 'repeat' },
+        { ...earlier, presentationEpoch: 11 },
+      )
+    }
+  }
+  const last = receipts[0].recovery.writes.at(-1)
+  const replay = () =>
+    validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+  replay()
+  last.presentationEpoch = 19
+  replay()
+  last.presentationEpoch = 7
+  assert.throws(replay, /presentation epoch/)
+})
+
 for (const source of ['recorded owner', 'history only']) {
   test('binds Codex interruption writes to one session per terminal: ' + source, () => {
     const receipts = interruptionMatrix()

@@ -247,7 +247,14 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     if (!sameJson(previous.opened, current.opened))
       throw new Error('Inconsistent Codex interruption history: opened')
   }
-  for (const { id, sessionId } of ordered.at(-1).recovery.writes) {
+  const presentationTerminals = new Map()
+  for (const { id, sessionId, presentationEpoch } of ordered.at(-1).recovery.writes) {
+    if (presentationEpoch !== undefined) {
+      const terminal = presentationTerminals.get(presentationEpoch)
+      if (terminal !== undefined && terminal !== id)
+        throw new Error('Inconsistent Codex interruption presentation epoch owner')
+      presentationTerminals.set(presentationEpoch, id)
+    }
     if (sessionId === undefined) continue
     if (terminalSessions.has(id) && terminalSessions.get(id) !== sessionId)
       throw new Error('Inconsistent Codex interruption terminal session')
