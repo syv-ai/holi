@@ -868,6 +868,11 @@ describe('a command that acts as the calling session', () => {
     expect(await who({ ...folder, [JOB_ENV]: 'beef0001' })).toMatchObject({
       stdout: 'beef0001\n',
     })
+    expect(await who({ ...folder, [JOB_ENV]: 'r0123456789ab' })).toMatchObject({
+      code: 0,
+      stdout: 'r0123456789ab\n',
+    })
+    expect(await who(inSession('r0123456789ab'))).toMatchObject({ stdout: 'nobody\n' })
     expect(await who({ ...folder, [JOB_ENV]: 'not a job' })).toMatchObject({ stdout: 'nobody\n' })
   })
 
