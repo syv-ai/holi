@@ -1,5 +1,5 @@
 import { posix } from 'node:path'
-import { validNative } from './native-process-identity.mjs'
+import { validFixtureTerminalId, validNative } from './native-process-identity.mjs'
 
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
@@ -109,10 +109,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !themes.includes(receipt?.theme) ||
       !owner ||
       !isNonemptyString(owner.sessionId) ||
-      typeof owner.terminalId !== 'string' ||
-      !/^codex-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
-        owner.terminalId,
-      ) ||
+      !validFixtureTerminalId(owner.terminalId) ||
       !Number.isSafeInteger(native?.pid) ||
       !validNative(native) ||
       !Number.isSafeInteger(launch?.pid) ||

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
-import { validNative } from './native-process-identity.mjs'
+import { validFixtureTerminalId, validNative } from './native-process-identity.mjs'
 
 const codexNotifyOverrideSha256 = '1bac04b3485b1ea6fd7ab207b12dae6f684aab4fe2c7c0e3289efea63e35720c'
 const paths = ['surface', 'agents']
@@ -129,7 +129,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !themes.includes(receipt?.theme) ||
       !owner ||
       !isNonemptyString(owner.sessionId) ||
-      !isNonemptyString(owner.terminalId) ||
+      !validFixtureTerminalId(owner.terminalId) ||
       !Number.isSafeInteger(native?.pid) ||
       !validNative(native) ||
       !Number.isSafeInteger(launch?.pid) ||
@@ -187,7 +187,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const session = owner.sessionId.trim()
     if (sessions.has(session)) throw new Error(`Reused Codex interruption session for ${key}`)
     sessions.add(session)
-    const terminal = owner.terminalId.trim()
+    const terminal = owner.terminalId
     if (terminals.has(terminal)) throw new Error(`Reused Codex interruption terminal for ${key}`)
     terminals.add(terminal)
     const thread = receipt.held.stream.threadId.trim().toLowerCase()
