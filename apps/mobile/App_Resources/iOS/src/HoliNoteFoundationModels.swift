@@ -16,10 +16,16 @@ private struct HoliProposeArguments {
 
 @MainActor
 private final class HoliNoteToolBridge {
-  let requestId = UUID().uuidString
+  var requestId = ""
   var callback: ((String) -> Void)?
   var responses: [String: CheckedContinuation<String, Never>] = [:]
   var cancelled = false
+
+  func bind(requestId: String, callback: @escaping (String) -> Void) {
+    self.requestId = requestId
+    self.callback = callback
+    cancelled = false
+  }
 
   func invoke(_ kind: String, _ input: String) async throws -> String {
     try Task.checkCancellation()
@@ -47,7 +53,7 @@ private final class HoliNoteToolBridge {
 
 private struct HoliReadTool: Tool {
   let name = "read_note"
-  let description = "Read the current target note."
+  let description = "Read only the current note or selected passage."
   let bridge: HoliNoteToolBridge
   typealias Arguments = HoliReadArguments
   @MainActor func call(arguments: Arguments) async throws -> String {
@@ -57,7 +63,7 @@ private struct HoliReadTool: Tool {
 
 private struct HoliSearchTool: Tool {
   let name = "search_note"
-  let description = "Search the current vault for relevant notes."
+  let description = "Search the current note or selected passage for relevant text."
   let bridge: HoliNoteToolBridge
   typealias Arguments = HoliSearchArguments
   @MainActor func call(arguments: Arguments) async throws -> String {
@@ -82,6 +88,8 @@ public final class HoliFoundationModelsNoteSession: NSObject, @unchecked Sendabl
   private let lock = NSLock()
   private var disposed = false
   private var active: HoliFoundationModelsNoteRequest?
+  @MainActor private var toolBridge: HoliNoteToolBridge?
+  @MainActor private var modelSession: LanguageModelSession?
 
   @objc(startNotePrompt:callback:)
   public func startNotePromptCallback(_ prompt: String, callback: @escaping (String) -> Void) -> HoliFoundationModelsNoteRequest {
@@ -103,6 +111,30 @@ public final class HoliFoundationModelsNoteSession: NSObject, @unchecked Sendabl
     lock.withLock { if active === request { active = nil } }
   }
 
+  @MainActor fileprivate func generation(for request: HoliFoundationModelsNoteRequest) -> (LanguageModelSession, HoliNoteToolBridge)? {
+    guard lock.withLock({ active === request && !disposed && !request.isCancelled }) else { return nil }
+    let bridge: HoliNoteToolBridge
+    if let toolBridge { bridge = toolBridge }
+    else {
+      bridge = HoliNoteToolBridge()
+      toolBridge = bridge
+    }
+    bridge.bind(requestId: request.requestId) { [weak request] value in request?.deliver(value) }
+    let model: LanguageModelSession
+    if let modelSession { model = modelSession }
+    else {
+      model = LanguageModelSession(model: SystemLanguageModel.default, tools: [HoliReadTool(bridge: bridge), HoliSearchTool(bridge: bridge), HoliProposeTool(bridge: bridge)])
+      modelSession = model
+    }
+    return (model, bridge)
+  }
+
+  @MainActor fileprivate func invalidate() {
+    modelSession = nil
+    toolBridge?.cancel()
+    toolBridge = nil
+  }
+
   @objc(dispose)
   public func dispose() {
     let request = lock.withLock { () -> HoliFoundationModelsNoteRequest? in
@@ -111,19 +143,21 @@ public final class HoliFoundationModelsNoteSession: NSObject, @unchecked Sendabl
       return active
     }
     request?.cancel()
+    Task { @MainActor [weak self] in self?.invalidate() }
   }
 }
 
 @objc(HoliFoundationModelsNoteRequest)
 public final class HoliFoundationModelsNoteRequest: NSObject, @unchecked Sendable {
   @objc public let requestId = UUID().uuidString
-  private weak var owner: HoliFoundationModelsNoteSession?
+  private var owner: HoliFoundationModelsNoteSession?
   private let lock = NSLock()
   private let prompt: String
   private var callback: ((String) -> Void)?
   private var task: Task<Void, Never>?
   private var bridge: HoliNoteToolBridge?
   private var cancelled = false
+  private var started = false
 
   fileprivate init(owner: HoliFoundationModelsNoteSession, prompt: String, callback: @escaping (String) -> Void) {
     self.owner = owner
@@ -132,6 +166,12 @@ public final class HoliFoundationModelsNoteRequest: NSObject, @unchecked Sendabl
   }
 
   @MainActor fileprivate func start() {
+    let mayStart = lock.withLock { () -> Bool in
+      guard !cancelled, callback != nil, !started else { return false }
+      started = true
+      return true
+    }
+    guard mayStart else { return }
     guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       emit(["kind": "error", "code": "blank-prompt"])
       return
@@ -145,35 +185,40 @@ public final class HoliFoundationModelsNoteRequest: NSObject, @unchecked Sendabl
       emit(["kind": "error", "code": "unavailable", "reason": reason])
       return
     }
-    let bridge = HoliNoteToolBridge()
-    bridge.callback = { [weak self] value in self?.deliver(value) }
+    guard let owner, let (session, bridge) = owner.generation(for: self) else { return }
     self.bridge = bridge
     let requestPrompt = prompt
-    let task = Task { @MainActor [weak self, bridge] in
+    let task = Task { @MainActor [self, session] in
       do {
-        let session = LanguageModelSession(model: SystemLanguageModel.default, tools: [HoliReadTool(bridge: bridge), HoliSearchTool(bridge: bridge), HoliProposeTool(bridge: bridge)])
+        try Task.checkCancellation()
         var text = ""
         for try await part in session.streamResponse(to: requestPrompt) {
           try Task.checkCancellation()
           text = part.content
-          self?.emit(["kind": "snapshot", "text": text])
+          emit(["kind": "snapshot", "text": text])
         }
-        self?.emit(["kind": "complete", "text": text])
+        try Task.checkCancellation()
+        emit(["kind": "complete", "text": text])
       } catch is CancellationError {
-        self?.emit(["kind": "cancelled"])
+        emit(["kind": "cancelled"])
       } catch {
-        self?.emit(["kind": "error", "code": "generation-failed"])
+        emit(["kind": "error", "code": "generation-failed"])
       }
     }
-    self.task = task
+    let installed = lock.withLock { () -> Bool in
+      guard !cancelled, callback != nil else { return false }
+      self.task = task
+      return true
+    }
+    if !installed { task.cancel() }
     #endif
   }
 
-  @objc(respondTool:result:)
-  public func respondTool(_ toolId: String, result: String) {
-    guard bridge != nil else { return }
+  @objc(respondToolResult:result:)
+  public func respondToolResult(_ toolId: String, result: String) {
+    guard let bridge else { return }
     Task { @MainActor [bridge] in
-      bridge?.responses.removeValue(forKey: toolId)?.resume(returning: result)
+      bridge.responses.removeValue(forKey: toolId)?.resume(returning: result)
     }
   }
 
@@ -186,15 +231,22 @@ public final class HoliFoundationModelsNoteRequest: NSObject, @unchecked Sendabl
     }
     running?.cancel()
     if let bridge { Task { @MainActor in bridge.cancel() } }
+    Task { @MainActor [weak owner] in owner?.invalidate() }
     emit(["kind": "cancelled"])
   }
 
-  private func deliver(_ value: String) {
-    guard let data = value.data(using: .utf8),
-          let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let toolId = event["toolId"] as? String else { return }
-    Task { @MainActor [weak self] in
-      guard let self, let json = ["requestId": requestId, "kind": "tool", "toolId": toolId, "input": event["input"] ?? "{}"].jsonString else { return }
+  fileprivate var isCancelled: Bool { lock.withLock { cancelled } }
+
+  fileprivate func deliver(_ value: String) {
+    guard !isCancelled,
+          let data = value.data(using: .utf8),
+          let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          event["requestId"] as? String == requestId,
+          event["kind"] as? String == "tool",
+          let toolId = event["toolId"] as? String,
+          let input = event["input"] as? String else { return }
+    Task { @MainActor [self] in
+      guard !isCancelled, let json = ["requestId": requestId, "kind": "tool", "toolId": toolId, "input": input].jsonString else { return }
       callback?(json)
     }
   }
@@ -204,15 +256,20 @@ public final class HoliFoundationModelsNoteRequest: NSObject, @unchecked Sendabl
     event["requestId"] = requestId
     guard let json = event.jsonString else { return }
     let terminal = fields["kind"] as? String != "snapshot" && fields["kind"] as? String != "tool"
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      let listener = self.lock.withLock { () -> ((String) -> Void)? in
-        let listener = self.callback
-        if terminal { self.callback = nil }
+    DispatchQueue.main.async { [self] in
+      let listener = lock.withLock { () -> ((String) -> Void)? in
+        guard callback != nil else { return nil }
+        if cancelled && fields["kind"] as? String != "cancelled" { return nil }
+        let listener = callback
+        if terminal {
+          callback = nil
+          task = nil
+          bridge = nil
+        }
         return listener
       }
+      if terminal { owner?.release(self); owner = nil }
       listener?(json)
-      if terminal { self.owner?.release(self) }
     }
   }
 }

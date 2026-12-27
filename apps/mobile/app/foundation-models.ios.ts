@@ -280,7 +280,7 @@ export function createFoundationModelsNoteSession(): NoteAgentSession {
                         throw integrationError()
                       })()
             pending.add(toolId)
-            const respond = nativeRequest.value?.respondTool as
+            const respond = nativeRequest.value?.respondToolResult as
               ((id: string, result: string) => void) | undefined
             void tool(request).then(
               (result) => {
@@ -332,7 +332,7 @@ export function createFoundationModelsNoteSession(): NoteAgentSession {
       if (
         typeof candidate.requestId !== 'string' ||
         typeof candidate.cancel !== 'function' ||
-        typeof candidate.respondTool !== 'function'
+        typeof candidate.respondToolResult !== 'function'
       )
         throw integrationError()
       nativeRequest.value = candidate
