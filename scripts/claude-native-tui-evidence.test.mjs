@@ -878,6 +878,29 @@ test('recorded native hook payloads agree with the bounded raw JSON', () => {
   }
 })
 
+test('recorded hook parents match the original process row by hook PID', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  const [first, second] = fixture.cleanup.hooks
+  const parent = 31001
+  first.identity = first.identity.replace(/^\d+\s+\d+/, `${first.pid}\t${parent}`)
+  const hooks = fixture.cleanup.hooks.map(({ pid }) => ({ hookPid: pid })).reverse()
+  hooks[0].hookParentPid = fixture.navigation.first.processId
+  fixture.nativeEvidence = { screens: navigationScreens(), hooks }
+  for (const hookParentPid of [
+    parent,
+    fixture.navigation.first.processId,
+    second.pid,
+    String(parent),
+    null,
+    undefined,
+  ]) {
+    hooks.at(-1).hookParentPid = hookParentPid
+    const valid = hookParentPid === parent
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+    assert.equal(admit(captures[0], fixture).admitted, valid)
+  }
+})
+
 test('recorded Claude hook owners must identify the native terminal process', () => {
   const owner = fixtureReceipt.navigation.first.processId
   const hooks = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid })).reverse()
