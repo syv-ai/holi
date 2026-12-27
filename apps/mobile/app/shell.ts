@@ -20,6 +20,7 @@ import type { NotesBrowser } from './notes-browser'
 import type { createMobileShell, ShellState } from './shell-model'
 import { createNotesBrowserView, refreshNotesBrowser, restorePageFocus } from './notes-browser-view'
 import type { createNoteAssistance } from './note-assistance'
+import type { createNoteAgentController } from './note-agent-controller'
 import { createRetainedMergeView } from './retained-merge-view'
 
 type Secondary = 'chooser' | 'settings'
@@ -44,6 +45,7 @@ const label = (text: string, id: string) =>
 export function createShellView(
   factory: (publish: (state: ShellState) => void) => ReturnType<typeof createMobileShell>,
   summary?: ReturnType<typeof createNoteAssistance>,
+  agent?: ReturnType<typeof createNoteAgentController>,
 ) {
   return defineComponent({
     name: 'HoliMobileShell',
@@ -237,6 +239,7 @@ export function createShellView(
         failed: () => navigationError.value,
         retry: scheduleReconcile,
         summary,
+        agent,
       })
 
       const openVault = (selection: VaultSelection) => {

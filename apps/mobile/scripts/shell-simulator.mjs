@@ -1147,6 +1147,7 @@ async function runShellSimulator() {
           {
             name: 'phase-16-native-note-explanation',
             tests: [
+              'testNativeNoteAgentProposalRequiresApprovalAndSavesDraft',
               'testNativeNoteExplanationUsesExplicitSelectionOnly',
               'testNativeNoteExplanationLargestTypeLandscapeKeepsActionReachable',
               'testNativeNoteExplanationSimulatorUnavailableRefusal',
@@ -1160,16 +1161,20 @@ async function runShellSimulator() {
             after: async () => {
               const actual = await vaultByteSnapshot()
               const expectedBytes = Buffer.from('Public root fixture.X\n')
+              const agentBytes = Buffer.from('Public note 02.\n\nImproved fixture passage.')
               const mutationPaths = validateNoteMutations(summaryBefore, actual, {
                 'Note 01.md': expectedBytes,
+                'Note 02.md': agentBytes,
               })
               const expectedHashes = { ...offlineSnapshot.shell.notes }
               expectedHashes['Note 01.md'] = createHash('sha256')
                 .update(expectedBytes)
                 .digest('hex')
+              expectedHashes['Note 02.md'] = createHash('sha256').update(agentBytes).digest('hex')
               offlineSnapshot.shell.notes = expectedHashes
               await offlineAssertion()
               assert.deepEqual(await readFile(join(shellFixture, 'Note 01.md')), expectedBytes)
+              assert.deepEqual(await readFile(join(shellFixture, 'Note 02.md')), agentBytes)
               assert.deepEqual(await ownedNoteHashes(), expectedHashes)
               await receipt('native-note-explanation.json', {
                 sourceHead: provenance.sourceHead,
