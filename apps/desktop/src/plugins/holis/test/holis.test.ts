@@ -168,6 +168,40 @@ const approved = async (): Promise<void> => {
   await holis.approve(vault(), 'proposal', p!.fingerprint!)
 }
 
+it('keeps command reports from a one-file Holi after it becomes a folder', async () => {
+  const oldPath = '.holi/holis/proposal.yaml'
+  const newPath = '.holi/holis/proposal/holi.yaml'
+  await mkdir(join(root, '.holi/holis'), { recursive: true })
+  const oneFile = `${PROPOSAL}instructions: Do the work.\n`
+  await writeFile(join(root, oldPath), oneFile)
+  await holis.approve(vault(), oldPath, (await holis.list(vault()))[0]!.fingerprint!)
+  await holis.send(vault(), oldPath, 'kunder/a.md')
+  await rm(join(root, oldPath))
+  await writeHoli({ yaml: oneFile, soul: SOUL })
+  const folderEntry = (await holis.list(vault())).find((entry) => entry.path === newPath)!
+  expect(folderEntry).toMatchObject({ status: 'new', runs: [{ jobId: 'job1' }] })
+  await expect(
+    holis.report(vault(), 'proposal', 'job1', 'Wrong proof', true, 'wrong'),
+  ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  expect(asked).toHaveLength(0)
+  await expect(
+    holis.report(vault(), 'proposal', 'job1', 'Draft ready', false, launched[0]!.reportToken),
+  ).resolves.toMatchObject({ jobId: 'job1', report: { text: 'Draft ready' } })
+  await holis.approve(vault(), newPath, folderEntry.fingerprint!)
+  await holis.send(vault(), newPath, 'kunder/b.md')
+  expect((await holis.list(vault())).find((entry) => entry.path === newPath)?.runs).toEqual([
+    expect.objectContaining({ jobId: 'job2' }),
+    expect.objectContaining({ jobId: 'job1' }),
+  ])
+  await expect(
+    holis.report(vault(), newPath, 'job1', 'Finished', true, launched[0]!.reportToken),
+  ).resolves.toMatchObject({
+    jobId: 'job1',
+    report: { text: 'Finished', needsYou: true },
+  })
+  expect(asked).toHaveLength(1)
+})
+
 it('marks every definition sharing an id invalid and refuses its path and id', async () => {
   await writeHoli({ yaml: PROPOSAL, soul: SOUL })
   await writeFile(join(root, '.holi/holis/proposal.yaml'), PROPOSAL)
@@ -822,6 +856,75 @@ describe('removing a Holi that has runs', () => {
     count = 0
     make(launch)
     await approved()
+  })
+
+  it('does not remove an unrelated top-level holi.yaml job with the holi folder', async () => {
+    const path = '.holi/holis/holi.yaml'
+    await writeFile(join(root, path), PROPOSAL + 'instructions: Write a proposal.\n')
+    const solo = (await holis.list(vault())).find((h) => h.path === path)!
+    await holis.approve(vault(), path, solo.fingerprint!)
+    await holis.send(vault(), path, 'kunder/a.md')
+    await mkdir(join(root, '.holi/holis/holi'))
+    await writeFile(join(root, '.holi/holis/holi/holi.yaml'), PROPOSAL)
+    await holis.remove(vault(), '.holi/holis/holi/holi.yaml', false)
+    expect(stopped).toEqual([])
+    expect((await holis.list(vault())).find((h) => h.path === path)?.jobs).toEqual(['job1'])
+  })
+
+  it('leaves a replacement file intact when an earlier folder launch returns', async () => {
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => (release = resolve))
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => (entered = resolve))
+    make(async (args) => {
+      entered()
+      await pending
+      return launch(args)
+    })
+    const first = holis.send(vault(), 'proposal', 'kunder/a.md')
+    await started
+    try {
+      await rm(join(root, '.holi/holis/proposal'), { recursive: true })
+      await writeFile(
+        join(root, '.holi/holis/proposal.yaml'),
+        PROPOSAL + 'instructions: Write a proposal.\n',
+      )
+      await holis.approve(vault(), 'proposal', (await holis.list(vault()))[0]!.fingerprint!)
+    } finally {
+      release()
+      await first
+    }
+    expect((await holis.list(vault()))[0]).toMatchObject({ status: 'approved', runs: [] })
+  })
+
+  it('stops a new one-file automation even with a full folder job history', async () => {
+    for (let i = 0; i < JOBS_KEPT; i++) await habit()
+    live = []
+    await rm(join(root, '.holi/holis/proposal'), { recursive: true })
+    const path = join(root, '.holi/holis/proposal.yaml')
+    await writeFile(path, PROPOSAL + 'instructions: Write a proposal.\n')
+    await holis.approve(vault(), 'proposal', (await holis.list(vault()))[0]!.fingerprint!)
+    const result = await habit()
+    if (!result.ok) throw new Error(result.message)
+    await rm(path)
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+    await holis.remove(vault(), 'proposal', false)
+    expect(stopped).toEqual([result.sessionId])
+  })
+
+  it('stops a one-file run when removing its converted folder before reapproval', async () => {
+    await rm(join(root, '.holi/holis/proposal'), { recursive: true })
+    const path = join(root, '.holi/holis/proposal.yaml')
+    await writeFile(path, PROPOSAL + 'instructions: Write a proposal.\n')
+    const [solo] = await holis.list(vault())
+    await holis.approve(vault(), solo!.path, solo!.fingerprint!)
+    await holis.send(vault(), solo!.path, 'kunder/a.md')
+    await rm(path)
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+    await holis.remove(vault(), 'proposal', false)
+    expect(stopped).toEqual(['job1'])
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+    expect((await holis.list(vault()))[0]?.runs).toEqual([])
   })
 
   it('stops every run that is still open, an idle one too, and no other session', async () => {
