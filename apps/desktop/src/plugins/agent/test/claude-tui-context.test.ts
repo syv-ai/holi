@@ -186,6 +186,13 @@ describe('Claude context admission and cleanup', () => {
     cancelled: 'setup cancelled',
     'wrong-key': 'API-key selector',
     'unexpected-request': 'Unexpected request before native trust selection',
+    'shutdown-request': 'Unexpected request during native setup consent',
+    'shutdown-unlogged': expect.objectContaining({
+      errors: [
+        new Error('Unexpected request during native setup consent'),
+        expect.any(AggregateError),
+      ],
+    }),
     'unlogged-request': expect.objectContaining({
       errors: [
         new Error('Unexpected request before native trust selection'),
@@ -292,7 +299,7 @@ describe('Claude context admission and cleanup', () => {
                   await fetch('http://127.0.0.1:' + model!.port + '/probe')
                   await fetch('http://127.0.0.1:' + model!.port + '/probe')
                 }
-                if (kind === 'setup-consent' && scenario === 'unlogged-request') {
+                const oversizedRequest = async () => {
                   const response = await fetch('http://127.0.0.1:' + model!.port + '/v1/messages', {
                     method: 'POST',
                     body: 'x'.repeat(2_000_001),
@@ -300,6 +307,8 @@ describe('Claude context admission and cleanup', () => {
                   await response.text()
                   expect(response.status).toBe(500)
                 }
+                if (kind === 'setup-consent' && scenario === 'unlogged-request')
+                  await oversizedRequest()
                 const handle = {
                   closed: false,
                   output: Buffer.from(
@@ -330,6 +339,11 @@ describe('Claude context admission and cleanup', () => {
                   },
                   async close() {
                     await access(owner!.directory!)
+                    if (!this.closed && kind === 'setup-consent') {
+                      if (scenario === 'shutdown-request')
+                        await fetch('http://127.0.0.1:' + model!.port + '/probe')
+                      if (scenario === 'shutdown-unlogged') await oversizedRequest()
+                    }
                     this.closed = true
                     return { drained: true, ...(kind === stage && fault) }
                   },
@@ -352,8 +366,15 @@ describe('Claude context admission and cleanup', () => {
         expect(handles.every((handle) => handle.closed)).toBe(true)
         expect(model!.server.listening).toBe(false)
         expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
-        if (scenario === 'unlogged-request') {
-          expect(deliveries).toEqual([])
+        if (scenario.startsWith('shutdown-')) {
+          expect(owner!.diagnostics).toMatchObject({ setupConsent: { apiKeyApproved: true } })
+        }
+        if (scenario === 'shutdown-request') {
+          expect(model!.requestCount).toBe(3)
+          expect(model!.requests).toHaveLength(3)
+        }
+        if (scenario === 'unlogged-request' || scenario === 'shutdown-unlogged') {
+          if (scenario === 'unlogged-request') expect(deliveries).toEqual([])
           expect(model!.requestCount).toBe(3)
           expect(model!.requests).toHaveLength(2)
           expect(owner!.nativeDrained).toBe(false)
@@ -363,7 +384,7 @@ describe('Claude context admission and cleanup', () => {
         expect(owner!.nativeDrained).toBe(true)
         expect(owner!.removed).toBe(!retain)
         expect(deliveries.filter((text) => text === '\r')).toHaveLength(
-          scenario === 'consented' || stage === 'setup-consent'
+          scenario === 'consented' || stage === 'setup-consent' || scenario === 'shutdown-request'
             ? 2
             : scenario === 'wrong-key'
               ? 1
