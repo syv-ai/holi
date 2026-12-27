@@ -1266,17 +1266,17 @@ try {
     }
   }
   if (!interruptionOnly && !vaultNavigationOnly) {
-    await start('success', { transcript: true })
-    await until(
-      (current) => current.snapshot.consumed.some((event) => event.admitted),
-      'completed native transcript',
-    )
     const scenarios = typingOnly
       ? [runNativeTyping]
       : scrollOnly
         ? [runTranscriptScroll]
         : [runTranscriptScroll, runNativeTyping]
-    for (const run of scenarios)
+    for (const run of scenarios) {
+      await start('success', { transcript: true })
+      await until(
+        (current) => current.snapshot.consumed.some((event) => event.admitted),
+        'completed native transcript',
+      )
       cases.push(
         ...(await run({
           page,
@@ -1289,6 +1289,7 @@ try {
           observeStage,
         })),
       )
+    }
   }
   const interruptionReceipts = []
   interruptionScenarios: for (const path of transcriptOnly || vaultNavigationOnly
