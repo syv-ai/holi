@@ -512,6 +512,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
   const admissionWrites = evidence.writesAtAdmission
   if (!Array.isArray(admissionWrites))
     throw new Error('Missing immutable pre-navigation input history')
+  let previousPresentationEpoch = 1
   let previousReplay = -1
   for (const write of admissionWrites) {
     if (
@@ -520,7 +521,8 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       (Object.hasOwn(write, 'remote') && !remotes.includes(write.remote)) ||
       (Object.hasOwn(write, 'applied') && typeof write.applied !== 'boolean') ||
       (Object.hasOwn(write, 'presentationEpoch') &&
-        (!Number.isSafeInteger(write.presentationEpoch) || write.presentationEpoch <= 0)) ||
+        (!Number.isSafeInteger(write.presentationEpoch) ||
+          write.presentationEpoch < previousPresentationEpoch)) ||
       (Object.hasOwn(write, 'sessionId') &&
         (typeof write.sessionId !== 'string' || !fixtureSessionId.test(write.sessionId))) ||
       typeof write.data !== 'string' ||
@@ -531,6 +533,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       )
     )
       throw new Error('Missing immutable pre-navigation input history')
+    previousPresentationEpoch = write.presentationEpoch ?? previousPresentationEpoch
     previousReplay = write.protocol?.replay ?? previousReplay
   }
   let allWrites = admissionWrites
