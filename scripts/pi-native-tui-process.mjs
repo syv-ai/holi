@@ -17,6 +17,7 @@ export async function startOwnedPty({
   timeoutMs,
   terminalSize,
   maxOutputBytes = 262144,
+  onOutput,
 }) {
   if (
     !command ||
@@ -97,6 +98,11 @@ export async function startOwnedPty({
       return
     }
     output = Buffer.concat([output, chunk])
+    try {
+      onOutput?.(chunk)
+    } catch (error) {
+      fail(error)
+    }
   })
   child.stderr.on('data', (chunk) => {
     stderr = (stderr + chunk.toString()).slice(-8192)

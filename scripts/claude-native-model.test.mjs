@@ -40,6 +40,41 @@ test(
   },
 )
 
+test('only the targeted background prompt holds the stream open', { timeout: 5000 }, async (t) => {
+  const model = await startModelServer({ scopedPrompt: 'turn', holdFirstResponse: true })
+  t.after(() => close(model))
+  const submit = (role, text) =>
+    fetch('http://127.0.0.1:' + model.port + '/v1/messages', {
+      method: 'POST',
+      body: JSON.stringify({
+        model: 'fixture',
+        messages: [
+          { role: 'user', content: 'turn' },
+          { role: 'assistant', content: 'old reply' },
+          {
+            role,
+            content: [
+              { type: 'text', text: '<system-reminder>context</system-reminder>' },
+              { type: 'text', text },
+            ],
+          },
+          { role: 'system', content: 'SessionStart:startup' },
+        ],
+      }),
+    })
+  for (const [role, text] of [
+    ['user', 'label turn'],
+    ['assistant', 'turn'],
+  ])
+    assert.match(await (await submit(role, text)).text(), /message_stop/)
+  const held = await submit('user', 'turn')
+  assert.match(
+    new TextDecoder().decode((await held.body.getReader().read()).value),
+    /Synthetic response underway/,
+  )
+  assert.match(await (await submit('user', 'turn')).text(), /message_stop/)
+})
+
 test('default callers receive an immediately completed response', async (t) => {
   const model = await startModelServer()
   t.after(() => close(model))
