@@ -166,6 +166,21 @@ export function assertClaudeBackgroundIdentity(report) {
       throw new Error('Invalid native Claude launch exit')
     }
   }
+  const snapshot = report.context.native
+  if (
+    snapshot !== undefined &&
+    (!Array.isArray(snapshot) ||
+      snapshot.length !== launches.length ||
+      launches.some((launch, index) => {
+        const prior = snapshot[index]
+        return (
+          prior?.kind !== launch.kind ||
+          prior.failure !== undefined ||
+          (prior.receipt !== undefined && !isDeepStrictEqual(prior.receipt, launch.receipt))
+        )
+      }))
+  )
+    throw new Error('Claude native launch history changed at cleanup')
   const kinds = launches.map((launch) => launch.kind)
   for (const kind of ['containment', 'foreground-supervisor']) {
     if (!kinds.includes(kind) || kinds.indexOf(kind) !== kinds.lastIndexOf(kind))

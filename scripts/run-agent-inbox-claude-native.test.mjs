@@ -395,6 +395,39 @@ for (const [scenario, order] of [
   })
 }
 
+test('serialized native launches retain their order and completed receipts through cleanup', () => {
+  for (const evidence of [report(), consentReport()]) {
+    const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+    const launches = evidence.owners[0].diagnostics.native
+    const snapshot = launches.map(({ kind, receipt }) => ({ kind, receipt, output: 'initial' }))
+    delete snapshot.at(-1).receipt
+    launches.at(-1).output = 'initial and later output'
+    evidence.context.native = snapshot
+    assert.doesNotThrow(verify)
+    for (const invalid of [
+      null,
+      [],
+      snapshot.slice(1),
+      snapshot.toReversed(),
+      [...snapshot, snapshot[0]],
+    ]) {
+      evidence.context.native = invalid
+      assert.throws(verify)
+    }
+    for (const [index, launch] of snapshot.entries()) {
+      for (const change of [
+        { failure: 'failed' },
+        { receipt: null },
+        { receipt: { drained: false } },
+        { receipt: { drained: true, started: true } },
+      ]) {
+        evidence.context.native = snapshot.with(index, { ...launch, ...change })
+        assert.throws(verify, launch.kind)
+      }
+    }
+  }
+})
+
 test('reported process IDs must identify three distinct roles per native launch', () => {
   const evidence = consentReport()
   const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
