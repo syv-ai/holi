@@ -679,6 +679,8 @@ export async function createClaudeTuiContext({
       setup.receipt = await setup.handle.close()
       if (setup.receipt.drained !== true) throw new Error('Native setup consent PTY did not drain')
       if (launchFailed(setup.receipt)) throw new Error('Native setup consent PTY failed')
+      if (model.requestCount !== containmentRequests)
+        throw new Error('Unexpected request during native setup consent')
     }
     const provider = claudeProvider({
       userData,
