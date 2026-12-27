@@ -66,7 +66,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       validWrites(stage.writes) &&
       Array.isArray(stage.recognized) &&
       stage.recognized.length > 0 &&
-      stage.recognized.every(isNonemptyString) &&
+      stage.recognized.every((line) => isNonemptyString(line) && line.isWellFormed()) &&
       stage.owner?.account === 'isolated-native-fixture' &&
       stage.owner?.remote === 'native-fixture/pi-links' &&
       stage.owner?.provider === 'pi' &&
