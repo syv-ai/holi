@@ -204,6 +204,8 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
   const [first, second, resumed] = fixture.ownership.checkpoints
   let resumeTyped = false
   let resumeSubmitted = false
+  let clearAllowed = true
+  let awaitingClearSubmit = false
   let previousOffset = 0
   let index = 0
   for (const input of inputs) {
@@ -221,6 +223,35 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
     for (const byte of input.bytes)
       if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false
     previousOffset = input.outputOffset
+    if (awaitingClearSubmit) {
+      if (
+        input.action !== 'submit-native-clear' ||
+        input.outputOffset > second.outputEpoch ||
+        !isDeepStrictEqual(input.bytes, [13])
+      )
+        return false
+      awaitingClearSubmit = false
+      continue
+    }
+    if (input.action === 'submit-native-clear') return false
+    if (input.action === 'type-native-clear') {
+      if (
+        !clearAllowed ||
+        index !== requiredInputs.length ||
+        input.outputOffset < first.outputEpoch ||
+        !isDeepStrictEqual(input.bytes, [...Buffer.from('/clear')])
+      )
+        return false
+      awaitingClearSubmit = true
+      clearAllowed = false
+      continue
+    }
+    if (
+      ['type-second-session-prompt', 'submit-second-session-prompt', 'type-native-resume'].includes(
+        input.action,
+      )
+    )
+      clearAllowed = false
     if (input.action === 'type-native-resume') {
       if (
         resumeTyped ||
@@ -264,7 +295,7 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
     if (input.action === 'submit-recovery-prompt' && input.outputOffset > recovery.outputOffset)
       return false
   }
-  return index === requiredInputs.length && resumeTyped === resumeSubmitted
+  return !awaitingClearSubmit && index === requiredInputs.length && resumeTyped === resumeSubmitted
 }
 
 function validFixture(fixture) {
