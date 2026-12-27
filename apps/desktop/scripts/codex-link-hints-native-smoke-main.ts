@@ -192,7 +192,7 @@ const contextProof = (owner: OwnedContext) => ({
   modelResponses: owner.context.model.responses,
   snapshot: owner.context.snapshot(),
 })
-const proof = async () => {
+const proof = async (observed = [...retained.values()]) => {
   await new Promise<void>((resolve) => setImmediate(resolve))
   const owner = selected?.owner
   const output = owner?.terminalId ? owner.context.terminals.snapshot(owner.terminalId).output : ''
@@ -229,7 +229,7 @@ const proof = async () => {
     remotes: Object.fromEntries(
       [...retained].map(([remote, owner]) => [remote, contextProof(owner)]),
     ),
-    contexts: contexts.map(contextProof),
+    contexts: observed.map(contextProof),
     error: failure,
     snapshot: owner?.context.snapshot(),
   }
@@ -267,7 +267,7 @@ const cleanup = () => {
       join(evidence, 'native-proof.json'),
       JSON.stringify(
         {
-          ...(await proof()),
+          ...(await proof(contexts)),
           cleanup: {
             bridgeClosed,
             ownersDrained: owners.every((owner) => owner.removed && owner.nativeDrained),
