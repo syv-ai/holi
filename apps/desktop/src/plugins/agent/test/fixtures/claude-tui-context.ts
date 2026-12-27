@@ -100,7 +100,8 @@ type SetupConsentReceipt = {
 type NativeModel = {
   port: number
   server: import('node:http').Server
-  requests: Array<{ url: string; body?: unknown; status?: number }>
+  requestCount: number
+  requests: Array<{ method: string; url: string; body?: unknown; status?: number }>
   handlerError?: Error
   streams?: Array<{ started: boolean; closed: boolean; completed: boolean }>
 }
@@ -557,8 +558,12 @@ export async function createClaudeTuiContext({
       !validObservation(containment.direct) ||
       !validObservation(containment.descendant) ||
       containment.childExit !== 0 ||
-      model.requests.filter((request) => request.url === '/probe' && request.status === 404)
-        .length !== 2
+      model.handlerError !== undefined ||
+      model.requestCount !== 2 ||
+      model.requests.length !== 2 ||
+      !model.requests.every(
+        (request) => request.method === 'GET' && request.url === '/probe' && request.status === 404,
+      )
     )
       throw new Error('Loopback-only containment was not physically established')
     const containmentRequests = model.requests.length

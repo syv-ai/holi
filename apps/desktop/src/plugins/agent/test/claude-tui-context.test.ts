@@ -20,7 +20,8 @@ const startModelServer = createRequire(import.meta.url)(
 ).startModelServer as (options?: Record<string, unknown>) => Promise<{
   port: number
   server: ReturnType<typeof createServer>
-  requests: Array<{ url: string; body?: unknown }>
+  requestCount: number
+  requests: Array<{ method: string; url: string; body?: unknown; status?: number }>
 }>
 const id = '123e4567-e89b-42d3-a456-426614174000'
 
@@ -153,7 +154,12 @@ describe('Claude context admission and cleanup', () => {
             await new Promise<void>((resolve) => {
               release = resolve
             })
-            return { port: (server.address() as { port: number }).port, server, requests: [] }
+            return {
+              port: (server.address() as { port: number }).port,
+              server,
+              requestCount: 0,
+              requests: [],
+            }
           },
           async startOwnedPty() {
             nativeBirths++
@@ -382,6 +388,8 @@ describe('Claude context admission and cleanup', () => {
     'malformed-drainage',
     'missing-model-observations',
     'one-model-observation',
+    'post-probe',
+    'extra-request',
     'undrained-probe',
   ] as const) {
     nativeOnly(
@@ -440,8 +448,14 @@ describe('Claude context admission and cleanup', () => {
                       ? 1
                       : 2
                 for (let index = 0; index < observations; index++) {
-                  const response = await fetch('http://127.0.0.1:' + model!.port + '/probe')
+                  const response = await fetch('http://127.0.0.1:' + model!.port + '/probe', {
+                    method: fault === 'post-probe' && index === 1 ? 'POST' : 'GET',
+                  })
                   expect(response.status).toBe(404)
+                  await response.text()
+                }
+                if (fault === 'extra-request') {
+                  const response = await fetch('http://127.0.0.1:' + model!.port + '/other')
                   await response.text()
                 }
                 return {
