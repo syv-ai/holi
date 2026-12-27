@@ -397,9 +397,12 @@ export function scheduleFileText(draft: ScheduleDraft, text?: string): string {
   set('name', draft.name.trim())
   set(
     'cron',
-    draft.crons.length === 0 ? undefined : draft.crons.length === 1 ? draft.crons[0] : draft.crons,
+    doc.has('at') || draft.crons.length === 0
+      ? undefined
+      : draft.crons.length === 1
+        ? draft.crons[0]
+        : draft.crons,
   )
-  doc.delete('at')
   set('holi', draft.holi?.trim() || undefined)
   set('model', draft.model?.trim() || undefined)
   set('allow', draft.allow !== undefined && draft.allow.length > 0 ? draft.allow : undefined)

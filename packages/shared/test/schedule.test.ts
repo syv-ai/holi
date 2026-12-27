@@ -317,6 +317,30 @@ describe('automations', () => {
     expect(edited).not.toContain('holi:')
     expect(read(edited).prompt).toBe('New prompt.')
   })
+
+  it('keeps a one-off the editor saves, and turns it into no cron', () => {
+    const held = "---\nname: Once\nat: '2026-10-09T15:00'\n---\nCheck my mail.\n"
+    const once = { kind: 'at', stamp: '2026-10-09T15:00', local: at(2026, 10, 9, 15) }
+    const saved = scheduleFileText({ name: 'Once', crons: [], prompt: 'Check my mail.' }, held)
+    expect(read(saved)).toMatchObject({ name: 'Once', when: once })
+    const croned = scheduleFileText(
+      { name: 'Once', crons: ['0 9 * * *'], prompt: 'Check my mail.' },
+      held,
+    )
+    expect(read(croned)).toMatchObject({ when: once })
+  })
+
+  it('creates no one-off for a draft that names none', () => {
+    const written = scheduleFileText({
+      name: 'Digest',
+      crons: ['0 9 * * 1-5'],
+      prompt: 'Summarise.',
+    })
+    expect(read(written)).toMatchObject({
+      name: 'Digest',
+      when: { kind: 'cron', crons: [{ source: '0 9 * * 1-5' }] },
+    })
+  })
 })
 
 describe('startsTooSoon', () => {
