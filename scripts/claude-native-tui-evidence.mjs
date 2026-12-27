@@ -30,7 +30,8 @@ function validCheckpoint(checkpoint) {
     checkpointStages.includes(checkpoint.stage) &&
     isNativeSessionId(checkpoint.sessionId) &&
     nonempty(checkpoint.terminal) &&
-    checkpoint.terminal.trim() !== '??' &&
+    checkpoint.terminal !== '??' &&
+    !/[\s\0]/.test(checkpoint.terminal) &&
     validPid(checkpoint.processId) &&
     Number.isSafeInteger(checkpoint.generation) &&
     checkpoint.generation >= 0 &&

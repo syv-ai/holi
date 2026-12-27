@@ -620,6 +620,11 @@ for (const [field, value] of [
   ['terminal', blank],
   ['origin', blank],
   ['terminal', '??'],
+  ['terminal', 'ttys028 other'],
+  ['terminal', '\tttys028'],
+  ['terminal', 'ttys028\n'],
+  ['terminal', 'tty\u00a0028'],
+  ['terminal', 'ttys028\0other'],
   ['terminal', ' ??\t'],
 ]) {
   test(`rejects matching ${field} claims of ${JSON.stringify(value)} during capture and replay`, () => {
