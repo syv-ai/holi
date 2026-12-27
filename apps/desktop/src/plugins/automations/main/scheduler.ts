@@ -590,6 +590,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const firing = new Set<string>()
   const closing = new Set<string>()
   const paused = new Set<string>()
+  let sessionsRevision = 0
   const starting = new Map<string, Promise<RunRecord>>()
   const removing = new Map<string, Promise<void>>()
   const heldByHoli = new Set<string>()
@@ -1037,8 +1038,22 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         outcome: 'skipped',
         message: 'Schedule was cancelled.',
       }
+    const observedId = previous?.jobId
     const finalStatus = await refreshPrior()
-    if (!admittedNow()) return skipped('Schedule was cancelled.')
+    const revision = sessionsRevision
+    if (
+      !admittedNow() ||
+      (observedId !== undefined &&
+        (!(await stillApproved().catch(() => false)) ||
+          !admittedNow() ||
+          previous?.jobId !== observedId))
+    )
+      return skipped('Schedule was cancelled.')
+    if (revision !== sessionsRevision && observedId !== undefined) {
+      const changed = deps.sessions.sessions().find((session) => session.id === observedId)
+      if (changed !== undefined && changed.state !== 'idle')
+        return refuse(refusal([changed]) ?? 'The previous run status is unknown.')
+    }
     at = now()
     if (scheduled !== undefined && missedWindow(def, due, at, awakeSince))
       return recordRun(skipped('Missed by more than its catch-up window.'))
@@ -1262,7 +1277,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return
     }
     if (pending !== null) paused.delete(jobId)
-    if (paused.has(jobId) || closing.has(jobId)) return
+    if (closing.has(jobId)) return
     const path = await runOf(vault.remote, jobId)
     if (attached !== vault || !valid(epoch) || path === null || closing.has(jobId)) return
     if (beingStopped(path, jobId)) return
@@ -1273,7 +1288,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         const status = await observeRun(jobId)
         if (attached !== vault || !valid(epoch) || beingStopped(path, jobId)) return
         if (status.kind === 'unknown') return
-        if (status.kind === 'gone') return await finish(vault, path, jobId, null)
+        if (status.kind === 'gone') {
+          paused.delete(jobId)
+          return await finish(vault, path, jobId, null)
+        }
+        if (paused.has(jobId)) return
         const { session } = status
         if (session.outcome === 'failed' || session.outcome === 'aborted') {
           return await failRun(
@@ -1321,6 +1340,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     state: Record<string, ScheduleState>,
     at: Date,
   ): Promise<void> {
+    const checks: Promise<void>[] = []
     for (const schedule of Object.values(state)) {
       for (const { jobId, outcome, finishedAt, at: startedAt } of schedule.runs) {
         if (attached !== vault) return
@@ -1328,14 +1348,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           jobId === undefined ||
           outcome !== 'started' ||
           finishedAt !== undefined ||
-          paused.has(jobId) ||
           closing.has(jobId)
         )
           continue
         if (at.getTime() - new Date(startedAt).getTime() >= MISSED_STOP_MS)
-          await closeWhenDone(jobId, null, true)
+          checks.push(closeWhenDone(jobId, null, true))
       }
     }
+    const results = await Promise.allSettled(checks)
+    for (const result of results) if (result.status === 'rejected') log(String(result.reason))
   }
 
   async function tickNow(): Promise<void> {
@@ -1493,18 +1514,29 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       verb: 'deleted',
       starting: launch === undefined ? [] : [launch],
       runs: async () => {
-        const live = deps.sessions.sessions()
-        return ((await stateOf(vault.remote))[path]?.runs ?? []).flatMap((run) => {
-          if (run.outcome !== 'started' || run.jobId === undefined) return []
-          const session = sessionOf(run, live)?.state
-          return [
-            {
-              id: run.jobId,
-              ...(run.finishedAt === undefined ? {} : { finishedAt: run.finishedAt }),
-              ...(session === undefined ? {} : { session }),
-            },
-          ]
-        })
+        const records = (await stateOf(vault.remote))[path]?.runs ?? []
+        return Promise.all(
+          records.flatMap((run) => {
+            if (run.outcome !== 'started' || run.jobId === undefined) return []
+            const id = run.jobId
+            if (run.finishedAt === undefined) return [Promise.resolve({ id })]
+            const finishedAt = run.finishedAt
+            return [
+              observeRun(id).then((status) => {
+                if (status.kind === 'unknown')
+                  throw new CapabilityError(
+                    'UNAVAILABLE',
+                    'The previous run status is unknown. Try again before deleting the automation.',
+                  )
+                return {
+                  id,
+                  finishedAt,
+                  ...(status.kind === 'live' ? { session: status.session.state } : {}),
+                }
+              }),
+            ]
+          }),
+        )
       },
       stop: (ids) => deps.sessions.stopRuns(ids),
       stopped: async (ids) => {
@@ -1594,6 +1626,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     turnEnded: (...args) => own(() => closeWhenDone(...args)),
 
     sessionsChanged(sessions) {
+      sessionsRevision++
       const vault = attached
       const epoch = activation
       if (vault === null || !valid(epoch)) return

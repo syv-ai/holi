@@ -242,6 +242,9 @@ describe('the end of a meeting', () => {
     await rig.meetings.stop(rig.meetingId)
     await vi.advanceTimersByTimeAsync(5000)
     expect(rig.sentTo(SCRIBE)).toEqual([])
+    rig.scribe.hearTurnEnd(SCRIBE)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(rig.sentTo(SCRIBE)).toEqual([])
     expect(rig.meeting.scribeCursor).toBe(-1)
     rig.agent.runStatus.mockResolvedValue({
       kind: 'live',
@@ -260,6 +263,7 @@ describe('the end of a meeting', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect(rig.meeting.phase).toBe('finishing')
     expect(rig.sentTo(SCRIBE)).toEqual([])
+    rig.agent.setRunState('idle')
     rig.scribe.hearTurnEnd(SCRIBE)
     await until(() => rig.sentTo(SCRIBE).length === 1)
     const final = rig.sentTo(SCRIBE)[0]!

@@ -330,6 +330,21 @@ describe('while the default agent is unknown', () => {
   })
 })
 
+it('refuses a schedule edited while waiting for the last run check', async () => {
+  await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+  await scheduler.enable(vault(), 'inbox')
+  await scheduler.run(vault(), 'inbox', 'ui')
+  let first = true
+  runStatusOverride = async () => {
+    if (!first)
+      await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"', 'Changed instructions.')
+    first = false
+    return { kind: 'gone' }
+  }
+  expect(await scheduler.run(vault(), 'inbox', 'ui')).toMatchObject({ outcome: 'skipped' })
+  expect(launched).toHaveLength(1)
+})
+
 it('holds a new admission when the fresh prior-run status is unknown', async () => {
   await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
   await scheduler.enable(vault(), 'inbox')
@@ -3045,6 +3060,16 @@ describe('closing a run when it is done', () => {
     },
   )
 
+  it('reconciles paused background work when the session is confirmed gone', async () => {
+    const id = await started()
+    await scheduler.turnEnded(id, 2)
+    live = []
+    clock = minutesAfter(clock, 2)
+    await scheduler.tick()
+    expect((await latest()).finishedAt).toBe(clock.toISOString())
+    expect(stopped).toEqual([])
+  })
+
   it('leaves a run its Stop says is paused on background work, until a Stop with none', async () => {
     const id = await started()
     live[0]!.state = 'idle'
@@ -3184,6 +3209,21 @@ describe('deleting an automation that has a run', () => {
     await scheduler.remove(vault(), 'inbox')
     expect(stopped).toEqual([])
     expect(await there()).toBe(false)
+  })
+
+  it('refuses to delete a kept run until it can check whether it resumed', async () => {
+    live[0]!.state = 'idle'
+    watched.add('job1')
+    await scheduler.turnEnded('job1')
+    runStatusUnknown = true
+    await expect(scheduler.remove(vault(), 'inbox')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    expect(await there()).toBe(true)
+    runStatusOverride = async () => ({
+      kind: 'live',
+      session: { ...live[0]!, provider: 'claude', state: 'working' },
+    })
+    await scheduler.remove(vault(), 'inbox')
+    expect(stopped).toEqual(['job1'])
   })
 
   it('stops a finished run that is working again', async () => {

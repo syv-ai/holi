@@ -397,7 +397,10 @@ export function createScribe(deps: {
     setState(meeting, state)
     settleFinal(id, state, false)
     if (state === 'gone') dropWaiting(r)
-    if (state === 'idle' || state === 'gone') feed(id)
+    if (state === 'idle' || state === 'gone') {
+      if (r.final !== null) tryFinal(id)
+      else feed(id)
+    }
   }
 
   function feed(id: string): void {
@@ -405,7 +408,10 @@ export function createScribe(deps: {
     const r = rt(id)
     if (entry === undefined || disposed) return
     const { meeting } = entry
-    if (meeting.phase === 'finishing') return tryFinal(id)
+    if (meeting.phase === 'finishing') {
+      if (r.final && !r.final.sent) void observe(id)
+      return
+    }
     if (meeting.phase !== 'recording' || r.sending || r.final !== null) return
     if (meeting.scribeState !== 'idle' || meeting.scribeSessionId === undefined) return
     if (now() < r.retryAt) return
@@ -423,7 +429,10 @@ export function createScribe(deps: {
     if (meeting.scribeState !== 'idle') return
     final.sent = true
     void sendBatch(id, true).then((ok) => {
-      if (!ok) final.done()
+      if (!ok && r.final === final) {
+        final.sent = false
+        final.sawWorking = false
+      }
     })
   }
 
