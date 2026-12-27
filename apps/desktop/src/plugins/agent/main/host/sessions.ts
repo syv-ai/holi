@@ -169,6 +169,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     : lifetime.signal
   const lateCleanup = createLateSessionCleanup()
   const documentCreations = new Map<string, () => boolean>()
+  const admittingReceipts = new Set<string>()
   let identifying = false
   let focusStop: Promise<void> | null = null
   let focusStopFailure: unknown | null = null
@@ -399,6 +400,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       )
       if (occupied !== undefined) return await occupied
       createdId = id
+      admittingReceipts.add(id)
       documentCreations.set(id, documentAvailable)
       let tracked = false
       let committed = false
@@ -537,7 +539,10 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (!documentAvailable()) return await discard(documentMissing)
       return { ok: true, sessionId: id, ...(terminalId === undefined ? {} : { terminalId }) }
     } finally {
-      if (createdId !== undefined) documentCreations.delete(createdId)
+      if (createdId !== undefined) {
+        documentCreations.delete(createdId)
+        admittingReceipts.delete(createdId)
+      }
       releaseAdmission()
     }
   }
@@ -861,11 +866,19 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       if (args.attach !== undefined && inventory.unpublished.has(args.attach))
         return { ok: false, message: `Session ${args.attach} is still changing.` }
       if (args.attach !== undefined && provider.id === 'claude') {
-        const listed = await refresh()
-        if (!lease()) return noVault
-        if (!listed) return unlisted
-        if (!inventory.rows.some((row) => row.id === args.attach))
-          return { ok: false, message: `Claude Code session ${args.attach} is unavailable.` }
+        if (!admittingReceipts.has(args.attach)) {
+          const listed = await refresh()
+          if (!lease()) return noVault
+          const known = inventory.rows.some((row) => row.id === args.attach)
+          const blocked = admission.inventoryFailure()
+          if (
+            !listed &&
+            !(known && blocked !== undefined && admission.canResume(blocked, args.attach))
+          )
+            return unlisted
+          if (!known)
+            return { ok: false, message: `Claude Code session ${args.attach} is unavailable.` }
+        }
       }
       if (args.fork !== undefined) {
         const source = inventory.rows.find((row) => row.sessionId === args.fork)
