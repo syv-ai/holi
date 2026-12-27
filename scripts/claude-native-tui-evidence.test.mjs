@@ -245,6 +245,26 @@ test('reported consent must approve the native API key', () => {
   }
 })
 
+test('completed Claude replay cannot claim verified link and control provenance', () => {
+  const outcome = 'unverified'
+  const remaining = ['native link/control provenance and consumed integration']
+  for (const [summary, valid] of [
+    [{ outcome }, true],
+    [{ remaining }, true],
+    [{ outcome, remaining }, true],
+    [{ outcome: 'verified', remaining }, false],
+    [{ outcome: null }, false],
+    [{ outcome, remaining: [] }, false],
+    [{ remaining: null }, false],
+    [{ remaining: [...remaining, 'native session identity through navigation/resume'] }, false],
+    [{ remaining: ['post-trust typing, cancellation and shortcuts'] }, false],
+  ]) {
+    const fixture = { ...fixtureReceipt, ...summary }
+    assert.equal(admit(captures[0], fixture).admitted, valid)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+  }
+})
+
 test('verified navigation requires exactly three native requests when reported', () => {
   for (const nativeRequests of [3, 2, 4, null, '3']) {
     const fixture = { ...fixtureReceipt, nativeRequests }
