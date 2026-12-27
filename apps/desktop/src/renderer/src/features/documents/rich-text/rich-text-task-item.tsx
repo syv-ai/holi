@@ -47,7 +47,12 @@ export const RichTextTaskItem = TaskItem.extend({
       return { ...parsed, content: [{ type: 'paragraph', content: [] }, ...content] }
     }
     const nestedTokens = token.nestedTokens ?? []
-    const continuation = nestedTokens[0]?.type === 'paragraph' ? content[1] : undefined
+    const firstNestedToken = nestedTokens[0]
+    const continuation =
+      firstNestedToken?.type === 'text' ||
+      (firstNestedToken?.type === 'paragraph' && !firstNestedToken.raw.endsWith('\n'))
+        ? content[1]
+        : undefined
     if (!continuation || continuation.type !== 'paragraph') return parsed
     const first = content[0]
     const firstText = token.mainContent ?? ''
