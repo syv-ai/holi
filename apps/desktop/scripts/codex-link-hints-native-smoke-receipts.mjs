@@ -678,6 +678,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       recovery.probe.provenance !== 'owned-native-editor-redraw' ||
       recovery.probe.outputBefore !== recovery.before.nativeBytes ||
       recovery.probe.deliveryBefore !== recovery.before.deliveryOrder ||
+      recovery.before.deliveryOrder >= recovery.probe.order ||
       !Array.isArray(recovery.deliveries) ||
       recovery.deliveries.length === 0 ||
       recovery.deliveries.some(
@@ -689,7 +690,10 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
           !Number.isSafeInteger(delivery.bytes) ||
           delivery.bytes <= 0 ||
           !Number.isSafeInteger(delivery.nativeBytes) ||
-          delivery.nativeBytes <= recovery.before.nativeBytes,
+          delivery.nativeBytes - delivery.bytes !==
+            (index === 0
+              ? recovery.before.nativeBytes
+              : recovery.deliveries[index - 1].nativeBytes),
       ) ||
       !Array.isArray(recovery.rendererDeliveries) ||
       recovery.rendererDeliveries.length === 0 ||
@@ -726,6 +730,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
         )
       }) ||
       recovery.after.deliveryOrder !== recovery.deliveries.at(-1)?.order ||
+      recovery.after.nativeBytes !== recovery.deliveries.at(-1)?.nativeBytes ||
       receipt.stages[3].actionBefore.order <= recovery.after.deliveryOrder ||
       receipt.stages[4].actionBefore.order <= receipt.stages[3].actionAfter.order
     )
