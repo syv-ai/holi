@@ -406,15 +406,19 @@ function validCursorPosition(reply) {
 
 function validCursorReplies({ outputBytes, focusMode, queries }) {
   const protocolBytes = (focusMode?.length ?? 0) + queries.length * cursorQuery.length
-  if (outputBytes < protocolBytes) return false
-  return queries.every(
-    (entry) =>
-      entry?.query === cursorQuery &&
-      typeof entry.reply === 'string' &&
-      (outputBytes === protocolBytes
-        ? entry.reply === '\x1b[1;1R'
-        : validCursorPosition(entry.reply)),
-  )
+  let previous = '\x1b[1;1R'
+  let movements = 0
+  for (const entry of queries) {
+    if (
+      entry?.query !== cursorQuery ||
+      typeof entry.reply !== 'string' ||
+      !validCursorPosition(entry.reply)
+    )
+      return false
+    if (entry.reply !== previous) movements++
+    previous = entry.reply
+  }
+  return outputBytes >= protocolBytes + movements
 }
 
 export function validateVaultNavigationReceipts(evidence, adapter) {

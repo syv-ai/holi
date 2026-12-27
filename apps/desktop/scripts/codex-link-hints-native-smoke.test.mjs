@@ -2307,6 +2307,9 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
     { outputBytes: 4, focusMode: null, queries: [moved] },
     { outputBytes: 12, queries: [moved] },
     { outputBytes: 16, queries: [cursor, moved] },
+    { outputBytes: 16, queries: [moved, moved] },
+    { outputBytes: 17, queries: [moved, cursor] },
+    { outputBytes: 9, focusMode: null, queries: [moved, cursor] },
   ]) {
     assert.throws(
       () => validateVaultNavigationReceipts(withUnusedReplay(fields)),
