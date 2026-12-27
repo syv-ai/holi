@@ -83,7 +83,7 @@ function renderCaptionMarkdown(
 
 function writeFigureCaption(body: string, caption: any, rendered: string): string {
   try {
-    return writeMarkdownCaptionEnvelope(body, rendered)
+    return writeMarkdownCaptionEnvelope(body.replace(/\n$/, ''), rendered)
   } catch {
     const plainText = (caption.content ?? [])
       .map((part: { text?: string }) => part.text ?? '')
@@ -93,7 +93,7 @@ function writeFigureCaption(body: string, caption: any, rendered: string): strin
     if (!plainText) return body
     const escaped = plainText.replace(/([\\`*_{}\[\]()#+.!<>~-])/g, '\\$1')
     try {
-      return writeMarkdownCaptionEnvelope(body, escaped)
+      return writeMarkdownCaptionEnvelope(body.replace(/\n$/, ''), escaped)
     } catch {
       return body
     }
