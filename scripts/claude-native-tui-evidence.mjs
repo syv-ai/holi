@@ -70,11 +70,11 @@ function validHookPayload(observation) {
 
 function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
   if (!Array.isArray(hooks) || hooks.length === 0 || hooks.length > 32) return false
-  const seen = new Set()
+  const parentByPid = new Map()
   for (const hook of hooks) {
     if (hook?.drained !== true || Object.hasOwn(hook, 'failure')) return false
     const { pid, identity } = hook
-    if (!validPid(pid) || seen.has(pid) || !nonempty(identity)) return false
+    if (!validPid(pid) || parentByPid.has(pid) || !nonempty(identity)) return false
     if (/[\r\n\u2028\u2029\0]/.test(identity)) return false
     const [id, parent, group, tty, ...tail] = identity.trimEnd().split(/[ \t]+/)
     const row = tail.join(' ')
@@ -93,7 +93,7 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
       !nonempty(command)
     )
       return false
-    seen.add(pid)
+    parentByPid.set(pid, Number(parent))
   }
   if (!Object.hasOwn(nativeEvidence ?? {}, 'hooks')) return true
   const observations = nativeEvidence.hooks
@@ -103,7 +103,10 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
   let previousGeneration = 0
   let previousEpoch = 0
   for (const observation of observations) {
-    if (!seen.has(observation?.hookPid)) return false
+    const parent = parentByPid.get(observation?.hookPid)
+    if (parent === undefined) return false
+    if (Object.hasOwn(observation, 'hookParentPid') && observation.hookParentPid !== parent)
+      return false
     if (
       Object.hasOwn(observation, 'claudePid') &&
       observation.claudePid !== ownerPid &&
@@ -138,7 +141,7 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
       return false
     previousEpoch = outputEpoch
   }
-  return observed.size === seen.size
+  return observed.size === parentByPid.size
 }
 
 const darwinJobControlSignals = new Set([17, 18, 19, 21, 22])
