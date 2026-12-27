@@ -13,11 +13,17 @@ const SOURCE_FENCE_LANGUAGE_ATTR = 'data-holi-source-fence-language'
 
 export function sourceFenceMatches(source: string, code: string, language: string): boolean {
   const [block] = fencedBlocks(source)
-  if (!block || block.from !== 0 || block.to !== source.length) return false
+  if (
+    !block ||
+    block.from !== 0 ||
+    (block.to !== source.length && !(block.to === source.length - 1 && source.endsWith('\n')))
+  ) {
+    return false
+  }
   const opening = /^( {0,3})(`{3,}|~{3,})([^\n]*)\n/.exec(source)
   if (!opening || (opening[2]!.startsWith('`') && opening[3]!.includes('`'))) return false
   const marker = opening[2]![0]!
-  const closing = new RegExp(`\\n {0,3}${marker}{${opening[2]!.length},}[ \\t]*$`)
+  const closing = new RegExp(`\\n {0,3}${marker}{${opening[2]!.length},}[ \\t]*(?:\\n)?$`)
   const match = closing.exec(source)
   if (!match) return false
   const info = opening[3]!.trim().split(/\s+/, 1)[0] ?? ''
