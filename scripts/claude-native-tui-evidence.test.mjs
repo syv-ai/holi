@@ -900,6 +900,25 @@ test('recorded Claude hook owners must identify the native terminal process', ()
   }
 })
 
+test('recorded hook working directories identify one vault across sessions', () => {
+  const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid }))
+  const vault = '/tmp/notes café'
+  const first = { ...observed[0], native: { cwd: vault, session_id: captures[0].sessionId } }
+  for (const [prefix, cwd, valid] of [
+    [[first], vault, true],
+    [[first], '/other', false],
+    [[first], vault + '/', false],
+    ...['relative', '', '/bad\0path', null, 1, undefined].map((value) => [[], value, false]),
+  ]) {
+    const native = { cwd, session_id: captures[1].sessionId }
+    const last = { ...observed.at(-1), native, raw: JSON.stringify(native) }
+    const hooks = [...prefix, ...observed, last]
+    const fixture = { ...fixtureReceipt, nativeEvidence: { screens: navigationScreens(), hooks } }
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+    assert.equal(admit(captures[0], fixture).admitted, valid)
+  }
+})
+
 test('recorded hook claims match native events and session IDs when supplied', () => {
   const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid }))
   const session_id = fixtureReceipt.navigation.first.sessionId

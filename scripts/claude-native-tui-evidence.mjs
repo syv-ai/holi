@@ -99,6 +99,7 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
   const observations = nativeEvidence.hooks
   if (!Array.isArray(observations) || observations.length > 32) return false
   const observed = new Set()
+  let vault
   let previousGeneration = 0
   let previousEpoch = 0
   for (const observation of observations) {
@@ -110,6 +111,12 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
     )
       return false
     if (!validHookPayload(observation)) return false
+    if (Object.hasOwn(observation.native ?? {}, 'cwd')) {
+      const { cwd } = observation.native
+      if (typeof cwd !== 'string' || !cwd.startsWith('/') || cwd.includes('\0')) return false
+      vault ??= cwd
+      if (cwd !== vault) return false
+    }
     observed.add(observation.hookPid)
     if (Object.hasOwn(observation, 'generation')) {
       const { generation } = observation
