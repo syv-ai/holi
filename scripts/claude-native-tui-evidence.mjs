@@ -92,7 +92,7 @@ function completeProcessCoverage(processes) {
   ])
   const listings = processes.length - required.size
   if (listings < checkpointStages.length || listings > 12) return false
-  const byLabel = new Map(processes.map((process) => [process?.label, process]))
+  const byLabel = new Map(Array.from(processes, (process) => [process?.label, process]))
   for (const label of required) {
     if (!byLabel.has(label)) return false
   }

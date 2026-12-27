@@ -304,6 +304,9 @@ const invalidFixtures = {
   'only the interactive process': (f) => {
     f.cleanup.processes = f.cleanup.processes.filter((p) => p.label === 'tui')
   },
+  'a hole in the process receipts': (f) => {
+    delete f.cleanup.processes[0]
+  },
   'a missing containment probe': (f) => {
     f.cleanup.processes = f.cleanup.processes.filter((p) => p.label !== 'containment')
   },
