@@ -187,8 +187,21 @@ for (const change of ['insert', 'remove', 'replace']) {
   })
 }
 
+test('accepts a wrapped pointer target at revision zero', () => {
+  const receipts = pointerMatrix().reverse()
+  receipts[0].activations[0].target.token = '0:1:70:2:20:https://example.invalid/fixture'
+  validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts)))
+})
+
 for (const token of [
   '   ',
+  '0:0:1:1:31:https://example.invalid/fixture',
+  '8:1:0:1:31:https://example.invalid/fixture',
+  '8:1:1:2:0:https://example.invalid/fixture',
+  '8:2:1:1:31:https://example.invalid/fixture',
+  '8:1:50:1:31:https://example.invalid/fixture',
+  '9007199254740992:1:1:1:31:https://example.invalid/fixture',
+  '8:1:1:1:9007199254740992:https://example.invalid/fixture',
   '8:1:1:1:31:',
   '8:1:x:1:31:https://example.invalid/fixture',
   '8:1:1:1:31:https://example.invalid/other',
@@ -198,7 +211,7 @@ for (const token of [
     for (const index of [0, 1]) {
       const receipts = pointerMatrix()
       receipts[0].activations[index].target.token = token
-      assert.throws(() => validatePointerActivationReceipts(receipts))
+      assert.throws(() => validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts))))
     }
   })
 }

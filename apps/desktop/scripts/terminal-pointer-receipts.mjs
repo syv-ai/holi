@@ -5,6 +5,18 @@ const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
 const url = 'https://example.invalid/fixture'
 
+function validTargetToken(token) {
+  if (typeof token !== 'string') return false
+  const match = /^(\d+):(\d+):(\d+):(\d+):(\d+):([\s\S]*)$/.exec(token)
+  if (!match || match[6] !== url) return false
+  const [revision, startY, startX, endY, endX] = match.slice(1, 6).map(Number)
+  return (
+    Number.isSafeInteger(revision) &&
+    [startY, startX, endY, endX].every((value) => Number.isSafeInteger(value) && value > 0) &&
+    (endY > startY || (endY === startY && endX >= startX))
+  )
+}
+
 export function validatePointerActivationReceipts(
   receipts,
   {
@@ -76,8 +88,7 @@ export function validatePointerActivationReceipts(
           item.target.x >= item.bounds.right ||
           item.target.y < item.bounds.top ||
           item.target.y >= item.bounds.bottom ||
-          typeof item.target.token !== 'string' ||
-          /^(?:\d+:){5}([\s\S]*)$/.exec(item.target.token)?.[1] !== url ||
+          !validTargetToken(item.target.token) ||
           Math.abs(item.x - item.target.x) > 1 ||
           Math.abs(item.y - item.target.y) > 1 ||
           !Array.isArray(item.observations) ||
