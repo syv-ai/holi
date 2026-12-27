@@ -8,6 +8,7 @@ interface Move {
 
 export const pendingShareAtom = atom<{
   remote: string
+  destination: string | null
   paths: string[]
   folderPaths: string[]
   answer: (share: boolean) => void
@@ -30,6 +31,7 @@ export const confirmShareAtom = atom(
     return new Promise((resolve) => {
       const pending = {
         remote,
+        destination: sharing.length === 1 ? sharing[0]!.to : null,
         paths: sharing.map((move) => move.from),
         folderPaths: movesThatShare(folders).map((move) => move.from),
         answer: (share: boolean) => {

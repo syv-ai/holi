@@ -154,6 +154,7 @@ export function FilesSection({
   const folderClaims = useAtomValue(folderClaimsAtom)
   const claims = useAtomValue(claimsAtom)
   const snapshot = useAtomValue(snapshotAtom)
+  const notes = useMemo(() => new Set(snapshot.docs.map((doc) => doc.path)), [snapshot.docs])
   const ignored = useAtomValue(ignoredPathsAtom)
   const heldBack = useAtomValue(heldBackAtom)
   const resolveHeldBack = useSetAtom(resolveHeldBackAtom)
@@ -422,18 +423,16 @@ export function FilesSection({
   async function rename(item: ItemInstance<TreeItemData>, value: string) {
     const from = item.getId()
     const name = value.trim()
-    if (name === '' || name === basename(from)) return
+    if (name === '' || name === item.getItemName()) return
     if (name.includes('/')) {
       toast.error('Use a name without “/”.')
       return
     }
     const isFolder = item.getItemData()?.isFolder === true
-    const isNote = snapshot.docs.some((doc) => doc.path === from)
-    const localSuffix = isNote && from.includes('.local.') ? '.local.md' : ''
-    const noteName = isNote
-      ? `${localSuffix ? name.replace(/\.md$/i, '') + localSuffix : /\.md$/i.test(name) ? name : `${name}.md`}`
-      : name
+    const suffix = notes.has(from) ? basename(from).match(/\.md$/i)?.[0] : undefined
+    const noteName = suffix && !/\.md$/i.test(name) ? name + suffix : name
     const to = joinPath(parentOf(from), noteName)
+    if (to === from) return
     if (files.taken.has(to)) {
       toast.error(`“${name}” already exists in this folder. Choose another name.`)
       return
@@ -486,7 +485,10 @@ export function FilesSection({
     hotkeys: {
       completeRenaming: { ...renamingFeature.hotkeys!.completeRenaming!, preventDefault: true },
     },
-    getItemName: (item) => item.getItemData()?.name ?? '',
+    getItemName: (item) => {
+      const name = item.getItemData()?.name ?? ''
+      return notes.has(item.getId()) ? name.replace(/\.md$/i, '') : name
+    },
     isItemFolder: (item) =>
       item.getItemData()?.isFolder === true &&
       (item.getItemData()?.isDocument !== true || browsable.has(item.getId())),
@@ -510,7 +512,7 @@ export function FilesSection({
     },
     canRename: (item) => item.getId() !== ROOT_ID,
     onRename: (item, value) =>
-      void attempt(`rename “${item.getItemName()}”`, () => rename(item, value)),
+      void attempt(`rename “${basename(item.getId())}”`, () => rename(item, value)),
     canReorder: true,
     onDrop: (items, target) => void attempt('move the files', () => onDrop(items, target)),
     canDropForeignDragObject: (dataTransfer) =>
@@ -1167,7 +1169,7 @@ export function FilesSection({
                       aria-current={
                         tabKey(tabForPath(item.getId())) === activeId ? 'page' : undefined
                       }
-                      aria-label={`${item.getItemName()}${
+                      aria-label={`${basename(item.getId())}${
                         unread.has(item.getId())
                           ? ', unread, changed since you last looked'
                           : !item.isExpanded() && unreadUnder.has(item.getId())
@@ -1231,7 +1233,7 @@ export function FilesSection({
                                     item.getRenameInputProps().onBlur?.(event)
                                   }}
                                   autoFocus
-                                  aria-label={`Rename ${item.getItemName()}`}
+                                  aria-label={`Rename ${basename(item.getId())}`}
                                   onFocus={(event) => {
                                     renameVim.vimFieldProps.onFocus?.(event)
                                     item.getRenameInputProps().onFocus?.(event)
@@ -1240,7 +1242,9 @@ export function FilesSection({
                                       0,
                                       item.isFolder() && !browsable.has(item.getId())
                                         ? value.length
-                                        : nameStemEnd(value),
+                                        : notes.has(item.getId())
+                                          ? nameStemEnd(basename(item.getId()))
+                                          : nameStemEnd(value),
                                     )
                                   }}
                                   onClick={(event) => event.stopPropagation()}
@@ -1272,13 +1276,13 @@ export function FilesSection({
                                   const inherited = scope.coveredBy !== null
                                   const label = scope.explicit
                                     ? inherited
-                                      ? `Remove explicit subscription for ${item.getItemName()} (still covered by ${scope.coveredBy || 'the vault'})`
+                                      ? `Remove explicit subscription for ${basename(item.getId())} (still covered by ${scope.coveredBy || 'the vault'})`
                                       : scope.baseline === null
-                                        ? `Unsubscribe ${item.getItemName()} (starting revision pending)`
-                                        : `Unsubscribe ${item.getItemName()}`
+                                        ? `Unsubscribe ${basename(item.getId())} (starting revision pending)`
+                                        : `Unsubscribe ${basename(item.getId())}`
                                     : inherited
-                                      ? `Subscribe ${item.getItemName()} explicitly (already covered by ${scope.coveredBy || 'the vault'})`
-                                      : `Subscribe ${item.getItemName()}`
+                                      ? `Subscribe ${basename(item.getId())} explicitly (already covered by ${scope.coveredBy || 'the vault'})`
+                                      : `Subscribe ${basename(item.getId())}`
                                   return (
                                     <Tooltip>
                                       <TooltipTrigger asChild>

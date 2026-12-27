@@ -1844,8 +1844,8 @@ test.each([
         ...store.get(snapshotAtom)!,
         docs: [
           ...store.get(snapshotAtom)!.docs,
-          { path: 'kunder/brief.local.md', title: 'brief', updatedAt: '2026-10-23T10:00:00Z' },
-        ] as never,
+          { path: 'kunder/brief.local.md', kind: 'note', updatedAt: '2026-10-23T10:00:00Z' },
+        ],
       }),
     )
   fireEvent.click(await screen.findByRole('treeitem', { name: 'kunder' }))
@@ -1853,12 +1853,46 @@ test.each([
   fireEvent.contextMenu(await screen.findByText(target.replace(/\.md$/i, '')))
   await userEvent.click(await screen.findByRole('menuitem', { name: /^Rename/ }))
   const input = await screen.findByLabelText(`Rename ${target}`)
-  await userEvent.clear(input)
-  await userEvent.type(input, entered)
+  expect(input).toHaveValue(target.slice(0, -3))
+  expect((input as HTMLInputElement).selectionEnd).toBe('brief'.length)
+  await userEvent.keyboard(entered)
   await userEvent.keyboard('{Enter}')
   await waitFor(() => expect(moveNotes).toHaveBeenCalled())
   expect(moveNotes).toHaveBeenCalledWith(
     expect.objectContaining({ moves: [{ from: `kunder/${target}`, to: expected }] }),
+  )
+})
+
+test('sharing previews and uses the next name after a note and a broken entry', async () => {
+  const { store } = mount()
+  act(() =>
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      docs: ['Plan.local.md', 'Plan.md'].map((path) => ({
+        path,
+        kind: 'note' as const,
+        updatedAt: '2026-10-23T10:00:00Z',
+      })),
+      claimed: {
+        [TASKS_CLAIM]: { items: [], broken: [{ path: 'plan 2.md', error: 'Invalid metadata' }] },
+      },
+    }),
+  )
+  render(
+    <Provider store={store}>
+      <ShareConfirm />
+    </Provider>,
+  )
+  fireEvent.contextMenu(await screen.findByRole('treeitem', { name: 'Plan.local.md' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Share with the vault' }))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog).toHaveTextContent('Plan.local.md')
+  expect(dialog).toHaveTextContent('Plan 3.md')
+  await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+  await waitFor(() =>
+    expect(moveNotes).toHaveBeenCalledWith(
+      expect.objectContaining({ share: true, moves: [{ from: 'Plan.local.md', to: 'Plan 3.md' }] }),
+    ),
   )
 })
 

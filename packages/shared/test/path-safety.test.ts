@@ -275,6 +275,12 @@ describe('shownPathOrNull (what a person may be shown in a tab)', () => {
 })
 
 describe('keptInVaultPath', () => {
+  it('does not turn a marker alone into an extension-only name', () => {
+    expect(keptInVaultPath('.local.md')).toBeNull()
+    expect(keptInVaultPath('notes/.local.local.md')).toBeNull()
+    expect(keptInVaultPath('notes/.draft.local.md')).toBe('notes/.draft.md')
+  })
+
   it('takes the marker out of a file name', () => {
     expect(keptInVaultPath('attachments/report.local.pdf')).toBe('attachments/report.pdf')
     expect(keptInVaultPath('USER.local.md')).toBe('USER.md')

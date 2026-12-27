@@ -1,5 +1,5 @@
 import { useAtomValue, useStore } from 'jotai'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 import { ConfirmDialog } from '@/composites/confirm-dialog'
 import { basename } from '@/lib/tree-paths'
@@ -12,11 +12,20 @@ export function ShareConfirm() {
   const store = useStore()
   const remote = useAtomValue(activeRemoteAtom)
   const pending = useAtomValue(pendingShareAtom)
-  const paths = pending?.paths ?? []
-  const folderPaths = pending?.folderPaths ?? []
+  const [last, setLast] = useState(pending)
+  if (pending && pending !== last) setLast(pending)
+  const display = pending ?? (last?.remote === remote ? last : null)
+  const paths = display?.paths ?? []
+  const folderPaths = display?.folderPaths ?? []
   const folderSet = new Set(folderPaths)
   const entries = paths.map((path) => ({ path, folder: folderSet.has(path) }))
   const one = entries.length === 1
+  const destination =
+    display?.destination &&
+    !entries[0]?.folder &&
+    basename(display.destination) !== basename(paths[0]!)
+      ? basename(display.destination)
+      : null
 
   useEffect(() => {
     if (pending !== null && pending.remote !== remote) pending.answer(false)
@@ -34,7 +43,7 @@ export function ShareConfirm() {
           ? `Share ${entries[0]!.folder ? 'folder and contents' : ''} “${basename(entries[0]!.path)}” with the vault?`
           : `Share ${entries.length} items with the vault?`
       }
-      description={`${entries.some((entry) => entry.folder) ? 'Folders include all of their contents, including files not listed individually. ' : ''}Without .local. in ${one ? 'its' : 'their'} path, ${one ? 'it syncs' : 'they sync'} to everyone the vault is shared with. The vault's history keeps ${one ? 'it' : 'them'} from then on, even if you delete ${one ? 'it' : 'them'} later.`}
+      description={`${destination ? `It will be shared as “${destination}”. ` : ''}${entries.some((entry) => entry.folder) ? 'Folders include all of their contents, including files not listed individually. ' : ''}Without .local. in ${one ? 'its' : 'their'} path, ${one ? 'it syncs' : 'they sync'} to everyone the vault is shared with. The vault's history keeps ${one ? 'it' : 'them'} from then on, even if you delete ${one ? 'it' : 'them'} later.`}
       confirmLabel="Share"
       onConfirm={() => pending?.answer(true)}
     >
