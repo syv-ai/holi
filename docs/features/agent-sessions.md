@@ -468,7 +468,9 @@ plugin that requires it ([architecture](../architecture.md), Plugins); it offers
 capabilities any such plugin calls, from its renderer or, through `ctx.call`, from its main side:
 `agent.launch` (a background session whose first turn is a prompt, with no terminal, and
 optionally its model, `allow` rules as `--allowedTools`, `deny` rules as `--disallowedTools`, an
-appended system prompt and an MCP config; the UI door alone; on Claude Code it selects default
+appended system prompt, an MCP config and a per-send
+[report credential](../adr/0100-a-job-id-is-not-report-authority.md); the UI door
+alone; on Claude Code it selects default
 permission mode and adds ask rules for file tools writing what steers agents. Existing allowances
 still apply to other actions. `permissions: 'guarded'` adds only the ask rules and `'unguarded'`
 sets neither, [ADR 0085](../adr/0085-a-background-run-asks-before-it-writes-what-steers-agents.md)),

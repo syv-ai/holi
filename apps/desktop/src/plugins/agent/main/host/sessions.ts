@@ -106,6 +106,7 @@ export interface AgentSessions {
     appendSystemPrompt?: string
     mcpConfig?: string
     permissions?: RunPermissions
+    reportToken?: string
   }): Promise<LaunchResult>
   watched(id: string): boolean
   onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
@@ -942,6 +943,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       appendSystemPrompt,
       mcpConfig,
       permissions = 'asking',
+      reportToken,
     }) {
       const owner = attached
       const c = await ensureCurrent()
@@ -955,6 +957,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
         ...(deny === undefined ? {} : { deny: [...deny] }),
         ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
         ...(mcpConfig === undefined ? {} : { mcpConfig }),
+        ...(reportToken === undefined ? {} : { reportToken }),
         permissions,
       }
       return createBackground(c, target, () => bg.cli.startBg(target, options))

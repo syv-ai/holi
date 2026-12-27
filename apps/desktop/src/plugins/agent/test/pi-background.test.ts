@@ -15,6 +15,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NO_TOOLS, type PiRpcOptions } from '../main/pi/rpc'
 import { createPiBackground } from '../main/pi/background'
+import { buildPiEnv } from '../main/pi/env'
 import { activationOwnership } from '../main/host/ownership'
 import { agentCapabilities } from '../main/host/capabilities'
 import { admitAgentSessions, createOwnedOperationTracker } from '../main/host/session-admission'
@@ -116,6 +117,17 @@ function fake(autoClose = true, autoStats = true) {
 vi.mock('node:fs', { spy: true })
 
 afterEach(() => vi.useRealTimers())
+
+describe('Pi report-token environment', () => {
+  it('replaces an inherited token only for the run that receives one', () => {
+    expect(
+      buildPiEnv({ HOLI_REPORT_TOKEN: 'parent' }, { job: 'r1', reportToken: 'a'.repeat(64) }),
+    ).toMatchObject({ HOLI_REPORT_TOKEN: 'a'.repeat(64) })
+    expect(buildPiEnv({ HOLI_REPORT_TOKEN: 'parent' }, { job: 'r2' })).not.toHaveProperty(
+      'HOLI_REPORT_TOKEN',
+    )
+  })
+})
 
 function piOwnership() {
   const data = realpathSync(mkdtempSync(join(tmpdir(), 'holi-pi-ownership-')))
@@ -1264,10 +1276,12 @@ describe('Pi background runs', () => {
       changed: () => {},
     })
     manager.setVault('owner/vault', '/vault')
-    const started = await manager.launch({ name: 'x', prompt: 'x' })
+    const reportToken = 'a'.repeat(64)
+    const started = await manager.launch({ name: 'x', prompt: 'x', reportToken })
     expect(started).toMatchObject({ ok: true })
     const id = started.ok ? started.sessionId : ''
     expect(childEnv?.[JOB_ENV]).toBe(id)
+    expect(childEnv?.HOLI_REPORT_TOKEN).toBe(reportToken)
     expect(manager.ran(id)).toBe(true)
     expect(manager.ran('ffff0000')).toBe(false)
     await manager.stopOwned(id)

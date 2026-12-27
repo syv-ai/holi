@@ -113,6 +113,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     body: string,
     machine: boolean,
     asks: boolean,
+    reportToken?: string,
   ): Promise<Reply> {
     const cli = deps.cli!
     const form = new URLSearchParams(body)
@@ -298,6 +299,11 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
           ...(answered && { answered }),
           inHoliSession: !machine,
           cwd: form.get('cwd'),
+          ...(request.name === 'holis.report' &&
+          reportToken !== undefined &&
+          /^[0-9a-f]{64}$/.test(reportToken)
+            ? { reportToken }
+            : {}),
         },
         remote: targetRemote,
         name: request.name,
@@ -415,6 +421,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     remote: string,
     machine: boolean,
     asks: boolean,
+    reportToken?: string,
   ): RouteLease | undefined => {
     const exact = scopedRoutes.get(remote)?.get(pathname) ?? routes.get(pathname)
     if (exact !== undefined) return exact
@@ -422,7 +429,7 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
     return {
       route: {
         body: 'text',
-        handle: (remote, _query, body) => runCli(remote, body, machine, asks),
+        handle: (remote, _query, body) => runCli(remote, body, machine, asks, reportToken),
       },
     }
   }
@@ -522,7 +529,14 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       return
     }
     const remote = vault?.remote ?? ''
-    const route = routeFor(url.pathname, remote, machineAuth, vault?.asks ?? machineAuth)
+    const reportToken = req.headers['x-holi-report-token']
+    const route = routeFor(
+      url.pathname,
+      remote,
+      machineAuth,
+      vault?.asks ?? machineAuth,
+      typeof reportToken === 'string' ? reportToken : undefined,
+    )
     if (route === undefined) {
       req.resume()
       res.writeHead(404).end()

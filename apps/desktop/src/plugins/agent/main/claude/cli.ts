@@ -1,3 +1,5 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PLUGIN_COMMANDS_DIR, RUN_ASK_RULES, vaultRelPath, type RunPermissions } from '@holi/shared'
 import {
@@ -23,7 +25,7 @@ export interface AgentEnvOpts {
   platform?: NodeJS.Platform
 }
 
-const HOLI_OWNED_ENV = new Set(['HOLI_BIN', JOB_ENV])
+const HOLI_OWNED_ENV = new Set(['HOLI_BIN', JOB_ENV, 'HOLI_REPORT_TOKEN'])
 
 export function holiExecutable(binDir: string, platform = process.platform): string {
   return join(binDir, platform === 'win32' ? 'holi.exe' : 'holi')
@@ -83,7 +85,7 @@ export function bindAgentBinEnv(
   const env = { ...base }
   for (const key of Object.keys(env)) {
     const normalized = platform === 'win32' ? key.toUpperCase() : key
-    if (normalized === 'HOLI_BIN' || normalized === JOB_ENV) delete env[key]
+    if (HOLI_OWNED_ENV.has(normalized)) delete env[key]
   }
   if (!binDir) return env
   env.HOLI_BIN = holiExecutable(binDir, platform)
@@ -173,6 +175,7 @@ interface StartBgOptions {
   appendSystemPrompt?: string
   mcpConfig?: string
   permissions?: RunPermissions
+  reportToken?: string
 }
 
 const MAX_NAME = 60
@@ -202,13 +205,7 @@ export function parseBackgrounded(stdout: string, retained = false): string | nu
   return id
 }
 
-const ASK_RULE_ARGS = ['--settings', JSON.stringify({ permissions: { ask: RUN_ASK_RULES } })]
-
-const PERMISSION_ARGS: Record<RunPermissions, readonly string[]> = {
-  asking: ['--permission-mode', 'default', ...ASK_RULE_ARGS],
-  guarded: ASK_RULE_ARGS,
-  unguarded: [],
-}
+const ASK_SETTINGS = { permissions: { ask: RUN_ASK_RULES } }
 
 function promptArgs(prompt: string | undefined): string[] {
   return prompt ? ['--', prompt] : []
@@ -442,7 +439,7 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
     stop: (target, id) => action(target, ['stop', id]),
     respawn: (target, id) => action(target, ['respawn', id]),
     rm: (target, id) => action(target, ['rm', id]),
-    startBg(
+    async startBg(
       target,
       {
         name,
@@ -453,24 +450,55 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
         appendSystemPrompt,
         mcpConfig,
         permissions = 'unguarded',
+        reportToken,
       },
     ) {
       const label = sessionName(name)
-      return start(target, [
-        '--bg',
-        ...(model === undefined ? [] : ['--model', model]),
-        ...(appendSystemPrompt === undefined ? [] : ['--append-system-prompt', appendSystemPrompt]),
-        ...(mcpConfig === undefined ? [] : [`--mcp-config=${mcpConfig}`]),
-        ...PERMISSION_ARGS[permissions],
-        ...allow.map((rule) => `--allowedTools=${rule}`),
-        ...deny.map((rule) => `--disallowedTools=${rule}`),
-        ...(label === null
-          ? allow.length > 0 || deny.length > 0
-            ? ['--name', 'Scheduled run']
-            : []
-          : ['--name', label]),
-        ...promptArgs(prompt),
-      ])
+      const settingsDir =
+        reportToken === undefined ? undefined : await mkdtemp(join(tmpdir(), 'holi-report-'))
+      try {
+        const settingsPath =
+          settingsDir === undefined ? undefined : join(settingsDir, 'settings.json')
+        const settings = permissions === 'unguarded' ? {} : ASK_SETTINGS
+        if (settingsPath !== undefined) {
+          await writeFile(
+            settingsPath,
+            JSON.stringify({ ...settings, env: { HOLI_REPORT_TOKEN: reportToken } }),
+            {
+              mode: 0o600,
+              flag: 'wx',
+            },
+          )
+        }
+        return await start(target, [
+          '--bg',
+          ...(model === undefined ? [] : ['--model', model]),
+          ...(appendSystemPrompt === undefined
+            ? []
+            : ['--append-system-prompt', appendSystemPrompt]),
+          ...(mcpConfig === undefined ? [] : [`--mcp-config=${mcpConfig}`]),
+          ...(permissions === 'asking' ? ['--permission-mode', 'default'] : []),
+          ...(settingsPath === undefined && permissions === 'unguarded'
+            ? []
+            : ['--settings', settingsPath ?? JSON.stringify(settings)]),
+          ...allow.map((rule) => `--allowedTools=${rule}`),
+          ...deny.map((rule) => `--disallowedTools=${rule}`),
+          ...(label === null
+            ? allow.length > 0 || deny.length > 0
+              ? ['--name', 'Scheduled run']
+              : []
+            : ['--name', label]),
+          ...promptArgs(prompt),
+        ])
+      } finally {
+        if (settingsDir !== undefined) {
+          await rm(settingsDir, { recursive: true, force: true, maxRetries: 3 }).catch(
+            (error: unknown) => {
+              log(`Could not remove temporary Claude report settings: ${String(error)}`)
+            },
+          )
+        }
+      }
     },
     forkBg(target, sessionId, name) {
       const label = sessionName(name)

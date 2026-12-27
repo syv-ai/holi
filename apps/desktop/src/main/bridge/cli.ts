@@ -369,7 +369,13 @@ parsed=\$(awk '
 }
 port=\${parsed%% *}
 token=\${parsed#* }
-
+reportToken=
+if [ "\${1:-}" = holis ] && [ "\${2:-}" = report ] && [ "\${HOLI_REPORT_TOKEN:-}" ]; then
+  case "$HOLI_REPORT_TOKEN" in
+    *[!0-9a-f]*|'') ;;
+    *) [ "\${#HOLI_REPORT_TOKEN}" -eq 64 ] && reportToken=$HOLI_REPORT_TOKEN ;;
+  esac
+fi
 
 umask 077
 out=\$(mktemp) || { echo "holi: cannot create a private response file." >&2; exit 1; }
@@ -378,6 +384,10 @@ cleanup() { rm -f "\$out" "\$config"; }
 trap cleanup EXIT
 trap 'cleanup; exit 1' HUP INT TERM
 printf 'header = "x-holi-cli-token: %s"\\n' "\$token" > "\$config"
+if [ -n "$reportToken" ]; then
+  printf 'header = "x-holi-report-token: %s"\\n' "\$reportToken" >> "\$config"
+fi
+unset HOLI_REPORT_TOKEN reportToken
 unset token parsed
 
 cwd=\$(pwd -P) || { echo "holi: cannot determine physical working directory." >&2; exit 1; }

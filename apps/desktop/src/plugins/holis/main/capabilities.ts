@@ -212,7 +212,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         }
       },
       run: (ctx, { holi, job, text, needsYou }): Promise<HoliRun> =>
-        deps.holis.report(vaultOf(ctx), holi, job, text, needsYou),
+        deps.holis.report(vaultOf(ctx), holi, job, text, needsYou, ctx.caller?.reportToken),
       text: () => 'reported',
     }),
 
