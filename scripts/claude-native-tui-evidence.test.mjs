@@ -73,6 +73,8 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
   for (const requests of [
     ...valid,
     [...atLimit, probe],
+    [held, , recovery, navigation],
+    ...[null, false, 0, '/probe', []].map((entry) => [held, recovery, navigation, entry]),
     null,
     [],
     [probe],
