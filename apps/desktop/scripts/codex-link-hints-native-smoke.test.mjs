@@ -41,6 +41,31 @@ const matrix = () =>
     ['light', 'dark'].map((theme) => makeReceipt(path, theme)),
   )
 
+test('accepts account writes from the retained terminal in unordered reports', () => {
+  const receipts = matrix().reverse()
+  for (const receipt of receipts) {
+    for (const stage of receipt.stages) {
+      stage.terminalId = 'retained-terminal'
+      stage.writesBefore = [{ id: stage.terminalId, data: 'earlier input' }]
+      stage.writes = structuredClone(stage.writesBefore)
+    }
+  }
+  validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts)))
+})
+
+for (const id of ['', 'terminal-2', ' terminal-1 ']) {
+  test(`rejects matching account writes with terminal ID ${JSON.stringify(id)}`, () => {
+    const receipts = matrix()
+    const stage = receipts[2].stages[1]
+    stage.writesBefore = [
+      { id: stage.terminalId, data: 'earlier input' },
+      { id, data: 'other input' },
+    ]
+    stage.writes = structuredClone(stage.writesBefore)
+    assert.throws(() => validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts))))
+  })
+}
+
 const checkAccountIdentity = (identity) => {
   const receipts = matrix()
   for (const receipt of receipts) {
