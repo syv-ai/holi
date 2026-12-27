@@ -25,6 +25,10 @@ export interface AgentEnvOpts {
 
 const HOLI_OWNED_ENV = new Set(['HOLI_BIN', JOB_ENV])
 
+export function holiExecutable(binDir: string, platform = process.platform): string {
+  return join(binDir, platform === 'win32' ? 'holi.exe' : 'holi')
+}
+
 export function buildAgentEnv(
   base: NodeJS.ProcessEnv,
   opts: AgentEnvOpts = {},
@@ -54,7 +58,7 @@ export function buildAgentEnv(
   delete env.CLAUDE_CONFIG_DIR
   if (opts.configDir) env.CLAUDE_CONFIG_DIR = opts.configDir
   const platform = opts.platform ?? process.platform
-  if (opts.binDir) env.HOLI_BIN = join(opts.binDir, `holi${platform === 'win32' ? '.exe' : ''}`)
+  if (opts.binDir) env.HOLI_BIN = holiExecutable(opts.binDir, platform)
   if (opts.job) env[JOB_ENV] = opts.job
   return withPath(
     env,
@@ -81,7 +85,7 @@ export function bindAgentBinEnv(
     if (normalized === 'HOLI_BIN' || normalized === JOB_ENV) delete env[key]
   }
   if (!binDir) return env
-  env.HOLI_BIN = join(binDir, `holi${platform === 'win32' ? '.exe' : ''}`)
+  env.HOLI_BIN = holiExecutable(binDir, platform)
   return withPath(
     env,
     [binDir, toolPath(base, platform), nodeFallbackDir(binDir, platform)].join(

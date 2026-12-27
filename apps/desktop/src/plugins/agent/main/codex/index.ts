@@ -51,25 +51,22 @@ export const NOTIFY_SCRIPT = [
 ].join('; ')
 
 /** @public */
-function notifyCommand(env: NodeJS.ProcessEnv, platform = process.platform): string[] | null {
-  if (platform !== 'win32') return ['sh', '-c', NOTIFY_SCRIPT, 'holi-notify']
-  const git = resolveBin('git', env, { platform })
-  if (git === null || !isAbsolute(git)) return null
-  const gitDir = dirname(git)
-  const gitRoot = /[\\/]cmd$/i.test(gitDir) ? dirname(gitDir) : gitDir
-  const shell = join(gitRoot, 'bin', 'sh.exe')
-  if (!isAbsolute(shell) || !isRunnable(shell, { platform })) return null
-  const utilities = join(gitRoot, 'usr', 'bin').replaceAll('\\', '/')
-  const script = `PATH='${utilities.replaceAll("'", "'\\''")}:$PATH'; export PATH; ${NOTIFY_SCRIPT}`
-  return [shell, '-c', script, 'holi-notify']
-}
-
-export const notifyOverride = (
-  env: NodeJS.ProcessEnv = process.env,
-  platform = process.platform,
-): string | null => {
-  const command = notifyCommand(env, platform)
-  return command === null ? null : `notify=${JSON.stringify(command)}`
+export function notifyOverride(env: NodeJS.ProcessEnv = process.env): string {
+  let shell = 'sh'
+  let script = NOTIFY_SCRIPT
+  if (process.platform === 'win32') {
+    const git = resolveBin('git.exe', env)
+    if (!git || !isAbsolute(git)) throw new Error('Codex notifications require Git for Windows.')
+    const dir = dirname(git)
+    const root = /\\mingw(?:32|64)\\bin$/i.test(dir) ? dirname(dirname(dir)) : dirname(dir)
+    shell = join(root, 'bin', 'sh.exe')
+    if (!isRunnable(shell))
+      throw new Error(
+        'Git for Windows is missing bin/sh.exe. Reinstall Git to use Codex notifications.',
+      )
+    script = `PATH=/usr/bin:/mingw64/bin:$PATH; export PATH; ${NOTIFY_SCRIPT}`
+  }
+  return `notify=${JSON.stringify([shell, '-c', script, 'holi-notify'])}`
 }
 
 /** @public */
@@ -306,7 +303,6 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
       const path = bin()
       if (path === null) return null
       const env = buildAgentEnv(base, { binDir: target.binDir })
-      const notify = notifyOverride(env)
       delete env[SESSION_ENV]
       delete env[GENERATION_ENV]
       delete env[VAULT_ROOT_ENV]
@@ -321,7 +317,8 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
       return {
         bin: path,
         args: [
-          ...(notify === null ? [] : ['-c', notify]),
+          '-c',
+          notifyOverride(env),
           '-c',
           NOTIFICATIONS_OVERRIDE,
           ...(opts.fence === undefined ? [] : fenceArgs(opts.fence.dir)),
