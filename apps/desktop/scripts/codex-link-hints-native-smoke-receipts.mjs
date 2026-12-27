@@ -463,7 +463,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
           previousReplays,
         ) ||
         !sameJson(stage.writes.slice(0, admissionWrites.length), admissionWrites) ||
-        !stage.writes.slice(admissionWrites.length).every((write) => {
+        !stage.writes.slice(admissionWrites.length).every((write, index, writes) => {
           const replay = stage.protocolReplays[write.protocol?.replay]
           const query = replay?.queries?.[write.protocol?.queryIndex]
           const writeOwner = firstOwners.find((owner) => owner.sessionId === write.sessionId)
@@ -475,6 +475,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
             write.presentationEpoch > 0 &&
             Number.isSafeInteger(write.protocol.replay) &&
             write.protocol.replay >= 0 &&
+            (index === 0 || write.protocol.replay > writes[index - 1].protocol.replay) &&
             write.id === writeOwner.terminalId &&
             write.remote === writeOwner.remote &&
             replay.remote === write.remote &&
