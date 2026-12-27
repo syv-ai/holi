@@ -427,6 +427,14 @@ export function admitNativeTuiEvidence({ receipt, bytes, fixtureReceipt }) {
   const checkpoints = fixture?.ownership?.checkpoints
   if (!validFixture(fixture) || !isDeepStrictEqual(fixture.provenance, receipt.provenance))
     return refuse('fixture-receipt-invalid')
+  if (Object.hasOwn(fixture, 'evidence')) {
+    const captures = fixture.evidence?.captures
+    if (
+      !validateNativeTuiEvidenceSequence(captures, fixture).valid ||
+      !isDeepStrictEqual(captures[stages.indexOf(receipt.stage)], receipt)
+    )
+      return refuse('fixture-receipt-invalid')
+  }
   const owner = checkpoints.find((checkpoint) => isDeepStrictEqual(checkpoint, receipt.checkpoint))
   if (!owner) return refuse('ownership-receipt-mismatch')
   if (receipt.bytes === fixture.output.bytes && receipt.outputSha256 !== fixture.output.sha256)
@@ -445,6 +453,8 @@ export function validateNativeTuiEvidenceSequence(receipts, ownershipReceipt) {
   const ownership = ownershipReceipt?.ownership?.checkpoints
   if (
     !validFixture(ownershipReceipt) ||
+    (Object.hasOwn(ownershipReceipt, 'evidence') &&
+      !isDeepStrictEqual(ownershipReceipt.evidence?.captures, receipts)) ||
     receipts.some(
       (receipt, index) =>
         !isDeepStrictEqual(ownership[index], receipt.checkpoint) ||
