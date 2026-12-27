@@ -254,6 +254,8 @@ function validFixture(fixture) {
     !/^[a-f0-9]{40}$/.test(fixture.source.commit) ||
     fixture.source.commit === '0'.repeat(40) ||
     (Object.hasOwn(fixture, 'outcome') && fixture.outcome !== 'unverified') ||
+    (Object.hasOwn(fixture.evidence ?? {}, 'outcome') &&
+      fixture.evidence.outcome !== 'unverified') ||
     (Object.hasOwn(fixture, 'remaining') &&
       !isDeepStrictEqual(fixture.remaining, [
         'native link/control provenance and consumed integration',

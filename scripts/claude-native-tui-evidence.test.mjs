@@ -317,11 +317,16 @@ test('embedded Claude captures must form the same complete replay', () => {
 
 test('completed Claude replay cannot claim verified link and control provenance', () => {
   const outcome = 'unverified'
+  const evidence = { captures, sequence: { valid: true } }
   const remaining = ['native link/control provenance and consumed integration']
   for (const [summary, valid] of [
     [{ outcome }, true],
     [{ remaining }, true],
     [{ outcome, remaining }, true],
+    [{ outcome, evidence: { ...evidence, outcome } }, true],
+    [{ outcome, evidence: { ...evidence, outcome: 'verified' } }, false],
+    [{ evidence: { ...evidence, outcome: null } }, false],
+    [{ evidence: { ...evidence, outcome: undefined } }, false],
     [{ outcome: 'verified', remaining }, false],
     [{ outcome: null }, false],
     [{ outcome, remaining: [] }, false],
