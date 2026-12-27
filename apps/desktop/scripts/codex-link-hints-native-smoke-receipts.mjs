@@ -43,6 +43,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       writes.every(
         (write) =>
           validFixtureTerminalId(write?.id) &&
+          (write.id !== owner.terminalId ||
+            ((write.sessionId === undefined || write.sessionId === owner.sessionId) &&
+              (write.remote === undefined || write.remote === owner.remote))) &&
           typeof write.data === 'string' &&
           write.data.length <= 65536,
       )
