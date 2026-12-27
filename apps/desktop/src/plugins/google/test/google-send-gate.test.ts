@@ -1,4 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -25,7 +27,10 @@ interface Decision {
   hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string }
 }
 
-async function decide(payload: unknown): Promise<
+async function decide(
+  payload: unknown,
+  cwd?: string,
+): Promise<
   Decision & {
     code: number
     stdout: string
@@ -36,7 +41,7 @@ async function decide(payload: unknown): Promise<
   }
 > {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [GATE])
+    const child = spawn(process.execPath, [GATE], { cwd })
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (c: Buffer) => (stdout += c.toString('utf8')))
@@ -495,6 +500,21 @@ describe('the send gate has no opinion', () => {
       expect(reason).not.toMatch(/recipient|audience/i)
     },
   )
+
+  it('distinguishes a wrapper send from an unrelated script without executing either', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'holi-google-wrapper-'))
+    try {
+      writeFileSync(join(cwd, 'task.sh'), 'holi google search notes')
+      expect(decisionOf(await decide(bash('bash task.sh'), cwd))).toBe('none')
+      writeFileSync(join(cwd, 'task.sh'), 'holi google send --draft d1')
+      expect(decisionOf(await decide(bash('bash task.sh'), cwd))).toBe('ask')
+      expect(
+        decisionOf(await decide(bash('bash -euo pipefail -c "holi google search notes"'), cwd)),
+      ).toBe('none')
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+  })
 
   it('passes on an unrelated command that merely contains the word send', async () => {
     expect(decisionOf(await decide(bash('grep send notes.md')))).toBe('none')

@@ -42,6 +42,7 @@ export function SendLaterDialog({
   const timeId = useId()
   const [shown, setShown] = useState(false)
   const [date, setDate] = useState('')
+  const [validTime, setValidTime] = useState(true)
   const [time, setTime] = useState('')
   const [today, setToday] = useState<Date | undefined>(undefined)
   const [problem, setProblem] = useState<string | null>(null)
@@ -56,6 +57,7 @@ export function SendLaterDialog({
       )
       setDate(localDate(start))
       setTime(hhmm(start))
+      setValidTime(true)
       setToday(now)
       setProblem(null)
       setBusy(false)
@@ -64,6 +66,10 @@ export function SendLaterDialog({
 
   const submit = () => {
     if (busy) return
+    if (!validTime) {
+      setProblem('Enter a valid time.')
+      return
+    }
     const local = localInstant(`${date}T${time}`, zone)
     if (!local.ok) {
       setProblem(localInstantProblem(local.reason, zone))
@@ -117,6 +123,7 @@ export function SendLaterDialog({
               <TimeSelect
                 id={timeId}
                 value={time}
+                onValidityChange={setValidTime}
                 disabled={busy}
                 onChange={(next) => {
                   setTime(next)

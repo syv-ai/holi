@@ -44,11 +44,13 @@ export const TimeSelect = memo(function TimeSelect({
   id,
   value,
   onChange,
+  onValidityChange,
   disabled,
 }: {
   id?: string
   value: string
   onChange: (value: string) => void
+  onValidityChange?: (valid: boolean) => void
   disabled?: boolean
 }) {
   const clock = useTimeFormat()
@@ -73,6 +75,7 @@ export const TimeSelect = memo(function TimeSelect({
       highlight={text === null ? options.findIndex((option) => option.value === value) : 'none'}
       onPick={(option) => {
         setText(null)
+        onValidityChange?.(true)
         onChange(option.value)
       }}
     >
@@ -86,6 +89,7 @@ export const TimeSelect = memo(function TimeSelect({
           const next = event.target.value
           setText(next)
           const parsed = parseTime(next)
+          onValidityChange?.(parsed !== null)
           if (parsed) onChange(parsed)
         }}
         onBlur={() => {
@@ -134,6 +138,7 @@ export function DateField({
       <PopoverContent size="fit">
         <Calendar
           mode="single"
+          required
           selected={selected}
           defaultMonth={selected}
           weekStartsOn={WEEK_STARTS_ON}
