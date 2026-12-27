@@ -1,6 +1,7 @@
 # 0051: A Holi's and a schedule's allow list is checked by one shared rule
 
-- Status: Superseded for `**/` names by [ADR 0103](0103-literal-names.md)
+- Status: Superseded for `**/` names by [ADR 0103](0103-literal-names.md) and for nested
+  parentheses by [ADR 0104](0104-no-nested-allow-rules.md)
 - Date: 2026-12-22
 
 ## Context

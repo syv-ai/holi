@@ -310,6 +310,8 @@ outranks an allow in every scope, so getting a tool back means removing it from 
 `settings.json`; a skill comes back by setting it to `"on"`, which the merge leaves alone.
 
 **Permissions.** Each agent's native prompts are the permission UX, answered in its terminal.
+In a Holi, schedule or community plugin, an allow rule cannot contain nested parentheses,
+even inside a path or a quoted command ([ADR 0104](../adr/0104-no-nested-allow-rules.md)).
 In a Holi or schedule, a write rule across folders names a literal file, as in
 `Edit(**/journal.md)`. For a pattern, name a folder: `Edit(Projects/task.*.md)`
 ([ADR 0103](../adr/0103-literal-names.md)).
