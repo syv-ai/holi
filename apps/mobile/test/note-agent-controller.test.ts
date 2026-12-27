@@ -30,6 +30,11 @@ function fixture(body = 'first passage second') {
       change(next)
       return true
     },
+    async approveIfCurrent(expectedBody, expectedSource, next) {
+      if (state.currentLFBody !== expectedBody || state.savedSource !== expectedSource) return false
+      change(next)
+      return true
+    },
     flush: vi.fn(async () => {}),
     retry: vi.fn(async () => {}),
   }

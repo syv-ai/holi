@@ -41,17 +41,16 @@ afterEach(async () => {
 })
 
 describe('mobile note drafts', () => {
-  it('revalidates captured body and source before an approved replacement', async () => {
+  it('revalidates storage before an approved replacement and saves it durably', async () => {
     const f = await fixture()
     const draft = await f.create().open('note.md')
     const captured = draft.getState()
-    expect(draft.replaceIfCurrent(captured.currentLFBody, captured.savedSource, 'approved')).toBe(
-      true,
-    )
-    expect(draft.replaceIfCurrent(captured.currentLFBody, captured.savedSource, 'stale')).toBe(
-      false,
-    )
-    await draft.flush()
+    expect(
+      await draft.approveIfCurrent?.(captured.currentLFBody, captured.savedSource, 'approved'),
+    ).toBe(true)
+    expect(
+      await draft.approveIfCurrent?.(captured.currentLFBody, captured.savedSource, 'stale'),
+    ).toBe(false)
     expect(utf8Decode((await f.storage.read('note.md')).bytes)).toContain('approved')
     expect(utf8Decode((await f.storage.read('note.md')).bytes)).not.toContain('stale')
   })

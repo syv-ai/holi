@@ -27,12 +27,16 @@ type Context = {
 type Run = Context & { cancel(): void; terminal: boolean }
 const initial: State = { phase: 'idle', text: '' }
 
-export function createNoteAgentController(createSession: () => NoteAgentSession) {
+export function createNoteAgentController(
+  createSession: () => NoteAgentSession,
+  availability: () => string = () => '',
+) {
   let state = initial
   let context: Context | undefined
   let run: Run | undefined
   let unsubscribe: (() => void) | undefined
   let proposal: { original: string; replacement: string } | undefined
+  let session: NoteAgentSession | undefined
   const listeners = new Set<(state: State) => void>()
   const publish = (next: State) => {
     state = next
@@ -58,6 +62,8 @@ export function createNoteAgentController(createSession: () => NoteAgentSession)
     unsubscribe = undefined
     proposal = undefined
     if (active) active.cancel()
+    session?.dispose()
+    session = undefined
     if (reset) publish(initial)
   }
   const tool = async (input: NoteTool, active: Run) => {
@@ -78,15 +84,9 @@ export function createNoteAgentController(createSession: () => NoteAgentSession)
       input.replacement.includes('\r')
     )
       throw new Error('Invalid proposed edit')
+    if (proposal) throw new Error('Only one proposed edit is allowed')
     const original = active.scope
     proposal = { original, replacement: input.replacement }
-    publish({
-      phase: 'review',
-      text: 'Proposed edit',
-      source: active.path,
-      original,
-      replacement: input.replacement,
-    })
     return 'Proposed edit awaiting explicit user approval.'
   }
   const start = (prompt: string, improve: boolean) => {
@@ -96,15 +96,29 @@ export function createNoteAgentController(createSession: () => NoteAgentSession)
       publish({ phase: 'error', text: 'Note context is no longer current.' })
       return
     }
-    stop(false)
-    let session: NoteAgentSession
+    if (state.phase === 'saving' || state.phase === 'review') return
+    if (run) {
+      run.cancel()
+      run = undefined
+      session = undefined
+      try {
+        session = createSession()
+      } catch {
+        publish({ phase: 'error', text: 'On-device model unavailable.' })
+        return
+      }
+      unsubscribe?.()
+      unsubscribe = undefined
+    }
+    let activeSession: NoteAgentSession
     try {
-      session = createSession()
+      if (!session) session = createSession()
+      activeSession = session
     } catch {
       publish({ phase: 'error', text: 'On-device model unavailable.' })
       return
     }
-    const active: Run = { ...captured, cancel: () => session.dispose(), terminal: false }
+    const active: Run = { ...captured, cancel: () => {}, terminal: false }
     run = active
     try {
       unsubscribe = active.draft.subscribe((next) => {
@@ -121,7 +135,7 @@ export function createNoteAgentController(createSession: () => NoteAgentSession)
         ? `Improve only the supplied note context. Use the propose tool with a complete replacement for that context. Do not write files.\n\n${active.scope}`
         : `${prompt}\n\nUse only read/search tools for factual context. Cite sources by their supplied references. Do not propose edits unless asked.\n\n${active.scope}`
       publish({ phase: 'running', text: '' })
-      const request = session.start(
+      const request = activeSession.start(
         instruction,
         (input) => tool(input, active),
         (event: NoteAgentEvent) => {
@@ -132,7 +146,10 @@ export function createNoteAgentController(createSession: () => NoteAgentSession)
             publish(
               proposal
                 ? { phase: 'review', text: event.text, source: active.path, ...proposal }
-                : { phase: 'complete', text: event.text },
+                : {
+                    phase: 'complete',
+                    text: `${event.text}\n\nSource: ${active.path}\n${active.scope}`,
+                  },
             )
           } else {
             active.terminal = true
@@ -140,10 +157,7 @@ export function createNoteAgentController(createSession: () => NoteAgentSession)
           }
         },
       )
-      active.cancel = () => {
-        request.cancel()
-        session.dispose()
-      }
+      active.cancel = () => request.cancel()
     } catch {
       stop(false)
       publish({ phase: 'error', text: 'On-device request failed.' })
@@ -160,6 +174,7 @@ export function createNoteAgentController(createSession: () => NoteAgentSession)
       selection: Selection | undefined,
       isCurrent: () => boolean,
     ) {
+      context = undefined
       stop()
       try {
         const normalized = vaultRelPath(path)
@@ -196,7 +211,9 @@ export function createNoteAgentController(createSession: () => NoteAgentSession)
           scope,
           selection,
         }
-        publish({ phase: 'ready', text: '' })
+        const reason = availability()
+        publish(reason ? { phase: 'error', text: reason } : { phase: 'ready', text: '' })
+        if (reason) context = undefined
       } catch {
         context = undefined
         publish({ phase: 'error', text: 'Open a current public note.' })
@@ -215,7 +232,14 @@ export function createNoteAgentController(createSession: () => NoteAgentSession)
     async approve() {
       const captured = context
       const proposed = proposal
-      if (!captured || !proposed || !current(captured) || captured.scope !== proposed.original) {
+      if (
+        !captured ||
+        !proposed ||
+        state.phase !== 'review' ||
+        !current(captured) ||
+        captured.scope !== proposed.original ||
+        !captured.draft.approveIfCurrent
+      ) {
         stop()
         publish({ phase: 'error', text: 'The note changed; reopen before approving.' })
         return
@@ -226,24 +250,32 @@ export function createNoteAgentController(createSession: () => NoteAgentSession)
           captured.body.slice(captured.selection.location + captured.selection.length)
         : proposed.replacement
       proposal = undefined
+      unsubscribe?.()
+      unsubscribe = undefined
       publish({ phase: 'saving', text: '' })
       try {
         if (
           !current(captured) ||
-          captured.draft.replaceIfCurrent?.(captured.body, captured.savedSource, nextBody) !== true
+          !(await captured.draft.approveIfCurrent(
+            captured.body,
+            captured.savedSource,
+            nextBody,
+            () => context === captured && current(captured),
+          ))
         )
           throw new Error('Stale note')
-        await captured.draft.flush()
-        if (!current({ ...captured, body: nextBody })) throw new Error('Stale note')
         context = undefined
+        run = undefined
+        session?.dispose()
+        session = undefined
         publish({ phase: 'complete', text: 'Edit saved locally.' })
       } catch {
         publish({ phase: 'error', text: 'The edit could not be saved.' })
       }
     },
     dismiss() {
-      stop()
       context = undefined
+      stop()
     },
   }
 }
