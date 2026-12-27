@@ -204,6 +204,23 @@ for (const [name, identity] of [
   })
 }
 
+for (const [edge, axis, offset] of [
+  ['left', 'x', -1],
+  ['top', 'y', -1],
+  ['right', 'x', 1],
+  ['bottom', 'y', 1],
+]) {
+  test(`rejects a pointer target outside the ${edge} edge despite rounding tolerance`, () => {
+    const receipts = pointerMatrix().reverse()
+    const { bounds, target } = receipts[0].activations[0]
+    target[axis] += offset
+    bounds[edge] = target[axis] + (offset < 0 ? 0 : 1)
+    assert.doesNotThrow(() => validatePointerActivationReceipts(receipts))
+    bounds[edge] -= offset
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
+
 test('accepts passive and Cmd-click receipts across the displayed surface matrix', () => {
   const receipts = pointerMatrix().reverse()
   assert.equal(validatePointerActivationReceipts(receipts), receipts)
