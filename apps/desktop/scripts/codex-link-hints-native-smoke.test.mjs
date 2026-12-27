@@ -759,6 +759,28 @@ test('rejects a non-fixture terminal throughout Codex interruption write history
   assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
 })
 
+for (const [field, other] of [
+  ['sessionId', 'pabcdef012345'],
+  ['remote', 'fixture/codex-links-other'],
+]) {
+  test(`rejects a conflicting ${field} in cumulative Codex interruption writes`, () => {
+    const receipts = interruptionMatrix().reverse()
+    const { terminalId, sessionId, remote } = receipts.at(-1).held.owner
+    const writes = receipts.flatMap(({ held, interrupted, recovery }) =>
+      [...held.writes, ...interrupted.writes, ...recovery.writes].filter(
+        (write) => write.id === terminalId,
+      ),
+    )
+    for (const write of writes) Object.assign(write, { sessionId, remote })
+    validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+    for (const write of writes) write[field] = other
+    assert.throws(
+      () => validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts))),
+      /Incomplete/,
+    )
+  })
+}
+
 test('accepts complete active-response interruption and recovery matrix', () => {
   const receipts = interruptionMatrix().reverse()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
