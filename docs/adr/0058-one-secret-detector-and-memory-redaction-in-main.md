@@ -1,6 +1,7 @@
 # 0058: One secret detector, and a Holi's memory redacted in main
 
 - Status: Proposed
+  Superseded in part by [ADR 0102](0102-redaction-preserves-memory-lines.md).
 - Date: 2026-12-22
 
 ## Context

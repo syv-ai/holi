@@ -53,86 +53,57 @@ const MARK = ['«redacted ', ' chars»'] as const
 const MARKED = new RegExp(`(${MARK[0]}\\d{1,9}${MARK[1]})`)
 const markOf = (secret: string): string => `${MARK[0]}${secret.length}${MARK[1]}`
 
-const PRIVATE_KEY_BLOCK =
-  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,16384}?-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/dg
-
-function redactPlain(
-  text: string,
-  offset: number,
-  kept: (start: number, end: number) => boolean,
-): string {
-  let at = 0
+function redactLine(text: string): string {
   return text
     .split(MARKED)
-    .map((part, index) => {
-      const from = at
-      at += part.length
-      if (index % 2 === 1) return part
-      return replaceSecrets(
-        part,
-        (secret, start) => {
-          const original = text.slice(from + start, from + start + secret.length)
-          return kept(offset + from + start, offset + from + start + secret.length)
-            ? original
-            : markOf(withoutHidden(original))
-        },
-        viewsOfHidden(part),
-      )
-    })
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : replaceSecrets(part, (secret) => markOf(withoutHidden(secret)), viewsOfHidden(part)),
+    )
     .join('')
-}
-
-function redactKeyBlock(block: string): string {
-  const begin = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/
-  const end = /-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/
-  const parts = block.split(/(\r?\n)/)
-  const first = parts.findIndex((part) => part.includes('-----BEGIN')) / 2
-  const last = parts.findIndex((part) => part.includes('-----END')) / 2
-  return parts
-    .map((part, index) => {
-      if (index % 2 === 1) return part
-      const lineNumber = index / 2
-      const prefix = /^(- (?:~~)?\d{4}-\d{2}-\d{2} · )/.exec(part)?.[0] ?? ''
-      const body = part.slice(prefix.length)
-      if (lineNumber === first) {
-        const match = begin.exec(body)
-        if (match !== null) {
-          return (
-            prefix + body.slice(0, match.index) + markOf(withoutHidden(body.slice(match.index)))
-          )
-        }
-      }
-      if (lineNumber === last) {
-        const match = end.exec(body)
-        if (match !== null) {
-          const stop = match.index + match[0].length
-          return prefix + markOf(withoutHidden(body.slice(0, stop))) + body.slice(stop)
-        }
-      }
-      if (body !== '' && (prefix === '' || /^[A-Za-z0-9+/_=-]{20,}$/.test(body))) {
-        return prefix + markOf(withoutHidden(body))
-      }
-      return part
-    })
-    .join('')
-}
-
-function redact(text: string, kept: (start: number, end: number) => boolean): string {
-  let out = ''
-  let offset = 0
-  for (const match of text.matchAll(PRIVATE_KEY_BLOCK)) {
-    const start = match.index!
-    const block = match[0]
-    const end = start + block.length
-    out += redactPlain(text.slice(offset, start), offset, kept)
-    out += kept(start, end) ? block : redactKeyBlock(block)
-    offset = end
-  }
-  return out + redactPlain(text.slice(offset), offset, kept)
 }
 
 export function redactSecrets(text: string): string {
-  return redact(text, () => false)
+  return redactLine(
+    replaceSecrets(
+      text,
+      (secret) => markOf(withoutHidden(secret)),
+      viewsOfHidden(text),
+      'privateKeys',
+    ),
+  )
+}
+
+function redactKeyBlock(block: string): string {
+  const parts = block.split('\n')
+  return parts
+    .map((part, index) => {
+      const prefix = DATED.exec(part)?.[0] ?? ''
+      const suffix =
+        /(?: · until \d{4}-\d{2}-\d{2})?(?:~~ · superseded \d{4}-\d{2}-\d{2})?(?: · moved \d{4}-\d{2}-\d{2})?\r?$/.exec(
+          part,
+        )![0]
+      const body = part.slice(prefix.length, part.length - suffix.length)
+      if (!body) return part
+      if (index > 0 && index < parts.length - 1) {
+        const pieces = withoutHidden(body)
+          .split(MARKED)
+          .filter((_, i) => i % 2 === 0)
+          .map((piece) => piece.trim())
+          .filter(Boolean)
+        if (!pieces.length || !pieces.every((piece) => /^[A-Za-z0-9+/_=-]+$/.test(piece)))
+          return part
+        if (
+          pieces.length === 1 &&
+          pieces[0]!.length < 20 &&
+          (prefix !== '' || /^[A-Za-z]+$/.test(pieces[0]!))
+        )
+          return part
+      }
+      return prefix + markOf(withoutHidden(body)) + suffix
+    })
+    .join('\n')
 }
 
 export function redactShownLines(text: string): string {
@@ -140,7 +111,7 @@ export function redactShownLines(text: string): string {
   return shownLines(redactSecrets(normalized))
 }
 
-export function redactAddedLines(text: string, before: string): string {
+export function redactAddedLines(text: string, before: string, beforeFitting = false): string {
   const old = new Map<string, number>()
   for (const line of before.split('\n')) old.set(line, (old.get(line) ?? 0) + 1)
   const ends: number[] = []
@@ -163,22 +134,38 @@ export function redactAddedLines(text: string, before: string): string {
     }
     return low
   }
-  const result = redact(text, (start, end) => {
-    for (let line = lineOf(start); line <= lineOf(end - 1); line++) {
-      if (!onDisk[line]) return false
-    }
-    return true
-  })
-  if (result === text || withoutHidden(result) === result) return result
   const original = text.split('\n')
-  return result
+  const protectedText = replaceSecrets(
+    text,
+    (block, start) => {
+      if (beforeFitting) return redactKeyBlock(block)
+      const last = lineOf(start + block.length - 1)
+      for (let i = lineOf(start); i <= last; i++) if (!onDisk[i]) return redactKeyBlock(block)
+      return block
+    },
+    viewsOfHidden(text),
+    'privateKeys',
+  )
+  return protectedText
     .split('\n')
-    .map((line, i) => (line === original[i] || !line.includes(MARK[0]) ? line : shownLines(line)))
+    .map((line, i) => {
+      if (onDisk[i] && original[i] === line) return line
+      const result = redactLine(line)
+      return result !== original[i] && withoutHidden(result) !== result && result.includes(MARK[0])
+        ? withoutHidden(result)
+        : result
+    })
     .join('\n')
 }
 
+export function memoryFact(fact: string): { text: string; redacted: boolean } {
+  const folded = fact.replace(/\s+/g, ' ').trim()
+  const text = redactSecrets(redactSecrets(fact).replace(/\s+/g, ' ').trim())
+  return { text, redacted: text !== folded }
+}
+
 function entryLine(fact: string, date: string, until?: string): string {
-  const text = redactSecrets(fact.replace(/\s+/g, ' ').trim()).trim()
+  const { text } = memoryFact(fact)
   if (text === '') throw new MemoryRuleError('the fact is empty')
   if (text.length > MEMORY_ENTRY_MAX) {
     throw new MemoryRuleError(`a fact is at most ${MEMORY_ENTRY_MAX} characters`)
@@ -335,10 +322,16 @@ export function fitMemoryBudget(
   text: string,
   keep: number | undefined,
   date: string,
-): { text: string; moved: string[]; kept: number | undefined; over: boolean } {
-  type Row = { line: string; kept: boolean }
-  const rows: Row[] = lines(text).map((line, index) => ({ line, kept: index === keep }))
-  const moved: string[] = []
+): {
+  text: string
+  moved: string[]
+  movedIndices: number[]
+  kept: number | undefined
+  over: boolean
+} {
+  type Row = { line: string; kept: boolean; index: number }
+  const rows: Row[] = lines(text).map((line, index) => ({ line, index, kept: index === keep }))
+  const moved: Row[] = []
   const movable = (row: Row): boolean => DATED.test(row.line) && !row.kept
   const linesOf = (list: readonly Row[]): string[] => list.map((row) => row.line)
   const over = overBudget(linesOf(rows.filter((row) => !movable(row))))
@@ -351,13 +344,19 @@ export function fitMemoryBudget(
     while (overBudget(linesOf(rows))) {
       const index = rows.findIndex(pick)
       if (index < 0) break
-      moved.push(...linesOf(rows.splice(index, 1)))
+      moved.push(...rows.splice(index, 1))
     }
   }
   const at = rows.findIndex((row) => row.kept)
   if (at >= 0 && !loadsAt(linesOf(rows), at, date)) rows.push(...rows.splice(at, 1))
   const kept = rows.findIndex((row) => row.kept)
-  return { text: join(linesOf(rows)), moved, kept: kept < 0 ? undefined : kept, over }
+  return {
+    text: join(linesOf(rows)),
+    moved: linesOf(moved),
+    movedIndices: moved.map((row) => row.index),
+    kept: kept < 0 ? undefined : kept,
+    over,
+  }
 }
 
 export const archivedMemoryLine = (line: string, date: string): string => `${line} · moved ${date}`
@@ -500,7 +499,7 @@ export function withLineEdited(text: string, index: number, fact: string, date: 
   if (DATED.test(old.trim())) {
     list[index] = entryLine(fact, date, untilOf(old))
   } else {
-    const clean = redactSecrets(fact).replace(/\s+/g, ' ').trim()
+    const clean = memoryFact(fact).text
     if (clean === '') throw new MemoryRuleError('the fact is empty')
     const until = untilOf(old.trim())
     list[index] =

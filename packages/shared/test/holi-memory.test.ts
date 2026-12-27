@@ -292,6 +292,18 @@ describe('the line revise and forget change', () => {
 })
 
 describe('redaction across saved lines', () => {
+  it('protects fragments around a marker and keeps a one-word fact', () => {
+    const text = [
+      '-----BEGIN PRIVATE KEY-----',
+      'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC «redacted 12 chars» BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj',
+      '- 2026-10-01 · Copenhagen',
+      '-----END PRIVATE KEY-----',
+    ].join('\n')
+    const written = redactAddedLines(text, '')
+    expect(written).not.toContain('MIIEvQIB')
+    expect(written).not.toContain('BKcwggSj')
+    expect(written).toContain('Copenhagen')
+  })
   it('redacts a private key even when an existing marker lies between its delimiters', () => {
     const begin = '-----BEGIN PRIVATE KEY-----'
     const end = '-----END PRIVATE KEY-----'
@@ -339,6 +351,7 @@ describe('the memory budget', () => {
     expect(fitMemoryBudget(beyond, undefined, '2026-10-21')).toEqual({
       text: beyond,
       moved: [],
+      movedIndices: [],
       kept: undefined,
       over: true,
     })
@@ -352,6 +365,7 @@ describe('the memory budget', () => {
     expect(fitted).toEqual({
       text: `${first}\n${own}${second}\n`,
       moved: [],
+      movedIndices: [],
       kept: MEMORY_MAX_LINES + 51,
       over: true,
     })

@@ -1,6 +1,7 @@
 # 0071: A Holi's memory keeps its budget and its dates
 
 - Status: Proposed
+  Superseded in part by [ADR 0102](0102-redaction-preserves-memory-lines.md).
   Superseded for page counts and revision dates by [ADR 0095](0095-holi-identity-and-expiry.md).
 - Date: 2026-12-23
 

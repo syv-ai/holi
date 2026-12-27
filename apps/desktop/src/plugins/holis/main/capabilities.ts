@@ -311,7 +311,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       },
       run: async (ctx, { holi, job, ...args }): Promise<MemoryWrite> => {
         return deps.holis.writing(vaultOf(ctx), holi, { by: 'run', job }, async (dir) => {
-          const out = await remember(ctx.root, dir, args, now())
+          const out = await remember(ctx.root, dir, { ...args, job }, now())
           deps.changed(ctx.remote)
           return out
         })
@@ -349,7 +349,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       },
       run: async (ctx, { holi, job, ...args }): Promise<MemoryWrite> => {
         return deps.holis.writing(vaultOf(ctx), holi, { by: 'run', job }, async (dir) => {
-          const out = await revise(ctx.root, dir, args, now())
+          const out = await revise(ctx.root, dir, { ...args, job }, now())
           deps.changed(ctx.remote)
           return out
         })
@@ -377,7 +377,7 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       },
       run: async (ctx, { holi, job, ...args }): Promise<MemoryWrite> => {
         return deps.holis.writing(vaultOf(ctx), holi, { by: 'run', job }, async (dir) => {
-          const out = await forget(ctx.root, dir, args)
+          const out = await forget(ctx.root, dir, { ...args, job })
           deps.changed(ctx.remote)
           return out
         })

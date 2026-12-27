@@ -176,11 +176,16 @@ export function replaceSecrets(
   text: string,
   mark: (secret: string, start: number) => string,
   views?: readonly TextView[],
+  scope: 'all' | 'privateKeys' = 'all',
 ): string {
+  const detect =
+    scope === 'all'
+      ? secretSpans
+      : (value: string) => Array.from(value.matchAll(SECRET_SHAPES['privateKeyBlock']!), wholeSpan)
   const spans =
     views?.flatMap(({ text: seen, starts, ends }) =>
-      secretSpans(seen).map(([start, end]): Span => [starts[start]!, ends[end - 1]!]),
-    ) ?? secretSpans(text)
+      detect(seen).map(([start, end]): Span => [starts[start]!, ends[end - 1]!]),
+    ) ?? detect(text)
   spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])
   let out = ''
   let at = 0
