@@ -632,7 +632,9 @@ function takenPaths(snapshot: VaultSnapshot): Set<string> {
     [
       ...snapshot.docs.map((doc) => doc.path),
       ...snapshot.files.map((file) => file.path),
-      ...Object.values(snapshot.claimed).flatMap((claim) => claim.items.map((item) => item.path)),
+      ...Object.values(snapshot.claimed).flatMap(({ items, broken }) =>
+        [...items, ...broken].map((item) => item.path),
+      ),
       ...snapshot.dirs,
     ].map((known) => known.toLowerCase()),
   )

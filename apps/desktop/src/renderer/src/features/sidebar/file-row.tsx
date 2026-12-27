@@ -35,7 +35,7 @@ export function RowHover({
 }
 
 export function displayName(item: ItemInstance<TreeItemData>): string {
-  const name = item.getItemName()
+  const name = item.getItemData()?.name ?? item.getItemName()
   if (item.isFolder() && !item.getItemData()?.isDocument) return name
   const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
   if (!['md', 'app', 'deck'].includes(extension)) return name
@@ -48,7 +48,7 @@ export function FileGlyph({ item }: { item: ItemInstance<TreeItemData> }) {
   if (data?.isDocument === true) return <FolderDocumentMark name={item.getItemName()} />
   return (
     <FileType
-      type={item.isFolder() ? 'folder' : getFileType(item.getItemName())}
+      type={item.isFolder() ? 'folder' : getFileType(data?.name ?? item.getItemName())}
       open={item.isFolder() && item.isExpanded()}
       size="mini"
       aria-hidden="true"

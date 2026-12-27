@@ -39,6 +39,7 @@ const unreadQuery = vi.hoisted(() =>
   vi.fn(async (): Promise<UnreadResponse> => ({ paths: [], receipt: null, histories: [] })),
 )
 const deleteMany = vi.hoisted(() => vi.fn(async (_input: unknown) => undefined))
+const moveNotes = vi.hoisted(() => vi.fn(async () => ({ rewritten: [] })))
 const createNote = vi.hoisted(() =>
   vi.fn(async (input: { folder: string }): Promise<{ path: string } | undefined> => ({
     path: input.folder === '' ? 'Untitled.md' : `${input.folder}/Untitled.md`,
@@ -107,6 +108,7 @@ vi.mock('@/lib/trpc', () => ({
     files: { unread: { query: unreadQuery } },
     notes: {
       deleteMany: { mutate: deleteMany },
+      move: { mutate: moveNotes },
       createDocument: { mutate: createNote },
       write: { mutate: writeNote },
     },
@@ -1828,6 +1830,81 @@ test('a newer file arrival retires a directory waiting for its snapshot', async 
     off()
     fake.restore()
   }
+})
+
+test.each([
+  ['a dotted stem', 'release.candidate', 'kunder/release.candidate.md'],
+  ['an explicit markdown suffix', 'release.candidate.MD', 'kunder/release.candidate.md'],
+  ['a local note', 'private', 'kunder/private.local.md'],
+])('renaming a note preserves its note path rules for %s', async (_label, entered, expected) => {
+  moveNotes.mockClear()
+  const { store } = mount()
+  if (expected.includes('.local.'))
+    act(() =>
+      store.set(snapshotAtom, {
+        ...store.get(snapshotAtom)!,
+        files: [
+          ...store.get(snapshotAtom)!.files,
+          { path: 'kunder/brief.local.md', updatedAt: '2026-10-23T10:00:00Z' },
+        ],
+      }),
+    )
+  fireEvent.click(await screen.findByRole('treeitem', { name: 'kunder' }))
+  const target = expected.includes('.local.') ? 'brief.local.md' : 'brief.md'
+  fireEvent.contextMenu(await screen.findByText(target.replace(/\.md$/i, '')))
+  await userEvent.click(await screen.findByRole('menuitem', { name: /^Rename/ }))
+  const input = await screen.findByLabelText(`Rename ${target}`)
+  expect(input).toHaveValue(target.slice(0, -3))
+  expect((input as HTMLInputElement).selectionEnd).toBe('brief'.length)
+  await userEvent.keyboard(entered)
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => expect(moveNotes).toHaveBeenCalledTimes(1))
+  expect(moveNotes).toHaveBeenCalledWith(
+    expect.objectContaining({ moves: [{ from: `kunder/${target}`, to: expected }] }),
+  )
+})
+
+test('the tree strips only the final Markdown extension of a note', async () => {
+  const { store } = mount()
+  act(() =>
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      docs: [{ path: 'Report.app.md', kind: 'note', updatedAt: '2026-10-23T10:00:00Z' }],
+    }),
+  )
+  expect(await screen.findByRole('treeitem', { name: 'Report.app.md' })).toHaveTextContent(
+    'Report.app',
+  )
+})
+
+test('sharing previews and uses the next name after a note and a broken entry', async () => {
+  const { store } = mount()
+  act(() =>
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      docs: [{ path: 'Plan.md', kind: 'note', updatedAt: '2026-10-23T10:00:00Z' }],
+      files: [{ path: 'Plan.local.md', updatedAt: '2026-10-23T10:00:00Z' }],
+      claimed: {
+        [TASKS_CLAIM]: { items: [], broken: [{ path: 'plan 2.md', error: 'Invalid metadata' }] },
+      },
+    }),
+  )
+  render(
+    <Provider store={store}>
+      <ShareConfirm />
+    </Provider>,
+  )
+  fireEvent.contextMenu(await screen.findByRole('treeitem', { name: 'Plan.local.md' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Share with the vault' }))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog).toHaveTextContent('Plan.local.md')
+  expect(dialog).toHaveTextContent('Plan 3.md')
+  await userEvent.click(screen.getByRole('button', { name: 'Share' }))
+  await waitFor(() =>
+    expect(moveNotes).toHaveBeenCalledWith(
+      expect.objectContaining({ share: true, moves: [{ from: 'Plan.local.md', to: 'Plan 3.md' }] }),
+    ),
+  )
 })
 
 test('renaming a local folder warns that all of its contents will be shared', async () => {

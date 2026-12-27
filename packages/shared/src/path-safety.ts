@@ -68,6 +68,7 @@ export function keptInVaultPath(path: string): string | null {
   const name = path.slice(slash + 1)
   if (!/\.local\./.test(name) || isLocalOnlyPath(folder) || isSecretPath(path)) return null
   const kept = `${path.slice(0, slash + 1)}${name.replace(/\.local(?=\.)/g, '')}`
+  if (kept.lastIndexOf('.') <= slash + 1) return null
   return isLocalOnlyPath(kept) ? null : kept
 }
 
