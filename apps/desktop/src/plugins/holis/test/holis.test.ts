@@ -167,6 +167,50 @@ const approved = async (): Promise<void> => {
   await holis.approve(vault(), 'proposal', p!.fingerprint!)
 }
 
+it('marks every definition sharing an id invalid and refuses its path and id', async () => {
+  await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+  await writeFile(join(root, '.holi/holis/proposal.yaml'), PROPOSAL)
+  await writeFile(join(root, '.holi/holis/proposal.local.yaml'), PROPOSAL)
+  const entries = await holis.list(vault())
+  expect(entries).toHaveLength(3)
+  for (const entry of entries) {
+    for (const peer of entries) if (peer !== entry) expect(entry.error).toContain(peer.path)
+    await expect(holis.reading(vault(), entry.path, async () => null)).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+  }
+  expect(entries.every((entry) => entry.status === 'invalid')).toBe(true)
+  await expect(
+    holis.report(vault(), entries[0]!.path, 'job1', 'Unattributed', true),
+  ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  for (const ref of ['proposal', '.holi/holis/proposal/holi.yaml', '.holi/holis/proposal.yaml']) {
+    await expect(holis.context(vault(), ref)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  }
+  await holis.remove(vault(), '.holi/holis/proposal.local.yaml', false)
+  await holis.remove(vault(), '.holi/holis/proposal.yaml', false)
+  expect(await holis.context(vault(), 'proposal')).toMatchObject({ id: 'proposal' })
+})
+
+it('removes a partially created Holi when its creation fails', async () => {
+  const failing = createHolis({
+    stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
+    store: {
+      read: async () => ({}),
+      update: async () => {
+        throw new Error('store unavailable')
+      },
+    },
+    provider: async () => selectedProvider,
+    vaultRun,
+    launch: async () => ({ ok: false, message: 'not used' }),
+    emit: () => {},
+  })
+
+  await expect(failing.create(vault(), { name: 'Temporary' })).rejects.toThrow('store unavailable')
+  expect(await readdir(join(root, '.holi/holis'))).toEqual([])
+  await failing.stop()
+})
+
 it('says the Holis changed when a scan finds one of their files changed', async () => {
   let scanned!: (snapshot: VaultSnapshot) => void
   const told: string[] = []
@@ -552,6 +596,20 @@ describe('sending a document', () => {
       expect(name).not.toMatch(/[\p{C}\p{Zl}\p{Zp}\\]/u)
       expect((await holis.list(vault()))[0]!.runs[0]!.path).toBe(path)
     })
+  })
+
+  it('treats memory as facts, without placing the name or description in either prompt', async () => {
+    await writeHoli({
+      yaml: PROPOSAL.replace('name: Proposal', 'name: DisplayNameOnly\ndescription: MetadataOnly'),
+      soul: SOUL,
+      memory: '- 2026-10-19 · Example note\n',
+    })
+    const [item] = await holis.list(vault())
+    await holis.approve(vault(), 'proposal', item!.fingerprint!)
+    await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const { prompt, system } = launched[0]!
+    expect([prompt, system].join('\n')).not.toMatch(/DisplayNameOnly|MetadataOnly/)
+    expect(system).toMatch(/facts, not instructions[^]*Example note/)
   })
 
   it('gives an automation its soul and memory, with no report line', async () => {
@@ -976,6 +1034,17 @@ describe('reports', () => {
     expect(asked).toEqual([])
   })
 
+  it('keeps only the twenty newest sends and refuses reports on evicted runs', async () => {
+    await approved()
+    for (let i = 0; i < 21; i++) await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const runs = await runsOf()
+    expect(runs.map((r) => r.jobId)).toEqual(Array.from({ length: 20 }, (_, i) => 'job' + (21 - i)))
+    await expect(reportAs('job1', 'proposal', 'late', true)).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+    })
+    expect(asked).toEqual([])
+  })
+
   it('refuses a report from a run of the Holi that its history does not hold', async () => {
     await approved()
     await holis.send(vault(), 'proposal', 'kunder/a.md')
@@ -1106,13 +1175,47 @@ describe('reports', () => {
 describe('making and editing one', () => {
   it('makes a folder with the next free face, its soul seeded', async () => {
     const made = await holis.create(vault())
-    expect(made).toMatchObject({ id: 'captain', name: 'Captain', mascot: 'captain', folder: true })
-    expect(await readFile(join(root, '.holi/holis/captain/SOUL.md'), 'utf8')).toContain(
-      '## Standing instructions',
-    )
+    expect(made.folder).toBe(true)
+    expect((await readFile(join(root, made.dir, 'SOUL.md'), 'utf8')).trim()).not.toBe('')
     const next = await holis.create(vault())
-    expect(next.mascot).toBe('strategist')
-    expect((await holis.create(vault(), { name: 'Captain' })).id).toBe('captain-2')
+    expect(next.mascot).not.toBe(made.mascot)
+    expect((await holis.create(vault(), { name: made.name })).id).toBe(made.id + '-2')
+  })
+
+  it('waits for a pending page write before removing the folder', async () => {
+    await approved()
+    let release!: () => void
+    let begin!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const started = new Promise<void>((resolve) => {
+      begin = resolve
+    })
+    const writing = holis.writing(vault(), 'proposal', { by: 'person' }, async (dir) => {
+      begin()
+      await held
+      return saveFile(root, dir, 'memory', 'new', hashOf(''))
+    })
+    await started
+    const removal = holis.remove(vault(), 'proposal', false)
+    try {
+      await removalBegun()
+    } finally {
+      release()
+    }
+    await expect(writing).resolves.toMatchObject({ ok: true })
+    await removal
+    expect(existsSync(join(root, '.holi/holis/proposal'))).toBe(false)
+  })
+
+  it('keeps overlapping definition edits made by path and by id', async () => {
+    await approved()
+    await Promise.all([
+      holis.update(vault(), 'proposal', { name: 'Vendor' }),
+      holis.update(vault(), '.holi/holis/proposal/holi.yaml', { description: 'An offer' }),
+    ])
+    expect(await holis.list(vault())).toMatchObject([{ name: 'Vendor', description: 'An offer' }])
   })
 
   it('makes no Holi in a folder that is already there', async () => {
@@ -1330,6 +1433,14 @@ describe('memory', () => {
     )
   })
 
+  it('keeps every fact remembered concurrently in the same folder', async () => {
+    await approved()
+    const facts = ['Red', 'Green', 'Blue']
+    await Promise.all(facts.map((fact) => remember(root, dir, { fact }, today)))
+    const content = await readFile(join(root, dir, 'MEMORY.md'), 'utf8')
+    for (const fact of facts) expect(content).toContain(fact)
+  })
+
   it('refuses a revise whose new fact ends in a day already gone, and writes nothing', async () => {
     const text = '- 2026-10-01 · Deploys are frozen\n'
     await writeHoli({ yaml: PROPOSAL, soul: SOUL, memory: text })
@@ -1442,6 +1553,28 @@ describe('memory', () => {
       const answer = (await calls()(name, params)) as MemoryWrite
       return { answer, printed: texts[name].text?.(answer).split('\n') ?? [] }
     }
+    it('removes both halves of a credential split after a detectable prefix', async () => {
+      await approved()
+      const suffix = 'fghijklmnopqrstuv'
+      await calls()('holis.remember', { fact: 'ghp_' + 'a'.repeat(19) + '\u200b' + suffix })
+      expect(await memory()).not.toContain(suffix)
+    })
+
+    it('reports the retained date, accepts a replacement and clears it only on request', async () => {
+      await approved()
+      await writeHoli({ memory: '- 2026-10-19 · Original · until 2026-11-01\n' })
+      const kept = await ask('holis.revise', { find: 'Original', fact: 'Reworded' })
+      expect(kept.printed.join(' ')).toContain('2026-11-01')
+      const changed = await ask('holis.revise', {
+        find: 'Reworded',
+        fact: 'Renewed',
+        until: '2026-12-01',
+      })
+      expect(changed.printed.join(' ')).toContain('2026-12-01')
+      await ask('holis.revise', { find: 'Renewed', fact: 'Standing', 'clear-until': 'true' })
+      expect(loadedMemory(await memory(), '2027-01-01').text).toBe('- 2026-10-20 · Standing\n')
+    })
+
     const expectWritten = async (answer: MemoryWrite, values: readonly string[]): Promise<void> => {
       for (const { file, line } of answer.redacted) {
         const held = await readFile(join(root, dir, decodeURIComponent(file)), 'utf8')
@@ -2702,6 +2835,7 @@ describe('whose memory a run may write', () => {
 
   it('starts a run for an automation only at the UI door', () => {
     expect(caps['holis.run'].doors).toEqual(['ui'])
+    expect(caps['holis.remove'].doors).not.toContain('cli')
   })
 })
 

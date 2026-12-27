@@ -326,6 +326,24 @@ async function holisOn(files: HoliFileAccess, root: string): Promise<Entry[]> {
       )
     }
   }
+  const entries = [...read.values()]
+  const byId = new Map<string, Entry[]>()
+  for (const entry of entries) {
+    const id = holiIdOf(entry.path)
+    byId.set(id, [...(byId.get(id) ?? []), entry])
+  }
+  for (const conflicts of byId.values()) {
+    if (conflicts.length < 2) continue
+    for (const entry of conflicts) {
+      entry.parsed = {
+        ok: false,
+        error: `This Holi conflicts with ${conflicts
+          .filter((other) => other !== entry)
+          .map((other) => quoteExactIdentifier(other.path))
+          .join(' and ')}. Remove or rename the other path.`,
+      }
+    }
+  }
   return [...read.keys()].sort().map((name) => read.get(name)!)
 }
 
@@ -344,19 +362,20 @@ const REMOVED_WHILE_STARTING = 'This Holi was being removed while its run was st
 const isNamed = (path: string, ref: string): boolean => path === ref || holiIdOf(path) === ref
 
 const noHoli = (ref: string): CapabilityError =>
-  new CapabilityError('NOT_FOUND', `No Holi ${ref} in ${HOLIS_DIR}/`)
+  new CapabilityError('NOT_FOUND', `No Holi ${quoteExactIdentifier(ref)} in ${HOLIS_DIR}/`)
 
-function find(entries: readonly Entry[], ref: string): Entry {
+function find(entries: readonly Entry[], ref: string, operation?: 'remove'): Entry {
   const byPath = entries.find((e) => e.path === ref)
-  if (byPath !== undefined) return byPath
-  const byId = entries.filter((e) => holiIdOf(e.path) === ref)
-  if (byId.length === 1) return byId[0]!
+  if (byPath && operation === 'remove') return byPath
+  const id = byPath ? holiIdOf(byPath.path) : ref
+  const byId = entries.filter((e) => holiIdOf(e.path) === id)
   if (byId.length > 1) {
     throw new CapabilityError(
       'BAD_REQUEST',
-      `${ref} names ${byId.map((e) => e.path).join(' and ')}: give the path`,
+      `${quoteExactIdentifier(ref)} names ${byId.map((e) => quoteExactIdentifier(e.path)).join(' and ')}: resolve the conflicting paths`,
     )
   }
+  if (byId.length === 1) return byId[0]!
   throw noHoli(ref)
 }
 
@@ -368,7 +387,10 @@ function unreadOf({ path, fault }: Entry): UnreadFile {
 function valid(entry: Entry): ValidEntry {
   if (entry.fault !== undefined) throw entry.fault
   if (!entry.parsed.ok) {
-    throw new CapabilityError('BAD_REQUEST', `${entry.path} does not parse: ${entry.parsed.error}`)
+    throw new CapabilityError(
+      'BAD_REQUEST',
+      `${quoteExactIdentifier(entry.path)} does not parse: ${entry.parsed.error}`,
+    )
   }
   return entry as ValidEntry
 }
@@ -585,17 +607,21 @@ export function createHolis(deps: HolisDeps): Holis {
     void operation.finally(() => owned.delete(operation)).catch(() => {})
     return operation
   }
-  const launches = new Set<{ remote: string; ref: string; work: Promise<unknown> }>()
+  const activeWork = new Set<{ remote: string; ref: string; work: Promise<unknown> }>()
   const removals = new Map<string, { remote: string; path: string; work: Promise<void> }>()
   const strays = new Map<string, Map<string, unknown>>()
   const straysOf = (remote: string, path: string): ReadonlySet<string> =>
     new Set(strays.get(`${remote}\0${path}`)?.keys())
-  const launching = <T>(vault: HolisVault, ref: string, launch: () => Promise<T>): Promise<T> => {
+  const whilePresent = <T>(
+    vault: HolisVault,
+    ref: string,
+    launch: () => Promise<T>,
+  ): Promise<T> => {
     if ([...removals.values()].some((r) => r.remote === vault.remote && isNamed(r.path, ref)))
       return Promise.reject(new CapabilityError('UNAVAILABLE', 'This Holi is being removed.'))
     const started = { remote: vault.remote, ref, work: launch() }
-    launches.add(started)
-    return started.work.finally(() => launches.delete(started)) as Promise<T>
+    activeWork.add(started)
+    return started.work.finally(() => activeWork.delete(started)) as Promise<T>
   }
   const cleanup = async (vault: HolisVault, path: string, id: string): Promise<void> => {
     try {
@@ -712,9 +738,12 @@ export function createHolis(deps: HolisDeps): Holis {
   }
 
   const holiOf = async (vault: HolisVault, ref: string): Promise<HoliSummary> => {
-    const found = (await list(vault)).filter((h) => h.id === ref || h.path === ref)
-    if (found.length !== 1) throw new CapabilityError('NOT_FOUND', `No Holi ${ref}`)
-    return found[0]!
+    const all = await list(vault)
+    const found = all.find((h) => h.id === ref || h.path === ref)
+    if (!found) throw noHoli(ref)
+    if (all.some((h) => h.id === found.id && h.path !== found.path))
+      throw new CapabilityError('BAD_REQUEST', found.error ?? 'Conflicting Holi definitions')
+    return found
   }
 
   const callerOf = (
@@ -747,41 +776,43 @@ export function createHolis(deps: HolisDeps): Holis {
     writer: MemoryWriter,
     work: (dir: string) => Promise<T>,
   ): Promise<T> =>
-    admit(async () => {
-      const holi = await holiOf(vault, ref)
-      if (writer.by === 'run') {
-        if (writer.job === null) {
-          throw new CapabilityError(
-            'FORBIDDEN',
-            `Only a run of the Holi ${holi.id} writes its memory with this command, and this call names no run.`,
-            `A person edits the memory on the Holi's page or in ${holi.dir}/MEMORY.md. Do not retry.`,
-          )
+    admit(() =>
+      whilePresent(vault, ref, async () => {
+        const holi = await holiOf(vault, ref)
+        if (writer.by === 'run') {
+          if (writer.job === null) {
+            throw new CapabilityError(
+              'FORBIDDEN',
+              `Only a run of the Holi ${holi.id} writes its memory with this command, and this call names no run.`,
+              `A person edits the memory on the Holi's page or in ${holi.dir}/MEMORY.md. Do not retry.`,
+            )
+          }
+          const caller = callerOf(await stateOf(vault.remote), writer.job)
+          if (caller.retired) {
+            throw new CapabilityError(
+              'FORBIDDEN',
+              `This run's Holi has been removed: it does not write ${holi.id}'s memory.`,
+            )
+          }
+          const { owners } = caller
+          if (owners.length === 0) {
+            throw new CapabilityError(
+              'FORBIDDEN',
+              `Holi has no record of this session as a run of ${holi.id}, so it does not write its memory.`,
+              `If this run has only just started, try once more. If it is refused again, say in your reply what you would have remembered, and do not retry. If this is no run of ${holi.id}, do not retry: a person edits the memory on the Holi's page or in ${holi.dir}/MEMORY.md.`,
+            )
+          }
+          if (!owners.includes(holi.id)) {
+            throw new CapabilityError(
+              'FORBIDDEN',
+              `This run is the Holi ${owners[0]}: it keeps its own memory, not ${holi.id}'s.`,
+            )
+          }
         }
-        const caller = callerOf(await stateOf(vault.remote), writer.job)
-        if (caller.retired) {
-          throw new CapabilityError(
-            'FORBIDDEN',
-            `This run's Holi has been removed: it does not write ${holi.id}'s memory.`,
-          )
-        }
-        const { owners } = caller
-        if (owners.length === 0) {
-          throw new CapabilityError(
-            'FORBIDDEN',
-            `Holi has no record of this session as a run of ${holi.id}, so it does not write its memory.`,
-            `If this run has only just started, try once more. If it is refused again, say in your reply what you would have remembered, and do not retry. If this is no run of ${holi.id}, do not retry: a person edits the memory on the Holi's page or in ${holi.dir}/MEMORY.md.`,
-          )
-        }
-        if (!owners.includes(holi.id)) {
-          throw new CapabilityError(
-            'FORBIDDEN',
-            `This run is the Holi ${owners[0]}: it keeps its own memory, not ${holi.id}'s.`,
-          )
-        }
-      }
-      assertActive()
-      return work(holi.dir)
-    })
+        assertActive()
+        return work(holi.dir)
+      }),
+    )
 
   function summarise(
     entry: Entry,
@@ -906,7 +937,7 @@ export function createHolis(deps: HolisDeps): Holis {
       name,
       path: entry.listed,
       verb: 'removed',
-      starting: [...launches].flatMap(({ remote, ref, work }) =>
+      starting: [...activeWork].flatMap(({ remote, ref, work }) =>
         remote === vault.remote && isNamed(entry.path, ref) ? [work] : [],
       ),
       runs: async () => {
@@ -1162,56 +1193,64 @@ export function createHolis(deps: HolisDeps): Holis {
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       const exists = new CapabilityError('BAD_REQUEST', `There is already a Holi called ${id}.`)
       const made = [
-        [path, text],
         [`${dir}/${SOUL_FILE}`, soulText(draft.soul)],
         [`${dir}/${MEMORY_FILE}`, ''],
+        [path, text],
       ] as const
       for (const [file, body] of made) assertRoom(file, body)
       if ((await entryKind(vault.root, dir)) !== null) throw exists
       assertActive()
       await makeFolder(vault.root, dir)
-      for (const [file, body] of made) {
-        if (!(await createText(vault.root, file, body))) throw exists
+      const created: Array<() => Promise<void>> = []
+      try {
+        for (const [file, body] of made) {
+          if (!(await createText(vault.root, file, body, created))) throw exists
+        }
+        await deps.store.update((file) => ({
+          ...file,
+          [vault.remote]: Object.fromEntries(
+            Object.entries(file[vault.remote] ?? {}).map(([known, state]) => [
+              known,
+              holiIdOf(known) === id ? retire(state) : state,
+            ]),
+          ),
+        }))
+      } catch (error) {
+        await files.undoCreation(vault.root, dir, created).catch(() => {})
+        throw error
       }
-      await deps.store.update((file) => ({
-        ...file,
-        [vault.remote]: Object.fromEntries(
-          Object.entries(file[vault.remote] ?? {}).map(([known, state]) => [
-            known,
-            holiIdOf(known) === id ? retire(state) : state,
-          ]),
-        ),
-      }))
       changed(vault.remote)
       return one(vault, path)
     },
 
     async update(vault, ref, edits) {
       const entry = find(await readHolis(vault.root), ref)
-      const text = await readFound(vault.root, entry.path)
-      if (text === null) throw noHoli(ref)
-      valid({ ...entry, parsed: parseHoliFile(text, entry.path) })
-      const keys: Record<string, unknown> = {}
-      const clean = (v: string | undefined): string | undefined =>
-        v === undefined || v.trim() === '' ? undefined : v.trim()
-      if ('name' in edits) keys['name'] = clean(edits.name)
-      if ('mascot' in edits) keys['mascot'] = edits.mascot
-      if ('color' in edits) keys['color'] = edits.color
-      if ('description' in edits) keys['description'] = clean(edits.description)
-      if ('model' in edits) keys['model'] = clean(edits.model ?? undefined)
-      if ('accepts' in edits) keys['accepts'] = edits.accepts?.length ? edits.accepts : undefined
-      if ('allow' in edits) keys['allow'] = edits.allow?.length ? edits.allow : undefined
-      const next = editedText(entry.path, text, keys)
-      const parsed = parseHoliFile(next, entry.path)
-      if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
-      assertActive()
-      await writeText(vault.root, entry.path, next)
-      changed(vault.remote)
-      return one(vault, entry.path)
+      return files.locked(vault.root, entry.path, async () => {
+        const text = await readFound(vault.root, entry.path)
+        if (text === null) throw noHoli(ref)
+        valid({ ...entry, parsed: parseHoliFile(text, entry.path) })
+        const keys: Record<string, unknown> = {}
+        const clean = (v: string | undefined): string | undefined =>
+          v === undefined || v.trim() === '' ? undefined : v.trim()
+        if ('name' in edits) keys['name'] = clean(edits.name)
+        if ('mascot' in edits) keys['mascot'] = edits.mascot
+        if ('color' in edits) keys['color'] = edits.color
+        if ('description' in edits) keys['description'] = clean(edits.description)
+        if ('model' in edits) keys['model'] = clean(edits.model ?? undefined)
+        if ('accepts' in edits) keys['accepts'] = edits.accepts?.length ? edits.accepts : undefined
+        if ('allow' in edits) keys['allow'] = edits.allow?.length ? edits.allow : undefined
+        const next = editedText(entry.path, text, keys)
+        const parsed = parseHoliFile(next, entry.path)
+        if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
+        assertActive()
+        await writeText(vault.root, entry.path, next, text)
+        changed(vault.remote)
+        return one(vault, entry.path)
+      })
     },
 
     async remove(vault, ref, link) {
-      const entry = find(await readHolis(vault.root), ref)
+      const entry = find(await readHolis(vault.root), ref, 'remove')
       if ((entry.link === true) !== link) {
         throw new CapabilityError(
           'BAD_REQUEST',
@@ -1245,11 +1284,11 @@ export function createHolis(deps: HolisDeps): Holis {
     ...api,
     list: (vault) => admit(() => api.list(vault)),
     approve: (...args) => admit(() => api.approve(...args)),
-    send: (...args) => admit(() => launching(args[0], args[1], () => api.send(...args))),
-    run: (...args) => admit(() => launching(args[0], args[1], () => api.run(...args))),
+    send: (...args) => admit(() => whilePresent(args[0], args[1], () => api.send(...args))),
+    run: (...args) => admit(() => whilePresent(args[0], args[1], () => api.run(...args))),
     report: (...args) => admit(() => api.report(...args)),
     create: (...args) => admit(() => api.create(...args)),
-    update: (...args) => admit(() => api.update(...args)),
+    update: (...args) => admit(() => whilePresent(args[0], args[1], () => api.update(...args))),
     remove: (...args) => admit(() => api.remove(...args)),
     context: (...args) => admit(() => api.context(...args)),
   }

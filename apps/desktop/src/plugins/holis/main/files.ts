@@ -1,7 +1,17 @@
 import { createHash } from 'node:crypto'
 import { constants, type Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
-import { copyFile, lstat, mkdir, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  realpath,
+  rm,
+  rmdir,
+  unlink,
+} from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import {
   HOLIS_DIR,
@@ -11,7 +21,7 @@ import {
   vaultRelPath,
 } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
-import { CapabilityError, writeAtomic } from '../../../main/plugin-api'
+import { CapabilityError, withFileLock, writeAtomic } from '../../../main/plugin-api'
 
 export const FILE_MAX = 256 * 1024
 
@@ -119,10 +129,12 @@ export interface HoliDisk {
   open(path: string): Promise<Pick<FileHandle, 'stat' | 'read' | 'close' | 'createReadStream'>>
   bytes(path: string, file: Pick<FileHandle, 'createReadStream'>): AsyncIterable<Uint8Array>
   replace(folder: string, name: string, text: string, check: () => Promise<void>): Promise<void>
-  create(path: string, text: string): Promise<void>
+  create(path: string): Promise<Pick<FileHandle, 'writeFile' | 'stat' | 'close'>>
   copy(from: string, to: string): Promise<void>
   makeFolder(path: string): Promise<void>
   remove(path: string): Promise<void>
+  unlink(path: string): Promise<void>
+  rmdir(path: string): Promise<void>
 }
 
 /** @public */
@@ -143,11 +155,14 @@ export const nodeDisk: HoliDisk = {
   open: (path) => open(path, READ_ONLY),
   bytes: (_path, file) => file.createReadStream({ autoClose: false }),
   replace: (folder, name, text, check) => writeAtomic(folder, vaultRelPath(name), text, check),
-  create: (path, text) => writeFile(path, text, { flag: 'wx' }),
+  create: (path) => open(path, 'wx'),
   copy: (from, to) => copyFile(from, to, constants.COPYFILE_EXCL),
   makeFolder: async (path) => {
-    await mkdir(path, { recursive: true })
+    await mkdir(dirname(path), { recursive: true })
+    await mkdir(path)
   },
+  unlink,
+  rmdir,
   remove: (path) => rm(path, { recursive: true, force: true }),
 }
 
@@ -271,23 +286,67 @@ export function holiFiles(disk: HoliDisk = nodeDisk) {
     }
   }
 
-  async function writeText(root: string, path: string, text: string): Promise<void> {
+  async function writeText(
+    root: string,
+    path: string,
+    text: string,
+    expected?: string,
+  ): Promise<void> {
     assertRoom(path, text)
     const abs = await holiPath(root, path)
     await disk
       .replace(dirname(abs), basename(abs), text, async () => {
         await holiPath(root, path)
+        if (expected !== undefined && (await readFound(root, path)) !== expected)
+          throw new CapabilityError(
+            'CONFLICT',
+            'The definition changed. Read it again before updating.',
+          )
       })
-      .catch(unless(path, 'unwritable'))
+      .catch((err: unknown) => {
+        if (err instanceof CapabilityError) throw err
+        return unless(path, 'unwritable')(err)
+      })
   }
 
-  async function createText(root: string, path: string, text: string): Promise<boolean> {
+  async function locked<T>(root: string, path: string, work: () => Promise<T>): Promise<T> {
+    return withFileLock(await holiPath(root, path), work)
+  }
+
+  async function createText(
+    root: string,
+    path: string,
+    text: string,
+    rollback?: Array<() => Promise<void>>,
+  ): Promise<boolean> {
     assertRoom(path, text)
     const abs = await entryPath(root, path)
-    return disk.create(abs, text).then(
-      () => true,
-      (err: unknown) => codeOf(err) !== 'EEXIST' && unless(path, 'unwritable')(err),
-    )
+    const handle = await disk
+      .create(abs)
+      .catch((err: unknown) => (codeOf(err) === 'EEXIST' ? null : unless(path, 'unwritable')(err)))
+    if (!handle) return false
+    try {
+      const created = await handle.stat()
+      const removeOwned = async () => {
+        const current = await disk.identity(await holiPath(root, path))
+        if (current.isFile() && current.ino === created.ino && current.dev === created.dev)
+          await disk.unlink(abs)
+      }
+      try {
+        await handle.writeFile(text)
+      } catch (error) {
+        await removeOwned().catch(() => {})
+        throw error
+      }
+      rollback?.push(async () => {
+        if ((await readFound(root, path)) === text) await removeOwned()
+      })
+      return true
+    } catch (error) {
+      return unless(path, 'unwritable')(error)
+    } finally {
+      await handle.close()
+    }
   }
 
   async function copyExclusive(root: string, from: string, to: string): Promise<boolean> {
@@ -303,6 +362,15 @@ export function holiFiles(disk: HoliDisk = nodeDisk) {
     const abs = await holiPath(root, path)
     await disk.makeFolder(abs).catch(unless(path, 'unwritable'))
     await holiPath(root, path)
+  }
+
+  async function undoCreation(
+    root: string,
+    dir: string,
+    created: Array<() => Promise<void>>,
+  ): Promise<void> {
+    for (const undo of created.reverse()) await undo().catch(() => {})
+    await disk.rmdir(await holiPath(root, dir))
   }
 
   async function removeTree(root: string, path: string): Promise<void> {
@@ -321,6 +389,8 @@ export function holiFiles(disk: HoliDisk = nodeDisk) {
     createText,
     copyExclusive,
     makeFolder,
+    locked,
+    undoCreation,
     removeTree,
   }
 }

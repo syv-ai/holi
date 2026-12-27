@@ -53,11 +53,7 @@ const MARK = ['«redacted ', ' chars»'] as const
 const MARKED = new RegExp(`(${MARK[0]}\\d{1,9}${MARK[1]})`)
 const markOf = (secret: string): string => `${MARK[0]}${secret.length}${MARK[1]}`
 
-function redact(
-  text: string,
-  kept: (start: number, end: number) => boolean,
-  replace: typeof replaceSecrets = replaceSecrets,
-): string {
+function redact(text: string, kept: (start: number, end: number) => boolean): string {
   let offset = 0
   return text
     .split(MARKED)
@@ -65,8 +61,11 @@ function redact(
       const from = offset
       offset += part.length
       if (index % 2 === 1) return part
-      return replace(part, (secret, start) =>
-        kept(from + start, from + start + secret.length) ? secret : markOf(secret),
+      return replaceSecrets(
+        part,
+        (secret, start) =>
+          kept(from + start, from + start + secret.length) ? secret : markOf(withoutHidden(secret)),
+        viewsOfHidden(part),
       )
     })
     .join('')
@@ -76,12 +75,9 @@ export function redactSecrets(text: string): string {
   return redact(text, () => false)
 }
 
-const replaceHiddenSecrets: typeof replaceSecrets = (text, mark) =>
-  replaceSecrets(text, (secret, start) => mark(withoutHidden(secret), start), viewsOfHidden(text))
-
 export function redactShownLines(text: string): string {
   const normalized = normalizeShownLineBreaks(text)
-  return shownLines(redact(normalized, () => false, replaceHiddenSecrets))
+  return shownLines(redactSecrets(normalized))
 }
 
 export function redactAddedLines(text: string, before: string): string {
@@ -107,12 +103,18 @@ export function redactAddedLines(text: string, before: string): string {
     }
     return low
   }
-  return redact(text, (start, end) => {
+  const result = redact(text, (start, end) => {
     for (let line = lineOf(start); line <= lineOf(end - 1); line++) {
       if (!onDisk[line]) return false
     }
     return true
   })
+  if (result === text || withoutHidden(result) === result) return result
+  const original = text.split('\n')
+  return result
+    .split('\n')
+    .map((line, i) => (line === original[i] || !line.includes(MARK[0]) ? line : shownLines(line)))
+    .join('\n')
 }
 
 function entryLine(fact: string, date: string, until?: string): string {
@@ -233,10 +235,23 @@ export function supersedeMemoryEntry(
   find: string,
   entry: string,
   date: string,
+  clearUntil = false,
 ): string {
   const list = lines(text)
   const index = findLine(list, find)
-  list.splice(index, 1, `- ~~${list[index]!.slice(2)}~~ · superseded ${date}`, entry)
+  const oldUntil = untilOf(list[index]!)
+  const replacement =
+    !clearUntil && untilOf(entry) === undefined && oldUntil !== undefined
+      ? `${entry} · until ${oldUntil}`
+      : clearUntil
+        ? entry.replace(UNTIL, '')
+        : entry
+  list.splice(
+    index,
+    1,
+    `- ~~${list[index]!.slice(2).trimEnd()}~~ · superseded ${date}`,
+    replacement,
+  )
   return join(list)
 }
 
@@ -303,13 +318,9 @@ export const memoryArchiveAsideDate = (name: string): string | undefined =>
 
 export function topicName(value: string): string {
   const name = value.trim().replace(/\.md$/i, '')
-  if (
-    name === '' ||
-    name.length > 80 ||
-    name.startsWith('.') ||
-    name.toLowerCase() === MEMORY_ARCHIVE ||
-    !/^[A-Za-z0-9 ._-]+$/.test(name)
-  ) {
+  if (name.toLowerCase() === MEMORY_ARCHIVE)
+    throw new MemoryRuleError('archive is reserved for older facts; choose another topic')
+  if (name === '' || name.length > 80 || name.startsWith('.') || !/^[A-Za-z0-9 ._-]+$/.test(name)) {
     throw new MemoryRuleError('a topic is a short name of letters, digits, spaces, dots and dashes')
   }
   return name
@@ -346,7 +357,8 @@ export function sinceDate(value: string, today: Date): string {
     const hours = Number(span[1]) * { h: 1, d: 24, w: 24 * 7 }[unit]
     return memoryDate(new Date(today.getTime() - hours * 3_600_000))
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim()
+  const date = value.trim()
+  if (dayOf(date) !== undefined) return date
   throw new MemoryRuleError('`since` is a date like 2026-10-01 or a span like 7d')
 }
 
@@ -394,12 +406,11 @@ export function memoryLines(text: string): MemoryLine[] {
     const struck = STRUCK.test(line)
     const date = DATED.exec(line)?.[1]
     const until = untilOf(line)
-    const body = line.replace(/^[-*]\s+/, '')
+    const body = line.replace(UNTIL, '').replace(/^[-*]\s+/, '')
     const fact = (
       struck ? body.replace(/^~~/, '').replace(/~~(?= · superseded \d{4}-\d{2}-\d{2}|$)/, '') : body
     )
       .replace(/^\d{4}-\d{2}-\d{2} · /, '')
-      .replace(UNTIL, '')
       .replace(/ · (?:superseded|moved) \d{4}-\d{2}-\d{2}.*$/, '')
       .trim()
     if (fact === '') return

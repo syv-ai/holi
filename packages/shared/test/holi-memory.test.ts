@@ -169,6 +169,17 @@ describe('a date a fact holds until', () => {
 describe('the line revise and forget change', () => {
   const struck = '- ~~2026-10-01 · Prices in DKK~~ · superseded 2026-10-02'
 
+  it('keeps expired CRLF history out of the prompt after revision', () => {
+    const text = supersedeMemoryEntry(
+      '- 2026-10-01 · Temporary · until 2026-10-03  \r\nOther\r\n',
+      'Temporary',
+      memoryEntry('Permanent', '2026-10-04'),
+      '2026-10-04',
+      true,
+    )
+    expect(loadedMemory(text, '2026-10-04').text).toBe('- 2026-10-04 · Permanent\nOther\n')
+  })
+
   it('keeps expiry on a superseded line and does not load it after expiry', () => {
     const old = memoryEntry('Temporary fact', '2026-10-01', '2026-10-03')
     const text = supersedeMemoryEntry(
@@ -176,11 +187,66 @@ describe('the line revise and forget change', () => {
       'Temporary fact',
       memoryEntry('Replacement fact', '2026-10-04'),
       '2026-10-04',
+      true,
     )
-    expect(memoryLines(text)[0]).toMatchObject({ until: '2026-10-03', struck: true })
+    expect(memoryLines(text)[0]).toMatchObject({
+      text: 'Temporary fact',
+      until: '2026-10-03',
+      struck: true,
+    })
     expect(memoryLines(text)[1]).not.toHaveProperty('until')
     expect(loadedMemory(text, '2026-10-04').text).not.toContain('Temporary fact')
     expect(loadedMemory(text, '2026-10-04').text).toContain('Replacement fact')
+  })
+
+  it('keeps, changes, or explicitly clears an end date when revising a fact', () => {
+    const old = memoryEntry('Deploys are frozen', '2026-10-01', '2026-10-10')
+    const text = `${old}\n`
+    expect(
+      memoryLines(
+        supersedeMemoryEntry(
+          text,
+          'Deploys',
+          memoryEntry('Deploys paused', '2026-10-04'),
+          '2026-10-04',
+        ),
+      )[1],
+    ).toMatchObject({
+      text: 'Deploys paused',
+      until: '2026-10-10',
+    })
+    expect(
+      memoryLines(
+        supersedeMemoryEntry(
+          text,
+          'Deploys',
+          memoryEntry('Deploys paused', '2026-10-04', '2026-11-01'),
+          '2026-10-04',
+        ),
+      )[1]?.until,
+    ).toBe('2026-11-01')
+    expect(
+      memoryLines(
+        supersedeMemoryEntry(
+          text,
+          'Deploys',
+          memoryEntry('Deploys paused', '2026-10-04'),
+          '2026-10-04',
+          true,
+        ),
+      )[1],
+    ).not.toHaveProperty('until')
+    const expired = `${memoryEntry('Old deadline', '2026-10-01', '2026-10-03')}\n`
+    expect(
+      memoryLines(
+        supersedeMemoryEntry(
+          expired,
+          'Old deadline',
+          memoryEntry('Updated deadline', '2026-10-04'),
+          '2026-10-04',
+        ),
+      )[1],
+    ).toMatchObject({ text: 'Updated deadline', until: '2026-10-03' })
   })
 
   it('is found when its fact holds the strike marker', () => {
@@ -332,6 +398,7 @@ describe('memory search and topics', () => {
     )
     expect(hits.map((h) => h.date)).toEqual(['2026-10-03', '2026-10-01'])
     expect(sinceDate('7d', new Date(2026, 9, 21))).toBe('2026-10-14')
+    expect(() => sinceDate('2026-02-30', new Date(2026, 9, 21))).toThrow(/calendar|date/i)
   })
 
   it('names topics safely', () => {

@@ -3,6 +3,7 @@ import { Provider, createStore } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import { activeRemoteAtom, agentRunFilesAtom } from '@/plugin-api'
 import { HoliFeed } from '../renderer/holi-feed'
+import { holiAsksAtom, holiSeenAtom, holiSeenKey, holisAtom } from '../renderer/state'
 import type { HoliRun, HoliSummary } from '../renderer/state'
 
 vi.mock('@/plugin-api', async (original) => {
@@ -33,6 +34,20 @@ const holi: HoliSummary = {
   provider: 'codex',
   runs: [run('failed', { failure: { reason: 'Codex exited with code 1.', at } }), run('quiet')],
 }
+
+test('seen reports stay scoped to the active vault for the same Holi id', () => {
+  const store = createStore()
+  const asking = {
+    ...holi,
+    runs: [run('asking', { report: { text: 'Please review', at, needsYou: true } })],
+  }
+  store.set(holisAtom, [asking])
+  store.set(holiSeenAtom, { [holiSeenKey('o/one', holi.id)]: at })
+  store.set(activeRemoteAtom, 'o/one')
+  expect(store.get(holiAsksAtom)).toHaveLength(0)
+  store.set(activeRemoteAtom, 'o/two')
+  expect(store.get(holiAsksAtom)).toHaveLength(1)
+})
 
 test('a run that failed shows why and is not folded with the quiet ones', () => {
   const store = createStore()

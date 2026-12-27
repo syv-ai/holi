@@ -1,5 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
-import { useState } from 'react'
+import { activeRemoteAtom } from '@/plugin-api'
+import { useEffect, useState } from 'react'
 import { beyondRulesWords, memoryWords } from './agent-run-words'
 import { approvePendingAtom, pendingApprovalAtom } from './state'
 import { Badge } from '@/components/ui/badge'
@@ -32,8 +33,10 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
   const pending = useAtomValue(pendingApprovalAtom)
   const close = useSetAtom(pendingApprovalAtom)
   const approve = useSetAtom(approvePendingAtom)
+  const remote = useAtomValue(activeRemoteAtom)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  useEffect(() => setError(null), [remote, pending?.holi.id, pending?.path])
   if (pending === null) return null
   const { holi, path } = pending
   const accepts = holi.accepts ?? []
@@ -129,7 +132,13 @@ export function ApproveHoliDialog(): React.JSX.Element | null {
         <DialogFooter
           status={error !== null && <p className="text-sm text-destructive">{error}</p>}
         >
-          <Button variant="ghost" onClick={() => close(null)}>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setError(null)
+              close(null)
+            }}
+          >
             Cancel
           </Button>
           <Button
