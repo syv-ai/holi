@@ -194,6 +194,15 @@ const consentInputs = [
   { action: 'confirm-native-api-key-consent', bytes: [13] },
 ]
 
+const helpInputs = [
+  { action: 'discover-native-commands', bytes: [...Buffer.from('/help')] },
+  { action: 'submit-native-help', bytes: [13] },
+  { action: 'help-commands-tab', bytes: [27, 91, 67] },
+  { action: 'help-commands-tab', bytes: [27, 91, 67] },
+  { action: 'help-built-in-commands-tab', bytes: [27, 91, 68] },
+  { action: 'close-native-help', bytes: [27] },
+]
+
 const requiredInputs = [
   ['type-held-open-prompt', 'f held-open cancellation'],
   ['submit-held-open-prompt', '\r'],
@@ -212,6 +221,7 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
   if (!Array.isArray(inputs)) return false
   const [first, second, resumed] = fixture.ownership.checkpoints
   let consentIndex = 0
+  let helpIndex = 0
   let promptTyped = false
   let resumeTyped = false
   let pendingSubmit
@@ -250,6 +260,22 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
       input.action !== 'terminal-readiness'
     )
       return false
+    if (helpInputs.some(({ action }) => action === input.action)) {
+      const expected = helpInputs[helpIndex++]
+      if (
+        !clearAllowed ||
+        index !== requiredInputs.length ||
+        input.outputOffset > second.outputEpoch ||
+        expected?.action !== input.action ||
+        !isDeepStrictEqual(input.bytes, expected.bytes)
+      )
+        return false
+      continue
+    }
+    if (helpIndex > 0 && helpIndex < helpInputs.length) {
+      if (helpIndex !== 1) return false
+      helpIndex = helpInputs.length
+    }
     if (awaitingClearSubmit) {
       if (
         input.action !== 'submit-native-clear' ||
@@ -323,7 +349,12 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
     if (input.action === 'submit-recovery-prompt' && input.outputOffset > recovery.outputOffset)
       return false
   }
-  return !awaitingClearSubmit && index === requiredInputs.length && !pendingSubmit
+  return (
+    (helpIndex <= 1 || helpIndex === helpInputs.length) &&
+    !awaitingClearSubmit &&
+    index === requiredInputs.length &&
+    !pendingSubmit
+  )
 }
 
 function validFixture(fixture) {

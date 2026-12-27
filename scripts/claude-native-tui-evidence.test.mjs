@@ -152,6 +152,31 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
     assert.equal(validateNativeTuiEvidenceSequence(captures, replay).valid, valid)
   }
 
+  const help = [
+    ['discover-native-commands', '/help'],
+    ['submit-native-help', [13]],
+    ['help-commands-tab', [27, 91, 67]],
+    ['help-commands-tab', [27, 91, 67]],
+    ['help-built-in-commands-tab', [27, 91, 68]],
+    ['close-native-help', [27]],
+  ].map(([action, data]) => ({ ...type, action, bytes: [...Buffer.from(data)] }))
+  for (const [navigation, valid] of [
+    [[...help, clear, clearEnter], true],
+    [help.with(0, { ...help[0], bytes: [...Buffer.from('/exit')] }), false],
+    [help.with(2, { ...help[2], bytes: [27, 91, 68] }), false],
+    [help.slice(1), false],
+    [help.slice(0, -1), false],
+    [help.toSpliced(2, 1), false],
+    [help.toSpliced(3, 0, help[2]), false],
+    [[...help, ...help], false],
+    [[clear, clearEnter, ...help], false],
+    [[type, { ...submit, outputOffset: second.bytes }, ...help], false],
+  ]) {
+    const replay = { ...fixture, inputs: [...fixture.inputs, ...navigation] }
+    assert.equal(admit(captures[0], replay).admitted, valid)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, replay).valid, valid)
+  }
+
   const surrounded = structuredClone(fixture)
   surrounded.inputs.unshift({
     ...fixture.inputs[0],
