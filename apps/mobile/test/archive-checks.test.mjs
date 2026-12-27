@@ -33,9 +33,7 @@ function deviceArchive() {
 }
 
 test('signed export requires explicit local distribution settings', async () => {
-  await expect(exportIpaIos('/tmp/holi-export-test', {})).rejects.toThrow(
-    /explicit signed export/,
-  )
+  await expect(exportIpaIos('/tmp/holi-export-test', {})).rejects.toThrow(/explicit signed export/)
 })
 
 test('accepts unsigned Release device evidence with the application and shared graph', () => {
@@ -46,6 +44,50 @@ test('rejects an arm64 simulator even though its architecture matches the device
   const evidence = deviceArchive()
   evidence.buildVersion = 'platform IOSSIMULATOR\n minos 26.0\n sdk 26.2\n'
   expect(() => validateArchiveEvidence(evidence)).toThrow()
+})
+
+test('signed distribution checks the actual app against the provisioned release', () => {
+  const distribution = {
+    bundle: 'example.holi',
+    team: 'EXAMPLETEA',
+    build: '2',
+    version: '1.0.0',
+    client: 'public-client',
+  }
+  const device = deviceArchive()
+  const evidence = {
+    ...device,
+    signed: true,
+    distribution,
+    archiveInfo: {
+      ApplicationProperties: {
+        ...device.archiveInfo.ApplicationProperties,
+        Team: distribution.team,
+      },
+    },
+    settings: {
+      ...device.settings,
+      CODE_SIGNING_ALLOWED: 'YES',
+      PRODUCT_BUNDLE_IDENTIFIER: distribution.bundle,
+    },
+    appInfo: {
+      ...device.appInfo,
+      CFBundleIdentifier: distribution.bundle,
+      CFBundleVersion: distribution.build,
+      CFBundleShortVersionString: distribution.version,
+      HoliGitHubOAuthClientID: distribution.client,
+      CFBundleIcons: { CFBundlePrimaryIcon: { CFBundleIconName: 'AppIcon' } },
+    },
+  }
+  expect(() => validateArchiveEvidence(evidence)).not.toThrow()
+  for (const mismatch of [
+    { signed: false },
+    { distribution: { ...distribution, team: 'OTHER' } },
+    { distribution: { ...distribution, build: '1' } },
+    { distribution: { ...distribution, bundle: 'example.different' } },
+    { distribution: { ...distribution, client: '' } },
+  ])
+    expect(() => validateArchiveEvidence({ ...evidence, ...mismatch })).toThrow()
 })
 
 test('rejects signed archives and signing metadata', () => {

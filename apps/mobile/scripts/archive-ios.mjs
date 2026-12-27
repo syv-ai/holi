@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { validateSharedGraph } from './host-checks.mjs'
 import { validateArchiveEvidence } from './archive-checks.mjs'
 
-export async function archiveIos(root = resolve(import.meta.dirname, '..')) {
-  const output = resolve(root, '.artifacts/ios')
+export async function archiveIos(root = resolve(import.meta.dirname, '..'), distribution) {
+  const output = resolve(root, distribution ? '.artifacts/distribution' : '.artifacts/ios')
   const archive = join(output, 'Holi.xcarchive')
   function run(command, args, capture = false, env = process.env) {
     const result = spawnSync(command, args, {
@@ -60,6 +60,38 @@ export async function archiveIos(root = resolve(import.meta.dirname, '..')) {
   if (projects.length !== 1)
     throw new Error(`Expected one generated Xcode project, found ${projects.length}`)
   const scheme = projects[0].name.replace(/\.xcodeproj$/, '')
+  const signing = distribution
+    ? [
+        'CODE_SIGNING_ALLOWED=YES',
+        'CODE_SIGNING_REQUIRED=YES',
+        'CODE_SIGN_STYLE=Manual',
+        'CODE_SIGN_IDENTITY=Apple Distribution',
+        'DEVELOPMENT_TEAM=' + distribution.team,
+        'PROVISIONING_PROFILE_SPECIFIER=' + distribution.profile,
+        'PRODUCT_BUNDLE_IDENTIFIER=' + distribution.bundle,
+        'INFOPLIST_FILE=' + join(output, 'Info.plist'),
+      ]
+    : [
+        'CODE_SIGNING_ALLOWED=NO',
+        'CODE_SIGNING_REQUIRED=NO',
+        'CODE_SIGN_IDENTITY=',
+        'DEVELOPMENT_TEAM=',
+      ]
+  if (distribution) {
+    const path = join(output, 'Info.plist')
+    const info = plist(join(root, 'platforms/ios', scheme, scheme + '-Info.plist'))
+    await writeFile(
+      path,
+      JSON.stringify({
+        ...info,
+        CFBundleIdentifier: distribution.bundle,
+        CFBundleVersion: distribution.build,
+        CFBundleShortVersionString: distribution.version,
+        HoliGitHubOAuthClientID: distribution.client,
+      }),
+    )
+    run('plutil', ['-convert', 'xml1', path])
+  }
   const args = [
     '-project',
     join(root, 'platforms/ios', projects[0].name),
@@ -73,10 +105,7 @@ export async function archiveIos(root = resolve(import.meta.dirname, '..')) {
     'generic/platform=iOS',
     '-derivedDataPath',
     join(root, '.native-deps/archive-derived'),
-    'CODE_SIGNING_ALLOWED=NO',
-    'CODE_SIGNING_REQUIRED=NO',
-    'CODE_SIGN_IDENTITY=',
-    'DEVELOPMENT_TEAM=',
+    ...signing,
   ]
   const settingsReport = JSON.parse(
     run('xcodebuild', [...args, '-showBuildSettings', '-json'], true),
@@ -120,9 +149,11 @@ export async function archiveIos(root = resolve(import.meta.dirname, '..')) {
     architectures,
     buildVersion,
     signed: signature.status === 0,
+    distribution,
     bundleFiles: files,
     gitSha,
   })
+  if (distribution) run('codesign', ['--verify', '--deep', '--strict', app])
   const graphBytes = await readFile(join(app, 'app/shared-bundle-graph.json'))
   validateSharedGraph(JSON.parse(graphBytes))
   const bundleHash = createHash('sha256')
@@ -147,12 +178,13 @@ export async function archiveIos(root = resolve(import.meta.dirname, '..')) {
     configuration: settings.CONFIGURATION,
     deploymentTarget: appInfo.MinimumOSVersion,
     bundleIdentifier: appInfo.CFBundleIdentifier,
-    signed: false,
+    signed: signature.status === 0,
     xcode: run('xcodebuild', ['-version'], true).trim(),
     verifiedAt: new Date().toISOString(),
   }
   await writeFile(join(output, 'receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`)
-  console.log(`Verified unsigned device archive: ${archive}`)
+  console.log('Verified ' + (distribution ? 'signed' : 'unsigned') + ' device archive: ' + archive)
+  return { archive, output, receipt }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))

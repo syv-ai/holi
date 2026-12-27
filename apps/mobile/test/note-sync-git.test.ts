@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, expect, it } from 'vitest'
+import { openRepo } from '../../desktop/src/main/git'
+import { createNoteAgentController } from '../app/note-agent-controller'
+import type { NoteAgentSession } from '../app/note-agent'
 import { createNoteDrafts } from '../app/note-drafts'
 import { createVaultStorage } from '../app/vault-storage'
 import { nodeFiles } from './native-files-node'
@@ -44,6 +47,7 @@ async function fixture() {
   await git(local, 'push', '-u', 'origin', 'main')
   await git(peer, 'fetch', 'origin')
   await git(peer, 'checkout', '-b', 'main', 'origin/main')
+  await git(peer, 'remote', 'set-head', 'origin', '--auto')
   const storage = createVaultStorage(nodeFiles, { root: local, remote: 'holi/notes' })
   const settings = new Map<string, string>()
   const settingAdapter = {
@@ -114,10 +118,10 @@ async function fixture() {
       merge: null,
     }),
   })
+  const desktop = openRepo(peer, { identity: metadata.author })
   const peerWrite = async (path: string, text: string) => {
     await writeFile(join(peer, path), text)
-    await git(peer, 'add', path)
-    await git(peer, 'commit', '-m', 'peer change')
+    await desktop.commitAll('peer change', [path])
     await git(peer, 'push', 'origin', 'main')
   }
   return {
@@ -128,6 +132,7 @@ async function fixture() {
     storage,
     settings,
     drafts,
+    desktop,
     peerWrite,
     setFailPush: (value: boolean) => {
       failPush = value
@@ -226,3 +231,52 @@ it('retains a checkpoint after publication failure and cold-retries both contrib
   expect(await readFile(join(f.peer, 'other.md'), 'utf8')).toContain('peer contribution')
   expect(await readFile(join(f.peer, 'note.md'), 'utf8')).toContain('local draft')
 })
+
+it('round-trips an approved passage through desktop Git without changing metadata, links or private files', async () => {
+  const { desktop: repo, peer: desktop, local: mobile, drafts } = await fixture()
+  const original =
+    '---\ntags: [field]\n---\n\n# Entry\n\nSee [sibling](sibling.md) and [[Other note]].\n'
+  await writeFile(join(desktop, 'entry.md'), original)
+  await writeFile(join(desktop, 'sibling.md'), '# Sibling\n')
+  await writeFile(join(desktop, 'USER.local.md'), 'desktop-only\n')
+  await repo.commitAll('desktop note', ['entry.md', 'sibling.md', 'USER.local.md'])
+  await git(desktop, 'push', 'origin', 'main')
+  await drafts.sync(metadata)
+  const note = await drafts.open('entry.md')
+  const body = note.getState().currentLFBody
+  let turn!: Promise<void>
+  const session: NoteAgentSession = {
+    start(_, tool, event) {
+      turn = (async () => {
+        expect(await tool({ kind: 'read' })).not.toContain('sibling')
+        await tool({ kind: 'propose', replacement: 'Updated mobile body.' })
+        event({ kind: 'complete', text: 'Ready' })
+      })()
+      return { cancel() {} }
+    },
+    dispose() {},
+  }
+  const agent = createNoteAgentController(() => session)
+  agent.open('entry.md', note, { body, location: body.indexOf('Entry'), length: 5 }, () => true)
+  agent.improve()
+  await turn
+  expect(await readFile(join(mobile, 'entry.md'), 'utf8')).toBe(original)
+  await agent.approve()
+  agent.dismiss()
+  expect(await readFile(join(mobile, 'entry.md'), 'utf8')).toBe(
+    original.replace('Entry', 'Updated mobile body.'),
+  )
+  await drafts.sync(metadata)
+  await git(desktop, 'pull', '--ff-only')
+  const received = await readFile(join(desktop, 'entry.md'), 'utf8')
+  expect(received).toBe(original.replace('Entry', 'Updated mobile body.'))
+
+  expect(await readFile(join(desktop, 'USER.local.md'), 'utf8')).toBe('desktop-only\n')
+  expect(await git(desktop, 'ls-tree', '-r', '--name-only', 'HEAD')).not.toContain('USER.local.md')
+  await writeFile(join(desktop, 'sibling.md'), '# Sibling\n\nDesktop update.\n')
+  await repo.commitAll('desktop note edit', ['sibling.md'])
+  await git(desktop, 'push', 'origin', 'main')
+  await drafts.sync(metadata)
+  expect(await readFile(join(mobile, 'sibling.md'), 'utf8')).toContain('Desktop update.')
+  expect(await readFile(join(mobile, 'entry.md'), 'utf8')).toContain('Updated mobile body.')
+}, 15000)
