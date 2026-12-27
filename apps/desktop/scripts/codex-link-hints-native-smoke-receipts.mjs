@@ -369,6 +369,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       (write) =>
         !isNonemptyString(write?.id) ||
         typeof write.data !== 'string' ||
+        write.data.length > 65536 ||
         firstOwners.some(
           (owner) => owner.sessionId === write.sessionId || owner.terminalId === write.id,
         ),

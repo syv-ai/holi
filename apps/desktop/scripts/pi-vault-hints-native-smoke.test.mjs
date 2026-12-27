@@ -464,6 +464,23 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
   }
 })
 
+test('limits each serialized pre-navigation write to 65536 UTF-16 code units', () => {
+  const evidence = navigationEvidence()
+  const earlier = { id: 'previous-terminal', sessionId: 'previous-session', data: 'input' }
+  const paste = { ...earlier, data: '😀'.repeat(32768) }
+  const history = [earlier, paste]
+  evidence.writesAtAdmission = history
+  for (const receipt of evidence.receipts) {
+    for (const stage of receipt.stages) {
+      stage.writesBefore = stage.writes = history
+      stage.actionBefore.writes = stage.actionAfter.writes = history
+    }
+  }
+  validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
+  paste.data += 'x'
+  assert.throws(() => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence))))
+})
+
 test('preserves earlier acceptance inputs as an immutable prefix without classifying them as navigation', () => {
   const evidence = navigationEvidence()
   const history = [
