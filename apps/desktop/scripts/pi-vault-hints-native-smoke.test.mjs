@@ -347,6 +347,32 @@ for (const scenario of ['navigation', 'cancellation']) {
     }
   })
 
+  test(`requires exactly one effective fixture Pi model list during ${scenario}`, () => {
+    const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const [, second] = report.owners ?? report.receipts[0].stages[0].owners
+    const models = ['--models', 'openai/fixture-model,openai/fixture-model-two']
+    const validate = (...suffix) => {
+      const serialized = JSON.stringify(report, (key, value) => {
+        if (key !== 'argv' || !value.includes(second.pi.conversationId)) return value
+        const index = value.indexOf('--models')
+        return [...value.slice(0, index), ...value.slice(index + 2), ...suffix]
+      })
+      validateVaultNavigationReceipts(JSON.parse(serialized))
+    }
+    validate('--name', '--models', ...models, '--', '--models')
+    for (const suffix of [
+      [],
+      ['--models'],
+      ['--models', 'openai/fixture-model'],
+      [...models, ...models],
+      ['--models', 'other/model', ...models],
+      ['--name', ...models],
+      ['--', ...models],
+    ]) {
+      assert.throws(() => validate(...suffix), /Missing distinct retained native owners/)
+    }
+  })
+
   for (const flag of isolationSwitches) {
     test(`requires an effective Pi isolation switch ${flag} during ${scenario}`, () => {
       const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()

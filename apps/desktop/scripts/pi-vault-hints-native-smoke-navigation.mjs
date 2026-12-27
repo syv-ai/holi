@@ -40,12 +40,18 @@ const hasEffectiveLaunchOptions = (argv, model, sessionId) => {
     '--no-context-files',
     '--no-mcp',
   ])
+  let hasModelList = false
   let selectedModel
   let selectedSession
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
     if (argument === '--') break
     missingIsolation.delete(argument)
+    if (argument === '--models') {
+      if (hasModelList || argv[index + 1] !== 'openai/fixture-model,openai/fixture-model-two')
+        return false
+      hasModelList = true
+    }
     if (argument === '--model') selectedModel = argv[index + 1]
     if (argument === '--session-id') selectedSession = argv[index + 1]
     if (
@@ -56,7 +62,12 @@ const hasEffectiveLaunchOptions = (argv, model, sessionId) => {
       return false
     if (valueOptions.has(argument)) index += 1
   }
-  return missingIsolation.size === 0 && selectedModel === model && selectedSession === sessionId
+  return (
+    hasModelList &&
+    missingIsolation.size === 0 &&
+    selectedModel === model &&
+    selectedSession === sessionId
+  )
 }
 const ready = (context) => {
   const native = context?.snapshot?.native
