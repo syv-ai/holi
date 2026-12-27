@@ -1,6 +1,6 @@
 import { posix } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { validNativeExit } from './production-claude-setup-receipt.mjs'
+import { hasWorkspaceAndKeyConsent, validNativeExit } from './production-claude-setup-receipt.mjs'
 
 const LAUNCH_KINDS = new Set(['containment', 'version', 'setup-consent', 'foreground-supervisor'])
 const JOB_ID = /^[0-9a-f]{8}$/
@@ -183,6 +183,11 @@ export function assertClaudeBackgroundIdentity(report) {
       executableVersion !== diagnostics.executableVersion
     )
       throw new Error('Missing or inconsistent Claude setup executable version')
+    if (
+      !hasWorkspaceAndKeyConsent(report.context.setupConsent) ||
+      !hasWorkspaceAndKeyConsent(diagnostics.setupConsent)
+    )
+      throw new Error('Incomplete Claude workspace or synthetic-key consent')
   }
   const observed = workerGenerations(workers, true)
   const now = Date.now()

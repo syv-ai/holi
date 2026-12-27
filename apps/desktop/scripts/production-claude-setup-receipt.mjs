@@ -56,13 +56,19 @@ export function validNativeExit(exit) {
     : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
 }
 
+export function hasWorkspaceAndKeyConsent(consent) {
+  return (
+    consent?.selected === 'Yes, I trust this folder' &&
+    consent.confirmed === true &&
+    consent.apiKeyApproved === true &&
+    consent.apiKeyPromptObserved === true &&
+    consent.progressedBeyondApiKeyConsent === true
+  )
+}
+
 function hasNativeConsentEvidence(item) {
   if (
-    item.consent?.selected !== 'Yes, I trust this folder' ||
-    item.consent?.confirmed !== true ||
-    item.consent?.apiKeyApproved !== true ||
-    item.consent?.apiKeyPromptObserved !== true ||
-    item.consent?.progressedBeyondApiKeyConsent !== true ||
+    !hasWorkspaceAndKeyConsent(item.consent) ||
     !Array.isArray(item.decisions) ||
     item.decisions.length !== 1 ||
     item.decisions[0]?.kind !== 'native-api-key-consent' ||
