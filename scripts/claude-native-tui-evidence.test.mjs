@@ -795,6 +795,26 @@ function hookReceipt(pid) {
   return { ...hook, pid, identity: hook.identity.replace(/^\d+/, String(pid)) }
 }
 
+test('recorded hook observations cover exactly the cleaned processes', () => {
+  const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid })).reverse()
+  const full = [...observed, ...Array(32 - observed.length).fill(observed[0])]
+  for (const [hooks, valid] of [
+    [observed, true],
+    [full, true],
+    [[...full, observed[0]], false],
+    [observed.slice(1), false],
+    [[...observed, { hookPid: 99999 }], false],
+    [[...observed, ,], false],
+    [[...observed, null], false],
+    [null, false],
+    [undefined, false],
+  ]) {
+    const fixture = { ...fixtureReceipt, nativeEvidence: { hooks } }
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+    assert.equal(admit(captures[0], fixture).admitted, valid)
+  }
+})
+
 test('checks hook process rows without assuming a direct parent, locale or single-word command', () => {
   const fixture = structuredClone(fixtureReceipt)
   const hook = fixture.cleanup.hooks.at(-1)
