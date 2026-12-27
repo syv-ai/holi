@@ -2,6 +2,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { validatePiVaultNavigationReceipts as validateVaultNavigationReceipts } from './pi-vault-hints-native-smoke-navigation.mjs'
 
+const isolationSwitches = [
+  '--no-tools',
+  '--no-extensions',
+  '--no-skills',
+  '--no-prompt-templates',
+  '--no-context-files',
+  '--no-mcp',
+]
+
 const navigationEvidence = () => {
   const owners = ['native-fixture/pi-links', 'native-fixture/pi-links-other'].map(
     (remote, index) => ({
@@ -20,6 +29,7 @@ const navigationEvidence = () => {
             'openai/fixture-model',
             '--models',
             'openai/fixture-model,openai/fixture-model-two',
+            ...isolationSwitches,
             '--session-id',
             `12345678-1234-4234-8234-123456789ab${index}`,
           ],
@@ -336,6 +346,22 @@ for (const scenario of ['navigation', 'cancellation']) {
       assert.throws(() => validate(invalid), /Missing distinct retained native owners/, invalid)
     }
   })
+
+  for (const flag of isolationSwitches) {
+    test(`requires an effective Pi isolation switch ${flag} during ${scenario}`, () => {
+      const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+      const validate = (...suffix) => {
+        const serialized = JSON.stringify(report, (key, value) =>
+          key === 'argv' ? [...value.filter((arg) => arg !== flag), ...suffix] : value,
+        )
+        validateVaultNavigationReceipts(JSON.parse(serialized))
+      }
+      validate(flag)
+      for (const suffix of [[], ['--name', flag], ['--', flag]]) {
+        assert.throws(() => validate(...suffix), /Missing distinct retained native owners/)
+      }
+    })
+  }
 
   for (const [problem, extra] of [
     ['non-string argument', [null]],
