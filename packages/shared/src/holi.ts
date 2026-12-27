@@ -148,6 +148,8 @@ export const holiFolder = (id: string): string => `${HOLIS_DIR}/${id}`
 export function holiSlug(name: string): string {
   return name
     .toLowerCase()
+    .replaceAll('æ', 'ae')
+    .replaceAll('ø', 'oe')
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
@@ -192,8 +194,11 @@ export function parseHoliFile(text: string, path: string): HoliParse {
   }
 
   const rawName = f['name']
-  if (rawName !== undefined && (typeof rawName !== 'string' || rawName.trim() === '')) {
-    return { ok: false, error: '`name` must be text' }
+  if (
+    rawName !== undefined &&
+    (typeof rawName !== 'string' || rawName.trim() === '' || /[\p{Cc}\u2028\u2029]/u.test(rawName))
+  ) {
+    return { ok: false, error: '`name` must be one line of text' }
   }
   const rawMascot = f['mascot']
   const mascot = holiMascotOf(rawMascot)

@@ -36,6 +36,8 @@ export const holisEpochAtom = atom(0)
 
 export const holiSeenAtom = atomWithStorage<Record<string, string>>('holi.agents.seen', {})
 
+export const holiSeenKey = (remote: string | null, id: string): string => `${remote ?? ''}\0${id}`
+
 type HoliState = 'needs-you' | 'working' | 'idle'
 
 export type RunState = 'needs-you' | 'working' | 'done'
@@ -66,7 +68,9 @@ export const holiStateAtom = atom((get) => {
   const out: Record<string, HoliState> = {}
   for (const h of get(holisAtom)) {
     const recent = h.runs.slice(0, 5)
-    out[h.id] = recent.some((r) => runNeedsYou(r, sessions, seen[h.id]))
+    out[h.id] = recent.some((r) =>
+      runNeedsYou(r, sessions, seen[holiSeenKey(get(activeRemoteAtom), h.id)]),
+    )
       ? 'needs-you'
       : recent.some((r) => runState(r, sessions) === 'working')
         ? 'working'
@@ -91,10 +95,13 @@ export const holiOpenRunsAtom = atom(
 
 export const holiAsksAtom = atom((get) => {
   const seen = get(holiSeenAtom)
+  const remote = get(activeRemoteAtom)
   return get(holisAtom).flatMap((h) =>
     h.runs
       .slice(0, 5)
-      .flatMap((run) => (reportNeedsYou(run, seen[h.id]) ? [{ holi: h, run }] : [])),
+      .flatMap((run) =>
+        reportNeedsYou(run, seen[holiSeenKey(remote, h.id)]) ? [{ holi: h, run }] : [],
+      ),
   )
 })
 
@@ -109,11 +116,12 @@ const docName = (path: string): string => (path.split('/').pop() ?? path).replac
 
 export const holiSessionItemsAtom = atom((get): AgentsSessionItem[] => {
   const seen = get(holiSeenAtom)
+  const remote = get(activeRemoteAtom)
   return get(holisAtom).flatMap((h) =>
     h.runs.slice(0, LISTED_RUNS).map((run): AgentsSessionItem => {
       const endedAt = run.report?.at ?? run.failure?.at
       const ended = endedAt === undefined ? undefined : Date.parse(endedAt)
-      const asks = reportNeedsYou(run, seen[h.id])
+      const asks = reportNeedsYou(run, seen[holiSeenKey(remote, h.id)])
       return {
         key: `${HOLIS_OWNER}:${run.jobId}`,
         jobId: run.jobId,
@@ -259,6 +267,7 @@ export function holisVault(remote: string, store: PluginStore): () => void {
     offProvider()
     offRemote()
     invalidate()
+    if (store.get(approvalRequestAtom)?.remote === remote) store.set(pendingApprovalAtom, null)
     store.set(holisAtom, [])
     store.set(holisLoadedAtom, 'loading')
   }
@@ -273,13 +282,17 @@ export const failed = (err: unknown): { ok: false; message: string } => ({
   message: err instanceof Error ? err.message : String(err),
 })
 
-const approvalRequestAtom = atom<{ holi: HoliSummary; path?: string } | null>(null)
+const approvalRequestAtom = atom<{
+  remote: string | null
+  holi: HoliSummary
+  path?: string
+} | null>(null)
 const approvalRequestVersionAtom = atom(0)
 
 export const pendingApprovalAtom = atom(
   (get) => {
     const pending = get(approvalRequestAtom)
-    if (pending === null) return null
+    if (pending === null || pending.remote !== get(activeRemoteAtom)) return null
     const current = get(holisAtom).find((h) => h.id === pending.holi.id)
     if (current === undefined) return pending
     return {
@@ -291,9 +304,12 @@ export const pendingApprovalAtom = atom(
       },
     }
   },
-  (_get, set, pending: { holi: HoliSummary; path?: string } | null) => {
+  (get, set, pending: { holi: HoliSummary; path?: string } | null) => {
     set(approvalRequestVersionAtom, (version) => version + 1)
-    set(approvalRequestAtom, pending)
+    set(
+      approvalRequestAtom,
+      pending === null ? null : { ...pending, remote: get(activeRemoteAtom) },
+    )
   },
 )
 

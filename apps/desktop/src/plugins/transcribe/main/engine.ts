@@ -235,16 +235,24 @@ const DEFAULT_PARENT = 'Meetings'
 export const MAX_TITLE = 120
 
 function meetingTitle(title: string): string {
-  return title.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE)
+  return Array.from(title.replace(/\s+/g, ' ').trim()).slice(0, MAX_TITLE).join('')
 }
 
-function folderTitle(title: string): string {
-  const cleaned = title
-    .replace(/[/\\:*?"<>|\p{Cc}]+/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^\.+|\.+$/g, '')
+function folderTitle(title: string, remaining: number): string {
+  const cleaned = Array.from(
+    title
+      .replace(/\p{Cf}/gu, '')
+      .replace(/[/\\:*?"<>|\p{Cc}]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^\.+|\.+$/g, ''),
+  )
     .slice(0, 80)
+    .filter((character) => {
+      remaining -= Buffer.byteLength(character)
+      return remaining >= 0
+    })
+    .join('')
     .trim()
   return cleaned === '' ? 'Meeting' : cleaned
 }
@@ -765,11 +773,15 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
 
   async function freeFolder(parent: string, name: string, at: number): Promise<string> {
     const day = localDate(new Date(at))
-    const base = `${parent === '' ? '' : `${parent}/`}${day} ${folderTitle(name)}`
-    let folder = `${base}${MEETING_SUFFIX}`
+    const candidate = (counter: string) => {
+      const suffix = counter + MEETING_SUFFIX
+      const title = folderTitle(name, 255 - Buffer.byteLength(day + ' ' + suffix))
+      return `${parent === '' ? '' : `${parent}/`}${day} ${title}${suffix}`
+    }
+    let folder = candidate('')
     const taken = new Set([...summaries.values()].map((s) => s.folder))
     for (let k = 2; taken.has(folder) || (await exists(join(deps.root, folder))); k++) {
-      folder = `${base} (${k})${MEETING_SUFFIX}`
+      folder = candidate(` (${k})`)
     }
     return folder
   }

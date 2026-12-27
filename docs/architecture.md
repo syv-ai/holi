@@ -884,6 +884,10 @@ larger memory, the newest lines of that part, and is told the file is over. A fu
 `memory/archive.md` is kept as a dated note
 the commands only read. See [ADR 0060](adr/0060-a-holi-file-fault-stays-with-its-holi.md).
 
+A Holi id must identify a single definition in its vault. Conflicting definitions
+list each other as invalid. The Inbox tracks seen reports by vault and Holi id.
+See [ADR 0095](adr/0095-holi-identity-and-expiry.md).
+
 The Holis plugin reaches a Holi's files through one module, `holis/main/files.ts`, which takes
 every path from `exactPath`: a path with a symbolic link in it, or one the disk spells otherwise,
 is not used. The checks are on the path, before a call and again after an open or a listing, so a
@@ -908,7 +912,9 @@ universal data-loss prevention. `remember` and `revise` keep `MEMORY.md` within 
 loads by moving struck, expired and then the oldest dated lines to the archive, and move nothing
 when a person's undated lines alone are over it, which the answer says. A run loads the newest
 lines that fit and none past its `until` date; `revise` and `forget` change dated lines only; a
-held fact's `until` is replaced only by a `remember` that gives another. This isolation is
+held fact's `until` is replaced only by a `remember` that gives another. A `revise`
+keeps that date unless given `--until <date>` or `--clear-until`. The Memory tab
+counts the lines and bytes that load, excluding expired facts. This isolation is
 provider-dependent, not a sandbox: main
 relies on the job identity supplied by the CLI, refuses a run in a lifecycle interval it cannot
 account for, and sends Pi no allow rules. The `holi` script takes that identity from `HOLI_JOB`,

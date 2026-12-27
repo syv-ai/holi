@@ -28,6 +28,7 @@ import { createVaultHost } from '../src/main/vault/active-vault'
 import { seedVault } from './helpers/seed'
 import { makeClone, makeNonVaultRemote, makeRemote, plainGit } from './helpers/git-fixtures'
 import { cap } from '../src/main/capabilities/registry'
+import { CapabilityError } from '../src/main/capabilities/error'
 import { createRouter } from '../src/main/router'
 import { toEnvelope } from '../src/main/trpc-call'
 import { withFileLock } from '../src/main/vault/vault-files'
@@ -2166,6 +2167,23 @@ describe('cap.run', () => {
     })
     return r
   }
+
+  it('returns a capability’s recovery action with its refusal', async () => {
+    const r = await rig({})
+    r.capabilities.register(['guide'], {
+      'guide.ui': cap({
+        doors: ['ui'],
+        params: () => null,
+        run: async () => {
+          throw new CapabilityError('CONFLICT', 'Changed', 'Read again')
+        },
+      }),
+    })
+    await expect(r.caller.cap.run({ remote: REMOTE, name: 'guide.ui' })).rejects.toMatchObject({
+      code: 'PRECONDITION_FAILED',
+      message: expect.stringMatching(/Changed.*Read again/s),
+    })
+  })
 
   it('runs a capability that opens the UI door, with its JSON params', async () => {
     const { caller } = await capRig()

@@ -3,6 +3,7 @@ import { ChevronRight, FileText, Plus } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { IconStackEmpty } from '@/components/ui/icon-stack-empty'
 import {
+  activeRemoteAtom,
   agentRunFilesAtom,
   agentRunsReviewedAtom,
   agentsSelectionAtom,
@@ -21,6 +22,7 @@ import { StateLabel } from './state-label'
 import {
   failed,
   holiSeenAtom,
+  holiSeenKey,
   runNeedsYou,
   runState,
   type HoliRun,
@@ -47,7 +49,8 @@ function Entry({
   focused: boolean
 }): React.JSX.Element {
   const sessions = useAtomValue(agentSessionRowsAtom)
-  const seen = useAtomValue(holiSeenAtom)[holi.id]
+  const remote = useAtomValue(activeRemoteAtom)
+  const seen = useAtomValue(holiSeenAtom)[holiSeenKey(remote, holi.id)]
   const files = useAtomValue(agentRunFilesAtom)[run.jobId]
   const reviewed = useAtomValue(agentRunsReviewedAtom)[run.jobId]
   const review = useSetAtom(reviewAgentRunAtom)
@@ -193,7 +196,8 @@ export function HoliFeed({
   const files = useAtomValue(agentRunFilesAtom)
   const habits = useHasCapability('schedules.list')
   const select = useSetAtom(agentsSelectionAtom)
-  const seen = useAtomValue(holiSeenAtom)[holi.id]
+  const remote = useAtomValue(activeRemoteAtom)
+  const seen = useAtomValue(holiSeenAtom)[holiSeenKey(remote, holi.id)]
   const setSeen = useSetAtom(holiSeenAtom)
   const load = useSetAtom(loadAgentRunsAtom)
   const [loadError, setLoadError] = useState(false)
@@ -210,9 +214,10 @@ export function HoliFeed({
   }, [key, attempt, load])
 
   useEffect(() => {
-    setSeen((s) => ({ ...s, [holi.id]: new Date().toISOString() }))
-    return () => setSeen((s) => ({ ...s, [holi.id]: new Date().toISOString() }))
-  }, [holi.id, setSeen])
+    const key = holiSeenKey(remote, holi.id)
+    setSeen((s) => ({ ...s, [key]: new Date().toISOString() }))
+    return () => setSeen((s) => ({ ...s, [key]: new Date().toISOString() }))
+  }, [remote, holi.id, setSeen])
 
   useEffect(() => {
     if (focus === undefined) return

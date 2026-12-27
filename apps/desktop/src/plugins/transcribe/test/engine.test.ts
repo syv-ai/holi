@@ -333,6 +333,19 @@ describe('after a crash', () => {
 })
 
 describe('the vault files', () => {
+  it('fits a meeting with a long emoji title in one filename', async () => {
+    const rig = await engineRig({ launch: async () => ({ ok: true, sessionId: SCRIBE }) })
+    const { meeting } = await started(rig, '🚀'.repeat(80))
+    const component = meeting.folder.split('/').at(-1)!
+    expect(Buffer.byteLength(component)).toBeLessThanOrEqual(255)
+    expect(component).toMatch(/🚀\.meeting$/)
+  })
+  it('keeps whole characters and drops invisible formatting in a meeting folder', async () => {
+    const rig = await engineRig({ launch: async () => ({ ok: true, sessionId: SCRIBE }) })
+    const { meeting } = await started(rig, '\u202e' + 'a'.repeat(79) + '🚀more')
+    expect(meeting.folder).toContain('a'.repeat(79) + '🚀.meeting')
+    expect(meeting.folder).not.toContain('\u202e')
+  })
   it('are the transcript and private minutes, rendered from the groups, in the meeting’s folder', async () => {
     const rig = await engineRig({
       launch: async () => ({ ok: true, sessionId: SCRIBE }),

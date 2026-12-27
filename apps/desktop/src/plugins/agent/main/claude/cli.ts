@@ -41,6 +41,7 @@ export function buildAgentEnv(
   delete env.CLAUDE_CODE_ENTRYPOINT
   delete env.CLAUDE_CODE_CHILD_SESSION
   delete env.CLAUDE_CODE_SESSION_ID
+  delete env.CLAUDE_JOB_DIR
   delete env.CLAUDE_CODE_MESSAGING_SOCKET
   delete env.CLAUDE_CODE_MESSAGING_TOKEN
   delete env.CLAUDE_CODE_EXECPATH

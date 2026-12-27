@@ -37,9 +37,11 @@ const disk: HoliDisk = {
   look: (path) => watched('look', path, () => real().look(path)),
   list: (path) => watched('list', path, () => real().list(path)),
   open: (path) => watched('open', path, () => real().open(path)),
-  create: (path, text) => watched('create', path, () => real().create(path, text)),
+  create: (path) => watched('create', path, () => real().create(path)),
   copy: (from, to) => watched('copy', to, () => real().copy(from, to)),
   makeFolder: (path) => watched('makeFolder', path, () => real().makeFolder(path)),
+  unlink: nodeDisk.unlink,
+  rmdir: nodeDisk.rmdir,
   remove: (path) => watched('remove', path, () => real().remove(path)),
   replace: (folder, name, text, check) =>
     watched('replace', join(folder, name), () =>
@@ -253,6 +255,49 @@ describe('a Holi that changes while Holi works', () => {
     expect(readdirSync(join(root, HOLIS))).toEqual(['flat.yaml'])
   })
 
+  it('keeps a pulled definition that arrived while an update was being written', async () => {
+    const path = join(root, dir, 'holi.yaml')
+    const pulled = 'name: Pulled\n'
+    const changed = once(
+      (step, file) => step === 'replace' && file.endsWith('holi.yaml'),
+      () => writeFileSync(path, pulled),
+    )
+    await expect(
+      holis.update(vault(), 'proposal', { description: 'Changed' }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(changed()).toBe(true)
+    expect(readFileSync(path, 'utf8')).toBe(pulled)
+  })
+
+  it.each([false, true])(
+    'cleans an incomplete write without removing a replacement: %s',
+    async (replaced) => {
+      const folder = join(root, HOLIS, 'partial')
+      const path = join(folder, 'holi.yaml')
+      seam.disk.create = async (file) => {
+        const handle = await nodeDisk.create(file)
+        if (!file.endsWith('holi.yaml')) return handle
+        return {
+          close: () => handle.close(),
+          stat: handle.stat.bind(handle),
+          writeFile: async () => {
+            await handle.writeFile('name: Par')
+            if (replaced) {
+              renameSync(path, join(out, 'incomplete'))
+              writeFileSync(path, 'name: Other')
+            }
+            throw new Error('disk full')
+          },
+        }
+      }
+      await expect(holis.create(vault(), { name: 'Partial' })).rejects.toMatchObject({
+        kind: 'unwritable',
+      })
+      if (replaced) expect(readFileSync(path, 'utf8')).toBe('name: Other')
+      else expect(readdirSync(join(root, HOLIS))).not.toContain('partial')
+    },
+  )
+
   it('refuses a create whose file appeared after its folder was made', async () => {
     const theirs = 'name: Theirs\n'
     const made = join(root, HOLIS, 'ada-holm', 'holi.yaml')
@@ -304,6 +349,20 @@ describe('a name the disk holds differently', () => {
     }
     const read = await recall(root, dir, 'PRICES').catch(() => 'refused')
     expect(read).not.toContain('Prices in DKK')
+  })
+})
+
+describe('memory topic names', () => {
+  it('reserves archive regardless of case and answers with the normalized topic', async () => {
+    writeFileSync(join(root, dir, 'memory', 'Archive.md'), '- 2026-10-01 · Old archive\n')
+    expect((await readFiles(root, dir)).topics).toEqual(['prices'])
+    const result = await remember(
+      root,
+      dir,
+      { fact: 'The label is stable', topic: ' prices ' },
+      today,
+    )
+    expect(result.said).toContain('in prices')
   })
 })
 

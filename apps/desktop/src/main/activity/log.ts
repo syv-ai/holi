@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util'
-import { replaceSecrets, replaceUrlUserinfo } from '@holi/shared'
+import { replaceSecrets, replaceUrlUserinfo, viewsOfHidden } from '@holi/shared'
 
 export type ActivityChannel = 'git' | 'sync' | 'agent' | 'plugins' | 'app'
 
@@ -69,7 +69,9 @@ function scrubLogRules(text: string): string {
 }
 
 export function scrubSecrets(text: string): string {
-  return replaceSecrets(scrubLogRules(text), () => '***')
+  const views = viewsOfHidden(text)
+  const masked = views === undefined ? text : replaceSecrets(text, () => '***', views)
+  return replaceSecrets(scrubLogRules(stripVTControlCharacters(masked)), () => '***')
 }
 
 export function createActivityLog(
@@ -140,7 +142,7 @@ export function errorText(err: unknown): string {
 }
 
 export function errorLine(err: unknown): string {
-  const lines = scrubSecrets(stripVTControlCharacters(errorText(err)))
+  const lines = scrubSecrets(errorText(err))
     .split('\n')
     .map((line) => line.trim().split('\r').at(-1)!)
     .map((line) => line.replace(/[\s\p{Cc}]+/gu, ' ').trim())
