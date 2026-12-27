@@ -184,6 +184,7 @@ async function runShellSimulator() {
   let provenance
   let primaryError
   const selectedPhaseNames = process.env.HOLI_IOS_PHASE?.split(',').filter(Boolean) ?? []
+  const upgradeEnabled = process.env.HOLI_IOS_UPGRADE === '1'
   const expectedTests = []
   let cleanupResult
   let finalizationCommand
@@ -248,6 +249,8 @@ async function runShellSimulator() {
           command,
           receipts,
           signal,
+          release: upgradeEnabled,
+          buildNumber: 1,
         })
         const info = JSON.parse(
           await command(
@@ -1326,6 +1329,52 @@ async function runShellSimulator() {
                 remoteUnchanged: true,
                 sourceHead: provenance.sourceHead,
               })
+              if (upgradeEnabled) {
+                const checkout = join(appData, 'vaults', 'fixture', 'vault')
+                const offlineData = {
+                  selected: await readFile(join(checkout, 'selected.md')),
+                  managedIdentity: await readFile(join(checkout, '.git', 'holi-managed.json')),
+                }
+                const secondApp = await buildCredentialApp({
+                  root: join(buildRoot, 'upgrade-build'),
+                  sourceHead: provenance.sourceHead,
+                  command,
+                  receipts,
+                  signal,
+                  release: true,
+                  buildNumber: 2,
+                })
+                const secondInfo = JSON.parse(
+                  await command(
+                    '/usr/bin/plutil',
+                    ['-convert', 'json', '-o', '-', join(secondApp, 'Info.plist')],
+                    { drainProcessGroup: true },
+                  ),
+                )
+                const secondBuild = validateCredentialBuildIdentity(secondInfo, bundleId)
+                assert.equal(Number(secondBuild.build), 2)
+                await command('xcrun', ['simctl', 'install', simulator, secondApp], {
+                  drainProcessGroup: true,
+                })
+                assert.deepEqual(
+                  await readFile(join(checkout, 'selected.md')),
+                  offlineData.selected,
+                )
+                assert.deepEqual(
+                  await readFile(join(checkout, '.git', 'holi-managed.json')),
+                  offlineData.managedIdentity,
+                )
+                await receipt('release-upgrade-offline.json', {
+                  bundleId,
+                  firstBuild: provenance.builtApp.build,
+                  secondBuild: secondBuild.build,
+                  installedWithoutUninstall: true,
+                  reseeded: false,
+                  selectedBytesPreserved: true,
+                  managedIdentityPreserved: true,
+                  networkRequests: 0,
+                })
+              }
             },
           },
           {
@@ -1510,6 +1559,12 @@ async function runShellSimulator() {
           ? selectShellPhases(phases, selectedPhaseNames)
           : phases
         const selectedNames = new Set(selectedPhases.map(({ name }) => name))
+        if (upgradeEnabled)
+          assert.ok(
+            selectedNames.has('phase-17a-mobile-sync-offline-restart') &&
+              selectedNames.has('phase-17b-mobile-sync-reconnect-explicit'),
+            'Release upgrade verification requires phases 17a and 17b',
+          )
         if (selectedNames.has('phase-3b-partial-pack-retry'))
           assert.ok(
             selectedNames.has('phase-3-partial-pack-recovery'),

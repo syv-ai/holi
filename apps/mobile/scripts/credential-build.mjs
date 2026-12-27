@@ -40,7 +40,15 @@ export async function snapshotCredentialSource({ root, sourceHead, run }) {
   return source
 }
 
-export async function buildCredentialApp({ root, sourceHead, command, receipts, signal }) {
+export async function buildCredentialApp({
+  root,
+  sourceHead,
+  command,
+  receipts,
+  signal,
+  release = false,
+  buildNumber = 1,
+}) {
   const run = (stage, exe, args, options) =>
     recordCredentialCommand(
       receipts,
@@ -181,7 +189,7 @@ require('node:module').syncBuiltinESMExports();
         '-scheme',
         'mobile',
         '-configuration',
-        'Debug',
+        release ? 'Release' : 'Debug',
         '-sdk',
         'iphonesimulator',
         '-destination',
@@ -189,6 +197,7 @@ require('node:module').syncBuiltinESMExports();
         '-derivedDataPath',
         join(root, `${stage}-derived`),
         `CONFIGURATION_BUILD_DIR=${join(root, stage)}`,
+        `CURRENT_PROJECT_VERSION=${buildNumber}`,
         'ONLY_ACTIVE_ARCH=NO',
         ...args,
         'build',

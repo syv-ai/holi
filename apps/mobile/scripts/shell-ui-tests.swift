@@ -183,6 +183,7 @@ final class HoliShellAcceptance: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [pending], timeout: 30), .completed)
         capture("mobile-sync-pending-after-restart")
+        app.terminate()
     }
 
     func testReconnectRequiresExplicitSyncAndPublishesSelectedNote() throws {
