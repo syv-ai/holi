@@ -54,6 +54,11 @@ const DocumentImage = Image.extend<{ folder: string }>({
         parseHTML: () => null,
         renderHTML: () => ({}),
       },
+      sourceMarkdownLinkHref: {
+        default: null,
+        parseHTML: () => null,
+        renderHTML: () => ({}),
+      },
     }
   },
   addNodeView() {
@@ -78,8 +83,19 @@ const DocumentImage = Image.extend<{ folder: string }>({
       node.attrs?.alt ?? null,
       node.attrs?.title ?? null,
     ])
-    if (typeof source === 'string' && sourceAttrs === currentAttrs) return source
-    return renderImageMarkdown(node.attrs ?? {})
+    const image =
+      typeof source === 'string' && sourceAttrs === currentAttrs
+        ? source
+        : renderImageMarkdown(node.attrs ?? {})
+    const link = node.marks?.find((mark) => mark.type.name === 'link')
+    const href = link?.attrs.href ?? node.attrs?.sourceMarkdownLinkHref
+    if (typeof href !== 'string') return image
+    const safeHref = href.replaceAll('\\', '\\\\').replaceAll(')', '\\)')
+    const title =
+      typeof link?.attrs.title === 'string' && link.attrs.title
+        ? ` "${link.attrs.title.replaceAll('"', '\\"')}"`
+        : ''
+    return `[${image}](${safeHref}${title})`
   },
 })
 

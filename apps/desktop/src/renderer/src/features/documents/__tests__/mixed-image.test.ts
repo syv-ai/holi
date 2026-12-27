@@ -36,6 +36,34 @@ describe('mixed inline images', () => {
     expect(checkedEditor(editor!).getMarkdown()).toBe(source)
   })
 
+  it('keeps a heading and following inline image in separate valid blocks', () => {
+    const source = '# Title ![alt](x.png)'
+    open(source)
+
+    expect(editor!.state.doc.toJSON().content?.map((node) => node.type)).toEqual([
+      'heading',
+      'image',
+    ])
+    const saved = checkedEditor(editor!).getMarkdown()
+    expect(saved).toBe('# Title\n\n![alt](x.png)')
+
+    editor!.destroy()
+    open(saved)
+    expect(checkedEditor(editor!).getMarkdown()).toBe(saved)
+  })
+
+  it('preserves a link mark around an inline image across save and reopen', () => {
+    const source = 'a [![alt](x.png)](https://example.com) cap'
+    open(source)
+
+    const saved = checkedEditor(editor!).getMarkdown()
+    expect(saved).toBe(source)
+
+    editor!.destroy()
+    open(saved)
+    expect(checkedEditor(editor!).getMarkdown()).toBe(saved)
+  })
+
   it('keeps a standalone image as the existing block image', () => {
     open('![alt](x.png)')
 
