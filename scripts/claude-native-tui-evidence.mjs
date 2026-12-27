@@ -52,6 +52,21 @@ function validCheckpoint(checkpoint, expected) {
 
 const validPid = (pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff
 
+function validHookPayload({ raw, native }) {
+  if (typeof raw !== 'string' || Buffer.byteLength(raw) > 65536) return false
+  try {
+    const parsed = JSON.parse(raw)
+    return (
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      isDeepStrictEqual(parsed, native)
+    )
+  } catch {
+    return false
+  }
+}
+
 function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
   if (!Array.isArray(hooks) || hooks.length === 0 || hooks.length > 32) return false
   const seen = new Set()
@@ -93,6 +108,7 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
       observation.claudePid !== String(ownerPid)
     )
       return false
+    if (Object.hasOwn(observation, 'raw') && !validHookPayload(observation)) return false
     observed.add(observation.hookPid)
     if (Object.hasOwn(observation, 'generation')) {
       const { generation } = observation
