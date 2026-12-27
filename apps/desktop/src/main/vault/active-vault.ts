@@ -961,13 +961,16 @@ export async function openActiveVault(args: {
       },
       refresh: () => rescan(true),
       async commitNow(source) {
-        if (source === 'turn' && resumeRun !== null) return resumeRun
-        if (commitTimer !== null) {
+        if (commitTimer !== null && !(source === 'turn' && resumeRun !== null)) {
           clearTimeout(commitTimer)
           commitTimer = null
         }
         let ran: string | null = null
-        while (commitRun !== null) ran = (await commitRun) ?? ran
+        while (commitRun !== null) {
+          const settling = source === 'turn' && commitRun === resumeRun
+          ran = (await commitRun) ?? ran
+          if (settling && commitFailure === null) return ran
+        }
         const busy = pullInFlight || deliveryVerifying
         return (await maybeCommit()) ?? ran ?? (busy ? 'busy' : null)
       },

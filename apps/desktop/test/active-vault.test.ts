@@ -654,7 +654,13 @@ describe('ActiveVault — commit', () => {
     const pull = repo.pull.bind(repo)
     let finished!: (result: Awaited<ReturnType<typeof pull>>) => void
     const pulled = new Promise<Awaited<ReturnType<typeof pull>>>((resolve) => (finished = resolve))
+    let pulling!: () => void
+    let releasePull!: () => void
+    const startedPull = new Promise<void>((resolve) => (pulling = resolve))
+    const pullGate = new Promise<void>((resolve) => (releasePull = resolve))
     repo.pull = async (...args) => {
+      pulling()
+      await pullGate
       const result = await pull(...args)
       finished(result)
       return result
@@ -667,10 +673,32 @@ describe('ActiveVault — commit', () => {
     await entered
     const settling = active.commitNow('turn')
     release()
-    expect(await settling).not.toBeNull()
-
+    try {
+      expect(await settling).toBe(await repo.head())
+      await startedPull
+      expect(onHeldBack).toHaveBeenCalledOnce()
+      active.pause('the assistant is working')
+      active.resume()
+      expect(await active.commitNow('turn')).toBe('busy')
+    } finally {
+      releasePull()
+    }
     expect(await pulled).toMatchObject({ kind: 'up-to-date' })
-    expect(onHeldBack).toHaveBeenCalledOnce()
+    await active.drainSync()
+  })
+
+  it('settles the turn with a fresh attempt if the resume commit failed', async () => {
+    const { active, dir } = await vault({ commitQuietMs: 60_000, healIntervalMs: 60_000 })
+    const repo = active.repo
+    const before = await repo.head()
+    active.pause('the assistant is working')
+    await writeFile(join(dir, 'turn.md'), 'the work\n', 'utf8')
+    vi.spyOn(repo, 'commitAll').mockRejectedValueOnce(new Error('index.lock'))
+    active.resume()
+    const settled = await active.commitNow('turn')
+    expect(settled).not.toBeNull()
+    expect(settled).not.toBe(before)
+    expect(settled).toBe(await repo.head())
     await active.drainSync()
   })
 
