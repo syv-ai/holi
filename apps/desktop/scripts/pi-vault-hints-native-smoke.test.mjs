@@ -339,6 +339,8 @@ for (const scenario of ['navigation', 'cancellation']) {
 
   for (const [problem, extra] of [
     ['non-string argument', [null]],
+    ['NUL in an option value', ['--name', 'before\0after']],
+    ['NUL after the terminator', ['--', 'text\0']],
     ['duplicate model', ['--model', 'openai/fixture-model-two']],
     ['duplicate session', ['--session-id', '12345678-1234-4234-8234-123456789aff']],
     ...[
@@ -391,7 +393,7 @@ for (const scenario of ['navigation', 'cancellation']) {
     const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     const serialized = JSON.stringify(report, (key, value) =>
       key === 'argv'
-        ? [...value, '--name', '--resume', 'ordinary text', '--', '--no-session']
+        ? [...value, '--name', '--resume', 'ordinary text', '--', '--no-session', '', 'literal\\0']
         : value,
     )
     validateVaultNavigationReceipts(JSON.parse(serialized))
