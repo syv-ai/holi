@@ -393,6 +393,24 @@ const interruptionMatrix = () => {
   return [last, first, third, second]
 }
 
+test('bounds historical Pi interruption writes in UTF-16 code units', () => {
+  const receipts = interruptionMatrix()
+  const limit = '🦊'.repeat(32768)
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery]) stage.writes[0].data = limit
+  assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery]) stage.writes[0].data = limit + 'x'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
+
+test('rejects a non-fixture terminal throughout Pi interruption write history', () => {
+  const receipts = interruptionMatrix()
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery]) stage.writes[0].id = 'not-a-terminal'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
+
 for (const field of ['writes', 'opened']) {
   for (const change of ['truncate', 'replace']) {
     test(`rejects Pi interruption cases that ${change} earlier ${field}`, () => {
