@@ -158,7 +158,8 @@ export function AutomationEditor({
     ...draft.triggers.map((t) => cronFor(t).error),
     ...draft.on.map(eventError),
   ].filter(Boolean)
-  const triggerCount = draft.triggers.length + draft.on.length
+  const oneOff = summary?.at
+  const triggerCount = draft.triggers.length + draft.on.length + (oneOff === undefined ? 0 : 1)
   const canSave =
     draft.name.trim() !== '' &&
     draft.prompt.trim() !== '' &&
@@ -208,16 +209,26 @@ export function AutomationEditor({
           ...(draft.catchUpMinutes === undefined ? {} : { catchUpMinutes: draft.catchUpMinutes }),
         },
       })
+      if (store.get(activeRemoteAtom) !== remote || !mounted.current) return
+      if (isNew) select(saved.path)
       if (
         draft.active &&
         (isNew || draft.active !== baseline.active || summary?.status === 'on') &&
         saved.status !== 'on' &&
         saved.fingerprint !== undefined
       ) {
-        await schedulesCap.enable(remote!, {
-          schedule: saved.path,
-          fingerprint: saved.fingerprint,
-        })
+        try {
+          await schedulesCap.enable(remote!, {
+            schedule: saved.path,
+            fingerprint: saved.fingerprint,
+          })
+        } catch (error) {
+          if (!isNew) throw error
+          if (store.get(activeRemoteAtom) === remote)
+            toast.error('Saved, but not activated.', {
+              description: error instanceof Error ? error.message : String(error),
+            })
+        }
       } else if (
         !draft.active &&
         draft.active !== baseline.active &&
@@ -225,7 +236,6 @@ export function AutomationEditor({
       ) {
         await schedulesCap.disable(remote!, { schedule: saved.path })
       }
-      select(saved.path)
     })
 
   const runNow = ({ path, name }: ScheduleSummary) =>
@@ -402,6 +412,9 @@ export function AutomationEditor({
           {triggerCount > 0 && (
             <FramePanel>
               <ul className="flex flex-col">
+                {oneOff !== undefined && (
+                  <li className="text-sm">Once · {oneOff.replace('T', ' ')}</li>
+                )}
                 {draft.triggers.map((t, i) => (
                   <TriggerRow
                     key={i}
@@ -437,23 +450,27 @@ export function AutomationEditor({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-56">
-                <DropdownMenuLabel>On a schedule</DropdownMenuLabel>
-                {KINDS.map((k) => (
-                  <DropdownMenuItem
-                    key={k.value}
-                    onSelect={() =>
-                      set({
-                        triggers: [
-                          ...draft.triggers,
-                          retype({ kind: 'weekdays', time: '09:00' }, k.value),
-                        ],
-                      })
-                    }
-                  >
-                    {k.label}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
+                {oneOff === undefined && (
+                  <>
+                    <DropdownMenuLabel>On a schedule</DropdownMenuLabel>
+                    {KINDS.map((k) => (
+                      <DropdownMenuItem
+                        key={k.value}
+                        onSelect={() =>
+                          set({
+                            triggers: [
+                              ...draft.triggers,
+                              retype({ kind: 'weekdays', time: '09:00' }, k.value),
+                            ],
+                          })
+                        }
+                      >
+                        {k.label}
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                  </>
+                )}
                 <DropdownMenuLabel>On an event</DropdownMenuLabel>
                 {EVENTS.map((e) => (
                   <DropdownMenuItem
@@ -472,10 +489,9 @@ export function AutomationEditor({
             Add a trigger: an automation runs only when one comes due or happens.
           </p>
         )}
-        {summary?.at !== undefined && (
-          <p className="px-1 type-caption">
-            Its file names one moment, {summary.at.replace('T', ' ')}; saving here replaces it with
-            these triggers.
+        {summary?.pendingEvents !== undefined && summary.pendingEvents > 0 && (
+          <p className="px-1 type-caption" role="status">
+            {summary.pendingEvents} {summary.pendingEvents === 1 ? 'event' : 'events'} waiting
           </p>
         )}
       </section>

@@ -123,6 +123,7 @@ beforeEach(async () => {
   emitted = []
   asked = []
   holis = createHolis({
+    signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
     store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
     provider: async () => {
@@ -193,6 +194,7 @@ it('marks every definition sharing an id invalid and refuses its path and id', a
 
 it('removes a partially created Holi when its creation fails', async () => {
   const failing = createHolis({
+    signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
     store: {
       read: async () => ({}),
@@ -220,6 +222,7 @@ it('says the Holis changed when a scan finds one of their files changed', async 
     userData: data,
     activationSignal: new AbortController().signal,
     hear: () => () => {},
+    events: { on: () => () => {}, emit: () => {} },
     call: async (name: string) => {
       if (name === 'agent.sessions') return []
       throw new Error(name)
@@ -648,6 +651,7 @@ describe('sending a document', () => {
     const cleaned: string[] = []
     let stopOnLaunch = false
     holis = createHolis({
+      signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
       stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       store: { ...real, update: () => Promise.reject(new Error('disk full')) },
       provider: async () => 'claude',
@@ -699,6 +703,7 @@ describe('launches across Holi replacement', () => {
     const realStore = jsonFileStore(join(data, 'holis.json'), parseHolisFile)
     const cleaned: string[] = []
     holis = createHolis({
+      signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
       stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       store: realStore,
       provider: async () => 'claude',
@@ -732,6 +737,7 @@ describe('launches across Holi replacement', () => {
       const cleanup: string[] = []
       const realStore = jsonFileStore(join(data, 'holis.json'), parseHolisFile)
       holis = createHolis({
+        signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
         stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
         store: realStore,
         provider: async () => 'claude',
@@ -786,6 +792,7 @@ describe('removing a Holi that has runs', () => {
 
   const make = (launch: HolisDeps['launch'], stopWaitMs?: number) => {
     holis = createHolis({
+      signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
       store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
       provider: async () => 'claude',
       vaultRun,
@@ -1124,6 +1131,7 @@ describe('reports', () => {
         return { arrived: reached, release }
       }
       holis = createHolis({
+        signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
         stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
         store: {
           read: store.read,
@@ -2149,6 +2157,7 @@ describe('the last message of a run as its report', () => {
 
   const open = () =>
     createHolis({
+      signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
       stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
       provider: async () => 'codex',
@@ -2383,6 +2392,7 @@ describe('the last message of a run as its report', () => {
       vaultRuns.set('codex', run)
       await holis.stop()
       holis = createHolis({
+        signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
         stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
         store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
         provider: async () => 'codex',
@@ -3374,6 +3384,7 @@ describe('activation work', () => {
     await holis.stop()
     let displayEpoch = 0
     holis = createHolis({
+      signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
       stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
       store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
       provider: async () => 'claude',

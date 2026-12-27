@@ -192,6 +192,7 @@ export interface NeedsYou {
 }
 
 export interface HolisDeps {
+  signApproval: import('../../../main/plugin-api').SignApproval
   store: JsonFileStore<HolisFile>
   files?: HoliFileAccess
   provider(root: string): Promise<AgentProviderId>
@@ -345,16 +346,6 @@ async function holisOn(files: HoliFileAccess, root: string): Promise<Entry[]> {
     }
   }
   return [...read.keys()].sort().map((name) => read.get(name)!)
-}
-
-function statusOf(
-  entry: Entry,
-  state: HoliState | undefined,
-  provider: AgentProviderId,
-): HoliStatus {
-  if (!entry.parsed.ok) return 'invalid'
-  if (state?.approved === undefined) return 'new'
-  return state.approved === fingerprintOf(entry as ValidEntry, provider) ? 'approved' : 'changed'
 }
 
 const REMOVED_WHILE_STARTING = 'This Holi was being removed while its run was starting.'
@@ -575,6 +566,19 @@ function sendPrompt(path: SentDocument): string {
 const faceName = (mascot: HoliMascot): string => HOLI_MASCOT_LABELS[mascot]
 
 export function createHolis(deps: HolisDeps): Holis {
+  function statusOf(
+    remote: string,
+    entry: Entry,
+    state: HoliState | undefined,
+    provider: AgentProviderId,
+  ): HoliStatus {
+    if (!entry.parsed.ok) return 'invalid'
+    if (state?.approved === undefined) return 'new'
+    return state.approved ===
+      deps.signApproval(remote, entry.path, fingerprintOf(entry as ValidEntry, provider))
+      ? 'approved'
+      : 'changed'
+  }
   const now = deps.now ?? (() => new Date())
   const files = deps.files ?? diskFiles
   const { createText, entryKind, makeFolder, readFound, readHead, removeTree, writeText } = files
@@ -815,6 +819,7 @@ export function createHolis(deps: HolisDeps): Holis {
     )
 
   function summarise(
+    remote: string,
     entry: Entry,
     state: HoliState | undefined,
     agent: { provider: AgentProviderId } | { unknown: string },
@@ -828,7 +833,7 @@ export function createHolis(deps: HolisDeps): Holis {
       local: isLocalOnlyPath(entry.path),
       ...('unknown' in agent
         ? { status: 'invalid' as const, error: agent.unknown }
-        : { status: statusOf(entry, state, agent.provider), provider: agent.provider }),
+        : { status: statusOf(remote, entry, state, agent.provider), provider: agent.provider }),
       runs: state?.runs ?? [],
       jobs: jobsOf(state, unrecorded),
     }
@@ -874,7 +879,9 @@ export function createHolis(deps: HolisDeps): Holis {
         },
       ),
     ])
-    return entries.map((e) => summarise(e, state[e.path], agent, straysOf(vault.remote, e.path)))
+    return entries.map((e) =>
+      summarise(vault.remote, e, state[e.path], agent, straysOf(vault.remote, e.path)),
+    )
   }
 
   async function one(vault: HolisVault, path: string): Promise<HoliSummary> {
@@ -889,7 +896,12 @@ export function createHolis(deps: HolisDeps): Holis {
   ): Promise<{ entry: ValidEntry; provider: AgentProviderId }> {
     const entry = valid(find(await readHolis(vault.root), ref))
     const provider = await deps.provider(vault.root)
-    const status = statusOf(entry, (await stateOf(vault.remote))[entry.path], provider)
+    const status = statusOf(
+      vault.remote,
+      entry,
+      (await stateOf(vault.remote))[entry.path],
+      provider,
+    )
     if (status !== 'approved') {
       const name = entry.parsed.def.name
       throw new CapabilityError(
@@ -994,7 +1006,13 @@ export function createHolis(deps: HolisDeps): Holis {
         )
       }
       assertActive()
-      await changeState(vault.remote, entry.path, (s) => ({ ...s, approved: seen }))
+      const approved = deps.signApproval(vault.remote, entry.path, seen)
+      if (!approved)
+        throw new CapabilityError(
+          'UNAVAILABLE',
+          'Unlock system credential storage before approving this Holi.',
+        )
+      await changeState(vault.remote, entry.path, (s) => ({ ...s, approved }))
       changed(vault.remote)
       return one(vault, entry.path)
     },

@@ -4,7 +4,7 @@
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Clock, Plus, Search, TriangleAlert, Zap } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { IconStackEmpty } from '@/components/ui/icon-stack-empty'
 import { cn } from '@/plugin-api'
 import { AutomationEditor } from './automation-editor'
@@ -16,6 +16,7 @@ import {
   canAddAutomationAtom,
   lastReadAutomationsAtom,
   loadAutomationsAtom,
+  refreshAutomationsAtom,
   selectAutomationAtom,
   type ScheduleSummary,
 } from './state'
@@ -72,6 +73,10 @@ function List({ open }: { open: string }): React.JSX.Element {
   const loaded = useAtomValue(automationsLoadedAtom)
   const reading = loaded === 'loading'
   const reload = useSetAtom(loadAutomationsAtom)
+  const refresh = useSetAtom(refreshAutomationsAtom)
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
   const select = useSetAtom(selectAutomationAtom)
   const [query, setQuery] = useState('')
   const q = query.trim().toLowerCase()

@@ -1,5 +1,15 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  link,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -35,6 +45,7 @@ beforeEach(async () => {
   launch = async () => ({ ok: true, sessionId: 'job1' })
   await mkdir(join(root, '.holi'), { recursive: true })
   scheduler = createScheduler({
+    signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     store: jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile),
     provider: async () => 'claude',
     onPowerChange: () => () => {},
@@ -138,6 +149,18 @@ it.skipIf(process.platform === 'win32' || process.getuid?.() === 0).each([
     }
   },
 )
+
+it('does not list or save through a hard link', async () => {
+  await mkdir(schedules())
+  const source = join(outside, 'original.md')
+  await writeFile(source, FILE)
+  await link(source, join(schedules(), 'inbox.local.md'))
+  expect(await listed(scheduler.list(vault()))).toEqual([])
+  await expect(scheduler.save(vault(), DRAFT, FOLDER + '/inbox.local.md')).rejects.toMatchObject({
+    code: 'BAD_REQUEST',
+  })
+  expect(await readFile(source, 'utf8')).toBe(FILE)
+})
 
 it('warns once for a fault of the schedules folder, and again when it comes back', async () => {
   await symlink(outside, schedules())

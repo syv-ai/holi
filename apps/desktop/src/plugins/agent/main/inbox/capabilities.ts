@@ -86,7 +86,7 @@ export const inboxCapabilities = (deps: InboxCapabilitiesDeps) => {
     }),
 
     'agent.log': cap({
-      doors: ['cli'],
+      doors: ['cli', 'ui'],
       cli: {
         args: ['line'],
         summary: "add a line to today's work log, .holi/state/log/<date>.local.md",

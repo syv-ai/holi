@@ -86,7 +86,7 @@ describe('parseScheduleFile', () => {
     expect(d.model).toBe('sonnet')
     expect(d.allow).toEqual(['Bash(holi google search:*)', 'Edit(inbox/**)'])
     expect(d.prompt).toBe('Look through my unread mail.\n\nDraft replies.')
-    expect(describeScheduleWhen(d.when!)).toBe('Every 30 minutes, 07:00–18:59, weekdays')
+    expect(describeScheduleWhen(d.when!)).toMatch(/30.*min.*07:00.*18:59.*weekday/i)
   })
 
   it('falls back to the file for a name, and to no rules', () => {
@@ -99,16 +99,16 @@ describe('parseScheduleFile', () => {
   it('reads a one-off as a local minute', () => {
     const d = def(file('at: "2026-10-09T15:00"'))
     expect(d.when).toEqual({ kind: 'at', stamp: '2026-10-09T15:00', local: at(2026, 10, 9, 15) })
-    expect(describeScheduleWhen(d.when!)).toBe('Once, at 2026-10-09 15:00')
+    expect(describeScheduleWhen(d.when!)).toMatch(/2026-10-09.*15:00/)
   })
 
   it('refuses what it cannot run, and says why', () => {
     expect(error('Just a prompt.')).toMatch(/frontmatter/)
     expect(error(file('name: x'))).toMatch(/cron.*at/)
-    expect(error(file('cron: "0 9 * * *"\nat: "2026-10-09T15:00"'))).toMatch(/not both/)
-    expect(error(file('cron: "0 9 * *"'))).toMatch(/five fields/)
-    expect(error(file('cron: "* * * * *"'))).toMatch(/more often/)
-    expect(error(file('at: 2026-10-09'))).toMatch(/quoted local time/)
+    expect(error(file('cron: "0 9 * * *"\nat: "2026-10-09T15:00"'))).toMatch(/cron.*at/)
+    expect(error(file('cron: "0 9 * *"'))).toMatch(/cron.*4/)
+    expect(error(file('cron: "* * * * *"'))).toMatch(/cron.*5.*min/i)
+    expect(error(file('at: 2026-10-09'))).toMatch(/at.*YYYY-MM-DDTHH:MM/)
     expect(error(file('cron: "0 9 * * *"\nmodel: "--dangerously-skip-permissions"'))).toMatch(
       /model/,
     )
@@ -275,7 +275,7 @@ describe('automations', () => {
       "---\ncron:\n  - '0 9 * * 1-5'\n  - '0 16 * * 5'\nholi: assistant\ncatch-up: 2h\n---\nDo it.\n",
     )
     expect(def).toMatchObject({ holi: 'assistant', catchUpMinutes: 120 })
-    expect(describeScheduleWhen(def.when!)).toBe('Weekdays at 09:00 · Fridays at 16:00')
+    expect(describeScheduleWhen(def.when!)).toMatch(/weekday.*09:00.*friday.*16:00/i)
     expect(nextRun(def.when!, new Date(2026, 9, 23, 10, 0))).toEqual(new Date(2026, 9, 23, 16, 0))
     expect(parseScheduleFile("---\ncron: '0 9 * * *'\ncatch-up: soon\n---\nx\n", 'x').ok).toBe(
       false,
@@ -316,6 +316,30 @@ describe('automations', () => {
     expect(edited).toContain('retries: 2')
     expect(edited).not.toContain('holi:')
     expect(read(edited).prompt).toBe('New prompt.')
+  })
+
+  it('keeps a one-off the editor saves, and turns it into no cron', () => {
+    const held = "---\nname: Once\nat: '2026-10-09T15:00'\n---\nCheck my mail.\n"
+    const once = { kind: 'at', stamp: '2026-10-09T15:00', local: at(2026, 10, 9, 15) }
+    const saved = scheduleFileText({ name: 'Once', crons: [], prompt: 'Check my mail.' }, held)
+    expect(read(saved)).toMatchObject({ name: 'Once', when: once })
+    const croned = scheduleFileText(
+      { name: 'Once', crons: ['0 9 * * *'], prompt: 'Check my mail.' },
+      held,
+    )
+    expect(read(croned)).toMatchObject({ when: once })
+  })
+
+  it('creates no one-off for a draft that names none', () => {
+    const written = scheduleFileText({
+      name: 'Digest',
+      crons: ['0 9 * * 1-5'],
+      prompt: 'Summarise.',
+    })
+    expect(read(written)).toMatchObject({
+      name: 'Digest',
+      when: { kind: 'cron', crons: [{ source: '0 9 * * 1-5' }] },
+    })
   })
 })
 

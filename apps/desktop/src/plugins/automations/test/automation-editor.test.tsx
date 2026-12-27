@@ -84,6 +84,16 @@ function setup(summary = SUMMARY, active = false) {
   return { store, ...view }
 }
 
+test('a one-off needs no additional trigger to save edited instructions', async () => {
+  const user = userEvent.setup()
+  const { crons: _, on: _on, ...base } = SUMMARY
+  setup({ ...base, at: '2031-07-14T15:00' })
+  expect(screen.getByText(/2031-07-14 15:00/)).toBeVisible()
+  await user.type(screen.getByDisplayValue(SUMMARY.prompt!), ' More.')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  expect(savedDraft()).toMatchObject({ crons: [], prompt: 'Sort what came in. More.' })
+})
+
 function savedDraft() {
   return JSON.parse(run.mock.calls.find(([call]) => call.name === 'schedules.save')![0].paramsJson)
     .draft
@@ -266,6 +276,32 @@ test('stale account responses do not replace the active vault list or update an 
   await act(async () => {
     pending[0]!({ accounts: [{ sub: 'late', email: 'late@example.com', missingScopes: [] }] })
   })
+})
+
+test('a saved schedule stays selected if credential storage refuses activation', async () => {
+  const user = userEvent.setup()
+  const store = createStore()
+  store.set(activeRemoteAtom, 'syv/vault')
+  run.mockImplementation(async ({ name }) => {
+    if (name === 'schedules.enable') throw new Error('Storage unavailable')
+    if (name === 'schedules.save') return SUMMARY
+    return []
+  })
+  const notice = vi.spyOn(toast, 'error')
+  render(
+    <Provider store={store}>
+      <AutomationEditor summary={undefined} initial={{ ...draftOf(SUMMARY), active: true }} />
+    </Provider>,
+  )
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  await vi.waitFor(() =>
+    expect(notice).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ description: 'Storage unavailable' }),
+    ),
+  )
+  expect(store.get(openAutomationAtom)).toBe(SUMMARY.path)
+  notice.mockRestore()
 })
 
 test('creating an active schedule approves its saved fingerprint', async () => {

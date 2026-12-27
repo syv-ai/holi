@@ -135,6 +135,12 @@ export const automationEvents: Readonly<Record<string, PluginEventHandler>> = {
   },
 }
 
+export const refreshAutomationsAtom = atom(null, async (get, set) => {
+  const remote = get(activeRemoteAtom)
+  if (remote !== null && get(automationsLoadedAtom) === 'ready')
+    await set(readAutomationsAtom, remote).catch(() => {})
+})
+
 export const loadAutomationsAtom = atom(null, async (get, set) => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return

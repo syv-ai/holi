@@ -2,6 +2,7 @@ import { readDefaultAgent, type EndedRuns, type MainPlugin } from '../../../main
 import { AUTOMATIONS_INFO } from '../info'
 import { automationsSeed } from './seed'
 import { scheduleCapabilities, SCHEDULE_NAMESPACES } from './capabilities'
+import { approvalSigner } from '../../../main/plugin-api'
 import { createScheduler, type HoliContext, type Launched, type SessionSummary } from './scheduler'
 import { schedulesStore } from './store'
 import { readLastTurn } from './last-turn'
@@ -30,6 +31,7 @@ export const automationsMain: MainPlugin = {
       scheduler.sessionsChanged(live)
     })
     const scheduler = createScheduler({
+      signApproval: approvalSigner(ctx.userData, ctx.credentials, 'automations'),
       activationSignal: ctx.activationSignal,
       store: schedulesStore(ctx.userData, ctx.log),
       provider: readDefaultAgent,
@@ -69,7 +71,13 @@ export const automationsMain: MainPlugin = {
             listener(end.id, typeof end.pending === 'number' ? end.pending : null)
           }),
       },
-      emit: ctx.emit,
+      emit: (remote, name, payload) => {
+        ctx.emit(remote, name, payload)
+        ctx.events.emit({ type: 'schedules-changed' })
+      },
+      workLog: async (root, _at, line) => {
+        if (root === ctx.root) await ctx.call('agent.log', { line })
+      },
       note: (message) => ctx.log('info', message),
       warn: (message) => ctx.log('warn', message),
       holi: {

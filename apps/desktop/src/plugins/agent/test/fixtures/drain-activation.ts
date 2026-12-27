@@ -97,6 +97,7 @@ function activation(root: string, children: FixtureNative) {
     commit,
   )
   const holis = createHolis({
+    signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
     store: jsonFileStore(join(root, 'approval-fixture.json'), parseHolisFile),
     provider: async (vault) => (await readVaultSettings(vault)).agentProvider,
