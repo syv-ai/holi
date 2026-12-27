@@ -402,7 +402,7 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
     focusMode: '\x1b[?1004h',
     queries: [{ query: '\x1b[6n', reply: '\x1b[1;1R' }],
   }
-  stage.protocolReplays = [replay]
+  const replays = [replay, { ...replay, outputBytes: 110 }, { ...replay }]
   const writes = ['\x1b[O', '\x1b[1;1R'].map((data, index) => ({
     id: owner.terminalId,
     remote: owner.remote,
@@ -413,7 +413,7 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
     applied: true,
     data,
     protocol: {
-      replay: 0,
+      replay: index === 0 ? 0 : 2,
       kind: index === 0 ? 'focus-out' : 'cursor-position',
       queryIndex: index === 0 ? null : 0,
     },
@@ -426,7 +426,7 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
     following.actionAfter.writes = structuredClone(writes)
     following.ownersBefore[1].writes = structuredClone(writes)
     following.owners[1].writes = structuredClone(writes)
-    following.protocolReplays = [replay]
+    following.protocolReplays = [...replays]
   }
   for (const later of evidence.receipts.slice(1)) {
     for (const following of later.stages) {
@@ -436,7 +436,7 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
       following.actionAfter.writes = structuredClone(writes)
       following.ownersBefore[1].writes = structuredClone(writes)
       following.owners[1].writes = structuredClone(writes)
-      following.protocolReplays = [replay]
+      following.protocolReplays = [...replays]
     }
   }
   for (const following of evidence.receipts.flatMap((row) => row.stages).slice(2)) {
@@ -444,6 +444,20 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
   }
   const serialized = JSON.stringify(evidence)
   validateVaultNavigationReceipts(JSON.parse(serialized))
+  for (const [focus, cursor] of [
+    [0, 0],
+    [2, 0],
+  ]) {
+    const invalid = JSON.parse(serialized, (key, value) =>
+      key === 'protocol' && value
+        ? { ...value, replay: value.kind === 'focus-out' ? focus : cursor }
+        : value,
+    )
+    assert.throws(
+      () => validateVaultNavigationReceipts(invalid),
+      /Incomplete committed vault navigation evidence/,
+    )
+  }
   const [cursor] = replay.queries
   const withUnusedReplay = (fields) => {
     const report = JSON.parse(serialized)
@@ -481,7 +495,7 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
     (e) => e.receipts[0].stages[3].protocolReplays.pop(),
     (e) => {
       const replays = e.receipts[1].stages[0].protocolReplays
-      replays.push(replays.splice(1, 1)[0])
+      replays.push(replays.splice(3, 1)[0])
     },
   ]) {
     const invalid = JSON.parse(serialized)
@@ -493,7 +507,7 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
     (e) => (e.receipts[0].stages[1].writes[0].leaseId = 'retired'),
     (e) => (e.receipts[0].stages[1].protocolReplays = []),
     (e) => (e.receipts[0].stages[1].protocolReplays[0].focusMode = '\x1b[?1004l'),
-    (e) => (e.receipts[0].stages[1].protocolReplays[0].queries = []),
+    (e) => (e.receipts[0].stages[1].protocolReplays[2].queries = []),
     (e) => (e.receipts[0].stages[1].protocolReplays[0].live = false),
     (e) => (e.receipts[0].stages[1].protocolReplays[0].leaseId = 'presentation-20'),
     (e) =>
