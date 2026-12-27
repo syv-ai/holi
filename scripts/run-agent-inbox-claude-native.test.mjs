@@ -321,6 +321,72 @@ function consentReport() {
   return evidence
 }
 
+test('serialized setup inputs must match delivered consent through cleanup', () => {
+  const evidence = consentReport()
+  const { context } = evidence
+  const { diagnostics } = evidence.owners[0]
+  const inputs = [
+    ['terminal-readiness', '\x1b[?0u', 32],
+    ['terminal-readiness', '\x1b[?1;2c', 32],
+    ['terminal-readiness', '\x1bP>|holi-fixture(1)\x1b\\', 32],
+    ['select-native-workspace-consent', '\x1b[B', 41],
+    ['confirm-native-workspace-consent', '\r', 45],
+    ['select-native-api-key-consent', '\x1b[A', 49],
+    ['confirm-native-api-key-consent', '\r', 53],
+  ].map(([action, text, outputOffset]) => ({
+    action,
+    bytes: [...Buffer.from(text)],
+    outputOffset,
+    delivery: 'delivered',
+  }))
+  const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+  context.setupInputs = diagnostics.setupInputs = inputs
+  assert.doesNotThrow(verify)
+  const setup = diagnostics.native[2]
+  setup.rawOutput = Buffer.alloc(60).toString('base64')
+  context.native = diagnostics.native.map(({ kind }) => ({ kind }))
+  context.native[2].rawOutput = Buffer.alloc(54).toString('base64')
+  assert.doesNotThrow(verify)
+  for (const invalid of [
+    [],
+    inputs.slice(1),
+    inputs.with(3, { ...inputs[3], bytes: [27] }),
+    inputs.with(4, { ...inputs[4], outputOffset: 41 }),
+    inputs.with(5, { ...inputs[5], action: 'confirm-native-api-key-consent' }),
+    inputs.with(6, { ...inputs[6], delivery: 'uncertain' }),
+    inputs.with(6, { ...inputs[6], outputOffset: 54 }),
+  ]) {
+    context.setupInputs = diagnostics.setupInputs = invalid
+    assert.throws(verify)
+  }
+  context.setupInputs = inputs
+  diagnostics.setupInputs = inputs.with(4, { ...inputs[4], outputOffset: 46 })
+  assert.throws(verify)
+  delete diagnostics.setupInputs
+  assert.throws(verify)
+  diagnostics.setupInputs = inputs
+  delete context.native[2].rawOutput
+  setup.rawOutput = Buffer.alloc(53).toString('base64')
+  assert.throws(verify)
+  setup.rawOutput = Buffer.alloc(300000).toString('base64')
+  assert.doesNotThrow(verify)
+})
+
+test('without a setup launch only empty setup inputs are valid', () => {
+  const evidence = report()
+  const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+  const inputs = []
+  evidence.context.setupInputs = evidence.owners[0].diagnostics.setupInputs = inputs
+  assert.doesNotThrow(verify)
+  inputs.push({
+    action: 'terminal-readiness',
+    bytes: [27],
+    delivery: 'delivered',
+    outputOffset: 32,
+  })
+  assert.throws(verify)
+})
+
 test('requires workspace and synthetic-key consent in both serialized setup snapshots', () => {
   const evidence = consentReport()
   const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
