@@ -315,6 +315,25 @@ const navigationCancellation = () => {
 }
 
 for (const scenario of ['navigation', 'cancellation']) {
+  test(`requires a containment probe array during ${scenario}`, () => {
+    const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    for (const invalid of [
+      ([probe]) => ({ 0: probe, length: 1 }),
+      () => undefined,
+      () => null,
+      () => [null],
+      ([probe]) => [probe, probe],
+    ]) {
+      const serialized = JSON.stringify(report, (key, value) =>
+        key === 'containment' ? invalid(value) : value,
+      )
+      assert.throws(
+        () => validateVaultNavigationReceipts(JSON.parse(serialized)),
+        /Missing distinct retained native owners/,
+      )
+    }
+  })
+
   test(`requires physical identity arrays for retained owners during ${scenario}`, () => {
     const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     const snapshots = report.receipts.flatMap(({ stages }) =>

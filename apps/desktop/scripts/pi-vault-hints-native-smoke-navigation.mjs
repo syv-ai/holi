@@ -70,6 +70,7 @@ const adapter = {
       physical.failure === null &&
       owner.pi?.trustDenied === true &&
       owner.pi.modelCompleted === true &&
+      Array.isArray(owner.pi.containment) &&
       owner.pi.containment.length === 1 &&
       Number.isSafeInteger(probe?.nativePid) &&
       probe.nativePid > 1 &&
