@@ -418,6 +418,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     !Array.isArray(firstOwners) ||
     firstOwners.length !== 2 ||
     !firstOwners.every(validOwner) ||
+    (adapter?.distinctOwners && !adapter.distinctOwners(firstOwners[0], firstOwners[1])) ||
     ['sessionId', 'terminalId'].some((field) => firstOwners[0][field] === firstOwners[1][field]) ||
     firstOwners[0].native.pid === firstOwners[1].native.pid
   )

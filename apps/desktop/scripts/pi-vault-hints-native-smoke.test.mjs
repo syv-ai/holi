@@ -377,6 +377,25 @@ for (const scenario of ['navigation', 'cancellation']) {
     validateVaultNavigationReceipts(JSON.parse(serialized))
   })
 
+  for (const [problem, directory] of [
+    ['shared', 'pi-0'],
+    ['parent traversal in', 'other/../pi-1'],
+    ['dot segments in', './pi-1'],
+    ['empty segments in', '/pi-1'],
+    ['embedded NUL in', 'pi-\0'],
+  ]) {
+    test(`rejects ${problem} Pi state directories during ${scenario}`, () => {
+      const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+      const serialized = JSON.stringify(report, (key, value) =>
+        key === 'stateDirectory' ? value.replace('/pi-1/', '/' + directory + '/') : value,
+      )
+      assert.throws(
+        () => validateVaultNavigationReceipts(JSON.parse(serialized)),
+        /Missing distinct retained native owners/,
+      )
+    })
+  }
+
   test(`requires a sibling probe directory during ${scenario}`, () => {
     const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
     const serialized = JSON.stringify(report, (key, value) =>

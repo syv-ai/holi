@@ -1,3 +1,4 @@
+import { posix } from 'node:path'
 import { runVaultNavigation } from './codex-link-hints-native-smoke-navigation.mjs'
 import { validateVaultNavigationReceipts } from './codex-link-hints-native-smoke-receipts.mjs'
 
@@ -98,12 +99,15 @@ const adapter = {
     /^pi-[0-9a-f]{12}:codex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       id,
     ),
+  distinctOwners: (a, b) => a.physicalIds[0].stateDirectory !== b.physicalIds[0].stateDirectory,
   validPhysical: (owner) => {
     const physical = owner.physicalIds[0]
     const probe = owner.pi?.containment?.[0]
     return Boolean(
       typeof physical.stateDirectory === 'string' &&
-      physical.stateDirectory.startsWith('/') &&
+      posix.isAbsolute(physical.stateDirectory) &&
+      !physical.stateDirectory.includes('\0') &&
+      posix.normalize(physical.stateDirectory) === physical.stateDirectory &&
       physical.stateDirectory.endsWith('/pty-state-1') &&
       Array.isArray(physical.argv) &&
       physical.argv.every((arg) => typeof arg === 'string') &&
