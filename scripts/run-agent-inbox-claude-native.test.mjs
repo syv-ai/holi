@@ -331,6 +331,41 @@ test('requires explicit drainage without failure for every native launch includi
   }
 })
 
+for (const kind of ['setup-consent', 'foreground-supervisor']) {
+  test(`requires consistent ${kind} exits after serialization`, () => {
+    const evidence = report()
+    const { native } = evidence.owners[0].diagnostics
+    native.splice(
+      1,
+      0,
+      { kind: 'version', exit: { code: 0, signal: null }, receipt: { drained: true } },
+      { kind: 'setup-consent', receipt: { drained: true } },
+    )
+    const launch = native.find((entry) => entry.kind === kind)
+    const validate = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+    for (const [exit, conflict] of [
+      [
+        { code: null, signal: 15 },
+        { code: 0, signal: null },
+      ],
+      [
+        { code: null, signal: 15 },
+        { code: null, signal: 9 },
+      ],
+      [
+        { code: 0, signal: null },
+        { code: 1, signal: null },
+      ],
+    ]) {
+      launch.exit = exit
+      launch.receipt.nativeExit = exit
+      assert.doesNotThrow(validate)
+      launch.receipt.nativeExit = conflict
+      assert.throws(validate)
+    }
+  })
+}
+
 for (const kind of ['containment', 'version']) {
   test(`requires an observed exit for the ${kind} probe`, () => {
     const evidence = report()
