@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { validNative } from './native-process-identity.mjs'
 
 const paths = ['surface', 'agents']
@@ -110,6 +111,7 @@ export function validatePointerActivationReceipts(
             (write) => !write || typeof write.id !== 'string' || typeof write.data !== 'string',
           ) ||
           JSON.stringify(item.writes) !== JSON.stringify(item.writesBefore) ||
+          (cmd && !isDeepStrictEqual(item.writesBefore, activation[0].writes)) ||
           !item.nativeBefore ||
           !item.nativeAfter ||
           ['pid', 'ppid', 'pgid', 'start', 'command', 'alive'].some(

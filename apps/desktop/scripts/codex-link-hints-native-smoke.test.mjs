@@ -211,6 +211,31 @@ for (const [name, identity] of [
   })
 }
 
+test('accepts empty pointer histories in unordered reports', () => {
+  const receipts = pointerMatrix().reverse()
+  for (const receipt of receipts) {
+    for (const activation of receipt.activations) {
+      activation.writesBefore = []
+      activation.writes = []
+    }
+  }
+  validatePointerActivationReceipts(receipts)
+})
+
+for (const change of ['insert', 'remove', 'replace', 'redirect']) {
+  test(`rejects a pointer history change between clicks: ${change}`, () => {
+    const receipts = pointerMatrix().reverse()
+    const cmd = receipts[2].activations[1]
+    const writes = cmd.writesBefore
+    if (change === 'insert') writes.push({ id: receipts[2].terminalId, data: 'extra input' })
+    if (change === 'remove') writes.pop()
+    if (change === 'replace') writes[0].data = 'different input'
+    if (change === 'redirect') writes[0].id = 'other-terminal'
+    cmd.writes = structuredClone(writes)
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
+
 for (const token of [
   '   ',
   '8:1:1:1:31:',
