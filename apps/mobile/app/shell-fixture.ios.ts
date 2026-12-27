@@ -472,6 +472,12 @@ export function createFixtureMobileShell() {
     ['fixture/shell', fixtureStorage],
   ])
   const fixtureDraftRegistry = new Map<string, ReturnType<typeof createNoteDrafts>>()
+  let releaseSide: (() => void) | undefined
+  const delayedSide = environment.objectForKey('HOLI_RETAINED_DELAY') === '1'
+  let delayNextSide = delayedSide
+  let retainedInspectionCount = 0
+  const retainedChange = environment.objectForKey('HOLI_RETAINED_CHANGE') === '1'
+  const retainedUnrelated = environment.objectForKey('HOLI_RETAINED_UNRELATED') === '1'
   const storageFor = (remote: string) => {
     let storage = fixtureStorages.get(remote)
     if (!storage) {
@@ -550,6 +556,41 @@ export function createFixtureMobileShell() {
           workingCopyFor(selection).publish(metadata, options),
         integrateFetched: (metadata) => workingCopyFor(selection).integrateFetched(metadata),
         workingCopyStatus: () => workingCopyFor(selection).status(),
+        inspectMerge: async () => {
+          const inspection = await workingCopyFor(selection).inspectMerge()
+          releaseSide?.()
+          releaseSide = undefined
+          if (inspection && retainedUnrelated && retainedInspectionCount++ === 0)
+            await storageFor(selection.remote).create(
+              'retained-unrelated.txt',
+              utf8Encode('unrelated work'),
+            )
+          return inspection
+        },
+        readMergeSide: async (mergeId, path, side) => {
+          const result = await workingCopyFor(selection).readMergeSide(mergeId, path, side)
+          if (delayNextSide && side === 'theirs') {
+            delayNextSide = false
+            await new Promise<void>((resolve) => {
+              releaseSide = resolve
+              setTimeout(resolve, 30000)
+            })
+          }
+          return result
+        },
+        captureMergeResult: (mergeId) => workingCopyFor(selection).captureMergeResult(mergeId),
+        acknowledgeMerge: async (mergeId, entries) => {
+          const acknowledgment = await workingCopyFor(selection).acknowledgeMerge(mergeId, entries)
+          if (retainedChange) {
+            const storage = storageFor(selection.remote)
+            const current = await storage.read('main.md')
+            await storage.save('main.md', utf8Encode('Changed result'), current.revision)
+          }
+          return acknowledgment
+        },
+        completeMerge: (mergeId, acknowledgmentId, metadata) =>
+          workingCopyFor(selection).completeMerge(mergeId, acknowledgmentId, metadata),
+        abortMerge: (mergeId) => workingCopyFor(selection).abortMerge(mergeId),
       })
       fixtureDraftRegistry.set(draftKey, drafts)
     }
@@ -566,6 +607,10 @@ export function createFixtureMobileShell() {
     },
     restoreVault: () => acquisition.restore(),
     openVault: async (selection) => {
+      if (selection.remote === 'fixture/vault') {
+        releaseSide?.()
+        releaseSide = undefined
+      }
       if (checkoutUnavailable && selection.remote === 'fixture/vault')
         await new Promise((resolve) => setTimeout(resolve, 8000))
       return acquisition.open(selection)

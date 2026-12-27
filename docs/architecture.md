@@ -96,7 +96,14 @@ durable publication and cleanup. The app-owned note-draft coordinator retires it
 resolution writers after successful native abort or completion. It preserves newer text as
 recovered content while fencing queued saves; cold open uses the same native lifecycle
 evidence and never replays that text over restored or completed files. A native refusal
-leaves the retained resolution handle and its text intact. The mobile shell also lets
+leaves the retained resolution handle and its text intact. In iPhone Settings a retained
+conflict opens a native inspection page. Base, Local and Incoming read recorded stages;
+Result reads the current working file without acquiring a writer. Editing uses the
+coordinator’s full-source resolution draft and revokes an existing body editor. Saving
+is not consent. The page shows the captured path, mode and blob inventory and omissions,
+then offers acknowledgment and local completion separately. Leaving the page or restarting
+requires fresh review, even if a native receipt exists. Confirmed abort and completion
+report local outcomes, never a successful sync. The mobile shell also lets
 Settings dismiss the exact inspection it returned, clearing local evidence, side reads,
 review, consent and editor authority without changing the retained merge. Late reads and
 reviews cannot restore dismissed evidence; admitted recovery remains owned until it drains,

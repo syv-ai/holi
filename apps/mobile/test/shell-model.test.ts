@@ -740,6 +740,25 @@ describe('mobile shell model', () => {
     return { ...model, inspection, inspectMerge, readMergeSide, coordinator, restoreVault }
   }
 
+  it('discards late result content after reinspection of the same merge', async () => {
+    const { shell, coordinator } = conflictShell()
+    let finish!: (value: { kind: 'text'; text: string }) => void
+    const delayed = new Promise<{ kind: 'text'; text: string }>((resolve) => {
+      finish = resolve
+    })
+    Object.assign(coordinator, { readMergeResult: () => delayed })
+    await shell.restore()
+    const before = (await shell.inspectRetainedMerge())!
+    const read = shell.readRetainedMergeResult(before, 'note.md')
+    const current = (await shell.inspectRetainedMerge())!
+    finish({ kind: 'text', text: 'result' })
+    expect(await read).toBeNull()
+    expect(await shell.readRetainedMergeResult(current, 'note.md')).toEqual({
+      kind: 'text',
+      text: 'result',
+    })
+  })
+
   const absent = { present: false, bytes: null, mode: null, oid: null } as const
   const content = (...bytes: number[]) =>
     ({ present: true, bytes: new Uint8Array(bytes), mode: 0o100644, oid: 'e'.repeat(40) }) as const

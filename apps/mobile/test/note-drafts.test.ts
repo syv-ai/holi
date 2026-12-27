@@ -1347,6 +1347,19 @@ async function resolutionFixture(source = '# Note\noriginal\n', incoming = utf8E
   }
 }
 
+it('revokes a mounted body editor when full-source resolution takes ownership', async () => {
+  const f = await resolutionFixture()
+  const drafts = f.create()
+  const body = await drafts.open('note.md')
+  let editable = true
+  const unsubscribe = body.subscribe((state) => {
+    editable = state.editable
+  })
+  await drafts.openResolution(mergeId, 'note.md')
+  expect(editable).toBe(false)
+  unsubscribe()
+})
+
 it('prepares cold full source with mixed endings, BOM and frontmatter intact', async () => {
   const source = '\uFEFF---\ntitle: Note\n---\n\nbody\r\n'
   const f = await resolutionFixture(source)

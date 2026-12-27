@@ -20,6 +20,7 @@ import type { NotesBrowser } from './notes-browser'
 import type { createMobileShell, ShellState } from './shell-model'
 import { createNotesBrowserView, refreshNotesBrowser, restorePageFocus } from './notes-browser-view'
 import type { createNoteAssistance } from './note-assistance'
+import { createRetainedMergeView } from './retained-merge-view'
 
 type Secondary = 'chooser' | 'settings'
 type NotesRoot = { browser: NotesBrowser; remote: string; branch: string }
@@ -68,10 +69,10 @@ export function createShellView(
           summary?.invalidate()
         state.value = next
         if (
-          previous?.syncRunning &&
-          !next.syncRunning &&
           next.browser &&
-          previous.browser === next.browser
+          previous?.browser === next.browser &&
+          ((previous.syncRunning && !next.syncRunning) ||
+            (!previous.mergeOutcome && Boolean(next.mergeOutcome)))
         )
           refreshNotesBrowser(next.browser)
         scheduleReconcile()
@@ -211,6 +212,22 @@ export function createShellView(
         if (navigationPending || !root || overlay || state.value?.browser !== root.browser) return
         if (kind === 'settings') model.showSettings()
         else model.showVaults()
+      }
+
+      const openRetainedMerge = async () => {
+        const inspection = await model.inspectRetainedMerge()
+        if (!inspection) return
+        if (
+          disposed ||
+          navigationPending ||
+          !frame?.isLoaded ||
+          state.value?.screen !== 'settings'
+        ) {
+          model.dismissRetainedMerge(inspection)
+          return
+        }
+        const MergeView = createRetainedMergeView(model, inspection)
+        navigate((owner) => $navigateTo(MergeView, { frame: owner }))
       }
 
       const NotesView = createNotesBrowserView({
@@ -493,6 +510,30 @@ export function createShellView(
               navigationRecovery(),
               ...(snapshot.vault
                 ? [
+                    snapshot.mergeOutcome
+                      ? label(
+                          snapshot.mergeOutcome === 'merged' ? 'Merged locally' : 'Aborted locally',
+                          'merge-outcome',
+                        )
+                      : null,
+                    snapshot.syncStatus === 'conflict'
+                      ? button(
+                          snapshot.retainedMergeLoading
+                            ? 'Inspecting retained conflict…'
+                            : 'Inspect retained conflict',
+                          'vault-conflict-open',
+                          () => void openRetainedMerge(),
+                          !snapshot.retainedMergeLoading &&
+                            !snapshot.recoveryRunning &&
+                            !snapshot.syncRunning,
+                        )
+                      : null,
+                    snapshot.retainedMergeError
+                      ? label(
+                          `${snapshot.retainedMergeError} Refresh the retained conflict inspection to retry.`,
+                          'merge-error',
+                        )
+                      : null,
                     label(
                       snapshot.syncStatus === 'unknown'
                         ? 'Not synced this session'
@@ -507,7 +548,7 @@ export function createShellView(
                                 : snapshot.syncStatus === 'syncing'
                                   ? 'Syncing…'
                                   : snapshot.syncStatus === 'conflict'
-                                    ? 'Pending — resolve the retained conflict in Git'
+                                    ? 'Pending — resolve conflict'
                                     : 'Pending',
                       'vault-sync-status',
                     ),
@@ -521,7 +562,7 @@ export function createShellView(
                             ? 'vault-sync-retry'
                             : 'vault-sync-start',
                           () => void model.syncVault(),
-                          true,
+                          !snapshot.recoveryRunning && !snapshot.retainedMergeLoading,
                         ),
                   ]
                 : []),
