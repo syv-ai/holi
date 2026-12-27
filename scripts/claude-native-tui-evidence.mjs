@@ -52,7 +52,7 @@ function validCheckpoint(checkpoint, expected) {
 
 const validPid = (pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff
 
-function validHookCleanup(hooks) {
+function validHookCleanup(hooks, nativeEvidence) {
   if (!Array.isArray(hooks) || hooks.length === 0 || hooks.length > 32) return false
   const seen = new Set()
   for (const hook of hooks) {
@@ -79,7 +79,15 @@ function validHookCleanup(hooks) {
       return false
     seen.add(pid)
   }
-  return true
+  if (!Object.hasOwn(nativeEvidence ?? {}, 'hooks')) return true
+  const observations = nativeEvidence.hooks
+  if (!Array.isArray(observations) || observations.length > 32) return false
+  const observed = new Set()
+  for (const observation of observations) {
+    if (!seen.has(observation?.hookPid)) return false
+    observed.add(observation.hookPid)
+  }
+  return observed.size === seen.size
 }
 
 const darwinJobControlSignals = new Set([17, 18, 19, 21, 22])
@@ -429,7 +437,7 @@ function validFixture(fixture) {
         validNativeExit(process)
       )
     }) ||
-    !validHookCleanup(cleanup.hooks) ||
+    !validHookCleanup(cleanup.hooks, fixture.nativeEvidence) ||
     fixture.ownership?.currentSession !== null ||
     !Array.isArray(fixture.ownership.targets) ||
     fixture.ownership.targets.length !== 0 ||
