@@ -472,6 +472,10 @@ export function createFixtureMobileShell() {
     ['fixture/shell', fixtureStorage],
   ])
   const fixtureDraftRegistry = new Map<string, ReturnType<typeof createNoteDrafts>>()
+  let retainedInspectionCount = 0
+  let retainedAcknowledged = false
+  const retainedChange = environment.objectForKey('HOLI_RETAINED_CHANGE') === '1'
+  const retainedUnrelated = environment.objectForKey('HOLI_RETAINED_UNRELATED') === '1'
   const storageFor = (remote: string) => {
     let storage = fixtureStorages.get(remote)
     if (!storage) {
@@ -550,6 +554,27 @@ export function createFixtureMobileShell() {
           workingCopyFor(selection).publish(metadata, options),
         integrateFetched: (metadata) => workingCopyFor(selection).integrateFetched(metadata),
         workingCopyStatus: () => workingCopyFor(selection).status(),
+        inspectMerge: async () => {
+          const inspection = await workingCopyFor(selection).inspectMerge()
+          if (retainedUnrelated && retainedInspectionCount++ === 0)
+            await storageFor(selection.remote).create('retained-unrelated.txt', utf8Encode('unrelated work'))
+          return inspection
+        },
+        readMergeSide: (mergeId, path, side) =>
+          workingCopyFor(selection).readMergeSide(mergeId, path, side),
+        captureMergeResult: (mergeId) => workingCopyFor(selection).captureMergeResult(mergeId),
+        acknowledgeMerge: async (mergeId, entries) => {
+          const acknowledgment = await workingCopyFor(selection).acknowledgeMerge(mergeId, entries)
+          retainedAcknowledged = true
+          if (retainedChange && retainedAcknowledged) {
+            const current = await storageFor(selection.remote).read('selected.md')
+            await storageFor(selection.remote).save('selected.md', utf8Encode('Changed result'), current.revision)
+          }
+          return acknowledgment
+        },
+        completeMerge: (mergeId, acknowledgmentId, metadata) =>
+          workingCopyFor(selection).completeMerge(mergeId, acknowledgmentId, metadata),
+        abortMerge: (mergeId) => workingCopyFor(selection).abortMerge(mergeId),
       })
       fixtureDraftRegistry.set(draftKey, drafts)
     }

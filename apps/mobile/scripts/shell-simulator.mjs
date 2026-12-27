@@ -584,6 +584,7 @@ async function runShellSimulator() {
           return bytes
         }
         let relocationBefore
+        let retainedExpectedParents
         let summaryBefore
         let offlineSnapshot
         let offlineRequestCount
@@ -1319,6 +1320,53 @@ async function runShellSimulator() {
             },
           },
           {
+            name: 'phase-18a-abort',
+            tests: ['testRetainedAbort'],
+            before: async () => {
+              await prepareRetainedConflict('abort')
+            },
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Local text')
+              assert.equal(await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'), 'Incoming text')
+              assert.equal(await readFile(join(checkout, 'retained-unrelated.txt'), 'utf8'), 'unrelated work')
+              await rm(join(checkout, 'retained-unrelated.txt'))
+              await receipt('retained-abort.json', { localBytes: 'Local text', incomingBytes: 'Incoming text', unrelatedWorkPreserved: true })
+            },
+          },
+          {
+            name: 'phase-18b-save',
+            tests: ['testRetainedSave'],
+            before: async () => {
+              await prepareRetainedConflict('save')
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              retainedExpectedParents = [
+                await fixture.git(checkout, 'rev-parse', 'HEAD'),
+                await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'),
+              ]
+            },
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Local text123')
+              assert.equal(await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'), 'Incoming text')
+              await receipt('retained-save.json', { exactLocalBytes: 'Local text123', mergeRetained: true, remoteUnchanged: true })
+            },
+          },
+          {
+            name: 'phase-18c-complete',
+            tests: ['testRetainedComplete'],
+            before: async () => {
+              await fixture.online()
+            },
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Changed result')
+              assert.equal(await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'), 'Incoming text')
+              assert.deepEqual((await fixture.git(checkout, 'show', '-s', '--format=%P', 'HEAD')).split(' '), retainedExpectedParents)
+              await receipt('retained-complete.json', { exactCommittedBytes: 'Changed result', orderedParentsVerified: true, refusalAfterChangedResult: true, remoteUnchanged: true })
+            },
+          },
+          {
             name: 'phase-17b-mobile-sync-reconnect-explicit',
             tests: ['testReconnectRequiresExplicitSyncAndPublishesSelectedNote'],
             before: async () => fixture.online(),
@@ -1345,6 +1393,26 @@ async function runShellSimulator() {
             },
           },
         ]
+        const prepareRetainedConflict = async (label) => {
+          const checkout = join(appData, 'vaults', 'fixture', 'vault')
+          const baseBytes = 'Base text'
+          await fixture.git(checkout, 'checkout', '--', 'selected.md')
+          await writeFile(join(checkout, 'selected.md'), baseBytes)
+          await fixture.git(checkout, 'add', 'selected.md')
+          await fixture.git(checkout, 'commit', '-m', `retained ${label} base`)
+          const base = await fixture.git(checkout, 'rev-parse', 'HEAD')
+          await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', base)
+          const peer = join(buildRoot, `retained-${label}-peer`)
+          await fixture.git(buildRoot, 'clone', '--no-hardlinks', fixture.bare, peer)
+          await fixture.git(peer, 'checkout', '-B', 'review/mobile', base)
+          await writeFile(join(peer, 'selected.md'), 'Incoming text')
+          await fixture.git(peer, 'add', 'selected.md')
+          await fixture.git(peer, 'commit', '-m', `retained ${label} incoming`)
+          await fixture.git(peer, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+          await writeFile(join(checkout, 'selected.md'), 'Local text')
+          await fixture.git(checkout, 'add', 'selected.md')
+          await fixture.git(checkout, 'commit', '-m', `retained ${label} local`)
+        }
         const selectedPhases = selectedPhaseNames.length
           ? selectShellPhases(phases, selectedPhaseNames)
           : phases
@@ -1358,6 +1426,13 @@ async function runShellSimulator() {
           assert.ok(
             selectedNames.has('phase-4-native-acquisition-cancellation'),
             'Cancellation retry requires phase 4',
+          )
+        if (
+          [...selectedNames].some((name) => name.startsWith('phase-18'))
+        )
+          assert.ok(
+            selectedNames.has('phase-2-picker-acquisition'),
+            'Retained merge phases require phase 2',
           )
         if (selectedNames.has('phase-17b-mobile-sync-reconnect-explicit'))
           assert.ok(
