@@ -667,7 +667,7 @@ const interruptionReceipt = (
       { index: 2, source: 'thread_title', threadId: 'title-thread' },
       ...(requestCount === 2 ? [{ index: 3, source: 'user', threadId }] : []),
     ],
-    opened: [...(previous?.opened ?? []), 'https://example.invalid/fixture'],
+    opened: ['https://example.invalid/fixture'],
     writes: structuredClone(writes),
     recognized,
   })
@@ -1274,11 +1274,19 @@ test('rejects interruption evidence that could mistake completion or stale recov
   assert.throws(() => validateActiveResponseInterruptionReceipts([...complete, complete[0]]))
 })
 
-test('preserves earlier link openings while refusing new interruption openings', () => {
+test('rejects a link opened between Codex interruption cases in reordered JSON', () => {
+  const receipts = JSON.parse(JSON.stringify(interruptionMatrix())).reverse()
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+  for (const { held, interrupted, recovery } of receipts.slice(0, 2))
+    for (const stage of [held, interrupted, recovery])
+      stage.opened.push('https://example.invalid/fixture')
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /history: opened/)
+})
+
+test('refuses a link opening during interruption with no earlier openings', () => {
   const receipts = interruptionMatrix()
   for (const receipt of receipts) {
-    for (const name of ['held', 'interrupted', 'recovery'])
-      receipt[name].opened = ['https://example.invalid/fixture']
+    for (const name of ['held', 'interrupted', 'recovery']) receipt[name].opened = []
   }
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
   receipts[0].recovery.opened.push('https://example.invalid/fixture')

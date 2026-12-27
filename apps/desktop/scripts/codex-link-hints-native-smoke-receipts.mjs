@@ -239,10 +239,10 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
   for (let i = 1; i < ordered.length; i++) {
     const previous = ordered[i - 1].recovery
     const current = ordered[i].held
-    for (const field of ['writes', 'opened']) {
-      if (!sameJson(previous[field], current[field].slice(0, previous[field].length)))
-        throw new Error('Inconsistent Codex interruption history: ' + field)
-    }
+    if (!sameJson(previous.writes, current.writes.slice(0, previous.writes.length)))
+      throw new Error('Inconsistent Codex interruption history: writes')
+    if (!sameJson(previous.opened, current.opened))
+      throw new Error('Inconsistent Codex interruption history: opened')
   }
   return receipts
 }
