@@ -39,6 +39,18 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+test('replay accepts an omitted output artifact but rejects conflicting names', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  delete fixture.output.artifact
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+  assert.equal(admit(captures[0], fixture).admitted, true)
+  for (const artifact of ['process-0.bin', './terminal-output.bin', null, undefined]) {
+    fixture.output.artifact = artifact
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
+    assert.equal(admit(captures[0], fixture).admitted, false)
+  }
+})
+
 test('input ledger proves delivered prompt cancellation and recovery bytes', () => {
   const fixture = structuredClone(fixtureReceipt)
   const actions = [
