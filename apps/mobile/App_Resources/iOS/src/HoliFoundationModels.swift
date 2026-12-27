@@ -45,6 +45,11 @@ public final class HoliFoundationModels: NSObject {
     textSessionFactory()
   }
 
+  @objc(createNoteSession)
+  public class func createNoteSession() -> HoliFoundationModelsNoteSession {
+    HoliFoundationModelsNoteSession()
+  }
+
   @objc(startTextPrompt:callback:)
   public class func startTextPromptCallback(_ prompt: String, callback: @escaping (String) -> Void) -> HoliFoundationModelsRequest {
     createTextSession().startTextPromptCallback(prompt, callback: callback)

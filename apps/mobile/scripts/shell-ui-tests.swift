@@ -548,7 +548,14 @@ final class HoliShellAcceptance: XCTestCase {
                 return cell.buttons[identifier]
             }
             guard attempt < 40, let swipingUp else { break }
-            if swipingUp { app.tables[table].swipeUp() } else { app.tables[table].swipeDown() }
+            let list = app.tables[table]
+            if !app.launchArguments.contains("UICTContentSizeCategoryAccessibilityXXXL") {
+                if swipingUp { list.swipeUp() } else { list.swipeDown() }
+                continue
+            }
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: swipingUp ? 0.8 : 0.2))
+            let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: swipingUp ? 0.2 : 0.8))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         return try XCTUnwrap(nil as XCUIElement?, "No visible notes row: \(identifier)")
     }
@@ -669,6 +676,60 @@ final class HoliShellAcceptance: XCTestCase {
         cancel.tap()
         XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
         XCTAssertTrue(source.isHittable, app.debugDescription)
+    }
+
+    func testNativeNoteAgentProposalRequiresApprovalAndSavesDraft() throws {
+        launchOffline("notes-agent-deterministic")
+        openShellBrowser()
+        notesHome("fixture/shell")
+        try notesRow("note-Note 02.md").tap()
+        let source = app.textViews["note-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        let passage = source.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 25, dy: 18))
+        passage.doubleTap()
+        app.buttons["note-agent-selection"].tap()
+        app.buttons["note-agent-explain"].tap()
+        let answer = app.staticTexts["note-agent-response"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(answer.label, "Selected text: Public")
+        capture("native-note-agent-selection")
+        app.buttons["note-agent-dismiss"].tap()
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.8)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let launcher = app.buttons["note-agent-open"]
+        XCTAssertTrue(launcher.isHittable, app.debugDescription)
+        XCTAssertLessThan(launcher.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        launcher.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+        let improve = app.buttons["note-agent-improve"]
+        XCTAssertTrue(improve.waitForExistence(timeout: 10), app.debugDescription)
+        improve.tap()
+        let approve = app.buttons["note-agent-approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        app.buttons["note-agent-dismiss"].tap()
+        XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        app.buttons["note-agent-open"].tap()
+        improve.tap()
+        XCTAssertTrue(approve.waitForExistence(timeout: 10), app.debugDescription)
+        capture("native-note-agent-edit-awaits-approval")
+        approve.tap()
+        let edited = XCTNSPredicateExpectation(
+            predicate: NSPredicate(
+                format: "value == %@",
+                "Public note 02.\n\nImproved fixture passage."
+            ),
+            object: source,
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [edited], timeout: 20), .completed, app.debugDescription)
+        let saved = app.staticTexts["note-save-status"]
+        let savedExpectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Saved on this device"),
+            object: saved,
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [savedExpectation], timeout: 20), .completed)
+        capture("native-note-agent-approved-edit")
     }
 
     func testNativeNoteSummaryExplicitDeterministicLifecycleAndInvalidation() throws {

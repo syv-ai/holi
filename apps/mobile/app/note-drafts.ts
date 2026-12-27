@@ -54,6 +54,12 @@ export type NoteDraftHandle = {
   getState(): NoteDraftState
   subscribe(listener: (state: NoteDraftState) => void): () => void
   change(body: string): void
+  approveIfCurrent?(
+    expectedBody: string,
+    expectedSource: string,
+    body: string,
+    stillCurrent?: () => boolean,
+  ): Promise<boolean>
   flush(): Promise<void>
   retry(): Promise<void>
   reloadSaved?(): Promise<void>
@@ -540,6 +546,37 @@ export function createNoteDrafts(options: {
         getState: () => {
           const current = currentHandle(handle)
           return current && current !== handle ? current.getState() : state()
+        },
+        approveIfCurrent(expectedBody, expectedSource, body, stillCurrent = () => true) {
+          if (fullSource || retired || currentHandle(handle)) return Promise.resolve(false)
+          return enqueue(async () => {
+            await recoverPending()
+            const snapshot = state()
+            if (
+              !snapshot.editable ||
+              snapshot.error ||
+              snapshot.relocationPending ||
+              snapshot.currentLFBody !== expectedBody ||
+              snapshot.savedSource !== expectedSource ||
+              !stillCurrent()
+            )
+              return false
+            const capturedGeneration = generation
+            const latest = await options.storage.read(path)
+            if (
+              generation !== capturedGeneration ||
+              utf8Decode(latest.bytes) !== expectedSource ||
+              latest.revision !== revision ||
+              !!currentHandle(handle) ||
+              !stillCurrent()
+            )
+              return false
+            handle.change(body)
+            return true
+          }).then(async (accepted) => {
+            if (accepted) await handle.flush()
+            return accepted
+          })
         },
         change(body) {
           const current = currentHandle(handle)

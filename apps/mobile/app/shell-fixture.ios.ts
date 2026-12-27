@@ -14,7 +14,10 @@ import { createNoteDrafts } from './note-drafts'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createShellView } from './shell'
 import { createNoteAssistance } from './note-assistance'
+import { createNoteAgentController } from './note-agent-controller'
+import type { NoteAgentSession, NoteTool } from './note-agent'
 import {
+  createFoundationModelsNoteSession,
   foundationModelsAvailability,
   startFoundationModelsText,
   type FoundationModelsEvent,
@@ -99,8 +102,11 @@ export function createFixtureMobileShell() {
   const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as string | undefined
   const config = readFixtureConfig(runId)
   const offline = mode === 'offline' || mode?.startsWith('notes-')
+  const agentFixture = mode === 'notes-agent-deterministic'
   const summaryFixture =
-    mode === 'notes-summary-deterministic' || mode === 'notes-summary-deterministic-large'
+    agentFixture ||
+    mode === 'notes-summary-deterministic' ||
+    mode === 'notes-summary-deterministic-large'
   const summaryNative = mode === 'notes-summary-native'
   const summaryTimers = new Set<ReturnType<typeof setTimeout>>()
   const summaryEvidence: Array<{ event: string; detail?: string }> = []
@@ -894,7 +900,57 @@ export function createFixtureMobileShell() {
               },
         )
       : undefined
-  if (summary) {
+  if (agentFixture) {
+    const probe = createFoundationModelsNoteSession()
+    probe.start(
+      '',
+      async () => {
+        throw new Error('Unexpected tool')
+      },
+      (event) => {
+        if (event.kind === 'error' && NSThread.isMainThread)
+          recordEvidence('agent-bridge', 'refused')
+        probe.dispose()
+      },
+    )
+  }
+  const agent = agentFixture
+    ? createNoteAgentController((): NoteAgentSession => ({
+        start(prompt, tool, onEvent) {
+          let cancelled = false
+          const run = async () => {
+            if (cancelled) return
+            if (/improve/i.test(prompt)) {
+              const source = await tool({ kind: 'read' })
+              if (cancelled) return
+              const replacement = `${source.slice(source.indexOf('\n') + 1).trimEnd()}
+
+Improved fixture passage.`
+              const proposal = await tool({ kind: 'propose', replacement } satisfies NoteTool)
+              if (cancelled) return
+              onEvent({ kind: 'snapshot', text: proposal })
+              onEvent({ kind: 'complete', text: proposal })
+              return
+            }
+            const source = await tool({ kind: 'read' })
+            if (cancelled) return
+            const result = `Selected text: ${source.slice(source.indexOf('\n') + 1)}`
+            onEvent({ kind: 'snapshot', text: result })
+            onEvent({ kind: 'complete', text: result })
+          }
+          void run().catch(() => {
+            if (!cancelled) onEvent({ kind: 'error' })
+          })
+          return {
+            cancel() {
+              cancelled = true
+            },
+          }
+        },
+        dispose() {},
+      }))
+    : undefined
+  if (summary || agent) {
     const foreground = (value: string) => {
       const root = Application.getRootView()?.nativeViewProtected as UIView | undefined
       if (root) root.accessibilityValue = value
@@ -911,9 +967,10 @@ export function createFixtureMobileShell() {
   Application.on(Application.suspendEvent, () => {
     if (summary) summaryRecord('suspend')
     summary?.invalidate()
+    agent?.dismiss()
     void Promise.all(
       [...fixtureDraftRegistry.values()].map((coordinator) => coordinator.flushAll()),
     )
   })
-  return createShellView((publish) => createMobileShell(dependencies, publish), summary)
+  return createShellView((publish) => createMobileShell(dependencies, publish), summary, agent)
 }

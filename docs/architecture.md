@@ -323,10 +323,15 @@ best-effort flush; confirmed draft persistence remains the recovery guarantee. T
 local file writes do not imply a Git commit, push or sync. See the
 [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
-The native note page offers an explicit, read-only on-device summary of the current
-unsaved draft. It shows a compact plain-text response with progress, cancellation and
-dismissal; it never edits notes or adds tools, chat, history, search, persistence or cloud
-fallback. Summary work is scoped to the visible note and is cancelled when that context
+The native note page offers Ask AI for the current public draft or selected passage.
+Its on-device session supports follow-ups, read and search with source references,
+and a replacement preview. Only explicit approval can send the replacement to the
+draft coordinator, which checks the saved revision before modifying the draft.
+Leaving the note, changing vaults or suspending the app ends the session. See
+[ADR 0091](adr/0091-mobile-note-tool-authority.md).
+
+The separate one-shot summary and explanation actions remain read-only. Summary
+work is scoped to the visible note and is cancelled when that context
 leaves or the app suspends. Opening or resuming a note does not probe availability or
 start generation. The iOS `HoliFoundationModels` NSObject bridge preserves availability
 queries and exposes explicit one-shot text requests through `startFoundationModelsText(prompt,
