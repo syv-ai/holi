@@ -5,6 +5,7 @@ import {
   validNative,
 } from './native-process-identity.mjs'
 
+const fixtureTerminalId = 'native-pi-hint-terminal'
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
 const stages = ['initial-a', 'rejected-b', 'rejected-restored-a', 'fresh-activation']
@@ -245,7 +246,7 @@ export function validateAccountTransitionReceipts(receipts) {
           stage.stage !== stages[index] ||
           stage.account !== accounts[index] ||
           stage.sessionId !== 'native-pi-hint-session' ||
-          stage.terminalId !== 'native-pi-hint-terminal' ||
+          stage.terminalId !== fixtureTerminalId ||
           !validNative(native) ||
           native.pid !== first.native?.pid ||
           native.ppid !== first.native?.ppid ||
@@ -283,6 +284,8 @@ export function validateAccountTransitionReceipts(receipts) {
 }
 
 export function validatePointerActivationReceipts(receipts) {
+  if (receipts.some((receipt) => receipt.terminalId !== fixtureTerminalId))
+    throw new Error('Unexpected Pi pointer terminal')
   return validateTerminalPointerActivationReceipts(
     receipts.map((receipt) => ({
       ...receipt,

@@ -116,6 +116,13 @@ test('rejects a terminal switch between pointer cases', () => {
   assert.throws(() => validatePointerActivationReceipts(receipts))
 })
 
+for (const terminalId of ['another-terminal', ' native-pi-hint-terminal ']) {
+  test(`rejects a consistent non-fixture pointer terminal: ${terminalId}`, () => {
+    const receipts = pointerMatrix({}, terminalId).reverse()
+    assert.throws(() => validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts))))
+  })
+}
+
 for (const terminalId of ['  ', 42]) {
   test(`rejects pointer terminal ${JSON.stringify(terminalId)} even without prior input`, () => {
     const receipts = pointerMatrix({}, terminalId)
