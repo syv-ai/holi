@@ -570,6 +570,24 @@ test('requires a boolean cancellation flag when supplied', () => {
   }
 })
 
+test('binds each delayed attachment ID to the original presentation', () => {
+  const report = navigationEvidence()
+  const validate = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  validate()
+  for (const { delayedAttachment, stages } of report.receipts) {
+    const original = delayedAttachment.id
+    for (const id of [
+      `held-${stages[2].mainPresentation.epoch}`,
+      `held-0${delayedAttachment.epoch}`,
+      'foreign',
+    ]) {
+      delayedAttachment.id = id
+      assert.throws(validate, /Missing delayed native attachment or renderer recovery evidence/)
+    }
+    delayedAttachment.id = original
+  }
+})
+
 test('accounts for every native recovery delivery after the redraw probe', () => {
   const report = navigationEvidence()
   const { recovery, stages } = report.receipts.at(-1)
