@@ -192,7 +192,16 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, tui, checkpoints) 
     }
     previousEpoch = outputEpoch
   }
-  return observed.size === byPid.size
+  if (observed.size !== byPid.size) return false
+  return checkpoints.every((checkpoint) =>
+    observations.some(
+      ({ native, generation, outputEpoch }) =>
+        (native?.hook_event_name === undefined || native.hook_event_name === 'SessionStart') &&
+        (native?.session_id === undefined || native.session_id === checkpoint.sessionId) &&
+        (generation === undefined || generation === checkpoint.generation) &&
+        (outputEpoch === undefined || outputEpoch <= checkpoint.outputEpoch),
+    ),
+  )
 }
 
 const darwinJobControlSignals = new Set([17, 18, 19, 21, 22])
