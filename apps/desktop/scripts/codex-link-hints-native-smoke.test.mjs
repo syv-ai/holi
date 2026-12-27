@@ -447,7 +447,7 @@ const interruptionReceipt = (
     account: 'isolated-native-fixture',
     remote: 'fixture/codex-links',
     provider: 'codex',
-    sessionId: `session-${contextIndex}`,
+    sessionId: `pabcdef${String(contextIndex).padStart(6, '0')}`,
     terminalId,
   }
   const threadId = `native-thread-${contextIndex}`
@@ -585,6 +585,23 @@ for (const id of [
   test('rejects impossible Codex interruption terminal ' + id, () => {
     const receipts = interruptionMatrix()
     receipts[3] = interruptionReceipt('agents', 'dark', 3, receipts[2].recovery, id)
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  })
+}
+
+for (const id of [
+  'session-3',
+  'qabcdef012345',
+  'pABCDEF012345',
+  'pabcdef01234g',
+  'pabcdef01234',
+  'pabcdef0123456',
+  ' pabcdef012345 ',
+]) {
+  test('rejects impossible Codex interruption session ' + id, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[3]
+    for (const stage of [held, interrupted, recovery]) stage.owner.sessionId = id
     assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
   })
 }
