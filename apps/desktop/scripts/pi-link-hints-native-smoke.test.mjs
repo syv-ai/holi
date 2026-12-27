@@ -101,6 +101,15 @@ const pointerMatrix = (identity = {}, terminalId = 'native-pi-hint-terminal') =>
     }),
   )
 
+for (const launchedFor of [undefined, null, 'other-session']) {
+  test(`rejects an invalid original pointer launch owner: ${launchedFor}`, () => {
+    const receipts = pointerMatrix().reverse()
+    validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts)))
+    receipts[2].launchedFor = launchedFor
+    assert.throws(() => validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts))))
+  })
+}
+
 test('rejects a terminal switch between pointer cases', () => {
   const receipts = pointerMatrix()
   receipts[2] = pointerMatrix({}, 'another-terminal')[2]
