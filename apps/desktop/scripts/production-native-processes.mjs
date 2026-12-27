@@ -168,6 +168,45 @@ export async function prepareClaudeProcessBinding({
     generations.set(generationKey(candidate), { ...candidate })
     return { ...candidate }
   }
+  const verifyLoginSocket = async (identity, socket) => {
+    if (!identity || !socket || !Number.isInteger(socket.localPort) || !Number.isInteger(socket.remotePort))
+      throw new Error('Claude login socket identity is unavailable')
+    const pinned = generations.get(generationKey(identity))
+    if (!pinned || !sameIdentity(identity, pinned) || !identity.args?.includes('/login'))
+      throw new Error('Claude login process is not the pinned generation')
+    if (
+      socket.localAddress !== '127.0.0.1' &&
+      socket.localAddress !== '::1' &&
+      socket.localAddress !== '::ffff:127.0.0.1'
+    )
+      throw new Error('Claude login socket is not loopback')
+    if ((await readlink(`/proc/${identity.pid}/ns/net`)) !== networkNamespace)
+      throw new Error('Claude login process changed network namespace')
+    const table = socket.localAddress === '::1' ? '/proc/net/tcp6' : '/proc/net/tcp'
+    const rows = (await readFile(table, 'utf8')).trim().split('\n').slice(1)
+    const hexAddress = (address) => {
+      if (address === '::1') return '00000000000000000000000001000000'
+      return address.split('.').map((part) => Number(part).toString(16).padStart(2, '0')).reverse().join('').toUpperCase()
+    }
+    const endpoint = (address, port) => `${hexAddress(address)}:${port.toString(16).padStart(4, '0').toUpperCase()}`
+    const clientLocal = endpoint(socket.remoteAddress, socket.remotePort)
+    const clientPeer = endpoint(socket.localAddress, socket.localPort)
+    const matching = rows.map((line) => line.trim().split(/\s+/)).filter((fields) => fields[1] === clientLocal && fields[2] === clientPeer && fields[3] === '01')
+    if (matching.length !== 1) throw new Error('Claude login socket tuple is absent or ambiguous')
+    const inode = matching[0][9]
+    const descriptors = await readdir(`/proc/${identity.pid}/fd`)
+    const owned = await Promise.all(descriptors.map(async (descriptor) => {
+      try {
+        return (await readlink(`/proc/${identity.pid}/fd/${descriptor}`)) === `socket:[${inode}]`
+      } catch {
+        return false
+      }
+    }))
+    const fresh = (await observe(true)).find((row) => row.pid === identity.pid)
+    if (!owned.some(Boolean) || !fresh || !sameIdentity(identity, fresh))
+      throw new Error('Claude login socket is not owned by its pinned process')
+    return true
+  }
   const ownedGenerations = () => [...generations.values()].map((row) => ({ ...row }))
   const background = async ({ signal } = {}) => {
     signal?.throwIfAborted()
@@ -243,7 +282,7 @@ export async function prepareClaudeProcessBinding({
       await delay(50)
     }
   }
-  return { list, bind, ownedGenerations, background, drainBackground }
+  return { list, bind, verifyLoginSocket, ownedGenerations, background, drainBackground }
 }
 
 export async function listPidNamespace(namespace) {

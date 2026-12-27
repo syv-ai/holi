@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { createConnection, createServer } from 'node:net'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -330,6 +331,71 @@ test(
     } finally {
       if (child && child.exitCode === null) child.kill('SIGTERM')
       await exited?.catch(() => {})
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  'Claude login socket ownership rejects an unrelated loopback client',
+  { skip, timeout: 15000 },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-claude-socket-'), { mode: 0o700 })
+    const profile = join(root, 'profile')
+    const workspace = join(root, 'workspace')
+    const config = join(profile, 'agent-config', 'alpha')
+    const executable = join(root, 'node')
+    const fixture = join(root, 'fixture.mjs')
+    const ready = join(root, 'ready')
+    let child
+    let exited
+    let server
+    try {
+      await mkdir(workspace)
+      await mkdir(config, { recursive: true })
+      await copyFile(await realpath(process.execPath), executable)
+      server = createServer()
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const port = server.address().port
+      await writeFile(fixture, `import net from 'node:net'; import { writeFileSync } from 'node:fs'; const s = net.connect(${port}, '127.0.0.1', () => writeFileSync(${JSON.stringify(ready)}, 'ready')); await new Promise((resolve) => process.stdin.once('data', resolve))\n`)
+      const api = await prepareClaudeProcessBinding({ root, executable, profile, config })
+      child = spawn('script', ['-q', '-e', '-c', `exec '${executable}' '${fixture}' /login`, '/dev/null'], {
+        cwd: workspace,
+        env: { PATH: '/usr/bin:/bin', CLAUDE_CONFIG_DIR: config },
+        stdio: ['pipe', 'ignore', 'ignore'],
+      })
+      exited = once(child, 'exit')
+      const socket = await new Promise((resolve, reject) => {
+        server.once('connection', resolve)
+        exited.then(() => reject(new Error('Claude socket fixture exited')))
+      })
+      for (let attempt = 0; attempt < 100; attempt++) {
+        try {
+          await readFile(ready)
+          break
+        } catch {
+          if (attempt === 99) throw new Error('Claude socket fixture did not become ready')
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+      }
+      const identity = await api.bind({ ppid: child.pid, cwd: workspace, signal: new AbortController().signal })
+      assert.equal(await api.verifyLoginSocket(identity, socket), true)
+      const unrelatedServer = createServer()
+      await new Promise((resolve) => unrelatedServer.listen(0, '127.0.0.1', resolve))
+      const unrelatedAccepted = once(unrelatedServer, 'connection')
+      const unrelatedClient = createConnection(unrelatedServer.address().port, '127.0.0.1')
+      const unrelated = await unrelatedAccepted
+      await assert.rejects(api.verifyLoginSocket(identity, unrelated))
+      unrelatedClient.destroy()
+      unrelated.destroy()
+      unrelatedServer.close()
+      socket.destroy()
+      child.stdin.end('done\n')
+      await exited
+    } finally {
+      if (child && child.exitCode === null) child.kill('SIGTERM')
+      await exited?.catch(() => {})
+      server?.close()
       await rm(root, { recursive: true, force: true })
     }
   },
