@@ -10,6 +10,7 @@ export function createTerminalHintAdapter({
   isVisible,
   isCurrent,
   activationModifier,
+  isKnownDocumentLink = () => false,
 }: {
   term: Terminal
   mount: HTMLElement
@@ -17,6 +18,7 @@ export function createTerminalHintAdapter({
   isVisible(): boolean
   isCurrent(): boolean
   activationModifier?: 'meta' | 'control'
+  isKnownDocumentLink?(text: string): boolean
 }): {
   adapter: HostHintAdapter
   invalidate(): void
@@ -52,7 +54,7 @@ export function createTerminalHintAdapter({
         provider.provideLinks(row, (provided) => {
           for (const link of provided ?? []) {
             const text = link.text
-            if (!/^https?:\/\//i.test(text)) continue
+            if (!/^https?:\/\//i.test(text) && !isKnownDocumentLink(text)) continue
             const key = terminalHintToken(link, revision)
             if (seen.has(key)) continue
             const point = visibleLinkPoint(

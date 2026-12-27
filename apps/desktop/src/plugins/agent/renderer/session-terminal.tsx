@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { Link } from 'lucide-react'
 import { agentCap } from './agent-cap'
 import { agentSessionsAtom, agentTerminalsAtom } from './state/sessions'
 import { terminalKeyAction } from './lib/terminal-keys'
@@ -25,7 +26,12 @@ import {
   terminalTheme,
   watchTerminalTheme,
   suppressTerminalColorQueries,
+  requestAdaptedHostHints,
+  vimCodeEditingAtom,
+  type HostHintAdapter,
 } from '@/plugin-api'
+import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   registerSessionTerminal,
   resizeTerminal,
@@ -66,7 +72,9 @@ export function SessionTerminal({
   const store = useStore()
   const viewer = useAtomValue(sessionAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
+  const vimEnabled = useAtomValue(vimCodeEditingAtom)
   const invalidateHints = useRef<(() => void) | null>(null)
+  const hintAdapterRef = useRef<HostHintAdapter | null>(null)
   const writeTerminal = useRef<((data: string) => Promise<void>) | null>(null)
   const binding = useRef({ sessionId, provider, focusId })
   binding.current = { sessionId, provider, focusId }
@@ -225,9 +233,11 @@ export function SessionTerminal({
             activationModifier: navigator.platform.toLowerCase().includes('mac')
               ? 'meta'
               : 'control',
+            isKnownDocumentLink: (text) => linkRef.current.paths.has(text),
           })
         : undefined
     invalidateHints.current = hintSession?.invalidate ?? null
+    hintAdapterRef.current = hintSession?.adapter ?? null
     const write = (data: string): Promise<void> => {
       if (!isLive()) return Promise.resolve()
       if (hintSession) return hintSession.write(data)
@@ -257,6 +267,7 @@ export function SessionTerminal({
           store.sub(activeRemoteRevisionValueAtom, hintSession.invalidate),
           store.sub(agentSessionsAtom, hintSession.invalidate),
           store.sub(agentTerminalsAtom, hintSession.invalidate),
+          store.sub(snapshotAtom, hintSession.invalidate),
         ]
       : []
     const unregister = registerSessionTerminal(terminalId, {
@@ -332,7 +343,13 @@ export function SessionTerminal({
           start: link.start,
           end: link.end,
           activate: (event: MouseEvent) => {
-            if (isLive() && visibleRef.current && isTerminalLinkActivation(event))
+            if (
+              isLive() &&
+              visibleRef.current &&
+              hintsCurrent() &&
+              linkRef.current.paths.has(link.path) &&
+              isTerminalLinkActivation(event)
+            )
               openRef.current(link.path)
           },
         }))
@@ -409,6 +426,7 @@ export function SessionTerminal({
       hintSubscriptions.forEach((subscription) => subscription.dispose())
       stopHintContext.forEach((stop) => stop())
       invalidateHints.current = null
+      hintAdapterRef.current = null
       writeTerminal.current = null
       mount.removeEventListener('wheel', routeWheel, true)
       typed.dispose()
@@ -489,6 +507,27 @@ export function SessionTerminal({
       data-session-terminal={terminalId}
       className={cn('relative min-h-0 flex-1', !visible && 'hidden')}
     >
+      {vimEnabled && visible && provider && sessionId && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="quiet"
+              size="icon-sm"
+              aria-label="Show agent hints"
+              className="absolute top-0 right-0 z-10"
+              onClick={() => {
+                const root = hostRef.current
+                const adapter = hintAdapterRef.current
+                if (root && adapter) requestAdaptedHostHints(root, adapter)
+              }}
+            >
+              <Link />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Show agent hints</TooltipContent>
+        </Tooltip>
+      )}
       <div ref={mountRef} className="text-foreground absolute inset-x-4 inset-y-3" />
     </div>
   )
