@@ -1641,6 +1641,18 @@ for (const [scenario, report] of [
   }
 }
 
+test('binds readiness to the path and theme observed for each renderer visit', () => {
+  const report = navigationEvidence()
+  report.readiness = navigationCancellation().readiness
+  const validate = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  validate()
+  for (const receipt of report.receipts) {
+    if (receipt.path === 'surface' && receipt.theme === 'light') continue
+    report.readiness[1].presentation.epoch = receipt.stages[1].presentation.epoch
+    assert.throws(validate, /Incomplete committed vault navigation evidence for readiness/)
+  }
+})
+
 test('binds readiness to the terminal observed for each renderer visit', () => {
   const report = navigationEvidence()
   report.readiness = navigationCancellation().readiness
@@ -1654,7 +1666,7 @@ test('binds readiness to the terminal observed for each renderer visit', () => {
     b.presentation.epoch = stage.presentation.epoch
     assert.throws(validate, /Incomplete committed vault navigation evidence for readiness/)
   }
-  b.presentation.epoch = initial.mainPresentation.epoch
+  b.presentation.epoch = restored.mainPresentation.epoch
   validate()
 })
 
