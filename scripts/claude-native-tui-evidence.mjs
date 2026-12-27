@@ -47,7 +47,10 @@ function validHookCleanup(hooks) {
     if (hook?.drained !== true || Object.hasOwn(hook, 'failure')) return false
     const { pid, identity } = hook
     if (!validPid(pid) || seen.has(pid) || !nonempty(identity)) return false
-    if (/^(\d+)[ \t]+\S.*$/.exec(identity)?.[1] !== String(pid)) return false
+    const row = /^(\d+)[ \t]+([1-9]\d*)[ \t]+\S.*$/.exec(identity)
+    if (!row || row[1] !== String(pid)) return false
+    const parent = Number(row[2])
+    if (!validPid(parent) || parent === pid) return false
     seen.add(pid)
   }
   return true
