@@ -115,6 +115,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       sameJson(stage.owner, owner) &&
       sameJson(stage.native, native) &&
       sameJson(stage.launch, launch)
+    const validInput = (write) =>
+      write.id === owner.terminalId && (write.applied === undefined || write.applied === true)
     const heldWrites = stagesForReceipt[0]?.writes
     const interruptedWrites = stagesForReceipt[1]?.writes
     const recoveryWrites = stagesForReceipt[2]?.writes
@@ -166,14 +168,12 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       ) ||
       !prefix ||
       escapeDelta?.length !== 1 ||
-      escapeDelta[0].id !== owner.terminalId ||
+      !validInput(escapeDelta[0]) ||
       escapeDelta[0].data !== '\u001b' ||
       !validWrites(recoveryWrites) ||
       recoveryWrites.length < interruptedWrites.length ||
       !interruptedWrites.every((write, index) => sameJson(write, recoveryWrites[index])) ||
-      recoveryWrites
-        .slice(interruptedWrites.length)
-        .some((write) => write.id !== owner.terminalId) ||
+      !recoveryWrites.slice(interruptedWrites.length).every(validInput) ||
       recoveryWrites
         .slice(interruptedWrites.length)
         .map((write) => write.data)
