@@ -879,6 +879,23 @@ test('recorded hook epochs stay within terminal output and never move backwards'
   }
 })
 
+test('recorded hook generations follow navigation through the final checkpoint', () => {
+  const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid }))
+  const at = (generation) => ({ ...observed[0], generation })
+  for (const [hooks, valid] of [
+    [[at(0), at(1), ...observed, at(1), at(3)], true],
+    [[at(2), ...observed, at(1)], false],
+    ...[-1, 0.5, 4, '1', null, undefined].map((generation) => [
+      [...observed, at(generation)],
+      false,
+    ]),
+  ]) {
+    const fixture = { ...fixtureReceipt, nativeEvidence: { screens: navigationScreens(), hooks } }
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+    assert.equal(admit(captures[0], fixture).admitted, valid)
+  }
+})
+
 test('recorded hook observations cover exactly the cleaned processes', () => {
   const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid })).reverse()
   const full = [...observed, ...Array(32 - observed.length).fill(observed[0])]
