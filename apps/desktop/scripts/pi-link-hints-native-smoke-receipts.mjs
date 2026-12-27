@@ -123,6 +123,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       typeof argv[1] !== 'string' ||
       !argv[1].startsWith('/') ||
       !argv[1].endsWith('/policy.sb') ||
+      argv[1] === '/policy.sb' ||
+      posix.normalize(argv[1]) !== argv[1] ||
       typeof argv[2] !== 'string' ||
       !argv[2].startsWith('/') ||
       !argv[2].endsWith('/dist/bundle/cli.js') ||
@@ -199,7 +201,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       throw new Error('Reused Pi interruption owner')
     sessions.add(session)
     terminals.add(terminal)
-    const policy = posix.normalize(argv[1])
+    const policy = argv[1]
     if (contexts.has(launch.contextIndex) || policies.has(policy))
       throw new Error('Reused Pi interruption context')
     contexts.set(launch.contextIndex, receipt)
