@@ -1,4 +1,6 @@
-import type { KeptEdit } from '@/plugin-api'
+import { useSetAtom } from 'jotai'
+import { openDocumentAtom, type KeptEdit } from '@/plugin-api'
+import type { HoliFileIssue } from './holis-cap'
 import { Button } from '@/components/ui/button'
 import { Frame, FramePanel } from '@/components/ui/frame'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -94,6 +96,23 @@ export function Loading(): React.JSX.Element {
     <div role="status" aria-label="Loading" className="flex flex-col gap-2">
       <Skeleton className="h-6 w-40" />
       <Skeleton className="h-40" />
+    </div>
+  )
+}
+
+export function FileIssue({ issue, retry }: { issue: HoliFileIssue; retry: () => void }) {
+  const open = useSetAtom(openDocumentAtom)
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 type-label">
+      <span className="min-w-0 flex-1">
+        {issue.message} {issue.next}
+      </span>
+      <Button size="xs" variant="secondary" onClick={() => open(issue.path)}>
+        Open file
+      </Button>
+      <Button size="xs" variant="secondary" onClick={retry}>
+        Check again
+      </Button>
     </div>
   )
 }

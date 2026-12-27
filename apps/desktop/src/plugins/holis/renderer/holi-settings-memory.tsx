@@ -17,7 +17,7 @@ import { failed, type HoliSummary } from './state'
 import { IconButton } from '@/composites/icon-button'
 import { Input } from '@/components/ui/input'
 import { useFiles } from './use-holi-files'
-import { Loading, ReadError } from './holi-settings-parts'
+import { FileIssue, Loading, ReadError } from './holi-settings-parts'
 
 export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
   const { files, error, retry, remote } = useFiles(holi)
@@ -34,15 +34,15 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
   const typing = editing !== null || (adding ?? '') !== ''
   if (error && !typing) return <ReadError retry={retry} />
   const words = memoryWords(holi.agentRun)
-  const lines = memoryLines(files.memory)
+  const lines = files.memoryIssue ? [] : memoryLines(files.memory)
   const today = memoryDate()
   const { text: loaded, dropped } = loadedMemory(files.memory, today)
   const count = loaded === '' ? 0 : loaded.split('\n').length - 1
   const bytes = new TextEncoder().encode(loaded).length
   const overBudget = dropped > 0
 
-  const write = (next: string, expected = files.memoryHash) => {
-    if (remote === null) return Promise.resolve(false)
+  const write = (next: string, expected = files.memoryHash ?? '') => {
+    if (remote === null || files.memoryIssue) return Promise.resolve(false)
     return holiCap.save(remote, { holi: holi.path, file: 'memory', text: next, expected }).then(
       (res) => {
         if (!res.ok) {
@@ -69,11 +69,18 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {error && <ReadError retry={retry} />}
+      {files.memoryIssue && <FileIssue issue={files.memoryIssue} retry={retry} />}
+      {files.topicsIssue && <FileIssue issue={files.topicsIssue} retry={retry} />}
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 type-caption" role={words.readOnly ? 'note' : undefined}>
           {words.page}
         </p>
-        <IconButton label="Remember something" size="icon-xs" onClick={() => setAdding('')}>
+        <IconButton
+          label="Remember something"
+          size="icon-xs"
+          disabled={files.memoryIssue !== undefined}
+          onClick={() => setAdding('')}
+        >
           <Plus />
         </IconButton>
       </div>

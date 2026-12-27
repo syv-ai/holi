@@ -195,7 +195,13 @@ describe.skipIf(process.platform === 'win32')('a link that appears while Holi wo
 
   it('lists no note of a folder that became a link under the listing', async () => {
     const swapped = memorySwapped((step, path) => step === 'list' && path.endsWith('/memory'))
-    await expect(readFiles(root, dir)).rejects.toMatchObject(linked(`${dir}/memory`))
+    await expect(readFiles(root, dir)).resolves.toMatchObject({
+      topics: [],
+      topicsIssue: expect.objectContaining({
+        path: `${dir}/memory`,
+        message: expect.stringContaining('is reached through a link'),
+      }),
+    })
     expect(swapped()).toBe(true)
   })
 
