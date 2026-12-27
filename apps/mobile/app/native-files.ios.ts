@@ -187,6 +187,10 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
       stages(root)
       return nativeIO.read(checkedPath(root, relative))
     },
+    async readBounded(root, relative, maxBytes) {
+      stages(root)
+      return nativeIO.readBounded(checkedPath(root, relative), maxBytes)
+    },
     async readOptional(root, relative) {
       stages(root)
       const path = checkedPath(root, relative)

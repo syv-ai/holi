@@ -576,6 +576,22 @@ final class HoliShellAcceptance: XCTestCase {
         return try XCTUnwrap(nil as XCUIElement?, "No visible notes row: \(identifier)")
     }
 
+    func testNativeAskAboutVaultShowsRetrievedSource() throws {
+        launchOffline("notes-agent-deterministic")
+        openShellBrowser()
+        notesHome("fixture/shell")
+        try notesRow("note-Note 01.md").tap()
+        app.buttons["note-agent-open"].tap()
+        let question = app.textFields["note-agent-question"]
+        XCTAssertTrue(question.waitForExistence(timeout: 10), app.debugDescription)
+        question.tap()
+        question.typeText("Where is the nested source?")
+        app.buttons["note-agent-ask-vault"].tap()
+        XCTAssertTrue(app.staticTexts["note-agent-response"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["note-agent-vault-source-0"].label, "Source: Projects/nested.md", app.debugDescription)
+        capture("native-ask-about-vault-source")
+    }
+
     func testNativeNoteExplanationUsesExplicitSelectionOnly() throws {
         launchOffline("notes-summary-deterministic")
         openShellBrowser()

@@ -169,6 +169,20 @@ export function createNodeFiles(checkpoint?: NodeFilesCheckpoint): NativeFiles {
     async read(root, path) {
       return new Uint8Array(await readFile(await safe(root, path)))
     },
+    async readBounded(root, path, maxBytes) {
+      if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error('Invalid read limit')
+      const handle = await open(await safe(root, path), 'r')
+      try {
+        const bytes = new Uint8Array(Math.min(maxBytes + 1, 256 * 1024 + 1))
+        const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0)
+        const result = bytes.slice(0, bytesRead)
+        return result.length > maxBytes
+          ? { bytes: result.slice(0, maxBytes), oversized: true }
+          : { bytes: result, oversized: false }
+      } finally {
+        await handle.close()
+      }
+    },
     async readOptional(root, path) {
       try {
         return new Uint8Array(await readFile(await safe(root, path)))

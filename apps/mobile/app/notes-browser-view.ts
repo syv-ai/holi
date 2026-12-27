@@ -521,6 +521,7 @@ export function createNotesBrowserView(navigation: Navigation) {
           if (controller !== request) return
           if (initial) text.value = note.text
           if (note.draft) {
+            if (draft && note.draft !== draft) navigation.agent?.dismiss()
             navigation.summary?.invalidate(summaryOwner)
             unsubscribeDraft?.()
             draft = note.draft
@@ -1098,7 +1099,11 @@ export function createNotesBrowserView(navigation: Navigation) {
                                     ),
                                   ]),
                                   label(
-                                    agentSelection.value ? 'Selected passage' : 'Full note',
+                                    agentState.value.mode === 'vault'
+                                      ? 'Saved vault notes · read-only'
+                                      : agentSelection.value
+                                        ? 'Selected passage'
+                                        : 'Full note',
                                     'note-agent-scope',
                                   ),
                                   agentState.value.phase === 'running'
@@ -1122,6 +1127,21 @@ export function createNotesBrowserView(navigation: Navigation) {
                                         { maxHeight: 140, automationText: 'note-agent-output' },
                                         [label(agentState.value.text, 'note-agent-response')],
                                       )
+                                    : null,
+                                  agentState.value.sources?.length || agentState.value.incomplete
+                                    ? h('ScrollView', { maxHeight: 120 }, [
+                                        h('StackLayout', [
+                                          ...(agentState.value.sources ?? []).map((source, index) =>
+                                            label(
+                                              'Source: ' + source,
+                                              'note-agent-vault-source-' + index,
+                                            ),
+                                          ),
+                                          agentState.value.incomplete
+                                            ? label('Partial results', 'note-agent-incomplete')
+                                            : null,
+                                        ]),
+                                      ])
                                     : null,
                                   agentState.value.source
                                     ? label(
@@ -1153,8 +1173,10 @@ export function createNotesBrowserView(navigation: Navigation) {
                                         h('TextField', {
                                           text: agentQuestion.value,
                                           automationText: 'note-agent-question',
-                                          accessibilityLabel: 'Ask a question about this note',
-                                          hint: 'Ask about this note',
+                                          accessibilityLabel: 'Ask a question',
+                                          hint: agentSelection.value
+                                            ? 'Ask about this passage'
+                                            : 'Ask about this note or vault',
                                           onTextChange: (event: {
                                             value?: string
                                             object?: { text?: string }
@@ -1178,6 +1200,20 @@ export function createNotesBrowserView(navigation: Navigation) {
                                               askAgent,
                                               agentQuestion.value.trim().length > 0,
                                             ),
+                                            agentSelection.value
+                                              ? null
+                                              : button(
+                                                  'Ask vault',
+                                                  'note-agent-ask-vault',
+                                                  () => {
+                                                    void navigation.agent?.askAboutVault(
+                                                      agentQuestion.value,
+                                                      props.browser,
+                                                    )
+                                                    agentQuestion.value = ''
+                                                  },
+                                                  agentQuestion.value.trim().length > 0,
+                                                ),
                                             button('Summarise', 'note-agent-summarise', () =>
                                               navigation.agent?.ask(
                                                 agentSelection.value

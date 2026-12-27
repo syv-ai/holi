@@ -1,3 +1,4 @@
+import { markdownBody } from '@holi/shared/markdown-body'
 import {
   isInIgnoredDir,
   isLocalOnlyPath,
@@ -12,6 +13,10 @@ export type NotesBrowser = ReturnType<typeof createNotesBrowser>
 type VaultStorage = {
   entries(): Promise<Array<{ path: VaultRelPath; kind: 'file' | 'directory' }>>
   read(path: VaultRelPath): Promise<{ path: VaultRelPath; bytes: Uint8Array }>
+  readBounded(
+    path: VaultRelPath,
+    maxBytes: number,
+  ): Promise<{ bytes: Uint8Array; oversized: boolean }>
   create?(path: VaultRelPath, bytes: Uint8Array): Promise<{ path: VaultRelPath; bytes: Uint8Array }>
 }
 
@@ -23,6 +28,26 @@ const publicPath = (path: string) =>
   !isSecretPath(path) &&
   !isInIgnoredDir(path)
 const publicMarkdown = (path: string) => path.toLowerCase().endsWith('.md') && publicPath(path)
+const passageReadLimit = 256 * 1024
+const searchStopWords = new Set(
+  'a an and are as at by can could did do does for from have how in is it my of on or the this to was what when where which who with would'.split(
+    ' ',
+  ),
+)
+
+function passageExcerpt(body: string, terms: string[]): string {
+  const normalized = body.replace(/\s+/g, ' ').trim()
+  const lower = normalized.toLocaleLowerCase()
+  let position = -1
+  for (const term of terms) {
+    const found = lower.indexOf(term)
+    if (found >= 0 && (position < 0 || found < position)) position = found
+  }
+  if (position < 0) return normalized.slice(0, 360)
+  const start = Math.max(0, position - 120)
+  const end = Math.min(normalized.length, start + 360)
+  return `${start ? '…' : ''}${normalized.slice(start, end)}${end < normalized.length ? '…' : ''}`
+}
 
 export function createNotesBrowser(
   storage: VaultStorage,
@@ -117,6 +142,66 @@ export function createNotesBrowser(
       }
       if (stopped()) throw new Error('Notes search cancelled')
       return { paths: matches, unreadableCount }
+    },
+    async searchPassages(
+      question: string,
+      signal: { readonly aborted: boolean },
+    ): Promise<{ sources: Array<{ path: string; excerpt: string }>; incomplete: boolean }> {
+      if (disposed) throw new Error('Notes browser disposed')
+      const stopped = () => disposed || signal.aborted
+      const assertRunning = () => {
+        if (stopped()) throw new Error('Notes search cancelled')
+      }
+      assertRunning()
+      const terms = [
+        ...new Set(question.toLowerCase().split(/[\s!-/:-@[-`{-~“”‘’—–…。，？！]+/u)),
+      ].filter((term) => term.length > 1 && !searchStopWords.has(term))
+      if (!terms.length) return { sources: [], incomplete: false }
+      const paths = [...new Set(await inventory())].sort(comparePaths)
+      assertRunning()
+      const ranked: Array<{ path: VaultRelPath; excerpt: string; score: number }> = []
+      let incomplete = false
+      for (const path of paths) {
+        assertRunning()
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        assertRunning()
+        try {
+          const document = await storage.readBounded(path, passageReadLimit)
+          assertRunning()
+          if (document.oversized) {
+            incomplete = true
+            continue
+          }
+          if (document.bytes.includes(0)) {
+            incomplete = true
+            continue
+          }
+          const text = utf8Decode(document.bytes).replace(/^\uFEFF/, '')
+          const body = markdownBody(text).text
+          const searchable = `${path.toLocaleLowerCase()} ${body.toLocaleLowerCase()}`
+          const score = terms.reduce((total, term) => {
+            if (!searchable.includes(term)) return total
+            return total + (path.toLocaleLowerCase().includes(term) ? 2 : 1)
+          }, 0)
+          if (!score) continue
+          const excerpt = passageExcerpt(body, terms)
+          if (!excerpt || path.length + excerpt.length > 750) {
+            incomplete = true
+            continue
+          }
+          ranked.push({ path, excerpt, score })
+          ranked.sort((a, b) => b.score - a.score || comparePaths(a.path, b.path))
+          if (ranked.length > 4) {
+            ranked.pop()
+            incomplete = true
+          }
+        } catch {
+          assertRunning()
+          incomplete = true
+        }
+      }
+      assertRunning()
+      return { sources: ranked.map(({ path, excerpt }) => ({ path, excerpt })), incomplete }
     },
     async folder(
       path: VaultRelPath | null,
