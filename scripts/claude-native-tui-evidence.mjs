@@ -154,6 +154,10 @@ function validRequestLedger(fixture, firstPrompt, recovery) {
     messages.length === 3 &&
     messages.every(
       (request) =>
+        (!Object.hasOwn(request, 'malformed') || request.malformed === false) &&
+        (!Object.hasOwn(request, 'status') || request.status === 200) &&
+        (!Object.hasOwn(request.body ?? {}, 'model') ||
+          (typeof request.body.model === 'string' && request.body.model.length > 0)) &&
         (!Object.hasOwn(request, 'method') || request.method === 'POST') &&
         (!Object.hasOwn(request, 'url') ||
           (typeof request.url === 'string' &&

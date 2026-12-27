@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { startModelServer } from './claude-native-model.mjs'
 import {
   captureNativeTuiEvidence,
   admitNativeTuiEvidence,
@@ -60,6 +61,11 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
   )
   const valid = [
     [probe, held, recovery, navigation],
+    [
+      { ...held, body: { ...held.body, model: 'fixture' } },
+      { ...recovery, status: 200 },
+      { ...navigation, malformed: false },
+    ],
     [held, recovery, { ...navigation, method: 'POST', url: '/v1/messages?beta=true' }],
   ]
   for (const requests of [
@@ -72,6 +78,10 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
     [held, recovery, recovery],
     [held, recovery, request(user('f second native session'), user('wrong'))],
     [held, recovery, navigation, navigation],
+    [{ ...held, body: { ...held.body, model: '' } }, recovery, navigation],
+    [held, { ...recovery, body: { ...recovery.body, model: null } }, navigation],
+    [held, { ...recovery, malformed: true }, navigation],
+    [held, recovery, { ...navigation, status: 404 }],
     [{ ...held, method: 'GET' }, recovery, navigation],
     [held, { ...recovery, url: '/v1/messages/count_tokens' }, navigation],
     [held, recovery, { ...navigation, url: '/probe' }],
@@ -93,6 +103,29 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
       validateNativeTuiEvidenceSequence(captures, fixture).valid,
       valid.includes(requests),
     )
+  }
+})
+
+test('replay distinguishes accepted and rejected loopback model requests', async (t) => {
+  for (const model of ['fixture', '', null]) {
+    const { server, port, requests } = await startModelServer()
+    t.after(() => new Promise((resolve) => server.close(resolve)))
+    const accepted = model === 'fixture'
+    for (const content of [
+      'f held-open cancellation',
+      'f native recovery',
+      'f second native session',
+    ]) {
+      const response = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ model, messages: [{ role: 'user', content }] }),
+      })
+      await response.text()
+      assert.equal(response.status, accepted ? 200 : 404)
+    }
+    const fixture = { ...fixtureReceipt, requests }
+    for (const capture of captures) assert.equal(admit(capture, fixture).admitted, accepted)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, accepted)
   }
 })
 
