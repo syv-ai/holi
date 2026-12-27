@@ -182,7 +182,7 @@ it('marks every definition sharing an id invalid and refuses its path and id', a
   }
   expect(entries.every((entry) => entry.status === 'invalid')).toBe(true)
   await expect(
-    holis.report(vault(), entries[0]!.path, 'job1', 'Unattributed', true),
+    holis.report(vault(), entries[0]!.path, 'job1', 'Unattributed', true, 'unknown'),
   ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
   for (const ref of ['proposal', '.holi/holis/proposal/holi.yaml', '.holi/holis/proposal.yaml']) {
     await expect(holis.context(vault(), ref)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
@@ -967,9 +967,27 @@ describe('removing a Holi that has runs', () => {
 
 describe('reports', () => {
   let caps: ReturnType<typeof holiCapabilities>
-  const reportAs = (job: string | undefined, holi: string, text: string, needsYou = false) =>
+  const reportAs = (
+    job: string | undefined,
+    holi: string,
+    text: string,
+    needsYou = false,
+    proof?: string | null,
+  ) =>
     caps['holis.report'].run(
-      { remote: REMOTE, root } as Parameters<(typeof caps)['holis.report']['run']>[0],
+      {
+        remote: REMOTE,
+        root,
+        caller: {
+          reportToken:
+            proof === null
+              ? undefined
+              : (proof ??
+                (job?.startsWith('job')
+                  ? launched[Number(job.slice(3)) - 1]?.reportToken
+                  : undefined)),
+        },
+      } as unknown as Parameters<(typeof caps)['holis.report']['run']>[0],
       caps['holis.report'].params({
         holi,
         text,
@@ -984,6 +1002,46 @@ describe('reports', () => {
 
   beforeEach(() => {
     caps = holiCapabilities({ holis, vaultRun, changed: () => {} })
+  })
+
+  it('requires the private send proof and persists it without exposing it in run summaries', async () => {
+    await approved()
+    const sent = await holis.send(vault(), 'proposal', 'kunder/a.md')
+    const reportToken = launched[0]?.reportToken
+    expect(reportToken).toMatch(/^[a-f0-9]{64}$/)
+    expect(JSON.stringify(await holis.list(vault()))).not.toContain(reportToken)
+    const beforeRejectedReports = emitted.length
+    await expect(
+      reportAs(sent.sessionId, 'proposal', 'No proof.', true, null),
+    ).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
+    await expect(
+      reportAs(sent.sessionId, 'proposal', 'Wrong proof.', true, 'wrong'),
+    ).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    })
+    expect((await runsOf())[0]!.report).toBeUndefined()
+    expect(asked).toEqual([])
+    expect(emitted).toHaveLength(beforeRejectedReports)
+
+    await holis.stop()
+    holis = createHolis({
+      signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
+      stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
+      store: jsonFileStore(join(data, 'holis.json'), parseHolisFile),
+      provider: async () => selectedProvider,
+      vaultRun,
+      launch: async () => ({ ok: false, message: 'unused' }),
+      emit: (_remote, name) => emitted.push(name),
+      needsYou: (n) => asked.push(n),
+    })
+    await expect(
+      holis.report(vault(), 'proposal', sent.sessionId, 'Done.', true, reportToken),
+    ).resolves.toMatchObject({
+      report: { text: 'Done.' },
+    })
+    expect(asked).toHaveLength(1)
   })
 
   it("keeps each run's report on its own run, and tells the person when it needs them", async () => {
@@ -1092,13 +1150,20 @@ describe('reports', () => {
     const here = await holis.send(vault(), 'proposal', 'kunder/a.md')
     const there = await holis.send(other, 'proposal', 'kunder/a.md')
     await expect(
-      holis.report(vault(), 'proposal', there.sessionId, 'Done.', true),
+      holis.report(vault(), 'proposal', there.sessionId, 'Done.', true, launched[1]?.reportToken),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(
       holis.report(other, 'proposal', here.sessionId, 'Done.', true),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' })
     expect(asked).toEqual([])
-    await holis.report(other, 'proposal', there.sessionId, 'Draft in tilbud/a.pdf.', true)
+    await holis.report(
+      other,
+      'proposal',
+      there.sessionId,
+      'Draft in tilbud/a.pdf.',
+      true,
+      launched[1]?.reportToken,
+    )
     expect((await runsOf())[0]!.report).toBeUndefined()
     expect((await holis.list(other))[0]!.runs).toMatchObject([
       { jobId: there.sessionId, report: { text: 'Draft in tilbud/a.pdf.' } },
@@ -1155,7 +1220,14 @@ describe('reports', () => {
 
     it('keeps a run that started meanwhile', async () => {
       const write = hold()
-      const report = holis.report(vault(), 'proposal', first.sessionId, 'Draft in a.pdf.', false)
+      const report = holis.report(
+        vault(),
+        'proposal',
+        first.sessionId,
+        'Draft in a.pdf.',
+        false,
+        launched[0]?.reportToken,
+      )
       await write.arrived
       await holis.send(vault(), 'proposal', 'kunder/b.md')
       write.release()
@@ -1170,7 +1242,14 @@ describe('reports', () => {
 
     it('takes no report for a Holi removed meanwhile', async () => {
       const write = hold()
-      const report = holis.report(vault(), 'proposal', first.sessionId, 'Done.', true)
+      const report = holis.report(
+        vault(),
+        'proposal',
+        first.sessionId,
+        'Done.',
+        true,
+        launched[0]?.reportToken,
+      )
       await write.arrived
       await holis.remove(vault(), 'proposal', false)
       write.release()
@@ -2271,7 +2350,14 @@ describe('the last message of a run as its report', () => {
 
   it('gives way to a report that names the run', async () => {
     const id = await send()
-    await holis.report(vault(), 'proposal', id, 'Sent by the run.', false)
+    await holis.report(
+      vault(),
+      'proposal',
+      id,
+      'Sent by the run.',
+      false,
+      launched[Number(id.slice(1)) - 1]?.reportToken,
+    )
     said.set(id, 'Goodbye.')
     await holis.hearSessions(vault(), [ended(id)])
     expect((await runs())[0]!.report?.text).toBe('Sent by the run.')
@@ -2336,7 +2422,14 @@ describe('the last message of a run as its report', () => {
     const [first, second] = [await send(), await send('kunder/b.md')]
     said.set(first, text)
     await holis.hearSessions(vault(), [ended(first), working(second)])
-    await holis.report(vault(), 'proposal', second, text, false)
+    await holis.report(
+      vault(),
+      'proposal',
+      second,
+      text,
+      false,
+      launched[Number(second.slice(1)) - 1]?.reportToken,
+    )
     const [sent, last] = await runs()
     expect(last!.report!.text).toBe(sent!.report!.text)
     expect(last!.report!.text).not.toMatch(/[^\P{Cc}\n\t]/u)
@@ -3335,7 +3428,9 @@ describe('a file a Holi cannot read', () => {
     await holis.send(vault(), 'proposal', 'kunder/a.md')
     await writeHoli({ soul: oversized })
     expect((await statuses())['proposal']).toBe('invalid')
-    await expect(holis.report(vault(), 'proposal', 'job1', 'Done', false)).resolves.toMatchObject({
+    await expect(
+      holis.report(vault(), 'proposal', 'job1', 'Done', false, launched[0]?.reportToken),
+    ).resolves.toMatchObject({
       jobId: 'job1',
     })
   })
@@ -3401,11 +3496,18 @@ describe('activation work', () => {
         if (lease()) asked.push(notice)
       },
     })
-    const report = holis.report(vault(), 'proposal', 'job1', 'saved', true)
+    const report = holis.report(
+      vault(),
+      'proposal',
+      'job1',
+      'saved',
+      true,
+      launched[0]?.reportToken,
+    )
     displayEpoch += 2
     await report
     expect(asked).toEqual([])
-    await holis.report(vault(), 'proposal', 'job1', 'ready', true)
+    await holis.report(vault(), 'proposal', 'job1', 'ready', true, launched[0]?.reportToken)
     expect(asked).toMatchObject([{ remote: REMOTE, text: 'ready' }])
   })
 })

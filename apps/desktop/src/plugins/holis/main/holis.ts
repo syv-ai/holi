@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import type { AgentProviderId, VaultRun } from '@holi/shared'
 import {
   defuseTags,
@@ -88,6 +88,7 @@ interface HoliState {
   runs: HoliRun[]
   jobs?: string[]
   retired?: string[]
+  reportTokens?: Record<string, string>
 }
 
 export type HolisFile = Record<string, Record<string, HoliState>>
@@ -172,6 +173,17 @@ export function parseHolisFile(raw: unknown): HolisFile {
         runs,
         ...(jobs.length === 0 ? {} : { jobs }),
         ...(retired.length === 0 ? {} : { retired }),
+        ...(v['reportTokens'] !== null &&
+        typeof v['reportTokens'] === 'object' &&
+        !Array.isArray(v['reportTokens'])
+          ? {
+              reportTokens: Object.fromEntries(
+                Object.entries(v['reportTokens']).filter(
+                  ([, digest]) => typeof digest === 'string',
+                ),
+              ) as Record<string, string>,
+            }
+          : {}),
       }
     }
     out[remote] = holis
@@ -207,6 +219,7 @@ export interface HolisDeps {
     model?: string
     allow?: readonly string[]
     system?: string
+    reportToken?: string
   }): Promise<Launched>
   lastMessage?(jobId: string): Promise<string | null>
   lastResult?(jobId: string): Promise<{
@@ -254,6 +267,7 @@ export interface Holis {
     job: string | null,
     text: string,
     needsYou: boolean,
+    reportToken?: string,
   ): Promise<HoliRun>
   hearSessions(vault: HolisVault, sessions: readonly HeardSession[]): Promise<void>
   create(vault: HolisVault, draft?: Partial<HoliDraft>): Promise<HoliSummary>
@@ -1036,6 +1050,7 @@ export function createHolis(deps: HolisDeps): Holis {
         const base = shownIdentifier(path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, ''))
         const model = provider === 'pi' && !def.model?.includes('/') ? undefined : def.model
         const agentRun = await deps.vaultRun(provider)
+        const reportToken = randomBytes(32).toString('hex')
         const system = await systemFor(vault, entry, true, agentRun, def.allow)
         if (stopping || deps.activationSignal?.aborted) {
           throw new CapabilityError('UNAVAILABLE', 'This Holi activation has stopped.')
@@ -1049,6 +1064,7 @@ export function createHolis(deps: HolisDeps): Holis {
             ? {}
             : { allow: [...def.allow, ...holiMemoryRules(def.id), holiReportRule(def.id)] }),
           system,
+          reportToken,
         })
         if (
           stopping ||
@@ -1072,6 +1088,15 @@ export function createHolis(deps: HolisDeps): Holis {
             ...s,
             runs: [run, ...s.runs].slice(0, RUNS_KEPT),
             jobs: jobsWith(s.jobs, run.jobId),
+            reportTokens: Object.fromEntries(
+              [run, ...s.runs].slice(0, RUNS_KEPT).flatMap((kept) => {
+                const digest =
+                  kept.jobId === run.jobId
+                    ? createHash('sha256').update(reportToken).digest('hex')
+                    : s.reportTokens?.[kept.jobId]
+                return digest === undefined ? [] : [[kept.jobId, digest]]
+              }),
+            ),
           }))
         } catch (error) {
           await cleanup(vault, entry.path, res.sessionId)
@@ -1136,7 +1161,7 @@ export function createHolis(deps: HolisDeps): Holis {
       return res
     },
 
-    async report(vault, ref, job, text, needsYou) {
+    async report(vault, ref, job, text, needsYou, reportToken) {
       const lease = deps.presentationLease?.() ?? (() => true)
       const clean = shownText(text)
       if (clean === '') throw new CapabilityError('BAD_REQUEST', 'Say what came of the run.')
@@ -1167,11 +1192,23 @@ export function createHolis(deps: HolisDeps): Holis {
               : `Only a run of the Holi ${id} reports for it, and this session is not one.`,
           )
         }
-        const run = states[entry.path]?.runs.find((r) => r.jobId === job)
+        const state = states[entry.path]
+        const run = state?.runs.find((r) => r.jobId === job)
+        const expected = state?.reportTokens?.[job]
+        const received =
+          reportToken === undefined
+            ? undefined
+            : createHash('sha256').update(reportToken).digest('hex')
         if (run === undefined) {
           throw new CapabilityError(
             'UNAVAILABLE',
             `This run is not in ${id}'s history, so there is nothing to report on.`,
+          )
+        }
+        if (expected === undefined || received !== expected) {
+          throw new CapabilityError(
+            'FORBIDDEN',
+            `This command does not have the report proof for ${id}'s run.`,
           )
         }
         reported = { ...settled(run), report }
