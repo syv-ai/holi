@@ -1442,6 +1442,8 @@ async function run() {
                   }),
                 hints: async (scope: string) => {
                   if (scope !== 'global') {
+                    await evaluate('document.querySelector("[data-pane=fixture]").focus()')
+                    await pause(350)
                     await evaluate(
                       `document.querySelector('[data-session-terminal] button[aria-label="Show agent hints"]').click()`,
                     )
