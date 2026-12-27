@@ -23,6 +23,14 @@ const interruptionStages = ['held', 'interrupted', 'recovery']
 const isNonemptyString = (value) => typeof value === 'string' && value.trim().length > 0
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 
+const validPreNavigationWrite = (write) =>
+  (write.protocol === undefined || write.protocol === null) &&
+  (write.applied === undefined || typeof write.applied === 'boolean') &&
+  (write.presentationEpoch === undefined ||
+    (Number.isSafeInteger(write.presentationEpoch) && write.presentationEpoch > 0)) &&
+  typeof write.data === 'string' &&
+  write.data.length <= 65536
+
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
   const policies = new Set()
@@ -43,12 +51,10 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       writes.every(
         (write) =>
           validFixtureTerminalId(write?.id) &&
-          (write.protocol === undefined || write.protocol === null) &&
+          validPreNavigationWrite(write) &&
           (write.id !== owner.terminalId ||
             ((write.sessionId === undefined || write.sessionId === owner.sessionId) &&
-              (write.remote === undefined || write.remote === owner.remote))) &&
-          typeof write.data === 'string' &&
-          write.data.length <= 65536,
+              (write.remote === undefined || write.remote === owner.remote))),
       )
     const validStage = (stage, ordinal, requestCount, closed, completed) =>
       stage?.stream?.ordinal === ordinal &&
@@ -284,9 +290,7 @@ export function validateAccountTransitionReceipts(receipts) {
               write?.id !== stage.terminalId ||
               (write.sessionId !== undefined && write.sessionId !== stage.sessionId) ||
               (write.remote !== undefined && write.remote !== 'fixture/codex-links') ||
-              (write.protocol !== undefined && write.protocol !== null) ||
-              typeof write.data !== 'string' ||
-              write.data.length > 65536,
+              !validPreNavigationWrite(write),
           ) ||
           stage.writes.length !== stage.writesBefore.length ||
           stage.writes.some(
