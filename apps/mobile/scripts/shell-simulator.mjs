@@ -1161,6 +1161,10 @@ async function runShellSimulator() {
             after: async () => {
               const actual = await vaultByteSnapshot()
               const expectedBytes = Buffer.from('Public root fixture.X\n')
+              assert.equal(
+                await readFile(join(appData, `shell-agent-bridge-${runId}.txt`), 'utf8'),
+                'refused',
+              )
               const agentBytes = Buffer.from('Public note 02.\n\nImproved fixture passage.')
               const mutationPaths = validateNoteMutations(summaryBefore, actual, {
                 'Note 01.md': expectedBytes,

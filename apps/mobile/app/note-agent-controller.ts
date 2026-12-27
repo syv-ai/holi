@@ -61,13 +61,14 @@ export function createNoteAgentController(
     unsubscribe?.()
     unsubscribe = undefined
     proposal = undefined
-    if (active) active.cancel()
+    if (active && !active.terminal) active.cancel()
     session?.dispose()
     session = undefined
     if (reset) publish(initial)
   }
   const tool = async (input: NoteTool, active: Run) => {
-    if (run !== active || !current(active)) throw new Error('Note context changed')
+    if (run !== active || active.terminal || !current(active))
+      throw new Error('Note context changed')
     if (input.kind === 'read') return `Source: ${active.path}\n${active.scope}`
     if (input.kind === 'search') {
       if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 200)
@@ -78,7 +79,9 @@ export function createNoteAgentController(
         : `Source: ${active.path}#character-${found}\n${active.scope.slice(Math.max(0, found - 80), found + input.query.length + 80)}`
     }
     if (
+      input.kind !== 'propose' ||
       typeof input.replacement !== 'string' ||
+      input.replacement.length > 32000 ||
       !input.replacement.trim() ||
       input.replacement.includes('\0') ||
       input.replacement.includes('\r')
@@ -97,19 +100,8 @@ export function createNoteAgentController(
       return
     }
     if (state.phase === 'saving' || state.phase === 'review') return
-    if (run) {
-      run.cancel()
-      run = undefined
-      session = undefined
-      try {
-        session = createSession()
-      } catch {
-        publish({ phase: 'error', text: 'On-device model unavailable.' })
-        return
-      }
-      unsubscribe?.()
-      unsubscribe = undefined
-    }
+    if (run && !run.terminal) return
+    proposal = undefined
     let activeSession: NoteAgentSession
     try {
       if (!session) session = createSession()
@@ -121,16 +113,6 @@ export function createNoteAgentController(
     const active: Run = { ...captured, cancel: () => {}, terminal: false }
     run = active
     try {
-      unsubscribe = active.draft.subscribe((next) => {
-        if (
-          run === active &&
-          (!usable(next) ||
-            next.currentLFBody !== active.body ||
-            next.savedSource !== active.savedSource ||
-            !active.isCurrent())
-        )
-          stop()
-      })
       const instruction = improve
         ? `Improve only the supplied note context. Use the propose tool with a complete replacement for that context. Do not write files.\n\n${active.scope}`
         : `${prompt}\n\nUse only read/search tools for factual context. Cite sources by their supplied references. Do not propose edits unless asked.\n\n${active.scope}`
@@ -148,7 +130,8 @@ export function createNoteAgentController(
                 ? { phase: 'review', text: event.text, source: active.path, ...proposal }
                 : {
                     phase: 'complete',
-                    text: `${event.text}\n\nSource: ${active.path}\n${active.scope}`,
+                    text: event.text,
+                    source: active.path,
                   },
             )
           } else {
@@ -211,7 +194,15 @@ export function createNoteAgentController(
           scope,
           selection,
         }
+        const opened = context
         const reason = availability()
+        if (!reason)
+          unsubscribe = draft.subscribe(() => {
+            if (context === opened && !current(opened)) {
+              context = undefined
+              stop()
+            }
+          })
         publish(reason ? { phase: 'error', text: reason } : { phase: 'ready', text: '' })
         if (reason) context = undefined
       } catch {
@@ -264,12 +255,16 @@ export function createNoteAgentController(
           ))
         )
           throw new Error('Stale note')
+        if (context !== captured || !captured.isCurrent()) return
         context = undefined
         run = undefined
         session?.dispose()
         session = undefined
         publish({ phase: 'complete', text: 'Edit saved locally.' })
       } catch {
+        if (context !== captured || !captured.isCurrent()) return
+        context = undefined
+        stop(false)
         publish({ phase: 'error', text: 'The edit could not be saved.' })
       }
     },

@@ -214,7 +214,7 @@ public final class HoliFoundationModelsNoteRequest: NSObject, @unchecked Sendabl
     #endif
   }
 
-  @objc(respondToolResult:result:)
+  @objc(respondTool:result:)
   public func respondToolResult(_ toolId: String, result: String) {
     guard let bridge else { return }
     Task { @MainActor [bridge] in

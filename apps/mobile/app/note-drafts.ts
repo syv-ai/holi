@@ -54,7 +54,6 @@ export type NoteDraftHandle = {
   getState(): NoteDraftState
   subscribe(listener: (state: NoteDraftState) => void): () => void
   change(body: string): void
-  replaceIfCurrent?(expectedBody: string, expectedSource: string, body: string): boolean
   approveIfCurrent?(
     expectedBody: string,
     expectedSource: string,
@@ -566,6 +565,7 @@ export function createNoteDrafts(options: {
             if (
               utf8Decode(latest.bytes) !== expectedSource ||
               latest.revision !== revision ||
+              !!currentHandle(handle) ||
               !stillCurrent()
             )
               return false
@@ -575,22 +575,6 @@ export function createNoteDrafts(options: {
             if (accepted) await handle.flush()
             return accepted
           })
-        },
-        replaceIfCurrent(expectedBody, expectedSource, body) {
-          const current = currentHandle(handle)
-          if (current && current !== handle)
-            return current.replaceIfCurrent?.(expectedBody, expectedSource, body) ?? false
-          const snapshot = state()
-          if (
-            !snapshot.editable ||
-            snapshot.error ||
-            snapshot.relocationPending ||
-            snapshot.currentLFBody !== expectedBody ||
-            snapshot.savedSource !== expectedSource
-          )
-            return false
-          handle.change(body)
-          return true
         },
         change(body) {
           const current = currentHandle(handle)

@@ -112,7 +112,20 @@ export function createProductionMobileShell() {
     notesFor: (selection) => createNotesBrowser(storageFor(selection.remote)),
     syncFor: draftsFor,
   }
-  const agent = createNoteAgentController(createFoundationModelsNoteSession)
+  const agent = createNoteAgentController(
+    createFoundationModelsNoteSession,
+    () =>
+      ({
+        available: '',
+        'device-not-eligible': 'This device doesn’t support Apple Intelligence.',
+        'apple-intelligence-not-enabled': 'Turn on Apple Intelligence in Settings.',
+        'model-not-ready': 'Apple Intelligence is still getting ready.',
+        unknown: 'Apple Intelligence is unavailable.',
+      })[foundationModelsAvailability()],
+  )
+  Application.ios.addNotificationObserver(UIApplicationWillResignActiveNotification, () =>
+    agent.dismiss(),
+  )
   const summary = createNoteAssistance({
     availability: foundationModelsAvailability,
     start: startFoundationModelsText,

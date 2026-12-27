@@ -17,6 +17,7 @@ import { createNoteAssistance } from './note-assistance'
 import { createNoteAgentController } from './note-agent-controller'
 import type { NoteAgentSession, NoteTool } from './note-agent'
 import {
+  createFoundationModelsNoteSession,
   foundationModelsAvailability,
   startFoundationModelsText,
   type FoundationModelsEvent,
@@ -897,6 +898,20 @@ export function createFixtureMobileShell() {
               },
         )
       : undefined
+  if (agentFixture) {
+    const probe = createFoundationModelsNoteSession()
+    probe.start(
+      '',
+      async () => {
+        throw new Error('Unexpected tool')
+      },
+      (event) => {
+        if (event.kind === 'error' && NSThread.isMainThread)
+          recordEvidence('agent-bridge', 'refused')
+        probe.dispose()
+      },
+    )
+  }
   const agent = agentFixture
     ? createNoteAgentController((): NoteAgentSession => ({
         start(prompt, tool, onEvent) {
@@ -906,7 +921,7 @@ export function createFixtureMobileShell() {
             if (/improve/i.test(prompt)) {
               const source = await tool({ kind: 'read' })
               if (cancelled) return
-              const replacement = `${source.trim()}
+              const replacement = `${source.slice(source.indexOf('\n') + 1).trimEnd()}
 
 Improved fixture passage.`
               const proposal = await tool({ kind: 'propose', replacement } satisfies NoteTool)
@@ -924,7 +939,11 @@ Improved fixture passage.`
           void run().catch(() => {
             if (!cancelled) onEvent({ kind: 'error' })
           })
-          return { cancel() { cancelled = true } }
+          return {
+            cancel() {
+              cancelled = true
+            },
+          }
         },
         dispose() {},
       }))

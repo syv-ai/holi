@@ -67,8 +67,10 @@ export function createShellView(
           next.browser !== previous?.browser ||
           next.vault?.remote !== previous?.vault?.remote ||
           next.vault?.branch !== previous?.vault?.branch
-        )
+        ) {
           summary?.invalidate()
+          agent?.dismiss()
+        }
         state.value = next
         if (
           next.browser &&
@@ -579,6 +581,7 @@ export function createShellView(
       onUnmounted(() => {
         disposed = true
         summary?.invalidate()
+        agent?.dismiss()
         model.dispose()
       })
       return () =>

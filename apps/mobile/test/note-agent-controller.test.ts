@@ -25,11 +25,6 @@ function fixture(body = 'first passage second') {
       return () => listeners.delete(listener)
     },
     change,
-    replaceIfCurrent(expectedBody, expectedSource, next) {
-      if (state.currentLFBody !== expectedBody || state.savedSource !== expectedSource) return false
-      change(next)
-      return true
-    },
     async approveIfCurrent(expectedBody, expectedSource, next) {
       if (state.currentLFBody !== expectedBody || state.savedSource !== expectedSource) return false
       change(next)
