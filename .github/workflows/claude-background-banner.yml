@@ -34,6 +34,10 @@ jobs:
           - scenario: claude-banner
             target: live
             name: claude-banner
+          - scenario: claude-banner
+            target: live
+            cancellation: '--cancel-when-native-ready'
+            name: claude-banner-cancellation
           - scenario: codex-inbox
             target: live
             name: codex-inbox

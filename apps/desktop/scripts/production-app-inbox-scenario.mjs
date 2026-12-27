@@ -468,7 +468,17 @@ export async function runProductionInboxScenario({
     result.application = { ...inspect, terminalRenderer: 'xterm DOM (WebGL disabled)' }
 
     await openInbox()
-    const providers = await cap('providers')
+    const readyProviders = (remote) =>
+      wait('agent providers in ' + remote, async () => {
+        try {
+          return await cap('providers', undefined, remote)
+        } catch (error) {
+          if (error.message.includes('no such method: agent.providers')) return false
+          throw error
+        }
+      })
+    const providers = await readyProviders(alpha.remote)
+    await readyProviders(beta.remote)
     assert.deepEqual(
       providers.filter(({ installed }) => installed).map(({ id }) => id),
       [native.provider],

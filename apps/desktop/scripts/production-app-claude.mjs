@@ -189,9 +189,7 @@ export async function prepareProductionClaude({
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
     ANTHROPIC_BASE_URL: transport.endpoint,
-    ...(completion?.provider === 'claude'
-      ? { ANTHROPIC_API_KEY: 'synthetic-local-fixture-not-a-credential' }
-      : {}),
+    ANTHROPIC_API_KEY: 'synthetic-local-fixture-not-a-credential',
   }
   return {
     provider: 'claude',
