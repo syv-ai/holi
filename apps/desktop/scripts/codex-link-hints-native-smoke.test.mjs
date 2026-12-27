@@ -781,6 +781,30 @@ for (const [field, other] of [
   })
 }
 
+for (const part of ['Escape', 'prompt', 'Enter']) {
+  test('rejects unapplied ' + part + ' during Codex interruption replay', () => {
+    const receipts = interruptionMatrix().reverse()
+    const { held, interrupted, recovery } = receipts[0]
+    const replay = () =>
+      validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+    const { id } = recovery.writes.pop()
+    recovery.writes.push({ id, data: recovery.prompt }, { id, data: '\r' })
+    for (const stage of [held, interrupted, recovery])
+      stage.writes[held.writes.length - 1].applied = false
+    const writes = {
+      Escape: [interrupted.writes.at(-1), recovery.writes.at(-3)],
+      prompt: [recovery.writes.at(-2)],
+      Enter: [recovery.writes.at(-1)],
+    }
+    for (const write of writes[part]) write.applied = true
+    replay()
+    for (const invalid of [false, null, 'true', 1]) {
+      for (const write of writes[part]) write.applied = invalid
+      assert.throws(replay, /Incomplete/)
+    }
+  })
+}
+
 test('accepts complete active-response interruption and recovery matrix', () => {
   const receipts = interruptionMatrix().reverse()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
