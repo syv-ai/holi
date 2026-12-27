@@ -927,18 +927,18 @@ from the session list as ended only when the agent says that it is gone (`agent.
 that there is one. See
 [ADR 0086](adr/0086-removing-an-automation-or-a-holi-stops-its-runs.md).
 
-A run's report (`holi holis report`) goes through the same job lookup and is held to more: main
-takes it only from a run it recorded for that Holi and keeps it on that run's own record. A call that names no job is
-refused when the vault's agent is Claude Code or Pi, and elsewhere taken unbound unless the latest
-run reports by its last message. See
+A report by command (`holi holis report`) must name a job recorded for that Holi.
+Main writes it only to the retained run with that job id. A missing job is refused
+before any notification, even after a change of agent. Main matches the supplied
+job; it does not authenticate its sender. See
+[ADR 0094](adr/0094-reports-require-a-job.md) and
 [ADR 0059](adr/0059-a-holis-report-belongs-to-its-run.md).
 
 On Codex the last message of the job a document was sent to is the report. The run is recorded as
 awaiting it, and Holis settles it once, by its job id, when the agent's session list says the job
 ended: with the message, or with the reason it failed or was lost. Both ways to report share one
 text rule (2,000 characters, no invisible characters, credential shapes redacted), and a last message
-never asks for the person. A report that names no run, which other agents' runs may
-send, is refused when the latest run reports this way. See
+never asks for the person. See
 [ADR 0074](adr/0074-a-codex-jobs-last-message-is-the-holis-report.md).
 
 ## 6. The pillars

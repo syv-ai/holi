@@ -988,20 +988,18 @@ describe('reports', () => {
     expect(asked).toEqual([])
   })
 
-  it('takes a report that names no session only on an agent whose runs name none', async () => {
-    selectedProvider = 'codex'
+  it('refuses a report without a job even after the vault changes agents', async () => {
     await approved()
-    await holis.send(vault(), 'proposal', 'kunder/a.md')
-    await reportAs(undefined, 'proposal', 'Draft in tilbud/a.pdf.')
-    expect((await runsOf())[0]!.report).toMatchObject({ text: 'Draft in tilbud/a.pdf.' })
-    for (const named of ['claude', 'pi'] as const) {
-      selectedProvider = named
-      await approve('proposal')
-      await holis.send(vault(), 'proposal', 'kunder/b.md')
-      await expect(reportAs(undefined, 'proposal', 'Done.')).rejects.toMatchObject({
+    const run = await holis.send(vault(), 'proposal', 'kunder/a.md')
+    await reportAs(run.sessionId, 'proposal', 'Draft in tilbud/a.pdf.')
+    const before = await runsOf()
+    for (const provider of ['claude', 'pi', 'codex'] as const) {
+      selectedProvider = provider
+      await expect(reportAs(undefined, 'proposal', 'Done.', true)).rejects.toMatchObject({
         code: 'FORBIDDEN',
       })
-      expect((await runsOf())[0]!.report).toBeUndefined()
+      expect(await runsOf()).toEqual(before)
+      expect(asked).toEqual([])
     }
   })
 
