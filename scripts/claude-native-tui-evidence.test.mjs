@@ -210,6 +210,24 @@ test('checks hook process rows without assuming a direct parent, locale or singl
   }
 })
 
+test('checks hook start times before any clock-like command arguments', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  const hook = fixture.cleanup.hooks.at(-1)
+  for (const [clock, valid] of [
+    ['00:00:00', true],
+    ['23.59.59', true],
+    ['23시 59분 60초', true],
+    ['24:00:00', false],
+    ['12.60.00', false],
+    ['12시 34분 61초', false],
+    ['99:99:99', false],
+  ]) {
+    hook.identity = hook.pid + ' 234 345 ?? Tue Mar 3 ' + clock + ' 2026 /My Tools 12:34:56 node'
+    for (const capture of captures) assert.equal(admit(capture, fixture).admitted, valid, clock)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid, clock)
+  }
+})
+
 test('admits one through thirty-two distinct hooks at the PID boundaries', () => {
   const fixture = structuredClone(fixtureReceipt)
   fixture.cleanup.hooks = [hookReceipt(0x7fffffff)]
