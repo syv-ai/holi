@@ -29,5 +29,5 @@ declare class HoliFoundationModelsRequest extends NSObject {
 declare class HoliFoundationModelsNoteRequest extends NSObject {
   readonly requestId: string
   cancel(): void
-  respondTool(toolId: string, result: string): void
+  respondToolResult(toolId: string, result: string): void
 }

@@ -280,7 +280,7 @@ it('routes serialized native note-tool requests to the authorized callback and f
         return {
           requestId: 'native-note-request',
           cancel() {},
-          respondTool(_toolId: string, result: string) {
+          respondToolResult(_toolId: string, result: string) {
             responses.push(result)
           },
         }
