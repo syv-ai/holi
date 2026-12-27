@@ -976,7 +976,7 @@ process.exit(process.argv.includes('--taken') ? 3 : 0)
       join(pluginDir, 'holi-plugin.json'),
       JSON.stringify({
         id: 'modelokale',
-        name: 'Mødelokale',
+        name: 'Møde\u202elokale\n Nord\u2028',
         version: '0.1.0',
         cli: { run: [process.execPath, 'cli.cjs'], verbs: { book: 'Book a room' } },
       }),
@@ -1042,6 +1042,8 @@ process.exit(process.argv.includes('--taken') ? 3 : 0)
 
       const listed = await holi(bin, ['plugin'], '')
       expect(listed.code).toBe(0)
+      expect(listed.stdout).toContain('modelokale (Mødelokale Nord)')
+      expect((await call('community.list'))[0]?.name).toBe('Mødelokale Nord')
       expect(listed.stdout).toMatch(/holi plugin modelokale book +Book a room/)
       const unknown = await holi(bin, ['plugin', 'modelokale', 'cancel'], '')
       expect(unknown.code).toBe(1)

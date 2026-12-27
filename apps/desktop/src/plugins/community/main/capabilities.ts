@@ -209,7 +209,7 @@ function rowOf(
       : { syncBackups: syncBackups.get(`${root}\0${id}`) }),
     ...(folderAdoptionToken === undefined ? {} : { folderAdoptionToken }),
     id,
-    name: manifest.name,
+    name: shownIdentifier(manifest.name) || id,
     description: manifest.description ?? '',
     opens: manifest.opens,
     ...(manifest.folder === undefined ? {} : { folder: manifest.folder }),
