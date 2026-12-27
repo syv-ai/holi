@@ -55,36 +55,25 @@ export function createTerminalHintAdapter({
       for (let row = viewportY + 1; row <= viewportY + term.rows; row++) {
         provider.provideLinks(row, (provided) => {
           for (const link of provided ?? []) {
-            if (
-              !providerLinks.some(
-                (item) => terminalHintToken(item, revision) === terminalHintToken(link, revision),
-              )
-            )
-              providerLinks.push(link)
+            const key = terminalHintToken(link, revision)
+            if (seen.has(key)) continue
+            seen.add(key)
+            providerLinks.push(link)
           }
         })
       }
+      const position = ({ x, y }: ILink['range']['start']) => y * term.cols + x
       for (const link of providerLinks) {
         const text = link.text
         if (!/^https?:\/\//i.test(text) && !isKnownDocumentLink(text)) continue
-        const overlapsPriority = priorityRanges.some((range) => {
-          const firstRow = Math.max(range.start.y, link.range.start.y)
-          const lastRow = Math.min(range.end.y, link.range.end.y)
-          for (let row = firstRow; row <= lastRow; row++) {
-            const firstColumn = Math.max(
-              row === range.start.y ? range.start.x : 1,
-              row === link.range.start.y ? link.range.start.x : 1,
-            )
-            const lastColumn = Math.min(
-              row === range.end.y ? range.end.x : term.cols,
-              row === link.range.end.y ? link.range.end.x : term.cols,
-            )
-            if (firstColumn <= lastColumn) return true
-          }
-          return false
-        })
-        const key = terminalHintToken(link, revision)
-        if (overlapsPriority || seen.has(key)) continue
+        if (
+          priorityRanges.some(
+            (range) =>
+              position(range.start) <= position(link.range.end) &&
+              position(link.range.start) <= position(range.end),
+          )
+        )
+          continue
         const point = visibleLinkPoint(
           link,
           viewportY,
@@ -97,7 +86,6 @@ export function createTerminalHintAdapter({
           mount,
         )
         if (!point) continue
-        seen.add(key)
         found.push({ link, ...point, text, revision })
       }
       priorityRanges.push(...providerLinks.map((link) => link.range))

@@ -396,12 +396,20 @@ try {
       for (const theme of ['light', 'dark']) {
         await controls({ theme })
         await hints()
-        await cancel()
         const before = await proof()
         const action = page.getByRole('button', { name: 'Show agent hints' })
-        await action.hover()
-        await captureFrame()
-        await action.click()
+        if (theme === 'dark') {
+          const entry = page.locator('[data-hint-target="Show agent hints"]')
+          const entryKey = await entry.getAttribute('data-hint-key')
+          assert(entryKey)
+          await page.keyboard.type(entryKey)
+          await entry.waitFor({ state: 'detached' })
+        } else {
+          await cancel()
+          await action.hover()
+          await captureFrame()
+          await action.click()
+        }
         await link.waitFor({ state: 'visible', timeout: 5000 })
         assert.equal(
           await page.locator('[data-hint-target]').count(),

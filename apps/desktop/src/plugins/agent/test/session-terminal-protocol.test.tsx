@@ -152,9 +152,9 @@ test('Vim exposes an explicit agent hint action that requests only its terminal 
   const target = documents()[0]!
   const action = ui.getByRole('button', { name: 'Show agent hints' })
   await act(async () => action.click())
-  expect(requests).toHaveLength(1)
+  await waitFor(() => expect(requests).toHaveLength(1))
   expect((requests[0] as CustomEvent).detail.scoped).toBe(true)
-  expect(document.activeElement).toBe(fixture.terminals[0]!.textarea)
+  expect(document.activeElement).toBe(action)
   act(() => store.set(snapshotAtom, { ...store.get(snapshotAtom), files: [] }))
   expect(activateHostHint(target)).toBe(false)
   expect(documents()).toHaveLength(0)
@@ -331,7 +331,7 @@ test('agent hints distinguish vault file URLs from paths inside web URLs', async
   ])
   store.set(snapshotAtom, {
     ...store.get(snapshotAtom),
-    docs: [{ path: 'notes/demo.ts', kind: 'note', updatedAt: '2026-01-01' }],
+    files: [{ path: 'notes/demo.ts', updatedAt: '2026-01-01' }],
   })
   store.set(agentSessionsAtom, [
     { id: 'url-hint-session', name: 'Fixture', provider: 'claude', state: 'idle' },

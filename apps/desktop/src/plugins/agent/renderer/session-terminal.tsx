@@ -17,7 +17,7 @@ import {
   activateTerminalLink,
   fileUrlLinks,
   isTerminalLinkActivation,
-  registeredVaultFileUrl,
+  resolveTerminalLink,
   wrappedTerminalLine,
 } from './lib/terminal-link-activation'
 import {
@@ -74,6 +74,9 @@ export function SessionTerminal({
   const viewer = useAtomValue(sessionAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const vimEnabled = useAtomValue(vimCodeEditingAtom)
+  const supportsHints =
+    Boolean(sessionId) && (provider === 'pi' || provider === 'codex' || provider === 'claude')
+  const showHints = vimEnabled && visible && supportsHints
   const invalidateHints = useRef<(() => void) | null>(null)
   const hintAdapterRef = useRef<HostHintAdapter | null>(null)
   const writeTerminal = useRef<((data: string) => Promise<void>) | null>(null)
@@ -209,8 +212,7 @@ export function SessionTerminal({
     const hintsCurrent = () =>
       isLive() &&
       replayed &&
-      (provider === 'pi' || provider === 'codex' || provider === 'claude') &&
-      Boolean(sessionId) &&
+      supportsHints &&
       viewer != null &&
       store.get(sessionAtom) === viewer &&
       store.get(activeRemoteRevisionValueAtom) === vaultRevision &&
@@ -223,23 +225,22 @@ export function SessionTerminal({
       store
         .get(agentTerminalsAtom)
         .some((row) => row.id === terminalId && row.launchedFor === sessionId)
-    const hintSession =
-      (provider === 'pi' || provider === 'codex' || provider === 'claude') && sessionId
-        ? createTerminalHintAdapter({
-            term,
-            mount,
-            providers: hintProviders,
-            isVisible: () => visibleRef.current,
-            isCurrent: hintsCurrent,
-            activationModifier: navigator.platform.toLowerCase().includes('mac')
-              ? 'meta'
-              : 'control',
-            isKnownDocumentLink: (text) => {
-              const { paths, root } = linkRef.current
-              return paths.has(text) || registeredVaultFileUrl(text, paths, root) !== null
-            },
-          })
-        : undefined
+    const hintSession = supportsHints
+      ? createTerminalHintAdapter({
+          term,
+          mount,
+          providers: hintProviders,
+          isVisible: () => visibleRef.current,
+          isCurrent: hintsCurrent,
+          activationModifier: navigator.platform.toLowerCase().includes('mac') ? 'meta' : 'control',
+          isKnownDocumentLink: (text) => {
+            const { paths, root } = linkRef.current
+            return /^file:/i.test(text)
+              ? resolveTerminalLink(text, paths, root)?.kind === 'document'
+              : paths.has(text)
+          },
+        })
+      : undefined
     invalidateHints.current = hintSession?.invalidate ?? null
     hintAdapterRef.current = hintSession?.adapter ?? null
     const write = (data: string): Promise<void> => {
@@ -272,6 +273,7 @@ export function SessionTerminal({
           store.sub(agentSessionsAtom, hintSession.invalidate),
           store.sub(agentTerminalsAtom, hintSession.invalidate),
           store.sub(snapshotAtom, hintSession.invalidate),
+          store.sub(vaultsAtom, hintSession.invalidate),
         ]
       : []
     const unregister = registerSessionTerminal(terminalId, {
@@ -445,7 +447,18 @@ export function SessionTerminal({
       fitRef.current = null
       disposeRef.current = null
     }
-  }, [terminalId, sessionId, provider, focusId, syncSize, remote, vaultRevision, viewer, store])
+  }, [
+    terminalId,
+    sessionId,
+    provider,
+    focusId,
+    syncSize,
+    remote,
+    vaultRevision,
+    viewer,
+    store,
+    supportsHints,
+  ])
 
   useEffect(() => () => disposeRef.current?.(), [build])
 
@@ -512,7 +525,7 @@ export function SessionTerminal({
       data-session-terminal={terminalId}
       className={cn('relative min-h-0 flex-1', !visible && 'hidden')}
     >
-      {vimEnabled && visible && provider && sessionId && (
+      {showHints && (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -521,12 +534,22 @@ export function SessionTerminal({
               size="icon-sm"
               aria-label="Show agent hints"
               className="absolute top-2 right-0 z-10"
-              onClick={() => {
+              onClick={(event) => {
+                const button = event.currentTarget
+                button.focus({ preventScroll: true })
                 const root = hostRef.current
                 const adapter = hintAdapterRef.current
-                termRef.current?.focus()
-                if (root && adapter?.discover().length)
-                  requestAdaptedHostHints(root, { ...adapter, exclusive: true })
+                if (!root || !adapter) return
+                adapter.capture?.()
+                window.setTimeout(() => {
+                  if (
+                    document.activeElement === button &&
+                    hintAdapterRef.current === adapter &&
+                    adapter.unchanged([]) &&
+                    adapter.discover().length
+                  )
+                    requestAdaptedHostHints(root, { ...adapter, exclusive: true })
+                }, 0)
               }}
             >
               <Link />
@@ -539,7 +562,7 @@ export function SessionTerminal({
         ref={mountRef}
         className={cn(
           'text-foreground absolute inset-y-3 left-4',
-          vimEnabled && provider && sessionId ? 'right-8' : 'right-4',
+          showHints ? 'right-8' : 'right-4',
         )}
       />
     </div>

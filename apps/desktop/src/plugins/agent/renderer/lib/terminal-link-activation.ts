@@ -9,19 +9,19 @@ export interface TerminalLinkActions {
   revealLocalFile: (path: string) => void
 }
 
-export function registeredVaultFileUrl(
+export function resolveTerminalLink(
   text: string,
   paths: ReadonlySet<string>,
   root: string | null,
-): string | null {
+): { kind: 'web' | 'document' | 'local'; value: string } | null {
   let url: URL
   try {
     url = new URL(text)
   } catch {
     return null
   }
-  if (url.protocol !== 'file:' || (url.hostname !== '' && url.hostname !== 'localhost'))
-    return null
+  if (url.protocol === 'http:' || url.protocol === 'https:') return { kind: 'web', value: url.href }
+  if (url.protocol !== 'file:' || (url.hostname !== '' && url.hostname !== 'localhost')) return null
   let path: string
   try {
     path = decodeURIComponent(url.pathname)
@@ -44,50 +44,17 @@ export function registeredVaultFileUrl(
   if (/^\/[a-zA-Z]:\//.test(path)) path = path.slice(1)
   const index = windowsIndex(paths, root)
   const below = root ? pathBelowRoot(root, path, index ? 'win32' : 'posix') : null
-  if (below === null) return null
+  if (below === null) return { kind: 'local', value: path }
   const spelled = index?.get(below.toLowerCase()) ?? below
-  return paths.has(spelled) ? spelled : null
+  return paths.has(spelled) ? { kind: 'document', value: spelled } : null
 }
 
 export function activateTerminalLink(text: string, actions: TerminalLinkActions): void {
-  let url: URL
-  try {
-    url = new URL(text)
-  } catch {
-    return
-  }
-
-  if (url.protocol === 'http:' || url.protocol === 'https:') {
-    actions.openExternal(url.href)
-    return
-  }
-  if (url.protocol !== 'file:' || (url.hostname !== '' && url.hostname !== 'localhost')) return
-
-  let path: string
-  try {
-    path = decodeURIComponent(url.pathname)
-  } catch {
-    return
-  }
-  if (!path || path.includes('\0')) return
-  const windowsPath = path.replaceAll('\\', '/')
-  const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
-  let decodedUrl: string
-  try {
-    decodedUrl = decodeURIComponent(text)
-  } catch {
-    return
-  }
-  const rawFilePath = decodedUrl.slice(decodedUrl.indexOf('://') + 3).replaceAll('\\', '/')
-  if (isWindows && [windowsPath, rawFilePath].some((candidate) => /^\/+[?.]\//.test(candidate)))
-    return
-  if (isWindows && windowsPath.startsWith('//')) return
-  const registered = registeredVaultFileUrl(text, actions.paths, actions.root)
-  if (registered !== null) {
-    actions.openDocument(registered)
-    return
-  }
-  actions.revealLocalFile(path)
+  const target = resolveTerminalLink(text, actions.paths, actions.root)
+  if (!target) return
+  if (target.kind === 'web') actions.openExternal(target.value)
+  else if (target.kind === 'document') actions.openDocument(target.value)
+  else actions.revealLocalFile(target.value)
 }
 
 export interface TerminalUrlLink {

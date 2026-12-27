@@ -860,7 +860,7 @@ async function run() {
               ),
               identity: physicalIdentity(selectedIdentity),
               terminalControls: await evaluate(
-                'document.querySelector("[data-session-terminal]")?.querySelectorAll("button,a,[role=button],[data-hint-target]").length ?? 0',
+                'document.querySelector("[data-session-terminal] .xterm")?.querySelectorAll("button,a,[role=button],[data-hint-target]").length ?? 0',
               ),
               outputBytes:
                 selected === primary
@@ -1247,7 +1247,10 @@ async function run() {
                     })
                   await wait(
                     'fresh current scroll link hints',
-                    async () => (await state()).hints.length === 2,
+                    async () =>
+                      (await state()).hints.filter(
+                        (hint: { target: string }) => hint.target !== 'Show agent hints',
+                      ).length === 2,
                   )
                   const freshHints = await state()
                   const freshTarget = freshHints.hints.find(
@@ -1438,9 +1441,13 @@ async function run() {
                       })
                   }),
                 hints: async (scope: string) => {
-                  if (scope !== 'global')
-                    await evaluate('document.querySelector("[data-pane=fixture]").focus()')
-                  else await evaluate('document.querySelector("[data-fixture-global]").focus()')
+                  if (scope !== 'global') {
+                    await evaluate(
+                      `document.querySelector('[data-session-terminal] button[aria-label="Show agent hints"]').click()`,
+                    )
+                    return
+                  }
+                  await evaluate('document.querySelector("[data-fixture-global]").focus()')
                   await pause(350)
                   for (const type of ['keyDown', 'keyUp'])
                     await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
