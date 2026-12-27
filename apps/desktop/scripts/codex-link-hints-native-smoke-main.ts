@@ -391,6 +391,7 @@ const start = async (input: {
   cols: number
   rows: number
   transcript?: boolean
+  inline?: boolean
   mode: 'success' | 'approval' | 'held'
   remote?: string
 }) => {
@@ -422,6 +423,7 @@ const start = async (input: {
       bridge,
       remote,
       mode: input.mode,
+      inline: input.inline === true,
       assistantText: input.transcript
         ? Array.from({ length: 72 }, (_, i) => 'SCROLL-ROW-' + String(i + 1).padStart(3, '0')).join(
             '\n',

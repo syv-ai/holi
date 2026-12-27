@@ -324,8 +324,8 @@ try {
   const geometry = (await until((proof) => proof.geometry?.cols > 0, 'measured xterm geometry'))
     .geometry
   let activeSessionId
-  const start = async (mode, transcript = false) => {
-    const native = await request('fixture.start', { ...geometry, mode, transcript })
+  const start = async (mode, { transcript = false, inline = false } = {}) => {
+    const native = await request('fixture.start', { ...geometry, mode, transcript, inline })
     activeSessionId = native.sessionId
     await controls({ restart: true, path: 'surface', visible: true, native })
     await until(
@@ -383,7 +383,7 @@ try {
     return key
   }
   if (!transcriptOnly && !interruptionOnly && !vaultNavigationOnly) {
-    await start('success')
+    await start('success', { inline: true })
     await until(
       (proof) => proof.snapshot.consumed.some((event) => event.admitted),
       'native completed turn',
@@ -1265,7 +1265,7 @@ try {
     }
   }
   if (!interruptionOnly && !vaultNavigationOnly) {
-    await start('success', true)
+    await start('success', { transcript: true })
     await until(
       (current) => current.snapshot.consumed.some((event) => event.admitted),
       'completed native transcript',

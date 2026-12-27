@@ -28,6 +28,7 @@ export async function createCodexTuiContext({
   remote,
   mode,
   assistantText,
+  inline = false,
   onOwned,
   startOwnedPty = defaultStartOwnedPty,
 }: {
@@ -37,6 +38,7 @@ export async function createCodexTuiContext({
   remote: string
   mode: 'success' | 'approval' | 'held'
   assistantText?: string
+  inline?: boolean
   onOwned(record: { directory: string | null; removed: boolean; nativeDrained: boolean }): void
   startOwnedPty?: (options: Record<string, unknown>) => Promise<NativeHandle>
 }) {
@@ -142,6 +144,7 @@ export async function createCodexTuiContext({
         join(directory, 'policy.sb'),
         args.command.bin,
         '--no-daemon',
+        ...(inline ? ['--no-alt-screen'] : []),
         ...args.command.args,
       ]
       const handle = await startOwnedPty({
