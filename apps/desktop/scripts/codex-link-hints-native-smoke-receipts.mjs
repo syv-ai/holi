@@ -278,6 +278,8 @@ export function validateAccountTransitionReceipts(receipts) {
           stage.writesBefore.some(
             (write) =>
               write?.id !== stage.terminalId ||
+              (write.sessionId !== undefined && write.sessionId !== stage.sessionId) ||
+              (write.remote !== undefined && write.remote !== 'fixture/codex-links') ||
               typeof write.data !== 'string' ||
               write.data.length > 65536,
           ) ||
