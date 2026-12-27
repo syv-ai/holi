@@ -122,6 +122,11 @@ async function run() {
     plugins: [fixture],
     registry: { register: () => () => {} },
     userData: isolatedRoots.userData,
+    credentials: {
+      isEncryptionAvailable: () => false,
+      encryptString: () => assert.fail('Unexpected credential write'),
+      decryptString: () => assert.fail('Unexpected credential read'),
+    },
     coreSeeds: [],
     active: () => active,
     rootFor: async (remote) => vaults.find((vault) => vault.remote === remote)?.path ?? null,
@@ -136,6 +141,7 @@ async function run() {
     },
     route: () => () => {},
     binDir: () => root,
+    unaskedBinDir: async () => assert.fail('Unexpected unattended CLI request'),
     githubToken: () => null,
     frameOrigin: () => () => {},
     focused: () => false,
@@ -224,6 +230,7 @@ async function run() {
         pause() {},
         resume() {},
         drainSync: async () => {},
+        syncUnderHold: async () => null,
         commitNow: async () => null,
         repo: { head: async () => 'fixture' },
       }
