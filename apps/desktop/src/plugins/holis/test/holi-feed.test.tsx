@@ -3,7 +3,15 @@ import { Provider, createStore } from 'jotai'
 import { expect, test, vi } from 'vitest'
 import { activeRemoteAtom, agentRunFilesAtom } from '@/plugin-api'
 import { HoliFeed } from '../renderer/holi-feed'
-import { holiAsksAtom, holiSeenAtom, holiSeenKey, holisAtom } from '../renderer/state'
+import { HolisInbox } from '../renderer/holis-inbox'
+import {
+  holiAsksAtom,
+  holiSeenAtom,
+  holiSeenKey,
+  holisAtom,
+  holisStatusAtom,
+  holiStateAtom,
+} from '../renderer/state'
 import type { HoliRun, HoliSummary } from '../renderer/state'
 
 vi.mock('@/plugin-api', async (original) => {
@@ -34,6 +42,26 @@ const holi: HoliSummary = {
   provider: 'codex',
   runs: [run('failed', { failure: { reason: 'Codex exited with code 1.', at } }), run('quiet')],
 }
+
+test('an older run that reports last appears in the Inbox and counts towards attention', () => {
+  const store = createStore()
+  const older = run('oldest', {
+    at: '2026-10-20T07:00:00.000Z',
+    report: { text: 'Review the budget', at: '2026-10-20T09:00:00.000Z', needsYou: true },
+  })
+  store.set(activeRemoteAtom, 'o/late')
+  store.set(holisAtom, [
+    { ...holi, runs: [run('a'), run('b'), run('c'), run('d'), run('e'), older] },
+  ])
+  render(
+    <Provider store={store}>
+      <HolisInbox />
+    </Provider>,
+  )
+  expect(screen.getByRole('button', { name: /Review the budget/ })).toHaveTextContent(older.path)
+  expect(store.get(holisStatusAtom).needsYou).toBe(1)
+  expect(store.get(holiStateAtom)[holi.id]).toBe('needs-you')
+})
 
 test('seen reports stay scoped to the active vault for the same Holi id', () => {
   const store = createStore()
