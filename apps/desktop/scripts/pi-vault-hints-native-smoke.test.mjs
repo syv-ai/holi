@@ -445,23 +445,32 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
   const serialized = JSON.stringify(evidence)
   validateVaultNavigationReceipts(JSON.parse(serialized))
   const [cursor] = replay.queries
-  const withUnusedReplay = (queries) => {
+  const withUnusedReplay = (fields) => {
     const report = JSON.parse(serialized)
     report.receipts
       .at(-1)
       .stages.at(-1)
-      .protocolReplays.push({ ...replay, queries })
+      .protocolReplays.push({ ...replay, ...fields })
     return JSON.parse(JSON.stringify(report))
   }
-  validateVaultNavigationReceipts(withUnusedReplay([]))
-  validateVaultNavigationReceipts(withUnusedReplay([cursor, cursor]))
-  for (const queries of [
-    { 0: cursor },
-    [cursor, { ...cursor, query: 'other' }],
-    [cursor, { ...cursor, reply: [cursor.reply] }],
-    [cursor, { ...cursor, reply: 'other' }],
+  validateVaultNavigationReceipts(withUnusedReplay({ queries: [] }))
+  validateVaultNavigationReceipts(withUnusedReplay({ queries: [cursor, cursor] }))
+  validateVaultNavigationReceipts(
+    withUnusedReplay({ queries: [], live: false, outputBytes: 0, focusMode: null }),
+  )
+  for (const fields of [
+    { live: 'false' },
+    { outputBytes: -1 },
+    { outputBytes: 1.5 },
+    { outputBytes: Number.MAX_SAFE_INTEGER + 1 },
+    { focusMode: 'off' },
+    { focusMode: undefined },
+    { queries: { 0: cursor } },
+    { queries: [cursor, { ...cursor, query: 'other' }] },
+    { queries: [cursor, { ...cursor, reply: [cursor.reply] }] },
+    { queries: [cursor, { ...cursor, reply: 'other' }] },
   ]) {
-    const invalid = withUnusedReplay(queries)
+    const invalid = withUnusedReplay(fields)
     assert.throws(
       () => validateVaultNavigationReceipts(invalid),
       /Incomplete committed vault navigation evidence/,
