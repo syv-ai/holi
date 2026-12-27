@@ -47,7 +47,17 @@ function validHookCleanup(hooks) {
     if (hook?.drained !== true || Object.hasOwn(hook, 'failure')) return false
     const { pid, identity } = hook
     if (!validPid(pid) || seen.has(pid) || !nonempty(identity)) return false
-    if (/^(\d+)[ \t]+\S.*$/.exec(identity)?.[1] !== String(pid)) return false
+    if (/[\r\n\u2028\u2029\0]/.test(identity)) return false
+    const [id, parent, group, tty, ...tail] = identity.trimEnd().split(/[ \t]+/)
+    if (
+      id !== String(pid) ||
+      parent === id ||
+      ![parent, group].every((field) => /^[1-9]\d*$/.test(field) && validPid(Number(field))) ||
+      !/^(?:\?\?|console|tty\S+)$/.test(tty) ||
+      tail.length < 5 ||
+      (tail.slice(0, -1).join(' ').match(/\d+/g)?.length ?? 0) < 5
+    )
+      return false
     seen.add(pid)
   }
   return true
