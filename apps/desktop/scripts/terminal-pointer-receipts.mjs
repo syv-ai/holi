@@ -16,14 +16,14 @@ export function validatePointerActivationReceipts(
 ) {
   if (!Array.isArray(receipts)) throw new TypeError('Pointer receipts must be an array')
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
-  const seen = new Set()
+  const histories = new Map()
   const first = receipts[0]
   const firstNative = first?.native
   for (const receipt of receipts) {
     const key = `${receipt?.path}:${receipt?.theme}`
     const native = receipt?.native
     const activation = receipt?.activations
-    if (!expected.has(key) || seen.has(key)) throw new Error('Unexpected pointer receipt')
+    if (!expected.has(key) || histories.has(key)) throw new Error('Unexpected pointer receipt')
     if (
       (firstNative &&
         ['pid', 'ppid', 'pgid', 'start', 'command'].some(
@@ -127,8 +127,15 @@ export function validatePointerActivationReceipts(
       })
     )
       throw new Error(`Incomplete pointer activation evidence for ${key}`)
-    seen.add(key)
+    histories.set(key, activation[1].writes)
   }
-  if (seen.size !== expected.size) throw new Error('Missing pointer receipt')
+  if (histories.size !== expected.size) throw new Error('Missing pointer receipt')
+  let previous = []
+  for (const key of expected) {
+    const writes = histories.get(key)
+    if (!isDeepStrictEqual(writes.slice(0, previous.length), previous))
+      throw new Error(`Inconsistent pointer input history for ${key}`)
+    previous = writes
+  }
   return receipts
 }

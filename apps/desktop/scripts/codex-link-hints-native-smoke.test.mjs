@@ -211,6 +211,34 @@ for (const [name, identity] of [
   })
 }
 
+for (const change of ['truncate', 'replace', 'reorder', 'redirect']) {
+  test(`rejects a pointer history change across presentations: ${change}`, () => {
+    const receipts = pointerMatrix()
+    const history = ['first', 'second', 'third'].map((data) => ({
+      id: receipts[0].terminalId,
+      data,
+    }))
+    for (const [index, receipt] of receipts.entries()) {
+      for (const activation of receipt.activations) {
+        activation.writesBefore = history.slice(0, index)
+        activation.writes = structuredClone(activation.writesBefore)
+      }
+    }
+    receipts.reverse()
+    validatePointerActivationReceipts(receipts)
+    const writes = structuredClone(history)
+    if (change === 'truncate') writes.length = 1
+    if (change === 'replace') writes[0].data = 'other input'
+    if (change === 'reorder') writes.reverse()
+    if (change === 'redirect') writes[0].id = 'another-terminal'
+    for (const activation of receipts[0].activations) {
+      activation.writesBefore = writes
+      activation.writes = structuredClone(writes)
+    }
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
+
 test('accepts empty pointer histories in unordered reports', () => {
   const receipts = pointerMatrix().reverse()
   for (const receipt of receipts) {
