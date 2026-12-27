@@ -22,6 +22,28 @@ function roundTrip(markdown: string): string {
 }
 
 describe('task item continuations', () => {
+  it('keeps a plain paragraph separate from a following task', () => {
+    const source = '- plain\n- [ ] task\n\n  second'
+    const saved = roundTrip(source)
+    expect(saved).toContain('- plain\n\n- [ ] task')
+    const doc = editor!.state.doc
+    expect(doc.childCount).toBe(2)
+    expect(doc.firstChild?.textContent).toBe('plain')
+    const task = doc.lastChild?.firstChild
+    expect(task?.childCount).toBe(2)
+    expect(task?.firstChild?.textContent).toBe('task')
+    expect(task?.lastChild?.textContent).toBe('second')
+  })
+
+  it('keeps a nested continuation in its task paragraph', () => {
+    const source = '- parent\n  - [ ] task\n    continuation'
+    const saved = roundTrip(source)
+    expect(saved).toContain('- [ ] task continuation')
+    const task = editor!.state.doc.firstChild!.firstChild!.lastChild!.firstChild!
+    expect(task.childCount).toBe(1)
+    expect(task.firstChild?.textContent).toBe('task continuation')
+  })
+
   it('keeps an unblanked continuation in its paragraph', () => {
     const source = '- [ ] t1\n  cont'
     expect(roundTrip(source)).toBe('- [ ] t1 cont')
