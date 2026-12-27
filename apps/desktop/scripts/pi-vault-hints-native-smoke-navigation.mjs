@@ -79,10 +79,8 @@ const adapter = {
       probe.stateDirectory === physical.stateDirectory.replace('/pty-state-1', '/probe-state-1'),
     )
   },
-  validPresentation: (presentation, main, path) =>
-    presentation.provider === 'pi' &&
-    presentation.caller === path &&
-    main.leaseId === `presentation-${main.epoch}`,
+  validPresentation: (presentation, path) =>
+    presentation.provider === 'pi' && presentation.caller === path,
   validWrite: (write, replay) =>
     write.leaseId === replay.leaseId && write.attachmentEpoch === replay.attachmentEpoch,
   identity: (owner) => ({ pi: owner.pi }),

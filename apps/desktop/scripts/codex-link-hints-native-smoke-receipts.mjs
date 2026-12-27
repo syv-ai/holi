@@ -333,6 +333,12 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
   ]
   const firstOwners =
     evidence.cancelled === true ? evidence.owners : receipts[0]?.stages?.[0]?.owners
+  const validBinding = (binding) =>
+    Number.isSafeInteger(binding.epoch) &&
+    binding.epoch > 0 &&
+    binding.leaseId === `presentation-${binding.epoch}` &&
+    Number.isSafeInteger(binding.attachmentEpoch) &&
+    binding.attachmentEpoch > 0
   const validOwner = (owner, index) => {
     const physical = owner?.physicalIds?.[0]
     const native = owner?.native
@@ -432,15 +438,14 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
         ['remote', 'sessionId', 'terminalId'].some(
           (field) => presentation[field] !== owner[field] || main[field] !== owner[field],
         ) ||
-        (adapter?.validPresentation &&
-          !adapter.validPresentation(presentation, main, receipt.path)) ||
+        (adapter?.validPresentation && !adapter.validPresentation(presentation, receipt.path)) ||
         presentation.path !== receipt.path ||
         presentation.theme !== receipt.theme ||
         presentation.account !== 'isolated-native-fixture' ||
         presentation.visible !== true ||
         main.live !== true ||
         !Number.isSafeInteger(presentation.epoch) ||
-        !Number.isSafeInteger(main.epoch) ||
+        !validBinding(main) ||
         (epochAdvanced
           ? presentation.epoch <= previousEpoch || main.epoch <= previousMainEpoch
           : presentation.epoch < previousEpoch || main.epoch < previousMainEpoch) ||
@@ -464,11 +469,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
                 replay.sessionId === owner.sessionId &&
                 replay.terminalId === owner.terminalId,
             ) ||
-            !Number.isSafeInteger(replay.epoch) ||
-            replay.epoch <= 0 ||
-            replay.leaseId !== `presentation-${replay.epoch}` ||
-            !Number.isSafeInteger(replay.attachmentEpoch) ||
-            replay.attachmentEpoch <= 0 ||
+            !validBinding(replay) ||
             !Number.isSafeInteger(replay.outputBytes) ||
             replay.outputBytes < 0 ||
             (replay.focusMode !== null && replay.focusMode !== '[?1004h') ||
@@ -748,15 +749,14 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
           ['remote', 'sessionId', 'terminalId'].some(
             (key) => presentation[key] !== owner[key] || main[key] !== owner[key],
           ) ||
-          (adapter?.validPresentation &&
-            !adapter.validPresentation(presentation, main, 'surface')) ||
+          (adapter?.validPresentation && !adapter.validPresentation(presentation, 'surface')) ||
           presentation.path !== 'surface' ||
           presentation.theme !== 'light' ||
           presentation.account !== 'isolated-native-fixture' ||
           presentation.visible !== true ||
           !Number.isSafeInteger(presentation.epoch) ||
           presentation.epoch <= (prior?.presentation.epoch ?? 0) ||
-          !Number.isSafeInteger(main.epoch) ||
+          !validBinding(main) ||
           main.epoch <= (prior?.mainPresentation.epoch ?? 0) ||
           (terminalByEpoch.has(main.epoch) &&
             terminalByEpoch.get(main.epoch) !== main.terminalId) ||
