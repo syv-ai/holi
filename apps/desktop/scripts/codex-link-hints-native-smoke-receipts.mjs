@@ -42,9 +42,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       Array.isArray(writes) &&
       writes.every(
         (write) =>
-          typeof write?.id === 'string' &&
-          isNonemptyString(write.id) &&
-          typeof write.data === 'string',
+          validFixtureTerminalId(write?.id) &&
+          typeof write.data === 'string' &&
+          write.data.length <= 65536,
       )
     const validStage = (stage, ordinal, requestCount, closed, completed) =>
       stage?.stream?.ordinal === ordinal &&

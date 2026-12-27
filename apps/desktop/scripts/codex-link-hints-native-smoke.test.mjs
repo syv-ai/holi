@@ -685,6 +685,24 @@ for (const field of ['writes', 'opened']) {
   }
 }
 
+test('bounds historical Codex interruption writes in UTF-16 code units', () => {
+  const receipts = interruptionMatrix()
+  const limit = '🦊'.repeat(32768)
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery]) stage.writes[0].data = limit
+  assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery]) stage.writes[0].data = limit + 'x'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
+
+test('rejects a non-fixture terminal throughout Codex interruption write history', () => {
+  const receipts = interruptionMatrix()
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery]) stage.writes[0].id = 'not-a-terminal'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
+
 test('accepts complete active-response interruption and recovery matrix', () => {
   const receipts = interruptionMatrix().reverse()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
