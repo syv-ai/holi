@@ -143,6 +143,20 @@ const adapter = {
   },
   validPresentation: (presentation, path) =>
     presentation.provider === 'pi' && presentation.caller === path,
+  validAdmissionWrite(write) {
+    if (
+      Object.hasOwn(write, 'attachmentEpoch') &&
+      (!Number.isSafeInteger(write.attachmentEpoch) || write.attachmentEpoch <= 0)
+    )
+      return false
+    if (!Object.hasOwn(write, 'leaseId')) return true
+    if (typeof write.leaseId !== 'string') return false
+    const epoch = Number(/^presentation-([1-9][0-9]*)$/.exec(write.leaseId)?.[1])
+    return (
+      Number.isSafeInteger(epoch) &&
+      (!Object.hasOwn(write, 'presentationEpoch') || write.presentationEpoch === epoch)
+    )
+  },
   validWrite: (write, replay) =>
     write.leaseId === replay.leaseId && write.attachmentEpoch === replay.attachmentEpoch,
   identity: (owner) => ({ pi: owner.pi }),
