@@ -168,6 +168,33 @@ const approved = async (): Promise<void> => {
   await holis.approve(vault(), 'proposal', p!.fingerprint!)
 }
 
+it('keeps command reports from a one-file Holi after it becomes a folder', async () => {
+  const oldPath = '.holi/holis/proposal.yaml'
+  const newPath = '.holi/holis/proposal/holi.yaml'
+  await mkdir(join(root, '.holi/holis'), { recursive: true })
+  const oneFile = `${PROPOSAL}instructions: Do the work.\n`
+  await writeFile(join(root, oldPath), oneFile)
+  await holis.approve(vault(), oldPath, (await holis.list(vault()))[0]!.fingerprint!)
+  await holis.send(vault(), oldPath, 'kunder/a.md')
+  await rm(join(root, oldPath))
+  await writeHoli({ yaml: oneFile, soul: SOUL })
+  const folderEntry = (await holis.list(vault())).find((entry) => entry.path === newPath)!
+  expect(folderEntry).toMatchObject({ status: 'new', runs: [{ jobId: 'job1' }] })
+  await holis.approve(vault(), newPath, folderEntry.fingerprint!)
+  await holis.send(vault(), newPath, 'kunder/b.md')
+  expect((await holis.list(vault())).find((entry) => entry.path === newPath)?.runs).toEqual([
+    expect.objectContaining({ jobId: 'job2' }),
+    expect.objectContaining({ jobId: 'job1' }),
+  ])
+  await expect(
+    holis.report(vault(), newPath, 'job1', 'Finished', true, launched[0]!.reportToken),
+  ).resolves.toMatchObject({
+    jobId: 'job1',
+    report: { text: 'Finished', needsYou: true },
+  })
+  expect(asked).toHaveLength(1)
+})
+
 it('marks every definition sharing an id invalid and refuses its path and id', async () => {
   await writeHoli({ yaml: PROPOSAL, soul: SOUL })
   await writeFile(join(root, '.holi/holis/proposal.yaml'), PROPOSAL)
