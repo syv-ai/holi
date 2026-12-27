@@ -405,6 +405,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       const presentation = stage?.presentation
       const main = stage?.mainPresentation
       const epochAdvanced = index < 3
+      const consumedByAttachment = new Map()
       if (
         stage?.stage !== names[index] ||
         !Array.isArray(stage.owners) ||
@@ -467,17 +468,19 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
         ) ||
         !sameJson(stage.writes.slice(0, admissionWrites.length), admissionWrites) ||
         !stage.writes.slice(admissionWrites.length).every((write, index, writes) => {
-          const replay = stage.protocolReplays[write.protocol?.replay]
-          const query = replay?.queries?.[write.protocol?.queryIndex]
+          if (!Number.isSafeInteger(write.protocol?.replay) || write.protocol.replay < 0)
+            return false
+          const replay = stage.protocolReplays[write.protocol.replay]
+          if (!replay) return false
+          const attachment = replay.epoch + ':' + replay.attachmentEpoch
+          const consumed = consumedByAttachment.get(attachment) ?? new Set()
+          const query = replay.queries[write.protocol.queryIndex]
           const writeOwner = firstOwners.find((owner) => owner.sessionId === write.sessionId)
-          return (
-            replay &&
+          const valid =
             writeOwner &&
             write.applied === true &&
             Number.isSafeInteger(write.presentationEpoch) &&
             write.presentationEpoch > 0 &&
-            Number.isSafeInteger(write.protocol.replay) &&
-            write.protocol.replay >= 0 &&
             (index === 0 || write.protocol.replay > writes[index - 1].protocol.replay) &&
             write.id === writeOwner.terminalId &&
             write.remote === writeOwner.remote &&
@@ -494,24 +497,21 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
             (write.protocol.kind === 'focus-out'
               ? write.data === '\x1b[O' &&
                 replay.focusMode === '\x1b[?1004h' &&
-                write.protocol.queryIndex === null
+                write.protocol.queryIndex === null &&
+                !consumed.has(null)
               : write.protocol.kind === 'cursor-position' &&
                 Number.isSafeInteger(write.protocol.queryIndex) &&
                 write.protocol.queryIndex >= 0 &&
                 query?.query === '\x1b[6n' &&
                 /^\x1b\[[1-9]\d*;[1-9]\d*R$/.test(query.reply) &&
-                query.reply === write.data)
-          )
+                replay.queries.findIndex(
+                  (entry, i) => entry.reply === write.data && !consumed.has(i),
+                ) === write.protocol.queryIndex)
+          if (!valid) return false
+          consumed.add(write.protocol.queryIndex)
+          consumedByAttachment.set(attachment, consumed)
+          return true
         }) ||
-        new Set(
-          stage.writes
-            .slice(admissionWrites.length)
-            .map(
-              (write) =>
-                `${stage.protocolReplays[write.protocol?.replay]?.epoch}:${stage.protocolReplays[write.protocol?.replay]?.attachmentEpoch}:${write.protocol?.kind}:${write.protocol?.queryIndex}`,
-            ),
-        ).size !==
-          stage.writes.length - admissionWrites.length ||
         !stage.navigationWrites.every((write) =>
           seen.size === 0 && index === 0
             ? write.presentationEpoch <= main.epoch
