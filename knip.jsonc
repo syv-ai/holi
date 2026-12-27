@@ -100,6 +100,7 @@
         "scripts/shell-simulator.mjs!",
         "scripts/build-libgit2-ios.mjs!",
         "scripts/archive-ios.mjs!",
+        "scripts/export-ipa-ios.mjs!",
         "app/device-auth.ts!",
         "app/github-repositories.ts!",
         "app/github-http.native.ts!",
