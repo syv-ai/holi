@@ -1,21 +1,25 @@
-import { memo, type CSSProperties } from 'react'
+import { memo, useState, type CSSProperties } from 'react'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { SuggestionField } from '@/composites/suggestion-field'
 import { localDate } from '@holi/shared'
 import { WEEK_STARTS_ON, clockLabel, type TimeFormat } from './calendar-format'
 import { useTimeFormat } from './calendar-settings'
 
 const pad = (n: number): string => String(n).padStart(2, '0')
+
+const parseTime = (input: string): string | null => {
+  const match = input.trim().match(/^(\d{1,2})[:.](\d{2})(?:\s*([ap])\.?m\.?)?$/i)
+  if (!match) return null
+  let hour = Number(match[1])
+  const minute = Number(match[2])
+  const meridiem = match[3]?.toLowerCase()
+  if (minute > 59 || hour > (meridiem ? 12 : 23) || (meridiem && hour < 1)) return null
+  if (meridiem) hour = (hour % 12) + (meridiem === 'p' ? 12 : 0)
+  return `${pad(hour)}:${pad(minute)}`
+}
 
 const TIME_STEPS = Array.from(
   { length: 96 },
@@ -55,22 +59,25 @@ export const TimeSelect = memo(function TimeSelect({
         a.value.localeCompare(b.value),
       )
   return (
-    <Select
-      value={value}
-      onValueChange={(next: string) => next && onChange(next)}
-      disabled={disabled}
-    >
-      <SelectTrigger id={id} className="w-full">
-        <SelectValue>{value ? clockLabel(value, clock) : null}</SelectValue>
-      </SelectTrigger>
-      <SelectContent position="popper">
+    <>
+      <Input
+        id={id}
+        type="text"
+        inputMode="text"
+        value={clockLabel(value, clock)}
+        list={`${id ?? 'event-time'}-presets`}
+        disabled={disabled}
+        onChange={(event) => {
+          const parsed = parseTime(event.target.value)
+          if (parsed) onChange(parsed)
+        }}
+      />
+      <datalist id={`${id ?? 'event-time'}-presets`}>
         {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
+          <option key={option.value} value={option.label} />
         ))}
-      </SelectContent>
-    </Select>
+      </datalist>
+    </>
   )
 })
 
@@ -88,8 +95,9 @@ export function DateField({
   from?: Date
 }) {
   const selected = new Date(`${value}T00:00:00`)
+  const [open, setOpen] = useState(false)
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           id={id}
@@ -108,7 +116,12 @@ export function DateField({
           defaultMonth={selected}
           weekStartsOn={WEEK_STARTS_ON}
           disabled={from === undefined ? undefined : { before: from }}
-          onSelect={(date: Date | undefined) => date && onSelect(localDate(date))}
+          onSelect={(date: Date | undefined) => {
+            if (date) {
+              onSelect(localDate(date))
+              setOpen(false)
+            }
+          }}
         />
       </PopoverContent>
     </Popover>

@@ -666,6 +666,20 @@ describe('composer writes', () => {
     expect((await subject.threads({})).threads[0]!.hasDraft).toBe(false)
   })
 
+  it('reports a successful send when the local cache cannot be patched', async () => {
+    const { data: subject, calls } = composer()
+    vi.spyOn(cache, 'patchThread').mockImplementation(() => {
+      throw new Error('cache unavailable')
+    })
+
+    await expect(subject.sendMail({ mail: MAIL, draftId: 'd-1', threadId: 't1' })).resolves.toEqual(
+      {
+        id: 'x-1',
+      },
+    )
+    expect(calls.some((call) => call.url.endsWith('/drafts/send'))).toBe(true)
+  })
+
   it('discarding clears it too', async () => {
     const { data: subject } = composer()
     await subject.saveDraft({ mail: MAIL, threadId: 't1' })

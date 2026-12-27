@@ -80,9 +80,10 @@ export function useMail(account: string | null, visible = true) {
       mailbox:
         folder === 'sent'
           ? ('sent' as const)
-          : folder === 'starred'
+          : folder === 'starred' || (folder === 'drafts' && searching)
             ? ('all' as const)
             : ('inbox' as const),
+      ...(folder === 'drafts' ? { query: [submitted, 'in:drafts'].filter(Boolean).join(' ') } : {}),
       unread: unreadOnly && folder !== 'sent' ? true : undefined,
       starred: folder === 'starred' ? true : undefined,
     }),

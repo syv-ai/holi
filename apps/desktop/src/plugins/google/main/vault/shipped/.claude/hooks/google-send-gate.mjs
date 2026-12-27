@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// holi-revision: 34
+// holi-revision: 35
 
 let report = null
 
@@ -440,7 +440,16 @@ function reasonInStage(tokens, held, command) {
   }
   const first = tokens[at]
   if (first === undefined) return null
-  if (ONLY_READS_ITS_WORDS.has(first.slice(first.lastIndexOf('/') + 1))) return null
+  const executable = first.slice(first.lastIndexOf('/') + 1)
+  if (/^(?:bash|sh|dash|zsh)$/i.test(executable)) {
+    const args = tokens.slice(at + 1)
+    const script = args.some((word) => /^-(?:[^-]*c|c)/.test(word))
+      ? undefined
+      : args.find((word) => !word.startsWith('-') && !ASSIGNMENT.test(word))
+    if (script !== undefined && script !== '-')
+      return 'This command executes a shell script whose contents are not inspected. Holi cannot tell whether it sends something; check the script before allowing.'
+  }
+  if (ONLY_READS_ITS_WORDS.has(executable)) return null
   const runs = (word, i) =>
     HOLI_WORD.test(word) || (EXPANDS.test(word) && (i === at || RUNNERS.has(first)))
   for (let i = at; i < tokens.length; i++) {
