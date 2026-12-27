@@ -130,6 +130,28 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
     assert.equal(validateNativeTuiEvidenceSequence(captures, replay).valid, valid)
   }
 
+  const consent = [
+    ['select-native-workspace-consent', [27, 91, 66]],
+    ['confirm-native-workspace-consent', [13]],
+    ['select-native-api-key-consent', [27, 91, 65]],
+    ['confirm-native-api-key-consent', [13]],
+  ].map(([action, bytes]) => ({ action, bytes, outputOffset: 0, delivery: 'delivered' }))
+  const [workspace, confirm, key, approve] = consent
+  const ready = { ...workspace, action: 'terminal-readiness', bytes: [27, 91, 73] }
+  for (const [inputs, valid] of [
+    [[workspace, confirm, ready, key, approve, ...fixture.inputs], true],
+    [[workspace, confirm, { ...key, bytes: workspace.bytes }, approve, ...fixture.inputs], false],
+    [[workspace, { ...confirm, bytes: [10] }, key, approve, ...fixture.inputs], false],
+    [[...consent.slice(0, -1), ...fixture.inputs], false],
+    [[key, approve, workspace, confirm, ...fixture.inputs], false],
+    [[...consent, ...consent, ...fixture.inputs], false],
+    [[...fixture.inputs, ...consent.map((input) => ({ ...input, outputOffset: 10 }))], false],
+  ]) {
+    const replay = { ...fixture, inputs }
+    assert.equal(admit(captures[0], replay).admitted, valid)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, replay).valid, valid)
+  }
+
   const surrounded = structuredClone(fixture)
   surrounded.inputs.unshift({
     ...fixture.inputs[0],
