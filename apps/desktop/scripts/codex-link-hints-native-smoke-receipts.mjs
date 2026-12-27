@@ -698,7 +698,9 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       !Array.isArray(recovery.rendererDeliveries) ||
       recovery.rendererDeliveries.length === 0 ||
       recovery.rendererDeliveries.some(
-        (observation) =>
+        (observation, index, observations) =>
+          !observation ||
+          (index > 0 && observation.order <= observations[index - 1].order) ||
           !recovery.deliveries.some(
             (delivery) =>
               delivery.order === observation.order && delivery.bytes === observation.bytes,
