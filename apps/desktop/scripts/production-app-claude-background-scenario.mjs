@@ -42,7 +42,6 @@ export async function runProductionClaudeBackgroundScenario(options) {
     policyExecutable,
     evidence,
     signal,
-    root,
     run,
     result,
     desktop,
@@ -219,14 +218,30 @@ export async function runProductionClaudeBackgroundScenario(options) {
     }))
     result.background.generations = native.processBinding.ownedGenerations()
     const worker = owned.find(({ pid }) => pid === listed.match.pid)
+    assert.equal(owned.filter((row) => row.role === 'supervisor').length, 1)
     const supervisor = owned.find(({ role }) => role === 'supervisor')
     const spares = owned.filter(
       ({ pid, role }) => role === 'spare' && pid !== worker?.pid && pid !== worker?.ppid,
     )
     assert(worker, 'Native Claude listing worker lacks process ownership proof')
     jobWorkerPids.add(worker.pid)
+    assert(
+      owned.some(
+        (host) =>
+          host.pid === worker.ppid &&
+          host.ppid === supervisor.pid &&
+          host.args[0] === '--bg-pty-host',
+      ),
+    )
     assert(supervisor, 'Native Claude supervisor lacks process ownership proof')
-    assert(spares.length > 0, 'Native Claude spare lacks process ownership proof')
+    assert(
+      spares.some(
+        (row) =>
+          row.args[0] === '--bg-spare' &&
+          spares.some((host) => host.pid === row.ppid && host.ppid === supervisor.pid),
+      ),
+      'Native Claude spare lacks process ownership proof',
+    )
     result.background.processRoles = { worker, supervisor, spares }
     const request = await wait('retained Claude job entry', async () => {
       const rows = await sessions()

@@ -170,6 +170,7 @@ export async function prepareProductionClaude({
     executable: staged.executable,
     profile: profile.profile,
     config,
+    ...(completion?.background ? { supervisorHome: join(stageRoot, 'home') } : {}),
   })
   signal?.throwIfAborted()
   const transport = await prepareProductionModelTransport({
@@ -218,7 +219,7 @@ export async function prepareProductionClaude({
     },
     async close({ ptySession } = {}) {
       if (process.platform === 'linux') {
-        await processBinding.drainBackground()
+        if (completion?.background) await processBinding.drainBackground()
         const native = await processBinding.list({ binding: false })
         const pty = ptySession === undefined ? [] : await listPtySession(ptySession)
         if (native.length || pty.length)

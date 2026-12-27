@@ -95,7 +95,13 @@ function claudeProcessRole(row) {
   return 'other'
 }
 
-export async function prepareClaudeProcessBinding({ root, executable, profile, config }) {
+export async function prepareClaudeProcessBinding({
+  root,
+  executable,
+  profile,
+  config,
+  supervisorHome,
+}) {
   if (process.platform !== 'linux') throw new Error('Claude process binding requires Linux')
   const ownedRoot = await realpath(root)
   const ownedExecutable = await realpath(executable)
@@ -107,7 +113,7 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
   if (!expectedConfig.startsWith(`${ownedProfile}/agent-config/`))
     throw new Error('Claude expected config escaped its owned production profile')
   const generations = new Map()
-  const awaitNetworkNamespace = await readlink('/proc/self/ns/net')
+  const networkNamespace = await readlink('/proc/self/ns/net')
   const generationKey = ({ pid, startTicks }) => `${pid}:${startTicks}`
   const observe = (binding) =>
     listNativeProcesses(
@@ -144,8 +150,6 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
     )
     if (candidates.length !== 1) throw new Error('Claude process identity is ambiguous')
     const candidate = candidates[0]
-    const known = generations.get(generationKey(candidate))
-    if (known && sameIdentity(known, candidate)) return { ...known }
     if (candidate.networkNamespace !== (await readlink('/proc/self/ns/net')))
       throw new Error('Claude process is outside its admitted network namespace')
     const config = candidate.CLAUDE_CONFIG_DIR
@@ -169,23 +173,50 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
     signal?.throwIfAborted()
     const rows = await observe(true)
     signal?.throwIfAborted()
-    const owned = rows.filter(
+    const scoped = rows.filter(
       (row) =>
         row.CLAUDE_CONFIG_DIR === expectedConfig &&
         row.executable === ownedExecutable &&
-        (row.cwd?.startsWith(`${ownedRoot}/`) ||
-          (row.cwd === '/' && ['supervisor', 'spare'].includes(claudeProcessRole(row)))) &&
-        row.networkNamespace === awaitNetworkNamespace,
+        row.networkNamespace === networkNamespace,
     )
+    const owned = scoped.filter(
+      (row) =>
+        row.cwd.startsWith(ownedRoot + '/') ||
+        (supervisorHome &&
+          row.cwd === supervisorHome &&
+          row.args[0] === 'daemon' &&
+          row.args[1] === 'run') ||
+        generations.has(generationKey(row)),
+    )
+    for (const supervisor of owned.filter((row) => claudeProcessRole(row) === 'supervisor')) {
+      for (const host of scoped.filter(
+        (row) =>
+          row.ppid === supervisor.pid &&
+          row.args[0] === '--bg-pty-host' &&
+          row.args.includes(ownedExecutable),
+      )) {
+        owned.push(host)
+        owned.push(
+          ...scoped.filter(
+            (row) =>
+              row.ppid === host.pid &&
+              row.args[0] === '--bg-spare' &&
+              host.args.includes(row.args[1]),
+          ),
+        )
+      }
+    }
     for (const row of owned) generations.set(generationKey(row), { ...row })
-    return owned.map((row) => ({
-      pid: row.pid,
-      ppid: row.ppid,
-      startTicks: row.startTicks,
-      args: row.args ?? [],
-      cwd: row.cwd,
-      role: claudeProcessRole(row),
-    }))
+    return scoped
+      .filter((row) => generations.has(generationKey(row)))
+      .map((row) => ({
+        pid: row.pid,
+        ppid: row.ppid,
+        startTicks: row.startTicks,
+        args: row.args ?? [],
+        cwd: row.cwd,
+        role: claudeProcessRole(row),
+      }))
   }
   const drainBackground = async () => {
     const deadline = Date.now() + 5000
@@ -199,7 +230,7 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
           current.CLAUDE_CONFIG_DIR !== expectedConfig ||
           current.executable !== ownedExecutable ||
           current.cwd !== row.cwd ||
-          current.networkNamespace !== awaitNetworkNamespace
+          current.networkNamespace !== networkNamespace
         )
           continue
         try {
