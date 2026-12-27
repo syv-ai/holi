@@ -70,7 +70,7 @@ export function validatePointerActivationReceipts(
           item.target.y < item.bounds.top ||
           item.target.y >= item.bounds.bottom ||
           typeof item.target.token !== 'string' ||
-          !item.target.token ||
+          /^(?:\d+:){5}([\s\S]*)$/.exec(item.target.token)?.[1] !== url ||
           Math.abs(item.x - item.target.x) > 1 ||
           Math.abs(item.y - item.target.y) > 1 ||
           !Array.isArray(item.observations) ||
