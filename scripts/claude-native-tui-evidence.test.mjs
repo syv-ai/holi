@@ -64,6 +64,38 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
   assert.equal(admit(captures[0], fixture).admitted, true)
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
 
+  const [first, second, resumed] = captures
+  const type = {
+    action: 'type-native-resume',
+    delivery: 'delivered',
+    outputOffset: second.bytes,
+    bytes: [...Buffer.from('/resume ' + first.sessionId)],
+  }
+  const submit = {
+    ...type,
+    action: 'submit-native-resume',
+    bytes: [13],
+    outputOffset: resumed.bytes,
+  }
+  for (const [writes, valid] of [
+    [[type, submit], true],
+    [[type, { ...submit, outputOffset: second.bytes }], true],
+    [[{ ...type, bytes: [...Buffer.from('/resume ' + second.sessionId)] }, submit], false],
+    [[type, { ...submit, bytes: [10] }], false],
+    [[type], false],
+    [[submit], false],
+    [[{ ...submit, outputOffset: second.bytes }, type], false],
+    [[type, type, submit], false],
+    [[type, submit, submit], false],
+    [[type, { ...type, action: 'terminal-readiness' }, submit], false],
+    [[{ ...type, outputOffset: second.bytes - 1 }, submit], false],
+    [[type, { ...submit, outputOffset: resumed.bytes + 1 }], false],
+  ]) {
+    const replay = { ...fixture, inputs: [...fixture.inputs, ...writes] }
+    assert.equal(admit(first, replay).admitted, valid)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, replay).valid, valid)
+  }
+
   const surrounded = structuredClone(fixture)
   surrounded.inputs.unshift({
     ...fixture.inputs[0],

@@ -201,6 +201,9 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
   if (!Object.hasOwn(fixture, 'inputs')) return true
   const { inputs, output } = fixture
   if (!Array.isArray(inputs)) return false
+  const [first, second, resumed] = fixture.ownership.checkpoints
+  let resumeTyped = false
+  let resumeSubmitted = false
   let previousOffset = 0
   let index = 0
   for (const input of inputs) {
@@ -218,6 +221,29 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
     for (const byte of input.bytes)
       if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false
     previousOffset = input.outputOffset
+    if (input.action === 'type-native-resume') {
+      if (
+        resumeTyped ||
+        index !== requiredInputs.length ||
+        input.outputOffset < second.outputEpoch ||
+        !isDeepStrictEqual(input.bytes, [...Buffer.from('/resume ' + first.sessionId)])
+      )
+        return false
+      resumeTyped = true
+      continue
+    }
+    if (input.action === 'submit-native-resume') {
+      if (
+        !resumeTyped ||
+        resumeSubmitted ||
+        input.outputOffset > resumed.outputEpoch ||
+        !isDeepStrictEqual(input.bytes, [13])
+      )
+        return false
+      resumeSubmitted = true
+      continue
+    }
+    if (resumeTyped && !resumeSubmitted) return false
     if (!requiredInputs.some(({ action }) => action === input.action)) {
       if (index && index < requiredInputs.length) return false
       continue
@@ -238,7 +264,7 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
     if (input.action === 'submit-recovery-prompt' && input.outputOffset > recovery.outputOffset)
       return false
   }
-  return index === requiredInputs.length
+  return index === requiredInputs.length && resumeTyped === resumeSubmitted
 }
 
 function validFixture(fixture) {
