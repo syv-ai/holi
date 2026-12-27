@@ -1371,7 +1371,7 @@ describe('sync while a session waits or runs long', () => {
     await t.pass(CAP)
     expect(t.coordinator.working).toEqual(new Set())
     expect(t.resumes()).toBe(1)
-    expect(t.ended).toEqual(['a'])
+    expect(t.ended).toEqual([])
   })
 
   it('does not release a session it saw at work over one failed reading', async () => {

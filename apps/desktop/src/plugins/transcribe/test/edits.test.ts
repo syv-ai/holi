@@ -74,7 +74,10 @@ async function rig(opts: Parameters<typeof engineRig>[0] = {}) {
   const sentTo = (session: string) =>
     engine.agent.message.mock.calls.filter(([s]) => s === session).map(([, text]) => text)
   const scribe = engine.meetings.scribe
-  const idle = () => scribe.hearSessions([{ id: SCRIBE, state: 'idle' }])
+  const idle = () => {
+    engine.agent.setRunState('idle')
+    scribe.hearSessions([{ id: SCRIBE, state: 'idle' }])
+  }
   const card = async (over: Record<string, unknown> = {}) =>
     (
       await ui('meeting.task.create', {
@@ -224,7 +227,9 @@ describe('a group a person edits', () => {
     const r = await rig()
     await r.say(0)
     await r.ui('meeting.stop', { meetingId: r.meetingId })
+    r.agent.runStatus.mockResolvedValue({ kind: 'gone' })
     r.scribe.hearSessions([])
+    await vi.advanceTimersByTimeAsync(0)
     await until(() => r.meeting.phase === 'done')
     await r.ui('meeting.group.edit', {
       meetingId: r.meetingId,
@@ -632,7 +637,9 @@ describe('renaming and deleting a meeting', () => {
       code: 'CONFLICT',
     })
     await r.ui('meeting.stop', { meetingId: r.meetingId })
+    r.agent.runStatus.mockResolvedValue({ kind: 'gone' })
     r.scribe.hearSessions([])
+    await vi.advanceTimersByTimeAsync(0)
     await until(() => r.meeting.phase === 'done')
     const folder = r.meeting.folder
     await r.ui('meeting.delete', { meetingId: r.meetingId })

@@ -37,6 +37,11 @@ its per-vault directory, what it seeds. **Its core is enough to run it in a tab*
 | `jobs`       | a prompt run unwatched, sandboxed: in a scratch folder, or the vault's folders   | tools-disabled print jobs  | `codex exec --json`      | no                   |
 | `fenced`     | a session in its terminal fenced to a scratch folder, its writes copied back     | no (`background` serves)   | its TUI, sandboxed       | its TUI, unsandboxed |
 
+**Checking one run.** The UI-only `agent.runStatus` capability answers live with a session,
+gone or unknown. A failed refresh does not turn the last displayed list into
+proof that a run ended. Releasing sync at its safety cap is not a turn end.
+See [ADR 0099](../adr/0099-run-status-before-acting.md).
+
 **Two kinds of session, one list.** A background provider's sessions are its supervisor's, keyed
 by its job id (the rest of this page). Any other provider's are **sessions Holi runs itself**
 (`host/pty-sessions.ts`): the CLI in a PTY in the clone, named by Holi's id (`p` and twelve hex

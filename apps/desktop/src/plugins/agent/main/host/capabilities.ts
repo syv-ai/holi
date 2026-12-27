@@ -859,9 +859,13 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       params: idParams,
       run: async (ctx, { id }) => {
         if (!live(ctx)) return { kind: 'unknown' as const }
-        if (JOB_ID.test(id) || deps.jobs.has(id) || deps.own.has(id) || piOwning(id) !== null)
-          return { kind: 'unknown' as const }
-        return deps.sessions.runStatus(id)
+        const session = [
+          ...deps.jobs.sessions(),
+          ...deps.own.sessions(),
+          ...(deps.pi?.sessions() ?? []),
+        ].find((item) => item.id === id)
+        if (session) return { kind: 'live' as const, session }
+        return JOB_ID.test(id) ? deps.sessions.runStatus(id) : { kind: 'gone' as const }
       },
     }),
 

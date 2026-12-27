@@ -6,10 +6,38 @@ import { A, B, rig, adapters, deferred } from './activation-fixture'
 import { describe, expect, it, vi } from 'vitest'
 
 describe('automation and Holi activation contexts', () => {
-  it('can distinguish a gone run through the UI-only status capability', async () => {
-    const { enter, call } = await rig(undefined, undefined, true)
+  it('holds repeated runs through unreadable listings until a fresh answer', async () => {
+    const { enter, call, machineCall, roots } = await rig(undefined, undefined, true, {
+      retainedContexts: true,
+    })
     await enter(A)
-    expect(await call(A, 'agent.runStatus', { id: 'missing-run' })).toEqual({ kind: 'gone' })
+    const saved = (await call(A, 'schedules.save', {
+      draft: { name: 'Digest', crons: ['0 * * * *'], prompt: 'Read.' },
+    })) as { path: string; fingerprint: string }
+    await call(A, 'schedules.enable', { schedule: saved.path, fingerprint: saved.fingerprint })
+    let launches = 0
+    let rows: unknown[] = []
+    adapters.run.mockImplementation(async (_bin, args) => {
+      if (args.includes('--bg')) {
+        launches++
+        rows = [{ kind: 'unexpected' }]
+        return 'backgrounded · abc12345 · Digest'
+      }
+      return JSON.stringify(rows)
+    })
+    const run = () => call(A, 'schedules.run', { schedule: saved.path })
+    const cli = () => machineCall(A, 'schedules', 'run', 'digest')
+    const first = await cli()
+    const second = await cli()
+    expect(first.body).toContain('abc12345')
+    expect(second.body).toMatch(/skipped/)
+    expect(await run()).toMatchObject({ outcome: 'skipped' })
+    rows = [{ kind: 'background', id: 'abc12345', cwd: roots[A], pid: process.pid, status: 'busy' }]
+    expect(await run()).toMatchObject({ outcome: 'skipped' })
+    expect(launches).toBe(1)
+    rows = []
+    expect(await run()).toMatchObject({ outcome: 'started' })
+    expect(launches).toBe(2)
   })
 
   it('does not authorize a public review fingerprint copied into either approval file', async () => {

@@ -102,10 +102,7 @@ export const transcribeMain: MainPlugin = {
       }),
     )
     await meetings.load()
-    void ctx
-      .call('agent.sessions', {})
-      .then((list) => meetings.scribe.hearSessions(list))
-      .catch(() => {})
+    meetings.scribe.hearSessions([])
     return async () => {
       ctx.emit(ctx.remote, 'stop-recording', null)
       await meetings.drain(DRAIN_MS)

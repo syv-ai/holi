@@ -164,6 +164,7 @@ it('a recorded chunk becomes Me and Them lines in a group the scribe writes, and
   expect(state.chunks).toEqual([
     expect.objectContaining({ n: 0, start: 0, duration: 8, state: 'done', tries: 1 }),
   ])
+  r.agent.setRunState('idle')
   r.meetings.scribe.hearSessions([{ id: SCRIBE, state: 'idle' }])
   await r.client.summarise(REMOTE, { meetingId })
   await until(async () => (await r.client.get(REMOTE, { meetingId })).scribeCursor === 1)

@@ -92,7 +92,8 @@ let holiLaunched: {
 }[]
 let live: SessionSummary[]
 let runStatusUnknown = false
-let runStatusOverride: ((id: string) => Promise<import('../main/scheduler').AgentRunStatus>) | null
+let runStatusOverride:
+  ((id: string) => Promise<import('../../../main/plugin-api').AgentRunStatus>) | null
 let stopped: string[]
 let watched: Set<string>
 let launchFails: string | null
@@ -143,7 +144,7 @@ function make(
       runStatus: async (id) => {
         if (runStatusOverride !== null) return runStatusOverride(id)
         if (runStatusUnknown) return { kind: 'unknown' as const }
-        const session = live.find((item) => item.id === id)
+        const session = deps.sessions.sessions().find((item) => item.id === id)
         return session === undefined
           ? { kind: 'gone' as const }
           : { kind: 'live' as const, session: { ...session, provider: selectedProvider } }
@@ -3167,7 +3168,7 @@ describe('deleting an automation that has a run', () => {
     ['cannot be asked', async () => Promise.reject(new Error('no agent'))],
   ])('finishes its check when the agent %s about an earlier run', async (_, runStatus) => {
     await scheduler.dispose()
-    scheduler = make({ runStatus })
+    scheduler = make({ runStatus }, { goneWaitMs: 20 })
     scheduler.attach(vault())
     live = []
     clock = minutesAfter(clock, 2)

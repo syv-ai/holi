@@ -58,7 +58,9 @@ export const automationsMain: MainPlugin = {
               }))) as Launched,
         sessions: () => live,
         runStatus: async (id) =>
-          (await ctx.call('agent.runStatus', { id })) as import('./scheduler').AgentRunStatus,
+          (await ctx.call('agent.runStatus', {
+            id,
+          })) as import('../../../main/plugin-api').AgentRunStatus,
         stopRuns: async (ids) => (await ctx.call('agent.stopRuns', { ids })) as EndedRuns,
         stop: async (id) => {
           if (ctx.activationSignal.aborted && !draining) await drainStarted

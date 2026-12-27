@@ -1009,7 +1009,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       const c = await ensureCurrent()
       if (!admittedFor(c, owner)) return []
       const read = await refresh()
-      return read ? ids.filter((id) => !running(id)) : []
+      return read || !provider.installed() ? ids.filter((id) => !running(id)) : []
     },
 
     async runStatus(id) {
@@ -1017,9 +1017,19 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       const c = await ensureCurrent()
       if (!admittedFor(c, owner)) return { kind: 'unknown' }
       const read = await refresh()
-      if (!read || !admittedFor(c, owner)) return { kind: 'unknown' }
+      if (!admittedFor(c, owner)) return { kind: 'unknown' }
+      if (!read)
+        return !provider.installed() && !running(id) && !coordinator.working.has(id)
+          ? { kind: 'gone' }
+          : { kind: 'unknown' }
       const row = inventory.rows.find((item) => item.id === id)
-      if (row === undefined || !bg.isLive(row)) return { kind: 'gone' }
+      if (row === undefined || !bg.isLive(row))
+        return inventory.pending.has(id) ||
+          coordinator.working.has(id) ||
+          inventory.unpublished.has(id) ||
+          inventory.acting.has(id)
+          ? { kind: 'unknown' }
+          : { kind: 'gone' }
       const session = bg.summarise(row, coordinator.working)
       return {
         kind: 'live',

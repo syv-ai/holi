@@ -103,10 +103,6 @@ export async function runMailLabelAgent({
       workSignal.throwIfAborted()
       const status = record(await until(ctx.call('agent.runStatus', { id: session }), workSignal))
       if (status.kind === 'gone') throw new Error('The mail agent disappeared before completing.')
-      if (status.kind === 'unknown') {
-        await delay(100, undefined, { signal: workSignal })
-        continue
-      }
       if (status.kind !== 'live') {
         await delay(100, undefined, { signal: workSignal })
         continue

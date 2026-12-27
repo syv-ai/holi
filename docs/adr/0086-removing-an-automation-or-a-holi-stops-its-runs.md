@@ -1,6 +1,6 @@
 # 0086: Removing an automation or a Holi stops its runs
 
-- Status: Proposed
+- Status: Proposed; partially superseded by [ADR 0099](0099-run-status-before-acting.md)
 - Date: 2026-12-25
 
 ## Context
