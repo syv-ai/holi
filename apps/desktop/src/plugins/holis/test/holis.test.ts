@@ -3095,6 +3095,13 @@ describe('a file a Holi cannot read', () => {
     expect(await statuses()).toEqual({ assistant: 'invalid', proposal: 'approved' })
     const assistant = (await holis.list(vault())).find((h) => h.id === 'assistant')!
     expect(assistant.error).toContain(`${OTHER}/SOUL.md`)
+    const fact = '- 2026-10-01 · Prices in DKK\n'
+    await writeFile(join(root, OTHER, 'MEMORY.md'), fact)
+    await expect(readFiles(root, OTHER)).resolves.toMatchObject({
+      memory: fact,
+      memoryHash: hashOf(fact),
+      soulIssue: { message: assistant.error, kind: 'too-large' },
+    })
     expect(assistant.unread).toEqual({ path: `${OTHER}/SOUL.md`, fix: 'text' })
     expect(assistant.error).not.toContain(root)
     await expect(holis.context(vault(), 'proposal')).resolves.toMatchObject({ id: 'proposal' })
@@ -3226,10 +3233,18 @@ describe('a file a Holi cannot read', () => {
       () => forget(root, dir, { find: 'x' }),
       () => recall(root, dir),
       () => search(root, dir, { query: 'x' }, today),
-      () => readFiles(root, dir),
       () => saveFile(root, dir, 'memory', 'short', hashOf('')),
     ]
     for (const call of refused) await expect(call()).rejects.toMatchObject(refusal)
+    await expect(readFiles(root, dir)).resolves.toMatchObject({
+      soul: SOUL,
+      memory: '',
+      memoryIssue: {
+        kind: refusal.kind,
+        path: refusal.path,
+        message: expect.stringContaining(refusal.path),
+      },
+    })
     await expect(recall(root, dir)).rejects.toMatchObject({
       message: expect.not.stringContaining(root),
       next: expect.any(String),
@@ -3703,7 +3718,11 @@ describe.skipIf(process.platform === 'win32')('a Holi file reached through a lin
     )
     const folder = linked(`${dir}/memory`)
     await expect(search(root, dir, { query: 'Kept' }, today)).rejects.toMatchObject(folder)
-    await expect(readFiles(root, dir)).rejects.toMatchObject(folder)
+    await expect(readFiles(root, dir)).resolves.toMatchObject({
+      topics: [],
+      topicsIssue: { kind: folder.kind, path: folder.path },
+      soul: SOUL,
+    })
     await expect(holis.send(vault(), 'proposal', 'kunder/a.md')).rejects.toMatchObject(folder)
     await expect(habit()).rejects.toMatchObject(folder)
     expect(launched).toEqual([])

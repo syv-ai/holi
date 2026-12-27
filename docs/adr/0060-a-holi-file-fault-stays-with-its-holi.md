@@ -131,8 +131,9 @@ only under `BAD_REQUEST`, so none follows these. In the message each path segmen
 percent-encoded, as file names shown to a run are
 ([ADR 0049](0049-holi-memory-reaches-a-run-as-notes.md)), so a file name cannot put a line break or
 a tag into it. `readText` and `readHead` throw it for a read and `writeText` for a write. Because it is
-already the refusal, the memory commands, `holis.files`, `holis.save`, a send and an automation's
-run pass it on as it is.
+already the refusal, the memory commands, `holis.save`, a send and an automation's run pass it
+on as it is. `holis.files` instead returns independent file-specific refusal details for the
+settings page, so one unreadable file does not hide the others.
 
 **The readers take the vault root and the vault-relative path**, and open the file once, read
 only, with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them. They then ask the open
@@ -147,7 +148,10 @@ Holi whose `holi.yaml` parses. When that read faults, the Holi's entry gets a fa
 error is the fault's message, and keeps the fault. The list shows status `invalid` and the message
 in `HoliSummary.error`. The calls that need a valid Holi (approve, send, run, context) throw the
 kept fault, so they name `SOUL.md` and not `holi.yaml`. A `holi.yaml` that does not parse keeps
-its own reason, and its soul is not read. Every other Holi lists and runs as before.
+its own reason, and its soul is not read. The settings page reads `SOUL.md` and `MEMORY.md`
+independently: a refusal names the affected file and its recovery step, while a readable file
+remains available to edit. A topics-directory refusal is shown on the memory page without
+blocking `MEMORY.md`. Every other Holi lists and runs as before.
 
 **`writeText` refuses text over `FILE_MAX`.** It refuses with kind `full` before it writes, so
 `remember --topic` and `revise` leave a topic note as it was when the new text would not fit.
@@ -234,9 +238,8 @@ Known limits:
 - The exclusive copy and the exclusive create were tried on macOS only. Node documents both flags
   for every platform it runs on.
 - `remember`, `revise`, `forget`, `recall` and `search` refuse a `MEMORY.md` or a topic note over
-  the limit and name it, and so do `holis.files` and `holis.save` for `SOUL.md` and `MEMORY.md`.
-  Only a person can shorten such a file, in the vault. The Holi's Soul and Memory tabs show that
-  the files could not be read, without the reason, since the renderer drops the refusal's text.
+  the limit and name it. `holis.save` also refuses an oversized soul or memory.
+  Settings names the file and shows how to repair it in the vault.
 - A topic note has no archive of its own: once it is full, `remember --topic` refuses with kind
   `full` and the fact has to go under another topic.
 - A `MEMORY.md` with a dated line that fits no archive refuses every `remember` that has to move

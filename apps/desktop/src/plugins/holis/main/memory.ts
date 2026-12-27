@@ -230,12 +230,17 @@ function assertWritable(topic: string | undefined): void {
   )
 }
 
+export type HoliFileIssue = Pick<HoliFileFault, 'path' | 'message' | 'kind'>
+
 export interface HoliFiles {
   soul: string
   soulHash: string
+  soulIssue?: HoliFileIssue
   memory: string
   memoryHash: string
+  memoryIssue?: HoliFileIssue
   topics: string[]
+  topicsIssue?: HoliFileIssue
 }
 
 export function holiMemory(files: HoliFileAccess = diskFiles) {
@@ -612,12 +617,30 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
   }
 
   async function readFiles(root: string, dir: string): Promise<HoliFiles> {
+    const read = async <T>(work: Promise<T>, fallback: T) => {
+      try {
+        return { value: await work }
+      } catch (error) {
+        if (!(error instanceof HoliFileFault)) throw error
+        const { path, message, kind } = error
+        return { value: fallback, issue: { path, message, kind } }
+      }
+    }
     const [soul, memory, topics] = await Promise.all([
-      readText(root, `${dir}/${SOUL_FILE}`),
-      readText(root, `${dir}/${MEMORY_FILE}`),
-      memoryTopics(root, dir),
+      read(readText(root, `${dir}/${SOUL_FILE}`), ''),
+      read(readText(root, `${dir}/${MEMORY_FILE}`), ''),
+      read(memoryTopics(root, dir), []),
     ])
-    return { soul, soulHash: hashOf(soul), memory, memoryHash: hashOf(memory), topics }
+    return {
+      soul: soul.value,
+      soulHash: soul.issue ? '' : hashOf(soul.value),
+      ...(soul.issue && { soulIssue: soul.issue }),
+      memory: memory.value,
+      memoryHash: memory.issue ? '' : hashOf(memory.value),
+      ...(memory.issue && { memoryIssue: memory.issue }),
+      topics: topics.value,
+      ...(topics.issue && { topicsIssue: topics.issue }),
+    }
   }
 
   function saveFile(

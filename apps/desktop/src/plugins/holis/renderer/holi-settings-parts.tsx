@@ -1,4 +1,6 @@
 import type { KeptEdit } from '@/plugin-api'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
+import type { HoliFileIssue } from './holis-cap'
 import { Button } from '@/components/ui/button'
 import { Frame, FramePanel } from '@/components/ui/frame'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -95,6 +97,30 @@ export function Loading(): React.JSX.Element {
       <Skeleton className="h-6 w-40" />
       <Skeleton className="h-40" />
     </div>
+  )
+}
+
+export function FileIssue({ issue, retry }: { issue: HoliFileIssue; retry: () => void }) {
+  const next = {
+    'too-large': 'Shorten the file in the vault.',
+    linked: 'Replace the link with a regular file or folder.',
+    spelled: 'Rename it in the vault to match the expected spelling.',
+    unreadable: 'Check the file type and read permissions in the vault.',
+    full: 'Shorten the file in the vault.',
+    unwritable: 'Check write permissions in the vault.',
+  }[issue.kind]
+  return (
+    <Alert variant="warning">
+      <AlertDescription>
+        <p className="break-words font-medium text-foreground">{issue.message}</p>
+        <p>{next}</p>
+      </AlertDescription>
+      <AlertAction placement="below">
+        <Button size="sm" variant="secondary" onClick={retry}>
+          Check again
+        </Button>
+      </AlertAction>
+    </Alert>
   )
 }
 
