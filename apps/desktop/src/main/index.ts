@@ -117,6 +117,8 @@ import { createVaultCliInstallations } from './bridge/vault-cli'
 import { enterDemoMode } from './demo-mode'
 
 const demo = enterDemoMode(app)
+demo?.stubExternal(shell)
+if (demo) Object.assign(app, { holiDemoExternalUrls: demo.externalUrls })
 configureSnapshotProfile(app.isPackaged, demo !== null)
 
 install(MAIN_PLUGINS)

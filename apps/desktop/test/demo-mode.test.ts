@@ -1,9 +1,12 @@
+import { execFile } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterAll, describe, expect, it } from 'vitest'
 import { enterDemoMode } from '../src/main/demo-mode'
 
+const exec = promisify(execFile)
 const dirs: string[] = []
 afterAll(async () => {
   for (const d of dirs) await rm(d, { recursive: true, force: true })
@@ -55,6 +58,40 @@ describe('enterDemoMode', () => {
         scratch(),
       ),
     ).toBeNull()
+  })
+
+  it('forces demo commits to Ada and records external URLs without opening them', async () => {
+    const env: NodeJS.ProcessEnv = {
+      HOLI_DEMO_PROFILE: '/tmp/demo',
+      GIT_AUTHOR_NAME: 'Inherited author',
+      GIT_AUTHOR_EMAIL: 'inherited@example.com',
+      GIT_COMMITTER_NAME: 'Inherited committer',
+      GIT_COMMITTER_EMAIL: 'committer@example.com',
+    }
+    const demo = enterDemoMode(fakeApp(false), env, scratch())!
+    const shell = {
+      openExternal: async (_url: string) => {
+        throw new Error('opened a browser')
+      },
+    }
+    demo.stubExternal(shell)
+
+    await expect(shell.openExternal('https://accounts.google.com/add')).resolves.toBeUndefined()
+    expect(demo.externalUrls()).toEqual(['https://accounts.google.com/add'])
+    const repository = await mkdtemp(join(tmpdir(), 'holi-demo-author-'))
+    dirs.push(repository)
+    await exec('git', ['init', '--quiet'], { cwd: repository })
+    await exec('git', ['config', 'commit.gpgsign', 'false'], { cwd: repository })
+    await writeFile(join(repository, 'note.md'), 'Ada wrote this.\n')
+    await exec('git', ['add', 'note.md'], { cwd: repository })
+    await exec('git', ['commit', '--quiet', '-m', 'Ada writes'], {
+      cwd: repository,
+      env: { ...process.env, ...env },
+    })
+    const { stdout } = await exec('git', ['log', '-1', '--format=%an <%ae> %cn <%ce>'], {
+      cwd: repository,
+    })
+    expect(stdout.trim()).toBe('Ada Holm <ada@syv.ai> Ada Holm <ada@syv.ai>')
   })
 
   it('is off without the variable', () => {

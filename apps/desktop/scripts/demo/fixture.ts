@@ -247,6 +247,15 @@ function captionFilter(
   return [...inputs, '-filter_complex', graph.join(';'), '-map', '[out]']
 }
 
+export async function externalUrls(): Promise<string[]> {
+  const app = application
+  if (!app) throw new Error('No owned demo application.')
+  return app.evaluate(({ app: electron }) => {
+    const demo = electron as typeof electron & { holiDemoExternalUrls?: () => string[] }
+    return demo.holiDemoExternalUrls?.() ?? []
+  })
+}
+
 export async function crop(target: Locator): Promise<void> {
   const box = await target.boundingBox()
   if (!box) throw new Error(`crop: ${target} is not visible`)

@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { SETTINGS_LOCAL_FILE } from '@holi/shared'
 import { serializeDemoSession, serializeDemoVaults } from './profile-state.mjs'
+import { vaultGitignore } from '../../src/main/vault/seed/gitignore'
 import { writeGoogleProfile } from './google'
 import { ADA_GOOGLE, type DemoAccount } from './google-fixtures'
 
@@ -84,6 +85,7 @@ export async function buildProfile(
   await exec('git', ['init', '--bare', '-b', 'main', origin], { env })
   await exec('git', ['clone', '--quiet', origin, clone], { env })
   await exec(process.execPath, [join(desktop, 'scripts', 'seed-demo.mjs'), clone], { env })
+  await writeFile(join(clone, '.gitignore'), vaultGitignore(null)!)
   await git(clone, ['add', '--', ...GRACE_PATHS], ADA, env)
   await git(clone, ['commit', '--quiet', '-m', 'Kickoff notes and Nordlys'], GRACE, env)
   await git(clone, ['add', '-A', '--', '.', ':(exclude)*.local.*'], ADA, env)
