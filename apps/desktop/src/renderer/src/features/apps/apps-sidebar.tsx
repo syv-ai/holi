@@ -8,7 +8,7 @@ import {
   PlusIcon,
 } from 'lucide-react'
 
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/composites/icon-button'
 import {
   SidebarGroup,
   SidebarGroupLabel,
@@ -16,7 +16,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { surfacesAtom } from '@/state/plugins'
 import { APPS_KEY, tabKey } from '@/state/tab-descriptor'
 import { useNewApp } from './use-new-app'
@@ -29,14 +28,9 @@ export function AppsSidebarHeader() {
     <div className="flex items-center gap-2 ps-2">
       <h2 className="type-body min-w-0 flex-1 truncate font-semibold">Apps</h2>
       {create ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="New app" onClick={() => create()}>
-              <PlusIcon aria-hidden="true" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" title="New app" />
-        </Tooltip>
+        <IconButton label="New app" tooltipSide="bottom" onClick={() => create()}>
+          <PlusIcon aria-hidden="true" />
+        </IconButton>
       ) : null}
     </div>
   )

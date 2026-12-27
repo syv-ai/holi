@@ -1362,9 +1362,7 @@ export function FilesSection({
         asking={asking}
         onClose={() => setAsking(null)}
         onMake={(name) =>
-          asking === null
-            ? Promise.resolve()
-            : made(asking.create, asking.parent, name).then(() => undefined)
+          asking === null ? Promise.resolve(false) : made(asking.create, asking.parent, name)
         }
       />
     </SidebarGroup>

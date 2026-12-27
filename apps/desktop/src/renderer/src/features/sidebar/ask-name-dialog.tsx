@@ -23,7 +23,7 @@ export function AskNameDialog({
 }: {
   asking: { create: ClaimCreate; parent: string } | null
   onClose: () => void
-  onMake: (name: string) => Promise<void>
+  onMake: (name: string) => Promise<boolean>
 }) {
   const [name, setName] = useState('')
   const vim = useVimField('ask-name', name)
@@ -40,7 +40,13 @@ export function AskNameDialog({
     setBusy(true)
     setError(null)
     onMake(name.trim())
-      .then(close, (err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+      .then(
+        (made) => {
+          if (made) close()
+          else setError('Could not create this item.')
+        },
+        (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
+      )
       .finally(() => setBusy(false))
   }
   return (
