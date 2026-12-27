@@ -69,6 +69,20 @@ test("a vault with chat: false pinned still opens on the agent's home", () => {
   expect(screen.queryByText('Nothing needs you')).not.toBeInTheDocument()
 })
 
+test('keeps a just-started session visible before its session list event', () => {
+  const store = vaultPinning('plugins: {}\n')
+  store.set(viewTerminalsAtom, { 'pending-session': 'terminal-pending' })
+
+  render(
+    <Provider store={store}>
+      <AgentsView selection={{ owner: 'agent', id: 'session:pending-session' }} />
+    </Provider>,
+  )
+
+  expect(screen.getByTestId('session-terminal')).toBeInTheDocument()
+  expect(screen.queryByText('No session here')).not.toBeInTheDocument()
+})
+
 test('the main Agents view passes the session provider to its terminal', () => {
   const store = vaultPinning('plugins: {}\n')
   store.set(agentSessionsAtom, [

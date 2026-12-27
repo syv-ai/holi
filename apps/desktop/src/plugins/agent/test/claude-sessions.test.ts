@@ -792,6 +792,24 @@ describe('watchConfigDir', () => {
 })
 
 describe('legacy POSIX Claude launch receipts', () => {
+  it('returns Claude stderr for an ordinary failed start without masking its error', async () => {
+    const commandError = Object.assign(new Error('Claude exited unsuccessfully'), {
+      cmd: 'claude --bg',
+    })
+    const exec = vi.fn<typeof execProgram>((_bin, _args, _opts, done) => {
+      done(commandError, '', 'raw Claude diagnostic', { kind: 'settled' })
+      return new ChildProcess()
+    })
+    const cli = createClaudeCli({ platform: 'darwin', resolveBin: () => '/c', execProgram: exec })
+    const result = await cli.startBg(target, {})
+    expect(result).toMatchObject({
+      ok: false,
+      message: 'raw Claude diagnostic',
+      error: commandError,
+    })
+    expect(result).not.toHaveProperty('cleanupUnconfirmed')
+  })
+
   it('accepts a backgrounded line after a prelude with lease-free settlement metadata', async () => {
     const exec = vi.fn<typeof execProgram>((_bin, _args, _opts, done) => {
       done(null, '{"prelude":true}\nbackgrounded · 1234abcd\n', '', { kind: 'settled' })
