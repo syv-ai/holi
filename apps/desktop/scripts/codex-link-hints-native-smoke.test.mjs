@@ -2293,6 +2293,20 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
       /Incomplete committed vault navigation evidence/,
     )
   }
+  const moved = { ...cursor, reply: '\x1b[1;2R' }
+  for (const fields of [
+    { outputBytes: 4, focusMode: null, queries: [moved] },
+    { outputBytes: 12, queries: [moved] },
+    { outputBytes: 16, queries: [cursor, moved] },
+  ]) {
+    assert.throws(
+      () => validateVaultNavigationReceipts(withUnusedReplay(fields)),
+      /Incomplete committed vault navigation evidence/,
+    )
+    validateVaultNavigationReceipts(
+      withUnusedReplay({ ...fields, outputBytes: fields.outputBytes + 1 }),
+    )
+  }
   validateVaultNavigationReceipts(withUnusedReplay({ queries: [] }))
   validateVaultNavigationReceipts(withUnusedReplay({ queries: [cursor, cursor] }))
   validateVaultNavigationReceipts(
