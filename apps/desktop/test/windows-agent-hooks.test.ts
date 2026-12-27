@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { delimiter, join, resolve as resolvePath } from 'node:path'
+import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -184,7 +184,12 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
       if (!override) throw new Error('Missing Codex notify hook')
       const argv = JSON.parse(override.slice('notify='.length)) as string[]
       expect(argv[0]).toBe(x.shell)
-      const bash = provider(join(x.gitCmd, '..', 'mingw64', 'bin')).terminal(target)
+      const bashGit = await exec(x.shell, ['-lc', 'cygpath -aw "$(command -v git)"'], {
+        cwd: x.root,
+        env: x.env,
+        timeout: 10000,
+      })
+      const bash = provider(dirname(bashGit.stdout.trim())).terminal(target)
       expect(bash?.args).toContain(override)
       const payload = JSON.stringify({
         type: 'agent-turn-complete',

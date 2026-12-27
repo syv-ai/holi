@@ -58,7 +58,9 @@ export function notifyOverride(env: NodeJS.ProcessEnv = process.env): string {
     const git = resolveBin('git.exe', env)
     if (!git || !isAbsolute(git)) throw new Error('Codex notifications require Git for Windows.')
     const dir = dirname(git)
-    const root = /\\mingw(?:32|64)\\bin$/i.test(dir) ? dirname(dirname(dir)) : dirname(dir)
+    const root = /\\(?:mingw32|mingw64|ucrt64|clang64|clangarm64|usr)\\bin$/i.test(dir)
+      ? dirname(dirname(dir))
+      : dirname(dir)
     shell = join(root, 'bin', 'sh.exe')
     if (!isRunnable(shell))
       throw new Error(
