@@ -83,6 +83,12 @@ const DocumentImage = Image.extend<{ folder: string }>({
   },
 })
 
+const InlineDocumentImage = DocumentImage.extend({
+  name: 'inlineDocumentImage',
+  inline: true,
+  group: 'inline',
+})
+
 const HtmlBlock = Node.create({
   name: 'htmlBlock',
   group: 'block',
@@ -241,6 +247,7 @@ export function createDocumentExtensions({
     DocumentFigure,
     WikiLink.configure({ onOpen: onOpenLink }),
     DocumentImage.configure({ folder }),
+    InlineDocumentImage.configure({ folder }),
     HtmlBlock,
     AgentTrigger.configure({
       onTrigger: onAgentTrigger ?? (() => undefined),
