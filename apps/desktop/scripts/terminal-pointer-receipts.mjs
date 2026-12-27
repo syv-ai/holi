@@ -1,3 +1,5 @@
+import { validNative } from './native-process-identity.mjs'
+
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
 const url = 'https://example.invalid/fixture'
@@ -20,23 +22,6 @@ export function validatePointerActivationReceipts(
     const key = `${receipt?.path}:${receipt?.theme}`
     const native = receipt?.native
     const activation = receipt?.activations
-    const sameProcess =
-      native &&
-      Number.isSafeInteger(native.pid) &&
-      native.pid > 1 &&
-      native.pid <= 0x7fffffff &&
-      native.pid !== native.ppid &&
-      Number.isSafeInteger(native.ppid) &&
-      native.ppid >= 1 &&
-      native.ppid <= 0x7fffffff &&
-      Number.isSafeInteger(native.pgid) &&
-      native.pgid >= 1 &&
-      native.pgid <= 0x7fffffff &&
-      typeof native.start === 'string' &&
-      native.start.trim() &&
-      typeof native.command === 'string' &&
-      native.command.trim() &&
-      native.alive === true
     if (!expected.has(key) || seen.has(key)) throw new Error('Unexpected pointer receipt')
     if (
       (firstNative &&
@@ -45,7 +30,7 @@ export function validatePointerActivationReceipts(
         )) ||
       receipt.action !== 'terminal-pointer-activation' ||
       receipt.status !== 'pass' ||
-      !sameProcess ||
+      !validNative(native) ||
       typeof receipt.terminalId !== 'string' ||
       !receipt.terminalId.trim() ||
       receipt.terminalId !== first.terminalId ||

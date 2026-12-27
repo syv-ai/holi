@@ -41,19 +41,23 @@ const matrix = () =>
     ['light', 'dark'].map((theme) => makeReceipt(path, theme)),
   )
 
-test('requires a possible native process even when every account stage agrees', () => {
-  const check = (identity) => {
-    const receipts = matrix()
-    for (const receipt of receipts) {
-      for (const stage of receipt.stages) Object.assign(stage.native, identity)
-    }
-    return validateAccountTransitionReceipts(receipts)
+const checkAccountIdentity = (identity) => {
+  const receipts = matrix()
+  for (const receipt of receipts) {
+    for (const stage of receipt.stages) Object.assign(stage.native, identity)
   }
-  assert.doesNotThrow(() => check({ pid: 0x7fffffff, pgid: 0x7fffffff, ppid: 1 }))
-  assert.doesNotThrow(() => check({ ppid: 0x7fffffff }))
-  assert.throws(() => check({ pid: 42, ppid: 42 }), /Incomplete account transition/)
+  return validateAccountTransitionReceipts(receipts)
+}
+
+test('requires a possible native process even when every account stage agrees', () => {
+  assert.doesNotThrow(() => checkAccountIdentity({ pid: 0x7fffffff, pgid: 0x7fffffff, ppid: 1 }))
+  assert.doesNotThrow(() => checkAccountIdentity({ ppid: 0x7fffffff }))
+  assert.throws(() => checkAccountIdentity({ pid: 42, ppid: 42 }), /Incomplete account transition/)
   for (const field of ['pid', 'ppid', 'pgid']) {
-    assert.throws(() => check({ [field]: 0x80000000 }), /Incomplete account transition/)
+    assert.throws(
+      () => checkAccountIdentity({ [field]: 0x80000000 }),
+      /Incomplete account transition/,
+    )
   }
 })
 
@@ -377,6 +381,30 @@ const interruptionMatrix = () => {
     }
   }
   return receipts
+}
+
+for (const field of ['start', 'command']) {
+  for (const [scenario, check] of [
+    ['account', checkAccountIdentity],
+    ['pointer', (identity) => validatePointerActivationReceipts(pointerMatrix(identity))],
+    ['navigation', (identity) => validateVaultNavigationReceipts(navigationEvidence(identity))],
+    [
+      'interruption',
+      (identity) => {
+        const receipts = interruptionMatrix()
+        const { held, interrupted, recovery } = receipts[0]
+        for (const stage of [held, interrupted, recovery]) Object.assign(stage.native, identity)
+        validateActiveResponseInterruptionReceipts(receipts)
+      },
+    ],
+  ]) {
+    test('checks native process ' + field + ' text during ' + scenario, () => {
+      check({ [field]: 'codex-🦊-�' })
+      for (const invalid of ['\0', '\ud800', '\udfff']) {
+        assert.throws(() => check({ [field]: 'codex-' + invalid + '-text' }))
+      }
+    })
+  }
 }
 
 for (const field of ['writes', 'opened']) {
