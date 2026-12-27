@@ -302,7 +302,7 @@ export function createRetainedMergeView(model: Shell, inspection: RetainedMergeI
                                 text.value = ''
                                 invalidateReview()
                               },
-                              !busy.value && !settled,
+                              !busy.value,
                             ),
                           ),
                           selected
@@ -327,10 +327,10 @@ export function createRetainedMergeView(model: Shell, inspection: RetainedMergeI
                                   : value[0]!.toUpperCase() + value.slice(1),
                               `merge-side-${value}`,
                               () => void loadSide(value),
-                              !busy.value && !!selected && !settled,
+                              !busy.value && !!selected,
                             ),
                           ),
-                          !settled && selected
+                          selected
                             ? button(
                                 'Edit result',
                                 'merge-edit',
@@ -399,17 +399,15 @@ export function createRetainedMergeView(model: Shell, inspection: RetainedMergeI
                                 saved.value ? 'Done' : 'Save result',
                                 'merge-save',
                                 () => void save(),
-                                !busy.value && !settled && !!draftState.value?.editable,
+                                !busy.value && !!draftState.value?.editable,
                               )
                             : null,
-                          !settled
-                            ? button(
-                                'Review exact result',
-                                'merge-review',
-                                () => void performReview(),
-                                !busy.value && (!resultReady || saved.value),
-                              )
-                            : null,
+                          button(
+                            'Review exact result',
+                            'merge-review',
+                            () => void performReview(),
+                            !busy.value && (!resultReady || saved.value),
+                          ),
                           review.value
                             ? label(
                                 `Exact result paths (${Object.keys(review.value.entries).length}):\n${Object.entries(
@@ -433,7 +431,7 @@ export function createRetainedMergeView(model: Shell, inspection: RetainedMergeI
                                 !busy.value,
                               )
                             : null,
-                          !settled && review.value && acknowledged.value
+                          review.value && acknowledged.value
                             ? button(
                                 'Complete merge locally',
                                 'merge-complete',
@@ -441,15 +439,12 @@ export function createRetainedMergeView(model: Shell, inspection: RetainedMergeI
                                 !busy.value,
                               )
                             : null,
-                          !settled
-                            ? button(
-                                confirmAbort.value ? 'Confirm abort' : 'Abort merge…',
-                                confirmAbort.value ? 'merge-abort-confirm' : 'merge-abort',
-                                () =>
-                                  confirmAbort.value ? void abort() : (confirmAbort.value = true),
-                                !busy.value,
-                              )
-                            : null,
+                          button(
+                            confirmAbort.value ? 'Confirm abort' : 'Abort merge…',
+                            confirmAbort.value ? 'merge-abort-confirm' : 'merge-abort',
+                            () => (confirmAbort.value ? void abort() : (confirmAbort.value = true)),
+                            !busy.value,
+                          ),
                           confirmAbort.value
                             ? button(
                                 'Cancel',
