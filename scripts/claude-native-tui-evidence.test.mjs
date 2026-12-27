@@ -77,7 +77,30 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
     bytes: [13],
     outputOffset: resumed.bytes,
   }
+  const clear = { ...type, action: 'type-native-clear', bytes: [...Buffer.from('/clear')] }
+  const enter = { ...submit, action: 'submit-native-clear', outputOffset: second.bytes }
+  const prompt = [
+    {
+      ...type,
+      action: 'type-second-session-prompt',
+      bytes: [...Buffer.from('f second native session')],
+    },
+    { ...enter, action: 'submit-second-session-prompt' },
+  ]
   for (const [writes, valid] of [
+    [[{ ...clear, outputOffset: first.bytes }, enter], true],
+    [[clear, enter, ...prompt, type, submit], true],
+    [[{ ...clear, bytes: [...Buffer.from('/help')] }, enter], false],
+    [[clear, { ...enter, bytes: [10] }], false],
+    [[clear], false],
+    [[enter], false],
+    [[enter, clear], false],
+    [[clear, enter, clear, enter], false],
+    [[clear, { ...type, action: 'terminal-readiness' }, enter], false],
+    [[{ ...clear, outputOffset: first.bytes - 1 }, enter], false],
+    [[clear, { ...enter, outputOffset: second.bytes + 1 }], false],
+    [[...prompt, clear, enter], false],
+    [[type, { ...submit, outputOffset: second.bytes }, clear, enter], false],
     [[type, submit], true],
     [[type, { ...submit, outputOffset: second.bytes }], true],
     [[{ ...type, bytes: [...Buffer.from('/resume ' + second.sessionId)] }, submit], false],
