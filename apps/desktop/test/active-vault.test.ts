@@ -633,7 +633,7 @@ describe('ActiveVault — commit', () => {
     expect(await count(dir)).toBe(before + 1)
   })
 
-  it('still pulls after a resume when a settle commit runs right behind its commit', async () => {
+  it('joins a resume retry commit and still pulls', async () => {
     const { active, dir } = await vault({ commitQuietMs: 60_000, healIntervalMs: 60_000 })
     const repo = active.repo
     const commit = repo.commitAll.bind(repo)
@@ -646,16 +646,25 @@ describe('ActiveVault — commit', () => {
       await gate
       return commit(...args)
     }
+    const status = repo.status.bind(repo)
+    let statusCalls = 0
+    repo.status = async (...args) => {
+      statusCalls++
+      return status(...args)
+    }
     const pull = repo.pull.bind(repo)
+    let statusCallsBeforePull = 0
     let finished!: (result: Awaited<ReturnType<typeof pull>>) => void
     const pulled = new Promise<Awaited<ReturnType<typeof pull>>>((resolve) => (finished = resolve))
     repo.pull = async (...args) => {
+      statusCallsBeforePull = statusCalls
       const result = await pull(...args)
       finished(result)
       return result
     }
     active.pause('the assistant is working')
     await writeFile(join(dir, 'turn.md'), 'the work\n', 'utf8')
+    const statusCallsBeforeResume = statusCalls
 
     active.resume()
     await entered
@@ -664,6 +673,7 @@ describe('ActiveVault — commit', () => {
     expect(await settling).not.toBeNull()
 
     expect(await pulled).toMatchObject({ kind: 'up-to-date' })
+    expect(statusCallsBeforePull - statusCallsBeforeResume).toBeLessThanOrEqual(7)
     await active.drainSync()
   })
 
