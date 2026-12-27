@@ -1075,8 +1075,16 @@ const value = 1
     ).toHaveLength(1)
   })
 
-  it.fails('loads an envelope in a list item as a valid document (#1396)', () => {
-    load(`- ${captioned.replace(/\n/g, '\n  ')}`).state.doc.check()
+  it('loads an envelope in a list item as valid ordinary blocks (#1396)', () => {
+    const source = `- ${captioned.replace(/\n/g, '\n  ')}`
+    const listed = open(source)
+    listed.state.doc.check()
+    expect(JSON.stringify(listed.state.doc.toJSON())).not.toContain('documentFigure')
+    const saved = listed.getMarkdown()
+    listed.destroy()
+    const reopened = open(saved)
+    reopened.state.doc.check()
+    expect(reopened.getMarkdown()).toBe(saved)
   })
 
   it('authors Mermaid captions and does not turn malformed envelopes into figures', () => {
