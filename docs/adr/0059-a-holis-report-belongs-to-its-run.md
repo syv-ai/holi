@@ -1,6 +1,7 @@
 # 0059: A Holi's report belongs to the run that made it
 
 - Status: Proposed
+  For folder moves see [ADR 0101](0101-holi-history-follows-folder-conversion.md).
   Superseded for authorization by [ADR 0100](0100-a-job-id-is-not-report-authority.md).
   Superseded for reports without a job by [ADR 0094](0094-reports-require-a-job.md).
 - Date: 2026-12-22

@@ -943,6 +943,11 @@ from the session list as ended only when the agent says that it is gone (`agent.
 that there is one. See
 [ADR 0086](adr/0086-removing-an-automation-or-a-holi-stops-its-runs.md).
 
+When a one-file Holi moves from `solo.yaml` to `solo/holi.yaml` in the same vault,
+its history and outstanding reports follow it, but its approval does not.
+The folder must be the only definition with that id. See
+[ADR 0101](adr/0101-holi-history-follows-folder-conversion.md).
+
 A report by command (`holi holis report`) must name a job recorded for that Holi.
 The job id selects a retained run. Its private report credential authorizes the
 write. Main checks both before saving the report or notifying the person, even after
