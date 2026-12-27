@@ -566,7 +566,7 @@ export async function createClaudeTuiContext({
       )
     )
       throw new Error('Loopback-only containment was not physically established')
-    const containmentRequests = model.requests.length
+    const containmentRequests = model.requestCount
     const hookFile = join(directory, 'identity-hook.mjs')
     const endpoint =
       'http://127.0.0.1:' + port + '/fixture/claude-identity?t=' + bridge.tokenForVault(remote)
@@ -658,7 +658,7 @@ export async function createClaudeTuiContext({
       workspaceConsent = await consentToSyntheticWorkspace({
         tui: consentTui,
         deadline: Date.now() + 20_000,
-        requestCount: () => model!.requests.length - containmentRequests,
+        requestCount: () => model!.requestCount - containmentRequests,
         fakeApiKey: 'synthetic-local-fixture-not-a-credential',
         async sendInput(action, bytes, text) {
           throwIfAborted()
