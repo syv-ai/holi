@@ -53,16 +53,16 @@ function ruleParts(rule: string): Parts | string {
   if (!TOOL_NAME.test(tool)) {
     return `\`${tool}\` is not a tool's name. Write one rule per item, as \`Read\` or ${EXAMPLE}.`
   }
-  let depth = 0
-  for (let at = open; at < rule.length; at++) {
-    if (rule[at] === '(') depth++
-    else if (rule[at] === ')' && --depth === 0) {
-      return at === rule.length - 1
-        ? { tool, spec: rule.slice(open + 1, -1).trim() }
-        : `\`${rule}\` goes on after its closing parenthesis. Write one rule per item.`
-    }
+  if (rule.includes('(', open + 1)) {
+    return 'Use only one pair of parentheses. An agent may read nested parentheses as separate rules.'
   }
-  return `\`${rule}\` has parentheses that do not pair up, so Holi cannot tell where the rule ends.`
+  const close = rule.indexOf(')', open + 1)
+  if (close === -1) {
+    return `\`${rule}\` has parentheses that do not pair up, so Holi cannot tell where the rule ends.`
+  }
+  return close === rule.length - 1
+    ? { tool, spec: rule.slice(open + 1, close).trim() }
+    : `\`${rule}\` goes on after its closing parenthesis. Write one rule per item.`
 }
 
 const fold = (name: string): string => name.toUpperCase().toLowerCase()

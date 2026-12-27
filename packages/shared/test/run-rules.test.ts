@@ -39,16 +39,23 @@ describe('runRuleError', () => {
     expectTaken([
       'Read',
       'WebFetch(domain:example.com)',
-      'Read(Kunder (aktive) 2026/**)',
-      'Edit(Kunder (aktive) 2026/**)',
-      'Edit(./Finance (2024)/**)',
-      'Bash(git commit -m "x (y) z":*)',
       'Bash(git log *)',
-      'Bash(echo $(date) x)',
       'mcp__files__*',
       'mcp__github__get_*',
       'mcp__files__read',
       '  Edit(tilbud/**)  ',
+    ])
+  })
+
+  it('refuses nested parentheses rather than guessing where an agent splits a rule', () => {
+    expectRefused([
+      'Edit(a/(x),Edit,b)',
+      'Bash(echo $(date) Edit x)',
+      'Read(Kunder (aktive) 2026/**)',
+      'Edit(Kunder (aktive) 2026/**)',
+      'Edit(./Finance (2024)/**)',
+      'Bash(git commit -m "x (y) z":*)',
+      'Bash(echo $(date) x)',
     ])
   })
 
