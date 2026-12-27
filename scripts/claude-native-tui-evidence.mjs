@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { maximumModelRequests } from './claude-native-model.mjs'
+import { maximumModelRequestBytes, maximumModelRequests } from './claude-native-model.mjs'
 import { isNativeSessionId } from './claude-native-session-ownership.mjs'
 
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -149,8 +149,17 @@ function validRequestLedger(fixture, firstPrompt, recovery) {
   if (!Array.isArray(fixture.requests) || fixture.requests.length > maximumModelRequests)
     return false
   const messages = []
+  let requestBytes = 0
   for (const request of fixture.requests) {
     if (!request || typeof request !== 'object' || Array.isArray(request)) return false
+    if (Object.hasOwn(request, 'body')) {
+      try {
+        requestBytes += Buffer.byteLength(JSON.stringify(request.body))
+      } catch {
+        return false
+      }
+      if (requestBytes > maximumModelRequestBytes) return false
+    }
     if (
       Object.hasOwn(request.body ?? {}, 'messages') ||
       (typeof request.url === 'string' && request.url.split('?', 1)[0] === '/v1/messages')

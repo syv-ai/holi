@@ -1,6 +1,7 @@
 import { createServer as createHttpServer } from 'node:http'
 
 export const maximumModelRequests = 8
+export const maximumModelRequestBytes = 2_000_000
 
 function anthropicEvent(response, event, data) {
   response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
@@ -38,7 +39,8 @@ export function startModelServer({
       const chunks = []
       for await (const chunk of request) {
         requestBytes += chunk.length
-        if (requestBytes > 2_000_000) throw new Error('Model request body bound exceeded')
+        if (requestBytes > maximumModelRequestBytes)
+          throw new Error('Model request body bound exceeded')
         chunks.push(chunk)
       }
       const raw = Buffer.concat(chunks).toString('utf8')
