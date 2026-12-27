@@ -147,11 +147,15 @@ function validRequestLedger(fixture, firstPrompt, recovery) {
   if (!Object.hasOwn(fixture, 'requests')) return true
   if (!Array.isArray(fixture.requests) || fixture.requests.length > maximumModelRequests)
     return false
-  const messages = fixture.requests.filter(
-    (request) =>
-      Object.hasOwn(request?.body ?? {}, 'messages') ||
-      (typeof request?.url === 'string' && request.url.split('?', 1)[0] === '/v1/messages'),
-  )
+  const messages = []
+  for (const request of fixture.requests) {
+    if (!request || typeof request !== 'object' || Array.isArray(request)) return false
+    if (
+      Object.hasOwn(request.body ?? {}, 'messages') ||
+      (typeof request.url === 'string' && request.url.split('?', 1)[0] === '/v1/messages')
+    )
+      messages.push(request)
+  }
   return (
     messages.length === 3 &&
     messages.every(
