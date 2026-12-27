@@ -111,6 +111,8 @@ export function assertClaudeBackgroundIdentity(report) {
     !Array.isArray(diagnostics.workers)
   )
     throw new Error('Incomplete Claude worker cleanup diagnostics')
+  if (identity.remote !== 'fixture/942-inbox' || report.context.remote !== identity.remote)
+    throw new Error('Invalid Claude Inbox vault remote')
   const directory = report.context.directory
   if (
     typeof directory !== 'string' ||
