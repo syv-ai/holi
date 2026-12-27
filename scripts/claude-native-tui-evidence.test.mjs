@@ -840,6 +840,28 @@ function hookReceipt(pid) {
   return { ...hook, pid, identity: hook.identity.replace(/^\d+/, String(pid)) }
 }
 
+test('recorded Claude hook owners must identify the native terminal process', () => {
+  const owner = fixtureReceipt.navigation.first.processId
+  const hooks = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid })).reverse()
+  hooks[0].claudePid = String(owner)
+  const fixture = { ...fixtureReceipt, nativeEvidence: { screens: navigationScreens(), hooks } }
+  for (const [claudePid, valid] of [
+    [owner, true],
+    [String(owner), true],
+    [owner + 1, false],
+    [String(owner + 1), false],
+    ['0' + owner, false],
+    [' ' + owner, false],
+    [[owner], false],
+    [null, false],
+    [undefined, false],
+  ]) {
+    hooks.at(-1).claudePid = claudePid
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+    assert.equal(admit(captures[0], fixture).admitted, valid)
+  }
+})
+
 test('recorded hook epochs stay within terminal output and never move backwards', () => {
   const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid }))
   const at = (outputEpoch) => ({ ...observed[0], outputEpoch })
