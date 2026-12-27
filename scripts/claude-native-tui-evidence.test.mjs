@@ -245,6 +245,28 @@ test('reported consent must approve the native API key', () => {
   }
 })
 
+test('recorded Claude sequence verdict must agree with independent replay', () => {
+  const evidence = { captures: structuredClone(captures) }
+  const fixture = { ...fixtureReceipt, evidence }
+  evidence.sequence = validateNativeTuiEvidenceSequence(evidence.captures, fixture)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+  assert.equal(admit(captures[0], fixture).admitted, true)
+  for (const sequence of [
+    null,
+    {},
+    { valid: 'true' },
+    { valid: false, reason: 'checkpoint-sequence' },
+    { valid: true, reason: 'checkpoint-sequence' },
+  ]) {
+    const conflicting = { ...fixtureReceipt, evidence: { captures, sequence } }
+    assert.equal(admit(captures[0], conflicting).admitted, false)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, conflicting).valid, false)
+  }
+  evidence.captures[1].sessionId = captures[0].sessionId
+  assert.equal(validateNativeTuiEvidenceSequence(evidence.captures, fixture).valid, false)
+  assert.equal(admit(captures[0], fixture).admitted, false)
+})
+
 test('embedded Claude captures must form the same complete replay', () => {
   const evidence = { outcome: 'unverified', captures: structuredClone(captures) }
   const fixture = { ...fixtureReceipt, evidence }

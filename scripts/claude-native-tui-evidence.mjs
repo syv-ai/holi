@@ -485,5 +485,13 @@ export function validateNativeTuiEvidenceSequence(receipts, ownershipReceipt) {
   const prefix = Buffer.from(resumed.prefixBase64, 'base64')
   if (!receipts.every((receipt) => matchesPrefix(receipt, prefix)))
     return { valid: false, reason: 'prefix-mismatch' }
-  return { valid: true }
+  const result = { valid: true }
+  const { evidence } = ownershipReceipt
+  if (
+    evidence &&
+    Object.hasOwn(evidence, 'sequence') &&
+    !isDeepStrictEqual(evidence.sequence, result)
+  )
+    return { valid: false, reason: 'sequence-verdict-mismatch' }
+  return result
 }
