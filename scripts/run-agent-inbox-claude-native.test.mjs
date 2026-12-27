@@ -387,6 +387,24 @@ test('without a setup launch only empty setup inputs are valid', () => {
   assert.throws(verify)
 })
 
+test('serialized consent receipts require a setup launch', () => {
+  const evidence = report()
+  const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+  const { diagnostics } = evidence.owners[0]
+  const receipt = consentReport().context.setupConsent
+  assert.doesNotThrow(verify)
+  for (const [before, after] of [
+    [receipt, undefined],
+    [undefined, receipt],
+    [receipt, receipt],
+    [null, null],
+  ]) {
+    evidence.context.setupConsent = before
+    diagnostics.setupConsent = after
+    assert.throws(verify)
+  }
+})
+
 test('requires workspace and synthetic-key consent in both serialized setup snapshots', () => {
   const evidence = consentReport()
   const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))

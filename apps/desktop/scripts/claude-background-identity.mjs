@@ -234,7 +234,10 @@ export function assertClaudeBackgroundIdentity(report) {
         throw new Error('Invalid Claude setup input history')
     }
   }
-  if (consent !== -1) {
+  if (consent === -1) {
+    if (report.context.setupConsent !== undefined || diagnostics.setupConsent !== undefined)
+      throw new Error('Claude consent receipts require a setup-consent launch')
+  } else {
     const version = kinds.indexOf('version')
     if (
       version === -1 ||
