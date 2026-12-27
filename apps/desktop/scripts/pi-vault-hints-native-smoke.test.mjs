@@ -1152,6 +1152,35 @@ for (const scenario of ['navigation', 'cancellation']) {
       validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
     }
     replay({})
+    replay({ protocol: null })
+    const focus = { kind: 'focus-out', replay: 0, queryIndex: null }
+    const cursor = { kind: 'cursor-position', replay: 99, queryIndex: 0 }
+    const reply = '\x1b[3;9R'
+    replay({ protocol: focus, data: '\x1b[O' })
+    replay({ protocol: cursor, data: reply })
+    for (const fields of [
+      { protocol: false },
+      { protocol: {} },
+      { protocol: focus },
+      { protocol: { ...focus, queryIndex: 0 }, data: '\x1b[O' },
+      { protocol: { ...cursor, kind: 'other' }, data: reply },
+      { protocol: cursor },
+      { protocol: cursor, data: '\x1b[03;9R' },
+      { protocol: cursor, data: '\x1b[1;9007199254740992R' },
+    ]) {
+      assert.throws(() => replay(fields), /Missing immutable pre-navigation input history/)
+    }
+    for (const index of [-1, 0.5, '0', null, Number.MAX_SAFE_INTEGER + 1]) {
+      for (const protocol of [
+        { ...cursor, replay: index },
+        { ...cursor, queryIndex: index },
+      ]) {
+        assert.throws(
+          () => replay({ protocol, data: reply }),
+          /Missing immutable pre-navigation input history/,
+        )
+      }
+    }
     replay({ presentationEpoch: 1 })
     replay({ applied: false })
     replay({ leaseId: 'presentation-1' })
