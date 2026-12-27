@@ -1696,15 +1696,23 @@ test('accounts for every native recovery delivery after the redraw probe', () =>
   first.bytes = 8
   first.nativeBytes = recovery.before.nativeBytes + first.bytes
   recovery.rendererDeliveries[0].bytes = first.bytes
-  recovery.deliveries.push({
-    ...first,
-    order: ++recovery.after.deliveryOrder,
-    bytes: 12,
-    nativeBytes: recovery.after.nativeBytes,
+  for (const bytes of [5, 7]) {
+    recovery.deliveries.push({
+      ...first,
+      order: ++recovery.after.deliveryOrder,
+      bytes,
+      nativeBytes: recovery.deliveries.at(-1).nativeBytes + bytes,
+    })
+  }
+  const last = recovery.deliveries.at(-1)
+  recovery.rendererDeliveries.push({
+    ...recovery.rendererDeliveries[0],
+    order: last.order,
+    bytes: last.bytes,
   })
   for (const stage of stages.slice(3)) {
-    stage.actionBefore.order++
-    stage.actionAfter.order++
+    stage.actionBefore.order += 2
+    stage.actionAfter.order += 2
   }
   validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
   for (const corrupt of [
@@ -1713,6 +1721,8 @@ test('accounts for every native recovery delivery after the redraw probe', () =>
     (r) => r.deliveries[0].nativeBytes++,
     (r) => r.deliveries[1].bytes++,
     (r) => r.after.nativeBytes++,
+    (r) => r.rendererDeliveries.reverse(),
+    (r) => r.rendererDeliveries.push(r.rendererDeliveries.at(-1)),
   ]) {
     const invalid = structuredClone(report)
     corrupt(invalid.receipts.at(-1).recovery)
