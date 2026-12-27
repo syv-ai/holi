@@ -444,7 +444,11 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
         !Array.isArray(stage.protocolReplays) ||
         stage.protocolReplays.some(
           (replay) =>
-            !Array.isArray(replay?.queries) ||
+            typeof replay?.live !== 'boolean' ||
+            !Number.isSafeInteger(replay.outputBytes) ||
+            replay.outputBytes < 0 ||
+            (replay.focusMode !== null && replay.focusMode !== '[?1004h') ||
+            !Array.isArray(replay.queries) ||
             replay.queries.some(
               (entry) =>
                 entry?.query !== '\x1b[6n' ||
@@ -480,7 +484,6 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
             replay.leaseId === `presentation-${write.presentationEpoch}` &&
             Number.isSafeInteger(replay.attachmentEpoch) &&
             replay.attachmentEpoch > 0 &&
-            Number.isSafeInteger(replay.outputBytes) &&
             replay.outputBytes > 0 &&
             (write.protocol.kind === 'focus-out'
               ? write.data === '\x1b[O' &&
