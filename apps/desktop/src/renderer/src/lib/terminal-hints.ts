@@ -49,31 +49,58 @@ export function createTerminalHintAdapter({
     const cellHeight = screenRect.height / term.rows
     const found: LinkTarget[] = []
     const seen = new Set<string>()
-    for (let row = viewportY + 1; row <= viewportY + term.rows; row++) {
-      for (const provider of providers) {
+    const priorityRanges: ILink['range'][] = []
+    for (const provider of providers) {
+      const providerLinks: ILink[] = []
+      for (let row = viewportY + 1; row <= viewportY + term.rows; row++) {
         provider.provideLinks(row, (provided) => {
           for (const link of provided ?? []) {
-            const text = link.text
-            if (!/^https?:\/\//i.test(text) && !isKnownDocumentLink(text)) continue
-            const key = terminalHintToken(link, revision)
-            if (seen.has(key)) continue
-            const point = visibleLinkPoint(
-              link,
-              viewportY,
-              term.cols,
-              term.rows,
-              cellWidth,
-              cellHeight,
-              screenRect,
-              clip,
-              mount,
+            if (
+              !providerLinks.some(
+                (item) => terminalHintToken(item, revision) === terminalHintToken(link, revision),
+              )
             )
-            if (!point) continue
-            seen.add(key)
-            found.push({ link, ...point, text, revision })
+              providerLinks.push(link)
           }
         })
       }
+      for (const link of providerLinks) {
+        const text = link.text
+        if (!/^https?:\/\//i.test(text) && !isKnownDocumentLink(text)) continue
+        const overlapsPriority = priorityRanges.some((range) => {
+          const firstRow = Math.max(range.start.y, link.range.start.y)
+          const lastRow = Math.min(range.end.y, link.range.end.y)
+          for (let row = firstRow; row <= lastRow; row++) {
+            const firstColumn = Math.max(
+              row === range.start.y ? range.start.x : 1,
+              row === link.range.start.y ? link.range.start.x : 1,
+            )
+            const lastColumn = Math.min(
+              row === range.end.y ? range.end.x : term.cols,
+              row === link.range.end.y ? link.range.end.x : term.cols,
+            )
+            if (firstColumn <= lastColumn) return true
+          }
+          return false
+        })
+        const key = terminalHintToken(link, revision)
+        if (overlapsPriority || seen.has(key)) continue
+        const point = visibleLinkPoint(
+          link,
+          viewportY,
+          term.cols,
+          term.rows,
+          cellWidth,
+          cellHeight,
+          screenRect,
+          clip,
+          mount,
+        )
+        if (!point) continue
+        seen.add(key)
+        found.push({ link, ...point, text, revision })
+      }
+      priorityRanges.push(...providerLinks.map((link) => link.range))
     }
     return found
   }

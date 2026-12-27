@@ -17,6 +17,7 @@ import {
   activateTerminalLink,
   fileUrlLinks,
   isTerminalLinkActivation,
+  registeredVaultFileUrl,
   wrappedTerminalLine,
 } from './lib/terminal-link-activation'
 import {
@@ -233,7 +234,10 @@ export function SessionTerminal({
             activationModifier: navigator.platform.toLowerCase().includes('mac')
               ? 'meta'
               : 'control',
-            isKnownDocumentLink: (text) => linkRef.current.paths.has(text),
+            isKnownDocumentLink: (text) => {
+              const { paths, root } = linkRef.current
+              return paths.has(text) || registeredVaultFileUrl(text, paths, root) !== null
+            },
           })
         : undefined
     invalidateHints.current = hintSession?.invalidate ?? null
