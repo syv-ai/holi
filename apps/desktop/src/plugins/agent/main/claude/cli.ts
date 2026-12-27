@@ -491,7 +491,13 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
           ...promptArgs(prompt),
         ])
       } finally {
-        if (settingsDir !== undefined) await rm(settingsDir, { recursive: true, force: true })
+        if (settingsDir !== undefined) {
+          await rm(settingsDir, { recursive: true, force: true, maxRetries: 3 }).catch(
+            (error: unknown) => {
+              log(`Could not remove temporary Claude report settings: ${String(error)}`)
+            },
+          )
+        }
       }
     },
     forkBg(target, sessionId, name) {

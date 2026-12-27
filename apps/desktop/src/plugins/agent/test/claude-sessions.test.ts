@@ -58,7 +58,8 @@ describe('Claude report-token launch settings', () => {
           env: { HOLI_REPORT_TOKEN: token },
           permissions: { ask: RUN_ASK_RULES },
         })
-        expect((await stat(settingsPath)).mode & 0o777).toBe(0o600)
+        if (process.platform !== 'win32')
+          expect((await stat(settingsPath)).mode & 0o777).toBe(0o600)
         expect(args.join(' ')).not.toContain(token)
         return 'backgrounded · 1234abcd\n'
       },

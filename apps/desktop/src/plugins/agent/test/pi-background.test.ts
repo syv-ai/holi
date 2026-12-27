@@ -1276,10 +1276,12 @@ describe('Pi background runs', () => {
       changed: () => {},
     })
     manager.setVault('owner/vault', '/vault')
-    const started = await manager.launch({ name: 'x', prompt: 'x' })
+    const reportToken = 'a'.repeat(64)
+    const started = await manager.launch({ name: 'x', prompt: 'x', reportToken })
     expect(started).toMatchObject({ ok: true })
     const id = started.ok ? started.sessionId : ''
     expect(childEnv?.[JOB_ENV]).toBe(id)
+    expect(childEnv?.HOLI_REPORT_TOKEN).toBe(reportToken)
     expect(manager.ran(id)).toBe(true)
     expect(manager.ran('ffff0000')).toBe(false)
     await manager.stopOwned(id)
