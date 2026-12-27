@@ -840,6 +840,23 @@ function hookReceipt(pid) {
   return { ...hook, pid, identity: hook.identity.replace(/^\d+/, String(pid)) }
 }
 
+test('recorded hook epochs stay within terminal output and never move backwards', () => {
+  const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid }))
+  const at = (outputEpoch) => ({ ...observed[0], outputEpoch })
+  for (const [hooks, valid] of [
+    [[at(0), ...observed, at(output.length), at(output.length)], true],
+    [[at(2), ...observed, at(1)], false],
+    ...[-1, 0.5, output.length + 1, '1', null, undefined].map((epoch) => [
+      [...observed, at(epoch)],
+      false,
+    ]),
+  ]) {
+    const fixture = { ...fixtureReceipt, nativeEvidence: { screens: navigationScreens(), hooks } }
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+    assert.equal(admit(captures[0], fixture).admitted, valid)
+  }
+})
+
 test('recorded hook observations cover exactly the cleaned processes', () => {
   const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid })).reverse()
   const full = [...observed, ...Array(32 - observed.length).fill(observed[0])]

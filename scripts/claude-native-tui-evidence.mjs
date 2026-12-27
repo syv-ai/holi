@@ -52,7 +52,7 @@ function validCheckpoint(checkpoint, expected) {
 
 const validPid = (pid) => Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff
 
-function validHookCleanup(hooks, nativeEvidence) {
+function validHookCleanup(hooks, nativeEvidence, outputBytes) {
   if (!Array.isArray(hooks) || hooks.length === 0 || hooks.length > 32) return false
   const seen = new Set()
   for (const hook of hooks) {
@@ -83,9 +83,19 @@ function validHookCleanup(hooks, nativeEvidence) {
   const observations = nativeEvidence.hooks
   if (!Array.isArray(observations) || observations.length > 32) return false
   const observed = new Set()
+  let previousEpoch = 0
   for (const observation of observations) {
     if (!seen.has(observation?.hookPid)) return false
     observed.add(observation.hookPid)
+    if (!Object.hasOwn(observation, 'outputEpoch')) continue
+    const { outputEpoch } = observation
+    if (
+      !Number.isSafeInteger(outputEpoch) ||
+      outputEpoch < previousEpoch ||
+      outputEpoch > outputBytes
+    )
+      return false
+    previousEpoch = outputEpoch
   }
   return observed.size === seen.size
 }
@@ -487,7 +497,6 @@ function validFixture(fixture) {
         validNativeExit(process)
       )
     }) ||
-    !validHookCleanup(cleanup.hooks, fixture.nativeEvidence) ||
     fixture.ownership?.currentSession !== null ||
     !Array.isArray(fixture.ownership.targets) ||
     fixture.ownership.targets.length !== 0 ||
@@ -496,6 +505,7 @@ function validFixture(fixture) {
     checkpointStages.some((expected, index) => !validCheckpoint(checkpoints[index], expected)) ||
     !positive(fixture.output?.bytes) ||
     fixture.output.bytes > maximumBytes ||
+    !validHookCleanup(cleanup.hooks, fixture.nativeEvidence, fixture.output.bytes) ||
     (Object.hasOwn(fixture.output, 'artifact') &&
       fixture.output.artifact !== 'terminal-output.bin') ||
     !hash(fixture.output.sha256)
