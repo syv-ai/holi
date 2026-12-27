@@ -7,6 +7,9 @@ import {
   validateVaultNavigationReceipts,
 } from './codex-link-hints-native-smoke-receipts.mjs'
 
+const accountTerminal = 'codex-b051100a-7b6e-4d38-9520-123456789abc'
+const otherTerminal = 'codex-12345678-1234-4234-8234-123456789abc'
+
 const makeReceipt = (path, theme) => ({
   path,
   theme,
@@ -28,7 +31,7 @@ const makeReceipt = (path, theme) => ({
         'isolated-native-fixture',
       ][index],
       sessionId: 'p0123456789ab',
-      terminalId: 'terminal-1',
+      terminalId: accountTerminal,
       native: { pid: 123, ppid: 1, pgid: 123, start: 'start', command: 'codex', alive: true },
       opened: index === 3 ? ['https://example.invalid/fixture'] : [],
       writesBefore: [],
@@ -45,7 +48,7 @@ test('accepts account writes from the retained terminal in unordered reports', (
   const receipts = matrix().reverse()
   for (const receipt of receipts) {
     for (const stage of receipt.stages) {
-      stage.terminalId = 'retained-terminal'
+      stage.terminalId = otherTerminal
       stage.writesBefore = [{ id: stage.terminalId, data: 'earlier input' }]
       stage.writes = structuredClone(stage.writesBefore)
     }
@@ -53,7 +56,7 @@ test('accepts account writes from the retained terminal in unordered reports', (
   validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts)))
 })
 
-for (const id of ['', 'terminal-2', ' terminal-1 ']) {
+for (const id of ['', otherTerminal, ` ${accountTerminal} `]) {
   test(`rejects matching account writes with terminal ID ${JSON.stringify(id)}`, () => {
     const receipts = matrix()
     const stage = receipts[2].stages[1]
@@ -133,7 +136,7 @@ test('accepts complete account transition evidence for the surface and theme mat
 
 for (const [field, replacement] of Object.entries({
   sessionId: 'pabcdef012345',
-  terminalId: 'terminal-2',
+  terminalId: otherTerminal,
   pid: 124,
   ppid: 2,
   pgid: 124,
@@ -150,6 +153,25 @@ for (const [field, replacement] of Object.entries({
       () => validateAccountTransitionReceipts(receipts),
       /Incomplete account transition/,
     )
+  })
+}
+
+for (const terminalId of [
+  'other-terminal',
+  ` ${accountTerminal} `,
+  accountTerminal.toUpperCase(),
+  'codex-b051100a-7b6e-1d38-9520-123456789abc',
+  'codex-b051100a-7b6e-4d38-7520-123456789abc',
+]) {
+  test(`rejects a consistent non-fixture account terminal: ${terminalId}`, () => {
+    const receipts = matrix()
+    for (const receipt of receipts) {
+      for (const stage of receipt.stages) {
+        stage.terminalId = terminalId
+        stage.writesBefore = stage.writes = [{ id: terminalId, data: 'input' }]
+      }
+    }
+    assert.throws(() => validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts))))
   })
 }
 
@@ -503,7 +525,7 @@ test('rejects missing stages, changed ownership, writes, account, or URL evidenc
       r.stages[1].sessionId = 'different'
     },
     (r) => {
-      r.stages[1].terminalId = 'different'
+      r.stages[1].terminalId = otherTerminal
     },
     (r) => {
       r.stages[1].native.pid = 124
@@ -512,7 +534,7 @@ test('rejects missing stages, changed ownership, writes, account, or URL evidenc
       r.stages[1].renderedAccount = 'isolated-native-fixture'
     },
     (r) => {
-      r.stages[1].writes = [{ id: 'terminal-1', data: 'leak' }]
+      r.stages[1].writes = [{ id: r.stages[1].terminalId, data: 'leak' }]
     },
     (r) => {
       r.stages[3].opened = []
