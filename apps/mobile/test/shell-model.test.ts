@@ -783,6 +783,67 @@ describe('mobile shell model', () => {
     }
   }
 
+  it.each(['inspection ID', 'inspection branch', 'both branches'] as const)(
+    'skips review if the busy notification changes the %s',
+    async (field) => {
+      const { shell, coordinator, publish } = conflictShell()
+      const reviewMerge = vi.fn(async () => ({ mergeId: 'merge-1', entries: {}, omissions: [] }))
+      Object.assign(coordinator, { reviewMerge })
+      const vault = (await shell.openVault({ remote: 'owner/repo', branch: 'main' }))!
+      const inspection = (await shell.inspectRetainedMerge())!
+      publish.mockImplementationOnce(() => {
+        if (field === 'inspection ID') inspection.id = 'other-merge'
+        else inspection.branch = 'other'
+        if (field === 'both branches') vault.branch = 'other'
+      })
+      expect(await shell.reviewRetainedMerge(inspection)).toBeNull()
+      expect(reviewMerge).not.toHaveBeenCalled()
+      expect(shell.getState().recoveryRunning).toBe(false)
+      shell.dispose()
+    },
+  )
+
+  it.each(['receipt', 'failure'] as const)(
+    'discards a late acknowledgment %s if the inspection changes on idle',
+    async (outcome) => {
+      const { shell, inspection, review, publish, acknowledgeReviewedMerge } =
+        await completionShell()
+      const result = deferred<Awaited<ReturnType<typeof acknowledgeReviewedMerge>>>()
+      acknowledgeReviewedMerge.mockReturnValueOnce(result.promise)
+      const pending = shell.acknowledgeRetainedMerge(review)
+      expect(shell.getState().recoveryRunning).toBe(true)
+      publish.mockImplementationOnce(() => {
+        inspection.id = 'other-merge'
+      })
+      if (outcome === 'failure') result.reject(new Error('stale acknowledgment'))
+      else
+        result.resolve({
+          acknowledgmentId: 'late',
+          mergeId: review.mergeId,
+          resultTreeOID: 'f'.repeat(40),
+        })
+      await expect(pending).resolves.toBe(false)
+      inspection.id = review.mergeId
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      shell.dispose()
+    },
+  )
+  it('does not acknowledge a review whose ID changes in the busy notification', async () => {
+    const { shell, review, publish, acknowledgeReviewedMerge } = await completionShell(
+      async () => ({
+        mergeId: 'merge-1',
+        entries: {},
+        omissions: [],
+      }),
+    )
+    publish.mockImplementationOnce((state) => {
+      if (state.recoveryRunning) review.mergeId = 'other-merge'
+    })
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+    expect(acknowledgeReviewedMerge).not.toHaveBeenCalled()
+    shell.dispose()
+  })
+
   it.each([true, false])(
     'refuses acknowledgment when dismissed on recoveryRunning=%s',
     async (running) => {

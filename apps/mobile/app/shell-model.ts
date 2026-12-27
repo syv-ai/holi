@@ -398,20 +398,31 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       return null
     return deps.syncFor?.(selection)
   }
-  const beginReviewRequest = (inspection: RetainedMergeInspection, signal?: ShellSignal) => {
+  const beginReviewRequest = (
+    inspection: RetainedMergeInspection,
+    mergeId: string,
+    selection: string,
+    signal?: ShellSignal,
+  ) => {
     invalidateReview()
     const request = reviewGeneration
     return () =>
       !disposed &&
       !signal?.aborted &&
       request === reviewGeneration &&
-      inspection === currentInspection
+      inspection === currentInspection &&
+      inspection.id === mergeId &&
+      selectionKey(inspection) === selection &&
+      !!state.vault &&
+      selectionKey(state.vault) === selection
   }
   const reviewRetainedMerge = async (inspection: RetainedMergeInspection, signal?: ShellSignal) => {
     const coordinator = recoveryFor(inspection)
-    if (!coordinator || signal?.aborted) return null
-    const mergeId = inspection.id
-    const attached = beginReviewRequest(inspection, signal)
+    const retained = state.retainedMerge
+    if (!coordinator || !retained || signal?.aborted) return null
+    const mergeId = retained.id
+    const selection = selectionKey(retained)
+    const attached = beginReviewRequest(inspection, mergeId, selection, signal)
     let review: RetainedMergeReview | undefined
     let failure: { error: unknown } | undefined
     try {
@@ -430,31 +441,36 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     return review
   }
   const acknowledgeRetainedMerge = async (review: RetainedMergeReview, signal?: ShellSignal) => {
+    const inspection = currentInspection
+    const retained = state.retainedMerge
     if (
       signal?.aborted ||
+      !inspection ||
+      !retained ||
       !currentReview ||
       review !== currentReview ||
-      review.mergeId !== currentInspection?.id
+      review.mergeId !== retained.id
     )
       return false
-    const inspection = currentInspection
+    const mergeId = retained.id
+    const selection = selectionKey(retained)
     const coordinator = recoveryFor(inspection)
-    if (!inspection || !coordinator) return false
-    const attached = beginReviewRequest(inspection, signal)
+    if (!coordinator) return false
+    const attached = beginReviewRequest(inspection, mergeId, selection, signal)
     let receipt: Awaited<ReturnType<typeof coordinator.acknowledgeReviewedMerge>> | undefined
     let failure: { error: unknown } | undefined
     try {
       setRecoveryRunning(true)
-      if (!attached()) return false
+      if (!attached() || review.mergeId !== mergeId) return false
       receipt = await coordinator.acknowledgeReviewedMerge(review)
     } catch (error) {
       failure = { error }
     } finally {
       setRecoveryRunning(false)
     }
-    if (!attached()) return false
+    if (!attached() || review.mergeId !== mergeId) return false
     if (failure) throw failure.error
-    if (!receipt || receipt.mergeId !== review.mergeId) return false
+    if (!receipt || receipt.mergeId !== mergeId) return false
     acknowledgedReview = { review, acknowledgmentId: receipt.acknowledgmentId }
     return true
   }
