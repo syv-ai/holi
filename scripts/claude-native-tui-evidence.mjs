@@ -176,6 +176,62 @@ function validRequestLedger(fixture, firstPrompt, recovery) {
   )
 }
 
+const requiredInputs = [
+  ['type-held-open-prompt', 'f held-open cancellation'],
+  ['submit-held-open-prompt', '\\r'],
+  ['cancel-held-open-response', '\\x1b'],
+  ['type-disposable-draft', 'DISPOSABLE_DRAFT_MUST_BE_CLEARED'],
+  ['clear-disposable-draft', '\\x03'],
+  ['type-recovery-prompt', 'native recovery'],
+  ['move-to-recovery-start', '\\x01'],
+  ['prefix-recovery-prompt', 'f '],
+  ['submit-recovery-prompt', '\\r'],
+].map(([action, text]) => ({ action, bytes: [...Buffer.from(text)] }))
+
+function validInputs(fixture, firstPrompt, cancellation, recovery) {
+  if (!Object.hasOwn(fixture, 'inputs')) return true
+  const { inputs, output } = fixture
+  if (!Array.isArray(inputs)) return false
+  let previousOffset = 0
+  let index = 0
+  for (const input of inputs) {
+    if (
+      !nonempty(input?.action) ||
+      input.delivery !== 'delivered' ||
+      !Number.isSafeInteger(input.outputOffset) ||
+      input.outputOffset < previousOffset ||
+      input.outputOffset > output.bytes ||
+      !Array.isArray(input.bytes) ||
+      !input.bytes.length ||
+      input.bytes.length > maximumBytes
+    )
+      return false
+    for (const byte of input.bytes)
+      if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false
+    previousOffset = input.outputOffset
+    if (!requiredInputs.some(({ action }) => action === input.action)) {
+      if (index && index < requiredInputs.length) return false
+      continue
+    }
+    const expected = requiredInputs[index++]
+    if (expected?.action !== input.action || !isDeepStrictEqual(input.bytes, expected.bytes))
+      return false
+    if (input.action === 'submit-held-open-prompt' && input.outputOffset > firstPrompt.outputOffset)
+      return false
+    if (
+      input.action === 'cancel-held-open-response' &&
+      (input.outputOffset < firstPrompt.outputOffset ||
+        input.outputOffset > cancellation.outputOffset)
+    )
+      return false
+    if (input.action === 'type-disposable-draft' && input.outputOffset < cancellation.outputOffset)
+      return false
+    if (input.action === 'submit-recovery-prompt' && input.outputOffset > recovery.outputOffset)
+      return false
+  }
+  return index === requiredInputs.length
+}
+
 function validFixture(fixture) {
   const { firstPrompt, cancellation, recovery } = fixture?.postConsent ?? {}
   const cleanup = fixture?.cleanup
@@ -270,6 +326,7 @@ function validFixture(fixture) {
     cancellation.outputOffset < recovery.outputOffset &&
     recovery.outputOffset <= a.outputEpoch &&
     validRequestLedger(fixture, firstPrompt, recovery) &&
+    validInputs(fixture, firstPrompt, cancellation, recovery) &&
     checkpoints.every(
       (checkpoint, index) =>
         checkpoint.processId === tui.nativePid &&

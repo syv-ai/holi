@@ -39,6 +39,88 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+test('input ledger proves delivered prompt cancellation and recovery bytes', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  const actions = [
+    ['type-held-open-prompt', 'f held-open cancellation'],
+    ['submit-held-open-prompt', '\\r'],
+    ['cancel-held-open-response', '\\x1b'],
+    ['type-disposable-draft', 'DISPOSABLE_DRAFT_MUST_BE_CLEARED'],
+    ['clear-disposable-draft', '\\x03'],
+    ['type-recovery-prompt', 'native recovery'],
+    ['move-to-recovery-start', '\\x01'],
+    ['prefix-recovery-prompt', 'f '],
+    ['submit-recovery-prompt', '\\r'],
+  ]
+  fixture.inputs = actions.map(([action, text], index) => ({
+    action,
+    bytes: [...Buffer.from(text)],
+    outputOffset: index,
+    delivery: 'delivered',
+  }))
+  fixture.postConsent.firstPrompt.outputOffset = 2
+  fixture.postConsent.cancellation.outputOffset = 3
+  fixture.postConsent.recovery.outputOffset = 10
+  assert.equal(admit(captures[0], fixture).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
+
+  const surrounded = structuredClone(fixture)
+  surrounded.inputs.unshift({
+    ...fixture.inputs[0],
+    action: 'terminal-readiness',
+    bytes: [27, 91, 73],
+  })
+  surrounded.inputs.push({
+    ...fixture.inputs[8],
+    action: 'discover-native-commands',
+    bytes: [47, 104, 101, 108, 112],
+    outputOffset: 10,
+  })
+  assert.equal(admit(captures[0], surrounded).admitted, true)
+  assert.equal(validateNativeTuiEvidenceSequence(captures, surrounded).valid, true)
+
+  for (const mutate of [
+    (inputs) => {
+      inputs.splice(2, 0, { ...inputs[1], action: 'terminal-readiness' })
+    },
+    (inputs) => {
+      inputs[0].outputOffset = -1
+    },
+    (inputs) => {
+      inputs[2].outputOffset = 1
+    },
+    (inputs) => {
+      inputs[2].delivery = 'uncertain'
+    },
+    (inputs) => {
+      inputs[2].bytes = [13]
+    },
+    (inputs) => {
+      inputs[2].action = 'cancel-held-open-response-again'
+    },
+    (inputs) => {
+      inputs[2].outputOffset = 0
+    },
+    (inputs) => {
+      inputs[3].outputOffset = 1
+    },
+    (inputs) => {
+      inputs[8].outputOffset = fixture.output.bytes + 1
+    },
+    (inputs) => {
+      inputs.splice(2, 1)
+    },
+    (inputs) => {
+      inputs.push({ ...inputs[2] })
+    },
+  ]) {
+    const invalid = structuredClone(fixture)
+    mutate(invalid.inputs)
+    assert.equal(admit(captures[0], invalid).admitted, false)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, invalid).valid, false)
+  }
+})
+
 test('a request ledger binds cancellation, recovery and second-session prompts in order', () => {
   const request = (...messages) => ({ body: { messages } })
   const user = (content) => ({ role: 'user', content })
