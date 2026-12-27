@@ -1832,6 +1832,19 @@ test('requires complete recovery hint tokens but allows wrapped links', () => {
   validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
 })
 
+test('keeps the last recovery delivery order across visits', () => {
+  const report = navigationEvidence()
+  const [first, next] = report.receipts.map((receipt) => receipt.recovery)
+  first.before.deliveryOrder = first.probe.deliveryBefore = 0
+  next.before.deliveryOrder = next.probe.deliveryBefore = first.after.deliveryOrder
+  validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  next.before.deliveryOrder = next.probe.deliveryBefore = first.after.deliveryOrder - 1
+  assert.throws(
+    () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report))),
+    /Missing delayed native attachment or renderer recovery evidence/,
+  )
+})
+
 test('requires chronological recovery through fresh activation and the next visit', () => {
   const report = navigationEvidence()
   const [first, next] = report.receipts
