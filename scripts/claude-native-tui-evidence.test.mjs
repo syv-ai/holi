@@ -59,7 +59,9 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
       { type: 'text', text: 'native session' },
     ]),
   )
+  const atLimit = [...Array(5).fill(probe), held, recovery, navigation]
   const valid = [
+    atLimit,
     [probe, held, recovery, navigation],
     [
       { ...held, body: { ...held.body, model: 'fixture' } },
@@ -70,6 +72,7 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
   ]
   for (const requests of [
     ...valid,
+    [...atLimit, probe],
     null,
     [],
     [probe],
