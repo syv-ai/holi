@@ -132,8 +132,6 @@ export function createRetainedMergeView(model: Shell, inspection: RetainedMergeI
           else if (result.kind === 'missing') text.value = 'This source is absent.'
           else if (result.kind === 'binary')
             text.value = 'Binary source; text inspection is unavailable.'
-          else if (result.kind === 'structural')
-            text.value = 'Structural conflict; this path is not a text file.'
           else text.value = result.text.length ? result.text : '(Present, empty file.)'
         } catch (failure) {
           if (request === readGeneration)

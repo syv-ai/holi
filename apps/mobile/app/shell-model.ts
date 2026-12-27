@@ -618,13 +618,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     inspection: RetainedMergeInspection,
     path: string,
     signal?: ShellSignal,
-  ): Promise<
-    | { kind: 'missing' }
-    | { kind: 'text'; text: string }
-    | { kind: 'binary' }
-    | { kind: 'structural' }
-    | null
-  > => {
+  ): Promise<{ kind: 'missing' } | { kind: 'text'; text: string } | { kind: 'binary' } | null> => {
     const coordinator = recoveryFor(inspection)
     const merge = state.retainedMerge
     if (!coordinator || !merge || signal?.aborted) return null

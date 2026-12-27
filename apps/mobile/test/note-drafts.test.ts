@@ -1347,6 +1347,33 @@ async function resolutionFixture(source = '# Note\noriginal\n', incoming = utf8E
   }
 }
 
+it.each([
+  { source: '', mode: 0o100644, expected: { kind: 'text', text: '' } },
+  { source: 'script', mode: 0o100755, expected: { kind: 'text', text: 'script' } },
+  { source: 'a\0b', mode: 0o100644, expected: { kind: 'binary' } },
+  { source: '', mode: null, expected: { kind: 'missing' } },
+] as const)(
+  'reads a $expected.kind result with mode $mode independently of missing stages',
+  async ({ source, mode, expected }) => {
+    const f = await resolutionFixture(source)
+    const conflict = f.inspection.conflicts[0]!
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      inspectMerge: async () => ({
+        ...f.inspection,
+        conflicts: [mode === null ? { ...conflict, ours: null } : { ...conflict, base: null }],
+      }),
+      captureMergeResult: async () =>
+        Object.fromEntries(mode === null ? [] : [['note.md', { oid: conflict.ours.oid, mode }]]),
+    })
+    coordinators.push(drafts)
+    expect(await drafts.readMergeResult(mergeId, 'note.md')).toEqual(expected)
+  },
+)
+
 it('revokes a mounted body editor when full-source resolution takes ownership', async () => {
   const f = await resolutionFixture()
   const drafts = f.create()

@@ -1435,10 +1435,12 @@ async function runShellSimulator() {
         ]
         const prepareRetainedConflict = async (label) => {
           const checkout = join(appData, 'vaults', 'fixture', 'vault')
-          const baseBytes = 'Base text'
           await fixture.git(checkout, 'checkout', '--', 'selected.md')
-          await writeFile(join(checkout, 'selected.md'), baseBytes)
-          await fixture.git(checkout, 'add', 'selected.md')
+          if (label === 'abort') await fixture.git(checkout, 'rm', 'selected.md')
+          else {
+            await writeFile(join(checkout, 'selected.md'), 'Base text')
+            await fixture.git(checkout, 'add', 'selected.md')
+          }
           await fixture.git(
             checkout,
             '-c',
