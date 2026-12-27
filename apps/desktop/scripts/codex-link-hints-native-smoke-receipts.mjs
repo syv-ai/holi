@@ -537,6 +537,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
   let previousReplays = []
   let lastRendererEpoch = 0
   let lastMainEpoch = 0
+  let lastDeliveryOrder = 0
   let lastAction
   for (const receipt of receipts) {
     const key = `${receipt?.path}:${receipt?.theme}`
@@ -809,6 +810,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       recovery.probe.provenance !== 'owned-native-editor-redraw' ||
       recovery.probe.outputBefore !== recovery.before.nativeBytes ||
       recovery.probe.deliveryBefore !== recovery.before.deliveryOrder ||
+      recovery.before.deliveryOrder < lastDeliveryOrder ||
       recovery.before.deliveryOrder >= recovery.probe.order ||
       !Array.isArray(recovery.deliveries) ||
       recovery.deliveries.length === 0 ||
@@ -830,6 +832,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       throw new Error(`Missing delayed native attachment or renderer recovery evidence for ${key}`)
     lastRendererEpoch = previousEpoch
     lastMainEpoch = previousMainEpoch
+    lastDeliveryOrder = recovery.after.deliveryOrder
     lastAction = receipt.stages.at(-1).actionAfter
     seen.add(key)
   }
