@@ -234,8 +234,11 @@ publishing the new screen. Even reopening the same vault with its existing brows
 requires a fresh inspection. Back from Settings does the same without releasing a
 running recovery operation before it drains. The shell publishes
 `recoveryRunning` from the start of review, acknowledgment, completion, abort or editor
-open or save until the operation succeeds or fails. Inspection and side reads do not
-hold this lock. The shell opens an
+open or save until the operation succeeds or fails. Before dispatch and after notifying
+idle subscribers, review and acknowledgment check the inspection and selected vault against
+the privately retained merge ID and remote/branch. A changed target or review merge ID
+invalidates the request, including its result, error and consent. Inspection and side
+reads do not hold this lock. The shell opens an
 editor only for a conflict path whose base, ours and theirs stages all name that path.
 It wraps the coordinator's full-source draft handle in a revocable editor exposing draft
 state, source changes and explicit save, never the coordinator handle itself. Detachment,
