@@ -120,7 +120,11 @@ const processPids = ({ supervisorPid, anchorPid, nativePid }) => [
 export function newestUser(request) {
   const messages = request?.body?.messages
   if (!Array.isArray(messages)) return null
-  const message = messages.findLast((entry) => entry?.role === 'user')
+  for (const entry of messages) {
+    if (!['user', 'assistant', 'system'].includes(entry?.role)) return null
+    if (typeof entry.content !== 'string' && !Array.isArray(entry.content)) return null
+  }
+  const message = messages.findLast((entry) => entry.role === 'user')
   if (!message) return null
   if (typeof message.content === 'string') return message.content
   if (
@@ -141,7 +145,11 @@ export function newestUser(request) {
 function validRequestLedger(fixture, firstPrompt, recovery) {
   if (!Object.hasOwn(fixture, 'requests')) return true
   if (!Array.isArray(fixture.requests)) return false
-  const messages = fixture.requests.filter((request) => request?.body?.messages)
+  const messages = fixture.requests.filter(
+    (request) =>
+      Object.hasOwn(request?.body ?? {}, 'messages') ||
+      (typeof request?.url === 'string' && request.url.split('?', 1)[0] === '/v1/messages'),
+  )
   return (
     messages.length >= 2 &&
     newestUser(messages[0]) === firstPrompt.text &&

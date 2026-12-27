@@ -61,6 +61,9 @@ test('a request ledger binds the first two message requests to the recorded prom
     [held],
     [recovery, held],
     [held, request(user('f native recovery'), user('native recovery'))],
+    [held, { url: '/v1/messages?beta=true', body: { messages: null } }, recovery],
+    [held, { url: '/v1/messages', malformed: true }, recovery],
+    [held, request(user('f native recovery'), null)],
     [held, request(user([null]))],
     [held, { body: { messages: {} } }, recovery],
   ]) {
