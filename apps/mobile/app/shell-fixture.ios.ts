@@ -915,40 +915,60 @@ export function createFixtureMobileShell() {
     )
   }
   const agent = agentFixture
-    ? createNoteAgentController((): NoteAgentSession => ({
-        start(prompt, tool, onEvent) {
-          let cancelled = false
-          const run = async () => {
-            if (cancelled) return
-            if (/improve/i.test(prompt)) {
-              const source = await tool({ kind: 'read' })
+    ? createNoteAgentController(
+        (): NoteAgentSession => ({
+          start(prompt, tool, onEvent) {
+            let cancelled = false
+            const run = async () => {
               if (cancelled) return
-              const replacement = `${source.slice(source.indexOf('\n') + 1).trimEnd()}
+              if (/improve/i.test(prompt)) {
+                const source = await tool({ kind: 'read' })
+                if (cancelled) return
+                const replacement = `${source.slice(source.indexOf('\n') + 1).trimEnd()}
 
 Improved fixture passage.`
-              const proposal = await tool({ kind: 'propose', replacement } satisfies NoteTool)
+                const proposal = await tool({ kind: 'propose', replacement } satisfies NoteTool)
+                if (cancelled) return
+                onEvent({ kind: 'snapshot', text: proposal })
+                onEvent({ kind: 'complete', text: proposal })
+                return
+              }
+              const source = await tool({ kind: 'read' })
               if (cancelled) return
-              onEvent({ kind: 'snapshot', text: proposal })
-              onEvent({ kind: 'complete', text: proposal })
-              return
+              const result = `Selected text: ${source.slice(source.indexOf('\n') + 1)}`
+              onEvent({ kind: 'snapshot', text: result })
+              onEvent({ kind: 'complete', text: result })
             }
-            const source = await tool({ kind: 'read' })
-            if (cancelled) return
-            const result = `Selected text: ${source.slice(source.indexOf('\n') + 1)}`
-            onEvent({ kind: 'snapshot', text: result })
-            onEvent({ kind: 'complete', text: result })
-          }
-          void run().catch(() => {
-            if (!cancelled) onEvent({ kind: 'error' })
+            void run().catch(() => {
+              if (!cancelled) onEvent({ kind: 'error' })
+            })
+            return {
+              cancel() {
+                cancelled = true
+              },
+            }
+          },
+          dispose() {},
+        }),
+        () => '',
+        (prompt, onEvent) => {
+          const cancelled = { value: false }
+          const text = `Simulated vault answer: ${prompt.includes('UNTRUSTED EXCERPT') ? 'The matching fixture passage is available.' : 'No supported passage.'}`
+          void Promise.resolve().then(() => {
+            if (!cancelled.value)
+              onEvent({
+                kind: 'complete',
+                text,
+                requestId: 'fixture-vault-answer',
+              } as FoundationModelsEvent)
           })
           return {
-            cancel() {
-              cancelled = true
+            cancel: () => {
+              cancelled.value = true
             },
           }
         },
-        dispose() {},
-      }))
+      )
     : undefined
   if (summary || agent) {
     const foreground = (value: string) => {

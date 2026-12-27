@@ -54,6 +54,37 @@ function fixture(body = 'first passage second') {
 }
 
 describe('createNoteAgentController', () => {
+  it('answers vault questions with retrieved source paths and fences cancelled retrieval', async () => {
+    let finish!: (value: {
+      sources: { path: string; excerpt: string }[]
+      incomplete: boolean
+    }) => void
+    const searchPassages = vi.fn(
+      () =>
+        new Promise<{ sources: { path: string; excerpt: string }[]; incomplete: boolean }>(
+          (resolve) => {
+            finish = resolve
+          },
+        ),
+    )
+    const generated: string[] = []
+    const controller = createNoteAgentController(
+      () => ({ start: () => ({ cancel() {} }), dispose() {} }),
+      () => '',
+      (prompt, emit) => {
+        generated.push(prompt)
+        emit({ kind: 'complete', text: 'answer', requestId: 'request' })
+        return { cancel() {} }
+      },
+    )
+    controller.askAboutVault('Where is the plan?', { searchPassages })
+    controller.dismiss()
+    finish({ sources: [{ path: 'Projects/Plan.md', excerpt: 'Plan text' }], incomplete: true })
+    await Promise.resolve()
+    expect(generated).toEqual([])
+    expect(controller.getState()).toMatchObject({ phase: 'idle' })
+  })
+
   it('scopes read and search to captured selection with source references', async () => {
     const f = fixture()
     f.controller.open(
