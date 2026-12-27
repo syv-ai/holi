@@ -6,6 +6,7 @@ import {
 } from './native-process-identity.mjs'
 
 const fixtureTerminalId = 'native-pi-hint-terminal'
+const fixtureUrl = 'https://example.invalid/fixture'
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
 const stages = ['initial-a', 'rejected-b', 'rejected-restored-a', 'fresh-activation']
@@ -57,7 +58,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       stage.stream.completed === completed &&
       stage.requestCount === requestCount &&
       Array.isArray(stage.opened) &&
-      stage.opened.every(isNonemptyString) &&
+      stage.opened.every((url) => url === fixtureUrl) &&
       sameJson(stage.opened, stagesForReceipt[0]?.opened) &&
       validWrites(stage.writes) &&
       Array.isArray(stage.recognized) &&
@@ -257,8 +258,7 @@ export function validateAccountTransitionReceipts(receipts) {
           !Array.isArray(stage.opened) ||
           !Array.isArray(stage.writes) ||
           (index < 3 && stage.opened.length !== 0) ||
-          (index === 3 &&
-            (stage.opened.length !== 1 || stage.opened[0] !== 'https://example.invalid/fixture')) ||
+          (index === 3 && (stage.opened.length !== 1 || stage.opened[0] !== fixtureUrl)) ||
           !Array.isArray(stage.writesBefore) ||
           stage.writesBefore.some((write) => typeof write !== 'string') ||
           stage.writes.length !== stage.writesBefore.length ||
