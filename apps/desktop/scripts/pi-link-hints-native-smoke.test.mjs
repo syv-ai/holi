@@ -412,7 +412,7 @@ const interruptionMatrix = () => {
   for (const receipt of [second, third, last]) {
     for (const stage of [receipt.held, receipt.interrupted, receipt.recovery]) {
       stage.writes.unshift(...structuredClone(previous.writes))
-      stage.opened = [...previous.opened, 'https://example.invalid/fixture']
+      stage.opened = [...previous.opened, ...Array(4).fill('https://example.invalid/fixture')]
     }
     previous = receipt.recovery
   }
@@ -841,11 +841,25 @@ test('rejects interruption evidence that could mistake completion or stale recov
   assert.throws(() => validateActiveResponseInterruptionReceipts([...complete, complete[0]]))
 })
 
+for (const openings of [0, 3, 4, 5]) {
+  test(`replays ${openings} new Pi link openings between interruption cases`, () => {
+    const receipts = JSON.parse(JSON.stringify(interruptionMatrix())).reverse()
+    for (const { held, interrupted, recovery } of receipts) {
+      if (held.launch.contextIndex < 4) continue
+      for (const stage of [held, interrupted, recovery])
+        stage.opened.splice(4, 4, ...Array(openings).fill('https://example.invalid/fixture'))
+    }
+    const replay = () => validateActiveResponseInterruptionReceipts(receipts)
+    if (openings < 4) assert.throws(replay, /opening count/)
+    else assert.doesNotThrow(replay)
+  })
+}
+
 test('preserves earlier link openings while refusing new interruption openings', () => {
   const receipts = interruptionMatrix()
   for (const receipt of receipts) {
     for (const name of ['held', 'interrupted', 'recovery'])
-      receipt[name].opened = ['https://example.invalid/fixture']
+      receipt[name].opened.unshift('https://example.invalid/fixture')
   }
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
   receipts[0].recovery.opened.push('https://example.invalid/fixture')

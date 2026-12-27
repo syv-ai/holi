@@ -1641,6 +1641,23 @@ for (const [scenario, report] of [
   }
 }
 
+test('binds readiness to the terminal observed for each renderer visit', () => {
+  const report = navigationEvidence()
+  report.readiness = navigationCancellation().readiness
+  const [a, b] = report.readiness
+  const [initial, away, restored] = report.receipts[0].stages
+  const validate = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  a.presentation.epoch = initial.presentation.epoch - 1
+  b.presentation.epoch = away.presentation.epoch
+  validate()
+  for (const stage of [initial, restored]) {
+    b.presentation.epoch = stage.presentation.epoch
+    assert.throws(validate, /Incomplete committed vault navigation evidence for readiness/)
+  }
+  b.presentation.epoch = initial.mainPresentation.epoch
+  validate()
+})
+
 for (const scenario of ['restored presentation', 'readiness', 'cancellation']) {
   test(`requires native attachment and lease evidence for ${scenario}`, () => {
     const report = scenario === 'cancellation' ? navigationCancellation() : navigationEvidence()

@@ -207,6 +207,8 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
   let promptTyped = false
   let resumeTyped = false
   let pendingSubmit
+  let clearAllowed = true
+  let awaitingClearSubmit = false
   let previousOffset = 0
   let index = 0
   for (const input of inputs) {
@@ -224,6 +226,29 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
     for (const byte of input.bytes)
       if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false
     previousOffset = input.outputOffset
+    if (awaitingClearSubmit) {
+      if (
+        input.action !== 'submit-native-clear' ||
+        input.outputOffset > second.outputEpoch ||
+        !isDeepStrictEqual(input.bytes, [13])
+      )
+        return false
+      awaitingClearSubmit = false
+      continue
+    }
+    if (input.action === 'submit-native-clear') return false
+    if (input.action === 'type-native-clear') {
+      if (
+        !clearAllowed ||
+        index !== requiredInputs.length ||
+        input.outputOffset < first.outputEpoch ||
+        !isDeepStrictEqual(input.bytes, [...Buffer.from('/clear')])
+      )
+        return false
+      awaitingClearSubmit = true
+      clearAllowed = false
+      continue
+    }
     if (pendingSubmit) {
       if (
         input.action !== pendingSubmit ||
@@ -246,6 +271,7 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
         ])
       )
         return false
+      clearAllowed = false
       if (prompt) promptTyped = true
       else resumeTyped = true
       pendingSubmit = prompt ? 'submit-second-session-prompt' : 'submit-native-resume'
@@ -273,7 +299,7 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
     if (input.action === 'submit-recovery-prompt' && input.outputOffset > recovery.outputOffset)
       return false
   }
-  return index === requiredInputs.length && !pendingSubmit
+  return !awaitingClearSubmit && index === requiredInputs.length && !pendingSubmit
 }
 
 function validFixture(fixture) {

@@ -77,6 +77,8 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
     bytes: [13],
     outputOffset: resumed.bytes,
   }
+  const clear = { ...type, action: 'type-native-clear', bytes: [...Buffer.from('/clear')] }
+  const clearEnter = { ...submit, action: 'submit-native-clear', outputOffset: second.bytes }
   const prompt = {
     ...type,
     action: 'type-second-session-prompt',
@@ -97,6 +99,19 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
     [[prompt, { ...type, action: 'terminal-readiness' }, enter], false],
     [[{ ...prompt, outputOffset: second.bytes - 1 }, enter], false],
     [[prompt, { ...enter, outputOffset: resumed.bytes + 1 }], false],
+    [[{ ...clear, outputOffset: first.bytes }, clearEnter], true],
+    [[clear, clearEnter, prompt, enter, type, submit], true],
+    [[{ ...clear, bytes: [...Buffer.from('/help')] }, clearEnter], false],
+    [[clear, { ...clearEnter, bytes: [10] }], false],
+    [[clear], false],
+    [[clearEnter], false],
+    [[clearEnter, clear], false],
+    [[clear, clearEnter, clear, clearEnter], false],
+    [[clear, { ...type, action: 'terminal-readiness' }, clearEnter], false],
+    [[{ ...clear, outputOffset: first.bytes - 1 }, clearEnter], false],
+    [[clear, { ...clearEnter, outputOffset: second.bytes + 1 }], false],
+    [[prompt, enter, clear, clearEnter], false],
+    [[type, { ...submit, outputOffset: second.bytes }, clear, clearEnter], false],
     [[type, submit], true],
     [[type, { ...submit, outputOffset: second.bytes }], true],
     [[{ ...type, bytes: [...Buffer.from('/resume ' + second.sessionId)] }, submit], false],

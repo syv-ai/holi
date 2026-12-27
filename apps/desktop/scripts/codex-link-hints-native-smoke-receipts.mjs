@@ -395,6 +395,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     throw new Error('Missing immutable pre-navigation input history')
   let allWrites = admissionWrites
   const terminalByEpoch = new Map()
+  const terminalByRendererEpoch = new Map()
   let previousReplays = []
   let lastRendererEpoch = 0
   let lastMainEpoch = 0
@@ -569,6 +570,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
         )
       )
         throw new Error(`Incomplete committed vault navigation evidence for ${key}:${names[index]}`)
+      terminalByRendererEpoch.set(presentation.epoch, presentation.terminalId)
       allWrites = stage.writes
       const newReplays = stage.protocolReplays.slice(previousReplays.length)
       for (const { epoch, terminalId } of [main, ...newReplays]) {
@@ -756,6 +758,8 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
           presentation.visible !== true ||
           !Number.isSafeInteger(presentation.epoch) ||
           presentation.epoch <= (prior?.presentation.epoch ?? 0) ||
+          (terminalByRendererEpoch.has(presentation.epoch) &&
+            terminalByRendererEpoch.get(presentation.epoch) !== presentation.terminalId) ||
           !validBinding(main) ||
           main.epoch <= (prior?.mainPresentation.epoch ?? 0) ||
           (terminalByEpoch.has(main.epoch) &&
