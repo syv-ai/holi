@@ -403,7 +403,15 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       physical.receipt === null &&
       validNative(native) &&
       native.pid === physical.nativePid &&
-      Array.isArray(owner.writes)
+      Array.isArray(owner.writes) &&
+      owner.writes.every(
+        (write) =>
+          write?.id === owner.terminalId &&
+          write.remote === owner.remote &&
+          write.sessionId === owner.sessionId &&
+          typeof write.data === 'string' &&
+          write.data.length <= 65536,
+      )
     )
   }
   if (

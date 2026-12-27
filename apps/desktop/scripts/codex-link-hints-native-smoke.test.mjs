@@ -1857,6 +1857,36 @@ test('requires chronological recovery through fresh activation and the next visi
   }
 })
 
+for (const cancelled of [false, true]) {
+  test(`checks each retained owner write on ${cancelled ? 'cancellation' : 'completion'}`, () => {
+    const report = cancelled ? navigationCancellation() : navigationEvidence()
+    if (!cancelled) report.owners = structuredClone(report.receipts[0].stages[0].owners)
+    const [owner, other] = report.owners
+    const write = {
+      id: owner.terminalId,
+      remote: owner.remote,
+      sessionId: owner.sessionId,
+      data: 'x'.repeat(65536),
+    }
+    owner.writes = [write]
+    validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+    for (const invalid of [
+      null,
+      { ...write, id: other.terminalId },
+      { ...write, remote: other.remote },
+      { ...write, sessionId: other.sessionId },
+      { ...write, data: 1 },
+      { ...write, data: write.data + 'x' },
+    ]) {
+      owner.writes = [write, invalid]
+      assert.throws(
+        () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report))),
+        /retained native owners/,
+      )
+    }
+  })
+}
+
 test('requires a boolean cancellation flag when supplied', () => {
   const report = navigationEvidence()
   report.cancelled = false
