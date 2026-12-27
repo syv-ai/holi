@@ -276,7 +276,10 @@ export function validateAccountTransitionReceipts(receipts) {
           (index === 3 && (stage.opened.length !== 1 || stage.opened[0] !== url)) ||
           !Array.isArray(stage.writesBefore) ||
           stage.writesBefore.some(
-            (write) => write?.id !== stage.terminalId || typeof write.data !== 'string',
+            (write) =>
+              write?.id !== stage.terminalId ||
+              typeof write.data !== 'string' ||
+              write.data.length > 65536,
           ) ||
           stage.writes.length !== stage.writesBefore.length ||
           stage.writes.some(
