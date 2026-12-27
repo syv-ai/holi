@@ -2189,6 +2189,12 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
       return value
     })
   validateVaultNavigationReceipts(secondQuery('\x1b[2;2R', false))
+  for (const reply of ['\x1b[0;9R', '\x1b[1;0R', '\x1b[01;9R', '\x1b[1;09R']) {
+    assert.throws(
+      () => validateVaultNavigationReceipts(secondQuery(reply, false)),
+      /Incomplete committed vault navigation evidence/,
+    )
+  }
   validateVaultNavigationReceipts(secondQuery(cursor.reply, true))
   assert.throws(
     () => validateVaultNavigationReceipts(secondQuery(cursor.reply, false)),
