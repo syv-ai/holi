@@ -91,6 +91,47 @@ test('discovers the real WebLinksAddon URL provider and chooses a visible wrappe
   expect(targets[0]?.y).toBeGreaterThanOrEqual(10)
 })
 
+test('discovers registered document links and preserves their modifier-sensitive activation', async () => {
+  const { term, mount, providers } = openedTerminal()
+  const path = 'notes/known.md'
+  const activate = vi.fn()
+  providers.push({
+    provideLinks: (_row, callback) =>
+      callback([
+        {
+          range: { start: { x: 1, y: 1 }, end: { x: 16, y: 1 } },
+          text: path,
+          activate,
+        },
+      ]),
+  })
+  const { adapter: hints } = createTerminalHintAdapter({
+    term,
+    mount,
+    providers,
+    isVisible: () => true,
+    isCurrent: () => true,
+    isKnownDocumentLink: (text) => text === path,
+    activationModifier: 'meta',
+  })
+  hints.capture?.()
+  const targets = hints.discover()
+  expect(targets.map((target) => target.label)).toContain(path)
+  const target = targets.find((entry) => entry.label === path)!
+  expect(
+    hints.activate({
+      ...target,
+      key: 'a',
+      root: mount,
+      overlay: null,
+      adapter: hints,
+      scopeAdapter: hints,
+      surface: null,
+    }),
+  ).toBe(true)
+  expect(activate).toHaveBeenCalledWith(expect.objectContaining({ metaKey: true }), path)
+})
+
 test('partly clipped links use visible uncovered cells; fully occluded links have no target', async () => {
   const { term, mount, screen, providers } = openedTerminal(32, 3)
   await write(term, '\r\nhttps://example.test/partly-visible')

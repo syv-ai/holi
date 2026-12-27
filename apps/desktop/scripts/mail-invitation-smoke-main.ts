@@ -184,6 +184,7 @@ function googleRig() {
   const registry = createCapabilityRegistry()
   const capabilities = googleCapabilities({
     accounts: accounts as GoogleAccountsManager,
+    sendQuestion: async () => assert.fail('Unexpected agent question'),
     mailInvitations: createMailInvitationSession(createMailInvitationStore(userData)),
     dataFor: async (owner) => {
       assert.equal(owner, remote)

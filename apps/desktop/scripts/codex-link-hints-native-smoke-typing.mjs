@@ -29,7 +29,17 @@ export async function runNativeTyping({
         if (path === 'agents')
           await page.locator('[data-agents-main="session"] [data-session-terminal]').waitFor()
         const stages = []
-        if (!vim) await page.locator('#host-focus').focus()
+        if (!vim) {
+          await page.locator('#host-focus').focus()
+          await until(
+            async (current) =>
+              current.geometry &&
+              (await replay(current)).some((line) =>
+                line.includes('https://example.invalid/fixture'),
+              ),
+            'native transcript before focus',
+          )
+        }
         await page.locator('.xterm-helper-textarea').focus()
         await page.keyboard.press('Shift')
         await until(

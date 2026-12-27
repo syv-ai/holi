@@ -102,7 +102,7 @@ try {
   )
   await writeFile(
     join(root, 'preload.cjs'),
-    `const { contextBridge, ipcRenderer } = require('electron');\nconst sub=(channel,fn)=>{const listener=(_e,value)=>fn(value);ipcRenderer.on(channel,listener);return()=>ipcRenderer.removeListener(channel,listener)};\nipcRenderer.on('holi-smoke:start',()=>ipcRenderer.send('holi-smoke:pty-start'));\ncontextBridge.exposeInMainWorld('holiSmokeQuit',()=>ipcRenderer.send('holi-smoke:quit'));\ncontextBridge.exposeInMainWorld('holi',{trpc:(op)=>ipcRenderer.invoke('holi-smoke:trpc',op),openExternal:(url)=>ipcRenderer.invoke('holi:openExternal',url),logs:{onEntry:()=>()=>{}},terminal:{onData:(fn)=>sub('holi-smoke:pty-data',fn),onExit:(fn)=>sub('holi-smoke:pty-exit',fn),onContext:()=>()=>{}}});`,
+    `const { contextBridge, ipcRenderer } = require('electron');\nconst sub=(channel,fn)=>{const listener=(_e,value)=>fn(value);ipcRenderer.on(channel,listener);return()=>ipcRenderer.removeListener(channel,listener)};\nipcRenderer.on('holi-smoke:start',()=>ipcRenderer.send('holi-smoke:pty-start'));\ncontextBridge.exposeInMainWorld('holiSmokeQuit',()=>ipcRenderer.send('holi-smoke:quit'));\ncontextBridge.exposeInMainWorld('holi',{plugin:{on:(channel,fn)=>sub('holi-smoke:plugin:'+channel,fn)},trpc:(op)=>ipcRenderer.invoke('holi-smoke:trpc',op),openExternal:(url)=>ipcRenderer.invoke('holi:openExternal',url),logs:{onEntry:()=>()=>{}},terminal:{onData:(fn)=>sub('holi-smoke:pty-data',fn),onExit:(fn)=>sub('holi-smoke:pty-exit',fn),onContext:()=>()=>{}}});`,
   )
   const electron = createRequire(import.meta.url)('electron')
   const env = {

@@ -1,11 +1,12 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
-import { Terminal } from '@xterm/xterm'
+import { Terminal, type ILinkProvider } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { Link } from 'lucide-react'
 import { agentCap } from './agent-cap'
 import { agentSessionsAtom, agentTerminalsAtom } from './state/sessions'
 import { terminalKeyAction } from './lib/terminal-keys'
@@ -16,6 +17,7 @@ import {
   activateTerminalLink,
   fileUrlLinks,
   isTerminalLinkActivation,
+  resolveTerminalLink,
   wrappedTerminalLine,
 } from './lib/terminal-link-activation'
 import {
@@ -25,7 +27,12 @@ import {
   terminalTheme,
   watchTerminalTheme,
   suppressTerminalColorQueries,
+  requestAdaptedHostHints,
+  vimCodeEditingAtom,
+  type HostHintAdapter,
 } from '@/plugin-api'
+import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   registerSessionTerminal,
   resizeTerminal,
@@ -66,7 +73,12 @@ export function SessionTerminal({
   const store = useStore()
   const viewer = useAtomValue(sessionAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
+  const vimEnabled = useAtomValue(vimCodeEditingAtom)
+  const supportsHints =
+    Boolean(sessionId) && (provider === 'pi' || provider === 'codex' || provider === 'claude')
+  const showHints = vimEnabled && visible && supportsHints
   const invalidateHints = useRef<(() => void) | null>(null)
+  const hintAdapterRef = useRef<HostHintAdapter | null>(null)
   const writeTerminal = useRef<((data: string) => Promise<void>) | null>(null)
   const binding = useRef({ sessionId, provider, focusId })
   binding.current = { sessionId, provider, focusId }
@@ -171,10 +183,10 @@ export function SessionTerminal({
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
-    const webLinksProviders: import('@xterm/xterm').ILinkProvider[] = []
+    const hintProviders: ILinkProvider[] = []
     const originalRegisterLinkProvider = term.registerLinkProvider.bind(term)
     term.registerLinkProvider = (provider) => {
-      webLinksProviders.push(provider)
+      hintProviders.push(provider)
       return originalRegisterLinkProvider(provider)
     }
     term.loadAddon(
@@ -200,8 +212,7 @@ export function SessionTerminal({
     const hintsCurrent = () =>
       isLive() &&
       replayed &&
-      (provider === 'pi' || provider === 'codex' || provider === 'claude') &&
-      Boolean(sessionId) &&
+      supportsHints &&
       viewer != null &&
       store.get(sessionAtom) === viewer &&
       store.get(activeRemoteRevisionValueAtom) === vaultRevision &&
@@ -214,20 +225,24 @@ export function SessionTerminal({
       store
         .get(agentTerminalsAtom)
         .some((row) => row.id === terminalId && row.launchedFor === sessionId)
-    const hintSession =
-      (provider === 'pi' || provider === 'codex' || provider === 'claude') && sessionId
-        ? createTerminalHintAdapter({
-            term,
-            mount,
-            providers: webLinksProviders,
-            isVisible: () => visibleRef.current,
-            isCurrent: hintsCurrent,
-            activationModifier: navigator.platform.toLowerCase().includes('mac')
-              ? 'meta'
-              : 'control',
-          })
-        : undefined
+    const hintSession = supportsHints
+      ? createTerminalHintAdapter({
+          term,
+          mount,
+          providers: hintProviders,
+          isVisible: () => visibleRef.current,
+          isCurrent: hintsCurrent,
+          activationModifier: navigator.platform.toLowerCase().includes('mac') ? 'meta' : 'control',
+          isKnownDocumentLink: (text) => {
+            const { paths, root } = linkRef.current
+            return /^file:/i.test(text)
+              ? resolveTerminalLink(text, paths, root)?.kind === 'document'
+              : paths.has(text)
+          },
+        })
+      : undefined
     invalidateHints.current = hintSession?.invalidate ?? null
+    hintAdapterRef.current = hintSession?.adapter ?? null
     const write = (data: string): Promise<void> => {
       if (!isLive()) return Promise.resolve()
       if (hintSession) return hintSession.write(data)
@@ -257,6 +272,8 @@ export function SessionTerminal({
           store.sub(activeRemoteRevisionValueAtom, hintSession.invalidate),
           store.sub(agentSessionsAtom, hintSession.invalidate),
           store.sub(agentTerminalsAtom, hintSession.invalidate),
+          store.sub(snapshotAtom, hintSession.invalidate),
+          store.sub(vaultsAtom, hintSession.invalidate),
         ]
       : []
     const unregister = registerSessionTerminal(terminalId, {
@@ -317,7 +334,7 @@ export function SessionTerminal({
     const stopColorQueries = suppressTerminalColorQueries(term)
     const typed = term.onData(sendData)
 
-    const links = term.registerLinkProvider({
+    const pathProvider: ILinkProvider = {
       provideLinks(y, callback) {
         const buffer = term.buffer.active
         const logical = wrappedTerminalLine(y - 1, term.cols, (row) => buffer.getLine(row))
@@ -332,7 +349,12 @@ export function SessionTerminal({
           start: link.start,
           end: link.end,
           activate: (event: MouseEvent) => {
-            if (isLive() && visibleRef.current && isTerminalLinkActivation(event))
+            if (
+              isLive() &&
+              visibleRef.current &&
+              linkRef.current.paths.has(link.path) &&
+              isTerminalLinkActivation(event)
+            )
               openRef.current(link.path)
           },
         }))
@@ -365,7 +387,9 @@ export function SessionTerminal({
               }),
         )
       },
-    })
+    }
+    const links = term.registerLinkProvider(pathProvider)
+    hintProviders.push(pathProvider)
 
     void (async () => {
       const state = await agentCap.attach(remote, { id: terminalId })
@@ -409,6 +433,7 @@ export function SessionTerminal({
       hintSubscriptions.forEach((subscription) => subscription.dispose())
       stopHintContext.forEach((stop) => stop())
       invalidateHints.current = null
+      hintAdapterRef.current = null
       writeTerminal.current = null
       mount.removeEventListener('wheel', routeWheel, true)
       typed.dispose()
@@ -422,7 +447,18 @@ export function SessionTerminal({
       fitRef.current = null
       disposeRef.current = null
     }
-  }, [terminalId, sessionId, provider, focusId, syncSize, remote, vaultRevision, viewer, store])
+  }, [
+    terminalId,
+    sessionId,
+    provider,
+    focusId,
+    syncSize,
+    remote,
+    vaultRevision,
+    viewer,
+    store,
+    supportsHints,
+  ])
 
   useEffect(() => () => disposeRef.current?.(), [build])
 
@@ -489,7 +525,46 @@ export function SessionTerminal({
       data-session-terminal={terminalId}
       className={cn('relative min-h-0 flex-1', !visible && 'hidden')}
     >
-      <div ref={mountRef} className="text-foreground absolute inset-x-4 inset-y-3" />
+      {showHints && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="quiet"
+              size="icon-xs"
+              aria-label="Show agent hints"
+              className="absolute top-2 right-0 z-10"
+              onClick={(event) => {
+                const button = event.currentTarget
+                button.focus({ preventScroll: true })
+                const root = hostRef.current
+                const adapter = hintAdapterRef.current
+                if (!root || !adapter) return
+                adapter.capture?.()
+                window.setTimeout(() => {
+                  if (
+                    document.activeElement === button &&
+                    hintAdapterRef.current === adapter &&
+                    adapter.unchanged([]) &&
+                    adapter.discover().length
+                  )
+                    requestAdaptedHostHints(root, { ...adapter, exclusive: true })
+                }, 0)
+              }}
+            >
+              <Link />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Show agent hints</TooltipContent>
+        </Tooltip>
+      )}
+      <div
+        ref={mountRef}
+        className={cn(
+          'text-foreground absolute inset-y-3',
+          showHints ? 'right-6 left-2' : 'inset-x-4',
+        )}
+      />
     </div>
   )
 }

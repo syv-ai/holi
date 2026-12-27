@@ -238,7 +238,9 @@ const capabilities = (slot: Slot) =>
       stop: disabled,
       respawn: disabled,
       duplicate: disabled,
-    } as AgentCapabilitiesDeps['sessions'],
+      goneRuns: disabled,
+      stopRuns: disabled,
+    } satisfies AgentCapabilitiesDeps['sessions'],
     terminals: {
       list: () => slot.context.terminals.list(),
       claim: (id, lease) => slot.context.terminals.claim(id, lease),

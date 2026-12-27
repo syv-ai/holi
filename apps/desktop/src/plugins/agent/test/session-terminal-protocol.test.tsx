@@ -8,6 +8,9 @@ import {
   discoverHostHintTargets,
   activateHostHint,
   captureHostHintAdapters,
+  vimCodeEditingAtom,
+  snapshotAtom,
+  vaultsAtom,
 } from '@/plugin-api'
 import { agentSessionsAtom, agentTerminalsAtom } from '../renderer/state/sessions'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -104,6 +107,59 @@ afterEach(() => {
   fixture.linkProvider = null
   vi.unstubAllGlobals()
   delete (document as Partial<Document>).elementFromPoint
+})
+
+test('Vim exposes an explicit agent hint action that requests only its terminal adapter', async () => {
+  vi.stubGlobal('holi', { plugin: { send: fixture.send } })
+  const store = createStore()
+  store.set(sessionAtom, { login: 'fixture-person' })
+  store.set(activeRemoteAtom, 'fixture/hints-action')
+  store.set(snapshotAtom, {
+    ...store.get(snapshotAtom),
+    files: [{ path: 'notes/demo.ts', updatedAt: '2026-01-01' }],
+  })
+  store.set(agentSessionsAtom, [
+    { id: 'hint-action-session', name: 'Fixture', provider: 'pi', state: 'idle' },
+  ])
+  store.set(agentTerminalsAtom, [
+    { id: 'hint-action-terminal', launchedFor: 'hint-action-session', title: '' },
+  ])
+  const requests: Event[] = []
+  const capture = (event: Event) => requests.push(event)
+  window.addEventListener('holi:vim-host-hints', capture)
+  const ui = render(
+    <Provider store={store}>
+      <SessionTerminal
+        terminalId="hint-action-terminal"
+        sessionId="hint-action-session"
+        provider="pi"
+        visible
+      />
+    </Provider>,
+  )
+  await waitFor(() => expect(fixture.terminals).toHaveLength(1))
+  ui.container.dataset.pane = 'hint-pane'
+  expect(ui.queryByRole('button', { name: 'Show agent hints' })).toBeNull()
+  act(() => store.set(vimCodeEditingAtom, true))
+  act(() =>
+    receivePtyData({
+      id: 'hint-action-terminal',
+      data: 'notes/demo.ts unknown.md file:///tmp/not-a-vault-file.pdf',
+    }),
+  )
+  const documents = () => discoverHostHintTargets(ui.container).filter((t) => t.adapter)
+  await waitFor(() => expect(documents().map((t) => t.label)).toEqual(['notes/demo.ts']))
+  const target = documents()[0]!
+  const action = ui.getByRole('button', { name: 'Show agent hints' })
+  await act(async () => action.click())
+  await waitFor(() => expect(requests).toHaveLength(1))
+  expect((requests[0] as CustomEvent).detail.scoped).toBe(true)
+  expect(document.activeElement).toBe(action)
+  act(() => store.set(snapshotAtom, { ...store.get(snapshotAtom), files: [] }))
+  expect(activateHostHint(target)).toBe(false)
+  expect(documents()).toHaveLength(0)
+  window.removeEventListener('holi:vim-host-hints', capture)
+  ui.unmount()
 })
 
 test('native OSC 8 HTTP links activate through the external browser helper', async () => {
@@ -262,6 +318,56 @@ test('provider returns only links intersecting the queried row for xterm link pr
   expect(xtermPrune(3, [firstRow![1][0]!, secondRow![1][0]!])).toHaveLength(1)
   expect(firstRow![1][0]!.range.start.y).toBe(firstRow![0])
   expect(secondRow![1][0]!.range.start.y).toBe(secondRow![0])
+  ui.unmount()
+})
+
+test('agent hints distinguish vault file URLs from paths inside web URLs', async () => {
+  vi.stubGlobal('holi', { plugin: { send: fixture.send }, openPath: vi.fn() })
+  const store = createStore()
+  store.set(sessionAtom, { login: 'fixture-person' })
+  store.set(activeRemoteAtom, 'fixture/hint-url-validation')
+  store.set(vaultsAtom, [
+    { remote: 'fixture/hint-url-validation', path: '/vault', name: 'vault', lastOpenedAt: '' },
+  ])
+  store.set(snapshotAtom, {
+    ...store.get(snapshotAtom),
+    files: [{ path: 'notes/demo.ts', updatedAt: '2026-01-01' }],
+  })
+  store.set(agentSessionsAtom, [
+    { id: 'url-hint-session', name: 'Fixture', provider: 'claude', state: 'idle' },
+  ])
+  store.set(agentTerminalsAtom, [
+    { id: 'url-hint-terminal', launchedFor: 'url-hint-session', title: '' },
+  ])
+  const ui = render(
+    <Provider store={store}>
+      <SessionTerminal
+        terminalId="url-hint-terminal"
+        sessionId="url-hint-session"
+        provider="claude"
+        visible
+      />
+    </Provider>,
+  )
+  ui.container.dataset.pane = 'hint-pane'
+  await waitFor(() => expect(fixture.terminals).toHaveLength(1))
+  act(() => store.set(vimCodeEditingAtom, true))
+  act(() =>
+    receivePtyData({
+      id: 'url-hint-terminal',
+      data: 'https://example.test/?file=notes/demo.ts\r\nfile:///vault/notes/demo.ts file:///tmp/notes/demo.ts',
+    }),
+  )
+  const targets = () => {
+    captureHostHintAdapters(ui.container)
+    return discoverHostHintTargets(ui.container).filter((target) => target.adapter)
+  }
+  await waitFor(() => {
+    const labels = targets().map((target) => target.label)
+    expect(labels).toContain('file:///vault/notes/demo.ts')
+    expect(labels).not.toContain('notes/demo.ts')
+    expect(labels).not.toContain('file:///tmp/notes/demo.ts')
+  })
   ui.unmount()
 })
 
