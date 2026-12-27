@@ -439,7 +439,23 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
       following.protocolReplays = [replay]
     }
   }
-  assert.doesNotThrow(() => validateVaultNavigationReceipts(evidence))
+  for (const following of evidence.receipts.flatMap((row) => row.stages).slice(2)) {
+    following.protocolReplays.push({ ...replay, outputBytes: 120 }, { ...replay, outputBytes: 140 })
+  }
+  const serialized = JSON.stringify(evidence)
+  validateVaultNavigationReceipts(JSON.parse(serialized))
+  for (const mutate of [
+    (e) => e.receipts[1].stages[0].protocolReplays[0].outputBytes++,
+    (e) => e.receipts[0].stages[3].protocolReplays.pop(),
+    (e) => {
+      const replays = e.receipts[1].stages[0].protocolReplays
+      replays.push(replays.splice(1, 1)[0])
+    },
+  ]) {
+    const invalid = JSON.parse(serialized)
+    mutate(invalid)
+    assert.throws(() => validateVaultNavigationReceipts(invalid))
+  }
   for (const mutate of [
     (e) => e.receipts[0].stages[1].writes[0].attachmentEpoch++,
     (e) => (e.receipts[0].stages[1].writes[0].leaseId = 'retired'),
