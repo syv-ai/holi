@@ -1,4 +1,6 @@
 import Image from '@tiptap/extension-image'
+import CodeBlock from '@tiptap/extension-code-block'
+import { TableKit } from '@tiptap/extension-table'
 import { createElement } from 'react'
 import { mergeAttributes, Node, ReactNodeViewRenderer } from '@tiptap/react'
 import { DocumentImageView } from './rich-text/document-image-view'
@@ -203,6 +205,8 @@ export function createNoteFieldExtensions({
 }) {
   return [
     ...noteTextExtensions(placeholder),
+    CodeBlock,
+    TableKit,
     WikiLink,
     MemberMention.configure({ members }),
     DocumentMarkdown,
