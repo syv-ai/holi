@@ -11,6 +11,7 @@ import {
 const codexNotifyOverrideSha256 = '1bac04b3485b1ea6fd7ab207b12dae6f684aab4fe2c7c0e3289efea63e35720c'
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
+const cursorQuery = '\x1b[6n'
 const stages = ['initial-a', 'rejected-b', 'rejected-restored-a', 'fresh-activation']
 const accounts = [
   'isolated-native-fixture',
@@ -571,11 +572,11 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
             replay.outputBytes < 0 ||
             (replay.focusMode !== null && replay.focusMode !== '[?1004h') ||
             !Array.isArray(replay.queries) ||
-            (replay.outputBytes === 0 &&
-              (replay.focusMode !== null || replay.queries.length > 0)) ||
+            replay.outputBytes <
+              (replay.focusMode?.length ?? 0) + replay.queries.length * cursorQuery.length ||
             replay.queries.some(
               (entry) =>
-                entry?.query !== '\x1b[6n' ||
+                entry?.query !== cursorQuery ||
                 typeof entry.reply !== 'string' ||
                 !/^\x1b\[[1-9]\d*;[1-9]\d*R$/.test(entry.reply),
             ),
@@ -617,7 +618,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
               : write.protocol.kind === 'cursor-position' &&
                 Number.isSafeInteger(write.protocol.queryIndex) &&
                 write.protocol.queryIndex >= 0 &&
-                query?.query === '\x1b[6n' &&
+                query?.query === cursorQuery &&
                 replay.queries.findIndex(
                   (entry, i) => entry.reply === write.data && !consumed.has(i),
                 ) === write.protocol.queryIndex)
