@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
+import { validNative } from './native-process-identity.mjs'
 
 const codexNotifyOverrideSha256 = '1bac04b3485b1ea6fd7ab207b12dae6f684aab4fe2c7c0e3289efea63e35720c'
 const paths = ['surface', 'agents']
@@ -16,21 +17,6 @@ const url = 'https://example.invalid/fixture'
 const interruptionStages = ['held', 'interrupted', 'recovery']
 const isNonemptyString = (value) => typeof value === 'string' && value.trim().length > 0
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
-
-const validNative = (identity) =>
-  Number.isSafeInteger(identity?.pid) &&
-  identity.pid > 1 &&
-  identity.pid <= 0x7fffffff &&
-  identity.pid !== identity.ppid &&
-  Number.isSafeInteger(identity?.ppid) &&
-  identity.ppid > 0 &&
-  identity.ppid <= 0x7fffffff &&
-  Number.isSafeInteger(identity?.pgid) &&
-  identity.pgid > 0 &&
-  identity.pgid <= 0x7fffffff &&
-  isNonemptyString(identity?.start) &&
-  isNonemptyString(identity?.command) &&
-  identity.alive === true
 
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
