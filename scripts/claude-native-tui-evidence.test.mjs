@@ -38,6 +38,32 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+test('captures retain the binary identity recorded before the fixture changes', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  const receipts = captures.map((capture) =>
+    captureNativeTuiEvidence({
+      ...capture,
+      bytes: output.subarray(0, capture.bytes),
+      provenance: fixture.provenance,
+    }),
+  )
+  fixture.provenance.binarySha256 = 'e'.repeat(64)
+  for (const receipt of receipts) {
+    assert.equal(admit(receipt, fixture).admitted, false)
+    assert.equal(admit(receipt, fixtureReceipt).admitted, true)
+  }
+  assert.equal(validateNativeTuiEvidenceSequence(receipts, fixture).valid, false)
+  assert.equal(validateNativeTuiEvidenceSequence(receipts, fixtureReceipt).valid, true)
+})
+
+test('changing a navigation checkpoint cannot reassign an earlier capture', () => {
+  const checkpoint = structuredClone(fixtureReceipt.navigation.first)
+  const bytes = output.subarray(0, captures[0].bytes)
+  const receipt = captureNativeTuiEvidence({ ...captures[0], bytes, checkpoint })
+  checkpoint.processId += 1
+  assert.equal(admit(receipt).admitted, true)
+})
+
 for (const processId of [1, 2, 0x7fffffff, 0x80000000]) {
   test(`checks native checkpoint PID ${processId} at capture creation`, () => {
     for (const capture of captures) {
