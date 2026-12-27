@@ -102,6 +102,11 @@ describe('buildAgentEnv', () => {
     expect(env.CLAUDE_CONFIG_DIR).toBeUndefined()
   })
 
+  it('inherits no parent job directory when Holi is launched from a Claude Code shell', () => {
+    const env = buildPosixEnv({ PATH: '/usr/bin', CLAUDE_JOB_DIR: '/parent/job' })
+    expect(env.CLAUDE_JOB_DIR).toBeUndefined()
+  })
+
   it('inherits no parent session identity when Holi is launched from a Claude Code shell', () => {
     const env = buildPosixEnv({
       PATH: '/usr/bin',

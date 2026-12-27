@@ -167,6 +167,39 @@ const approved = async (): Promise<void> => {
   await holis.approve(vault(), 'proposal', p!.fingerprint!)
 }
 
+it('marks every definition sharing an id invalid and refuses its path and id', async () => {
+  await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+  await writeFile(join(root, '.holi/holis/proposal.yaml'), PROPOSAL)
+
+  const entries = await holis.list(vault())
+
+  expect(entries).toHaveLength(2)
+  expect(entries.every((entry) => entry.status === 'invalid')).toBe(true)
+  for (const ref of ['proposal', '.holi/holis/proposal/holi.yaml', '.holi/holis/proposal.yaml']) {
+    await expect(holis.context(vault(), ref)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  }
+})
+
+it('removes a partially created Holi when its creation fails', async () => {
+  const failing = createHolis({
+    stopRuns: async () => ({ stopped: [], gone: [], failed: [] }),
+    store: {
+      read: async () => ({}),
+      update: async () => {
+        throw new Error('store unavailable')
+      },
+    },
+    provider: async () => selectedProvider,
+    vaultRun,
+    launch: async () => ({ ok: false, message: 'not used' }),
+    emit: () => {},
+  })
+
+  await expect(failing.create(vault(), { name: 'Temporary' })).rejects.toThrow('store unavailable')
+  expect(await readdir(join(root, '.holi/holis'))).toEqual([])
+  await failing.stop()
+})
+
 it('says the Holis changed when a scan finds one of their files changed', async () => {
   let scanned!: (snapshot: VaultSnapshot) => void
   const told: string[] = []

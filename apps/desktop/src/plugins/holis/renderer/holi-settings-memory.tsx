@@ -2,7 +2,9 @@ import { Pencil, Plus, StickyNote, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { cn } from '@/plugin-api'
 import {
+  MEMORY_MAX_BYTES,
   MEMORY_MAX_LINES,
+  loadedMemory,
   memoryDate,
   memoryEntry,
   memoryLines,
@@ -33,8 +35,10 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
   if (error && !typing) return <ReadError retry={retry} />
   const words = memoryWords(holi.agentRun)
   const lines = memoryLines(files.memory)
-  const count = files.memory.split('\n').filter((l) => l.trim() !== '').length
-  const dropped = Math.max(0, count - MEMORY_MAX_LINES)
+  const count = files.memory.trim() === '' ? 0 : files.memory.trimEnd().split('\n').length
+  const bytes = new TextEncoder().encode(files.memory).length
+  const overBudget = count > MEMORY_MAX_LINES || bytes > MEMORY_MAX_BYTES
+  const dropped = loadedMemory(files.memory, memoryDate()).dropped
 
   const write = (next: string, expected = files.memoryHash) => {
     if (remote === null) return Promise.resolve(false)
@@ -153,7 +157,9 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
                   <span
                     className={cn(
                       'truncate text-sm',
-                      line.struck ? 'text-muted-foreground line-through' : 'text-foreground',
+                      line.struck || (line.until !== undefined && line.until < memoryDate())
+                        ? 'text-muted-foreground line-through'
+                        : 'text-foreground',
                     )}
                   >
                     {line.text}
@@ -162,6 +168,8 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
                     <span className="type-caption tabular-nums">
                       {line.date}
                       {line.until === undefined ? '' : ` · until ${line.until}`}
+                      {line.until !== undefined && line.until < memoryDate() ? ' · expired' : ''}
+                      {line.struck ? ' · superseded' : ''}
                     </span>
                   )}
                 </span>
@@ -201,21 +209,23 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
           <div
             className={cn(
               'h-full w-(--fill)',
-              dropped > 0
+              overBudget
                 ? 'bg-destructive'
-                : count >= MEMORY_MAX_LINES * 0.8
+                : count >= MEMORY_MAX_LINES * 0.8 || bytes >= MEMORY_MAX_BYTES * 0.8
                   ? 'bg-amber-500 dark:bg-amber-400'
                   : 'bg-foreground/40',
             )}
             style={
               {
-                '--fill': `${Math.min(100, (count / MEMORY_MAX_LINES) * 100)}%`,
+                '--fill': `${Math.min(100, Math.max((count / MEMORY_MAX_LINES) * 100, (bytes / MEMORY_MAX_BYTES) * 100))}%`,
               } as React.CSSProperties
             }
           />
         </div>
         <span className="type-caption tabular-nums">
-          {dropped > 0 ? `${dropped} lines not loading` : `${count} / ${MEMORY_MAX_LINES} lines`}
+          {dropped > 0 ? `${dropped} lines not loading · ` : ''}
+          {count} / {MEMORY_MAX_LINES} lines · {bytes.toLocaleString()} /{' '}
+          {MEMORY_MAX_BYTES.toLocaleString()} bytes
           {files.topics.length > 0 && ` · topics: ${files.topics.join(', ')}`}
         </span>
       </div>

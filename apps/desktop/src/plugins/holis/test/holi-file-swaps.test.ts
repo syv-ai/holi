@@ -307,6 +307,20 @@ describe('a name the disk holds differently', () => {
   })
 })
 
+describe('memory topic names', () => {
+  it('reserves archive regardless of case and answers with the normalized topic', async () => {
+    writeFileSync(join(root, dir, 'memory', 'Archive.md'), '- 2026-10-01 · Old archive\n')
+    expect((await readFiles(root, dir)).topics).toEqual(['prices'])
+    const result = await remember(
+      root,
+      dir,
+      { fact: 'The label is stable', topic: ' prices ' },
+      today,
+    )
+    expect(result.said).toContain('in prices')
+  })
+})
+
 describe('a dated archive name that cannot be read', () => {
   it('counts as taken, and the archive is set aside under the next name', async () => {
     const taken = join(root, dir, 'memory', `archive-${DATE}.md`)

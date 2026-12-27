@@ -15,6 +15,7 @@ import {
   memoryDate,
   memoryDayAfter,
   memoryEntry,
+  memoryLines,
   memoryOverBudget,
   MemoryRuleError,
   redactAddedLines,
@@ -253,7 +254,7 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     return (await listEntries(root, `${dir}/${MEMORY_TOPICS_DIR}`))
       .filter((entry) => entry.kind === 'file')
       .map((entry) => entry.name)
-      .filter((n) => n.endsWith('.md') && n !== `${MEMORY_ARCHIVE}.md`)
+      .filter((n) => n.endsWith('.md') && n.toLowerCase() !== `${MEMORY_ARCHIVE}.md`)
       .map((n) => n.slice(0, -3))
       .sort()
   }
@@ -484,7 +485,7 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         if (args.topic !== undefined) {
           const written = await writeMemory(root, path, text, before, added)
           return memoryWrite(
-            `${said} in ${args.topic}`,
+            `${said} in ${noteOf(file)}`,
             written.redacted.map((line) => ({ file, ...line })),
             noteOf(file),
           )
@@ -501,7 +502,7 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
   function revise(
     root: string,
     dir: string,
-    args: { find: string; fact: string; topic?: string },
+    args: { find: string; fact: string; until?: string; clearUntil?: boolean; topic?: string },
     today: Date,
   ): Promise<MemoryWrite> {
     return serial(`${root}/${dir}`, async () => {
@@ -514,22 +515,26 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
         const next = supersedeMemoryEntry(
           text,
           asWritten(text, args.find),
-          memoryEntry(args.fact, date),
+          memoryEntry(args.fact, date, args.until),
           date,
+          args.clearUntil ? null : args.until,
         )
         const old = text.split('\n')
         const added = {
           index: next.split('\n').findIndex((line, n) => line !== old[n]) + 1,
           redacted: redactSecrets(args.fact) !== args.fact,
         }
+        const revisedUntil = memoryLines(next).find((line) => line.index === added.index)?.until
+        const revisedSaid =
+          revisedUntil === undefined ? 'revised' : `revised; until ${revisedUntil}`
         if (args.topic === undefined) {
           return await writeFitted(root, dir, next, text, added, date, (moved) =>
-            movedSaid('revised', moved),
+            movedSaid(revisedSaid, moved),
           )
         }
         const written = await writeMemory(root, path, next, text, added)
         return memoryWrite(
-          'revised',
+          revisedSaid,
           written.redacted.map((line) => ({ file, ...line })),
           noteOf(file),
         )

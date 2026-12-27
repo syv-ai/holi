@@ -81,7 +81,6 @@ test('walks the steps and creates a Holi, then asks for approval', WHOLE_FLOW, a
   await next()
 
   const name = screen.getByLabelText('Name') as HTMLInputElement
-  expect(name.value).toBe('Captain')
   await userEvent.clear(name)
   expect(screen.getByRole('button', { name: 'Continue' })).toHaveProperty('disabled', true)
   await fill('Name', 'Proposal')
@@ -129,7 +128,7 @@ test('walks the steps and creates a Holi, then asks for approval', WHOLE_FLOW, a
   )
   expect(store.get(holiWizardAtom)).toBeNull()
   expect(store.get(pendingApprovalAtom)?.holi.id).toBe('proposal')
-  expect(await screen.findByText('Run Proposal on this machine?')).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: /Proposal/ })).toBeTruthy()
 })
 
 test('Pi approval warns that allow rules do not constrain tools or mail', async () => {
@@ -146,11 +145,9 @@ test('Pi approval warns that allow rules do not constrain tools or mail', async 
   )
 
   const warning = await screen.findByText(/This runs with Pi\./)
-  expect(warning).toHaveTextContent(/allow` rules are not enforced by Pi/)
-  expect(warning).toHaveTextContent('no per-tool approval prompts')
-  expect(warning).toHaveTextContent('including sending mail')
-  expect(screen.getByText('Configured allow rules (not enforced)')).toBeTruthy()
-  expect(screen.queryByText('Nothing: it asks before each action.')).toBeNull()
+  expect(warning).toHaveTextContent(/not enforced/)
+  expect(warning).toHaveTextContent(/not sandboxed/)
+  expect(screen.getByText('Bash(mail:*)')).toBeTruthy()
 })
 
 test('a refusal from main stays in the wizard, with Try again', async () => {

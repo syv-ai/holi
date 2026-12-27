@@ -258,6 +258,16 @@ describe('redacting a Holi memory', () => {
     )
   })
 
+  it('redacts credentials in newly added lines even with hidden or terminal characters', () => {
+    const token = `ghp_${fake(36)}`
+    const added = `- ${token.slice(0, 8)}\x1b[31m${token.slice(8)}\x1b[0m`
+    const hidden = `- ${token.slice(0, 20)}\u200b${token.slice(20)}`
+    const old = `- key ${token}`
+    expect(redactAddedLines(`${old}\n${added}\n${hidden}\n`, `${old}\n`)).toBe(
+      `${old}\n- «redacted 40 chars»\n- «redacted 40 chars»\n`,
+    )
+  })
+
   it('redacts a key block that has lines already there inside it', () => {
     const body = fake(64)
     const block = [pem('BEGIN'), 'Proc-Type: 4,ENCRYPTED', '', body, pem('END')].join('\n')

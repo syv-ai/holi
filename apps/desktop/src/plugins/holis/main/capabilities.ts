@@ -324,17 +324,26 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       writes: true,
       cli: {
         args: ['holi', 'find', 'fact'],
-        summary: 'replace the remembered line containing <find> with a new fact',
+        summary: 'replace a remembered fact; keep its --until date unless changed or cleared',
+        values: ['until'],
+        flags: ['clear-until'],
         job: 'job',
       },
       params: (raw) => {
         const p = paramsObject(raw)
         const topic = optionalStringParam(p, 'topic')
+        const until = optionalStringParam(p, 'until')
+        const clearUntil = flagParam(p, 'clear-until')
+        if (clearUntil && until !== undefined) {
+          throw new CapabilityError('BAD_REQUEST', 'choose --until or --clear-until')
+        }
         return {
           holi: stringParam(p, 'holi'),
           job: callingJob(p),
           find: stringParam(p, 'find'),
           fact: stringParam(p, 'fact'),
+          ...(until === undefined ? {} : { until }),
+          ...(clearUntil ? { clearUntil } : {}),
           ...(topic === undefined ? {} : { topic }),
         }
       },

@@ -303,14 +303,11 @@ async function holisOn(files: HoliFileAccess, root: string): Promise<Entry[]> {
     return { name, kind, listed, path: folder ? `${listed}/${HOLI_FILE}` : listed }
   })
   const read = new Map<string, Entry>()
-  const ids = new Set<string>()
   for (const linked of [false, true]) {
     for (const { name, kind, listed, path } of found) {
       if ((kind === 'link') !== linked || !isHoliFilePath(path)) continue
-      if (linked && ids.has(holiIdOf(path))) continue
       const text = await readOrFault(path)
       if (text === null) continue
-      ids.add(holiIdOf(path))
       if (text instanceof HoliFileFault) {
         read.set(name, faulted(path, listed, text, linked))
         continue
@@ -326,7 +323,25 @@ async function holisOn(files: HoliFileAccess, root: string): Promise<Entry[]> {
       )
     }
   }
-  return [...read.keys()].sort().map((name) => read.get(name)!)
+  const entries = [...read.values()]
+  const byId = new Map<string, Entry[]>()
+  for (const entry of entries) {
+    const id = holiIdOf(entry.path)
+    byId.set(id, [...(byId.get(id) ?? []), entry])
+  }
+  for (const conflicts of byId.values()) {
+    if (conflicts.length < 2) continue
+    for (const entry of conflicts) {
+      entry.parsed = {
+        ok: false,
+        error: `This Holi conflicts with ${conflicts
+          .filter((other) => other !== entry)
+          .map((other) => other.path)
+          .join(' and ')}. Remove or rename the other path.`,
+      }
+    }
+  }
+  return entries.sort((a, b) => a.listed.localeCompare(b.listed))
 }
 
 function statusOf(
@@ -347,16 +362,16 @@ const noHoli = (ref: string): CapabilityError =>
   new CapabilityError('NOT_FOUND', `No Holi ${ref} in ${HOLIS_DIR}/`)
 
 function find(entries: readonly Entry[], ref: string): Entry {
-  const byPath = entries.find((e) => e.path === ref)
-  if (byPath !== undefined) return byPath
   const byId = entries.filter((e) => holiIdOf(e.path) === ref)
-  if (byId.length === 1) return byId[0]!
   if (byId.length > 1) {
     throw new CapabilityError(
       'BAD_REQUEST',
-      `${ref} names ${byId.map((e) => e.path).join(' and ')}: give the path`,
+      `${ref} names ${byId.map((e) => e.path).join(' and ')}: resolve the conflicting paths`,
     )
   }
+  const byPath = entries.find((e) => e.path === ref)
+  if (byPath !== undefined) return byPath
+  if (byId.length === 1) return byId[0]!
   throw noHoli(ref)
 }
 
@@ -1170,18 +1185,23 @@ export function createHolis(deps: HolisDeps): Holis {
       if ((await entryKind(vault.root, dir)) !== null) throw exists
       assertActive()
       await makeFolder(vault.root, dir)
-      for (const [file, body] of made) {
-        if (!(await createText(vault.root, file, body))) throw exists
+      try {
+        for (const [file, body] of made) {
+          if (!(await createText(vault.root, file, body))) throw exists
+        }
+        await deps.store.update((file) => ({
+          ...file,
+          [vault.remote]: Object.fromEntries(
+            Object.entries(file[vault.remote] ?? {}).map(([known, state]) => [
+              known,
+              holiIdOf(known) === id ? retire(state) : state,
+            ]),
+          ),
+        }))
+      } catch (error) {
+        await removeTree(vault.root, dir).catch(() => {})
+        throw error
       }
-      await deps.store.update((file) => ({
-        ...file,
-        [vault.remote]: Object.fromEntries(
-          Object.entries(file[vault.remote] ?? {}).map(([known, state]) => [
-            known,
-            holiIdOf(known) === id ? retire(state) : state,
-          ]),
-        ),
-      }))
       changed(vault.remote)
       return one(vault, path)
     },
@@ -1205,6 +1225,12 @@ export function createHolis(deps: HolisDeps): Holis {
       const parsed = parseHoliFile(next, entry.path)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
       assertActive()
+      if ((await readFound(vault.root, entry.path)) !== text) {
+        throw new CapabilityError(
+          'CONFLICT',
+          `${entry.path} changed while you were editing it. Read it again before updating.`,
+        )
+      }
       await writeText(vault.root, entry.path, next)
       changed(vault.remote)
       return one(vault, entry.path)

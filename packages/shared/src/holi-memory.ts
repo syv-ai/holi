@@ -87,10 +87,11 @@ export function redactShownLines(text: string): string {
 export function redactAddedLines(text: string, before: string): string {
   const old = new Map<string, number>()
   for (const line of before.split('\n')) old.set(line, (old.get(line) ?? 0) + 1)
+  const originalLines = text.split('\n')
   const ends: number[] = []
   const onDisk: boolean[] = []
   let at = 0
-  for (const line of text.split('\n')) {
+  for (const line of originalLines) {
     at += line.length + 1
     ends.push(at)
     const occurrences = old.get(line) ?? 0
@@ -107,12 +108,25 @@ export function redactAddedLines(text: string, before: string): string {
     }
     return low
   }
-  return redact(text, (start, end) => {
-    for (let line = lineOf(start); line <= lineOf(end - 1); line++) {
-      if (!onDisk[line]) return false
-    }
-    return true
-  })
+  const redacted = redact(
+    text,
+    (start, end) => {
+      for (let line = lineOf(start); line <= lineOf(end - 1); line++) {
+        if (!onDisk[line]) return false
+      }
+      return true
+    },
+    replaceHiddenSecrets,
+  )
+  return redacted
+    .split('\n')
+    .map((line, index) => {
+      if (onDisk[index]) return line
+      const added = originalLines[index] ?? line
+      const shown = redactShownLines(added)
+      return shown === added ? line : shown
+    })
+    .join('\n')
 }
 
 function entryLine(fact: string, date: string, until?: string): string {
@@ -233,10 +247,18 @@ export function supersedeMemoryEntry(
   find: string,
   entry: string,
   date: string,
+  until?: string | null,
 ): string {
   const list = lines(text)
   const index = findLine(list, find)
-  list.splice(index, 1, `- ~~${list[index]!.slice(2)}~~ · superseded ${date}`, entry)
+  const oldUntil = untilOf(list[index]!)
+  const keptUntil = until === undefined ? (untilOf(entry) ?? oldUntil) : (until ?? undefined)
+  const entryDate = DATED.exec(entry)?.[1] ?? date
+  const replacement =
+    until === undefined && untilOf(entry) === undefined && oldUntil !== undefined
+      ? `${entry} · until ${oldUntil}`
+      : memoryEntry(factOf(entry), entryDate, keptUntil)
+  list.splice(index, 1, `- ~~${list[index]!.slice(2)}~~ · superseded ${date}`, replacement)
   return join(list)
 }
 
@@ -346,7 +368,8 @@ export function sinceDate(value: string, today: Date): string {
     const hours = Number(span[1]) * { h: 1, d: 24, w: 24 * 7 }[unit]
     return memoryDate(new Date(today.getTime() - hours * 3_600_000))
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim()
+  const date = value.trim()
+  if (dayOf(date) !== undefined) return date
   throw new MemoryRuleError('`since` is a date like 2026-10-01 or a span like 7d')
 }
 

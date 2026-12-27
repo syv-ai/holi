@@ -183,6 +183,56 @@ describe('the line revise and forget change', () => {
     expect(loadedMemory(text, '2026-10-04').text).toContain('Replacement fact')
   })
 
+  it('keeps, changes, or explicitly clears an end date when revising a fact', () => {
+    const old = memoryEntry('Deploys are frozen', '2026-10-01', '2026-10-10')
+    const text = `${old}\n`
+    expect(
+      memoryLines(
+        supersedeMemoryEntry(
+          text,
+          'Deploys',
+          memoryEntry('Deploys paused', '2026-10-04'),
+          '2026-10-04',
+        ),
+      )[1],
+    ).toMatchObject({
+      text: 'Deploys paused',
+      until: '2026-10-10',
+    })
+    expect(
+      memoryLines(
+        supersedeMemoryEntry(
+          text,
+          'Deploys',
+          memoryEntry('Deploys paused', '2026-10-04', '2026-11-01'),
+          '2026-10-04',
+        ),
+      )[1]?.until,
+    ).toBe('2026-11-01')
+    expect(
+      memoryLines(
+        supersedeMemoryEntry(
+          text,
+          'Deploys',
+          memoryEntry('Deploys paused', '2026-10-04'),
+          '2026-10-04',
+          null,
+        ),
+      )[1],
+    ).not.toHaveProperty('until')
+    const expired = `${memoryEntry('Old deadline', '2026-10-01', '2026-10-03')}\n`
+    expect(
+      memoryLines(
+        supersedeMemoryEntry(
+          expired,
+          'Old deadline',
+          memoryEntry('Updated deadline', '2026-10-04'),
+          '2026-10-04',
+        ),
+      )[1],
+    ).toMatchObject({ text: 'Updated deadline', until: '2026-10-03' })
+  })
+
   it('is found when its fact holds the strike marker', () => {
     const entry = memoryEntry('Write ~~old~~ for struck text', '2026-10-01')
     const text = `${struck}\n${entry}\n`
@@ -332,6 +382,7 @@ describe('memory search and topics', () => {
     )
     expect(hits.map((h) => h.date)).toEqual(['2026-10-03', '2026-10-01'])
     expect(sinceDate('7d', new Date(2026, 9, 21))).toBe('2026-10-14')
+    expect(() => sinceDate('2026-02-30', new Date(2026, 9, 21))).toThrow(/calendar|date/i)
   })
 
   it('names topics safely', () => {
