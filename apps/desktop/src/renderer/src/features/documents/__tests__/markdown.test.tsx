@@ -82,6 +82,36 @@ describe('markdown round trip', () => {
   }
 
   it.each([
+    '1. a\n   <div>\n   html\n   </div>',
+    '1. ```\n   code\n   ```',
+    '- # h\n  tail',
+    '- > q\n\n  tail',
+    '- - a\n    tail',
+    '- ```\n  code\n  ```',
+    '1. > a',
+    '1. a\n\n   ---\n\n   b',
+    '1. a\n\n   ![img](x.png)',
+    '- a\n  - b\n\n  ![alt](x.png)',
+    '- a\n  \\- esc',
+    '- a\n  1\\. literal',
+    '- \\- literal',
+    '1. [x] done\n2. [ ] pending',
+    '1. [x] done\n2. plain',
+    '0. zero',
+    '1. first\n10. tenth',
+    '1. first\n\n2. next',
+    '- one\n\n- two',
+    '1. a\n   - b\n     1. c\n        d',
+  ])('preserves list structure and markers: %s', (source) => {
+    const saved = roundTrip(source)
+    const shape = listItems()
+    expect(saved).toBe(source)
+    editor?.destroy()
+    expect(roundTrip(saved)).toBe(saved)
+    expect(listItems()).toEqual(shape)
+  })
+
+  it.each([
     ['a continuation line', '1. a\n   b'],
     ['three paragraphs', '1. a\n\n   b\n\n   c\n2. d'],
     ['a continuation line under a two-digit marker', '10. a\n    b'],
@@ -105,19 +135,22 @@ describe('markdown round trip', () => {
     [
       'three paragraphs in a nested ordered item',
       '1. a\n   1. x\n\n      y\n\n      z',
-      '1. a\n   1. x\n   \n      y\n   \n      z',
+      '1. a\n   1. x\n\n      y\n\n      z',
     ],
     [
       'a second paragraph in a task under an ordered item',
       '1. a\n   - [ ] t1\n\n     second',
-      '1. a\n   - [ ] t1\n   \n     second',
+      '1. a\n   - [ ] t1\n\n     second',
     ],
     [
       'text after a code fence in an ordered item under a bullet',
       '- a\n  1. b\n     ```\n     c\n     ```\n     tail',
-      '- a\n  1. b\n     ```\n     c\n     ```\n  \n     tail',
+      '- a\n  1. b\n     ```\n     c\n     ```\n\n     tail',
     ],
-    ['a continuation line under a parenthesis marker', '1) a\n   b', '1. a\n   b'],
+    ['a continuation line under a parenthesis marker', '1) a\n   b', '1) a\n   b'],
+    ['nested first with lazy continuation', '- - a\n  tail', '- - a\n    tail'],
+    ['rule first in bullet', '- ***\n  tail', '- ***\n\n  tail'],
+    ['rule in bullet', '- a\n  ***\n  tail', '- a\n\n  ---\n\n  tail'],
     ['a continuation line at the margin', '1. a\nb', '1. a\n   b'],
   ])('settles %s after one save', (_, markdown, settled) => {
     const saved = roundTrip(markdown)

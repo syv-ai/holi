@@ -1,3 +1,4 @@
+import type { JSONContent } from '@tiptap/react'
 import { Markdown } from '@tiptap/markdown'
 import { installFootnoteMarkdown } from './footnotes'
 import { Lexer, Marked, Tokenizer, type TokensList } from 'marked'
@@ -20,7 +21,21 @@ function referenceMarkdown(references?: () => TokensList['links']) {
   > {
     lex(source: string) {
       if (references) Object.assign(this.tokens.links, references())
-      return super.lex(source)
+      const tokens = super.lex(source)
+      if (references)
+        instance.walkTokens(tokens, (token) => {
+          if (
+            token.type === 'link' &&
+            token.tokens?.length === 1 &&
+            token.tokens[0]?.type === 'image'
+          ) {
+            Object.assign(token.tokens[0], { imageLink: token.href, imageLinkTitle: token.title })
+          }
+          if (token.type === 'list' && token.ordered) {
+            for (const item of token.items) item.task = false
+          }
+        })
+      return tokens
     }
   }
   const definitionTokenizer = new Tokenizer({ gfm: true })
@@ -131,6 +146,14 @@ function unhandledCaptionRanges(
     if (!previous || range.from >= previous.to) outermost.push(range)
   }
   return outermost
+}
+
+function restoreInlineImages(node: JSONContent) {
+  for (const child of node.content ?? []) {
+    if ((node.type === 'paragraph' || node.type === 'heading') && child.type === 'image')
+      child.type = 'inlineDocumentImage'
+    else restoreInlineImages(child)
+  }
 }
 
 function withDocumentFigures(manager: { parse: (source: string) => any }, source: string) {
@@ -387,16 +410,21 @@ export const DocumentMarkdown = Markdown.extend({
         references = previous
       }
     }
-    manager.parse = parseDocument
+    manager.parse = (source) => {
+      const parsed = parseDocument(source)
+      restoreInlineImages(parsed)
+      return parsed
+    }
     if (typeof initial !== 'string') return
     if (
       initialType === 'markdown' &&
       (readMarkdownCaptionEnvelopes(initial).length ||
         standaloneImageBlocks(initial, []).length ||
         Object.keys(sourceMarkdown.lexer(initial).links).length ||
-        readMergeConflicts(initial).length)
+        readMergeConflicts(initial).length ||
+        initial.includes('!['))
     ) {
-      this.editor.options.content = parseDocument(initial)
+      this.editor.options.content = manager.parse(initial)
       this.editor.options.contentType = 'json'
     }
   },
