@@ -192,6 +192,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       throw new Error(`Incomplete active-response interruption evidence for ${key}`)
     if (argv[2] !== receipts[0].held.launch.argv[2])
       throw new Error('Inconsistent Pi interruption bundle path')
+    if (argv[18] !== receipts[0].held.launch.argv[18])
+      throw new Error('Inconsistent Pi interruption system prompt')
     const processKey = `${native.pid}:${native.start.trim()}`
     if (processes.has(processKey)) throw new Error('Reused Pi interruption process')
     processes.add(processKey)

@@ -547,6 +547,22 @@ for (const directory of ['/opt/.', '/opt//pi', '/opt/pkg/../pi']) {
   })
 }
 
+test('requires identical Pi system prompts across interruption cases in either order', () => {
+  const receipts = interruptionMatrix()
+  for (const receipt of receipts)
+    for (const stage of [receipt.held, receipt.interrupted, receipt.recovery])
+      stage.launch.argv[18] = 'Shared guidance\n🌍'
+  const replay = () =>
+    validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+  assert.doesNotThrow(replay)
+  const changed = receipts[0]
+  for (const stage of [changed.held, changed.interrupted, changed.recovery])
+    stage.launch.argv[18] += ' '
+  assert.throws(replay, /Inconsistent Pi interruption system prompt/)
+  receipts.reverse()
+  assert.throws(replay, /Inconsistent Pi interruption system prompt/)
+})
+
 test('requires the same Pi bundle path across interruption cases', () => {
   const receipts = interruptionMatrix()
   for (const receipt of receipts)
