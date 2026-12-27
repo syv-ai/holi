@@ -6,6 +6,7 @@ import { createVaultStorage } from '../app/vault-storage'
 import { createNotesBrowser } from '../app/notes-browser'
 import { createNoteMetadata } from '../app/note-metadata'
 import { createNoteDrafts } from '../app/note-drafts'
+import { vaultRelPath } from '@holi/shared/mobile-path-safety'
 import { nodeFiles } from './native-files-node'
 
 const roots: string[] = []
@@ -74,6 +75,32 @@ describe('notes browser', () => {
     await writeFile(join(base, 'new.md'), 'fresh text')
     await rm(join(base, 'USER.md'))
     expect(await browser.search('fresh')).toEqual({ paths: ['new.md'], unreadableCount: 1 })
+  })
+
+  it('retrieves ranked saved-body passages within a bounded public context', async () => {
+    const storage = {
+      async entries() {
+        return [
+          { path: vaultRelPath('weak.md'), kind: 'file' as const },
+          { path: vaultRelPath('research/strong.md'), kind: 'file' as const },
+          { path: vaultRelPath('.hidden/secret.md'), kind: 'file' as const },
+        ]
+      },
+      async read(path: ReturnType<typeof vaultRelPath>) {
+        const body = path === 'weak.md'
+          ? 'The topic appears once.'
+          : '---\ntitle: topic topic topic\n---\nThe saved body discusses topic and retrieval.'
+        return { path, bytes: new TextEncoder().encode(body) }
+      },
+    }
+    const browser = createNotesBrowser(storage)
+    expect(await browser.searchPassages('topic retrieval', { aborted: false })).toEqual({
+      sources: [{
+        path: 'research/strong.md',
+        excerpt: 'The saved body discusses topic and retrieval.',
+      }, { path: 'weak.md', excerpt: 'The topic appears once.' }],
+      incomplete: false,
+    })
   })
 
   it('retains path matches for unreadable notes without joining path and body text', async () => {
