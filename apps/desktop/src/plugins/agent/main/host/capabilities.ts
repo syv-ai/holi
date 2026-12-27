@@ -80,6 +80,7 @@ export interface AgentCapabilitiesDeps {
     | 'message'
     | 'stop'
     | 'goneRuns'
+    | 'runStatus'
     | 'stopRuns'
     | 'respawn'
     | 'duplicate'
@@ -850,6 +851,21 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       run: async (ctx, { id }): Promise<ActionResult> => {
         if (!live(ctx)) return notOpen
         return stop(id)
+      },
+    }),
+
+    'agent.runStatus': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (ctx, { id }) => {
+        if (!live(ctx)) return { kind: 'unknown' as const }
+        const session = [
+          ...deps.jobs.sessions(),
+          ...deps.own.sessions(),
+          ...(deps.pi?.sessions() ?? []),
+        ].find((item) => item.id === id)
+        if (session) return { kind: 'live' as const, session }
+        return JOB_ID.test(id) ? deps.sessions.runStatus(id) : { kind: 'gone' as const }
       },
     }),
 

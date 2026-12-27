@@ -91,6 +91,9 @@ let holiLaunched: {
   args: Parameters<NonNullable<SchedulerDeps['holi']>['launch']>[2]
 }[]
 let live: SessionSummary[]
+let runStatusUnknown = false
+let runStatusOverride:
+  ((id: string) => Promise<import('../../../main/plugin-api').AgentRunStatus>) | null
 let stopped: string[]
 let watched: Set<string>
 let launchFails: string | null
@@ -138,7 +141,14 @@ function make(
         return { ok: true, sessionId: id }
       },
       sessions: () => live,
-      goneRuns: async (ids) => ids.filter((id) => !live.some((s) => s.id === id)),
+      runStatus: async (id) => {
+        if (runStatusOverride !== null) return runStatusOverride(id)
+        if (runStatusUnknown) return { kind: 'unknown' as const }
+        const session = deps.sessions.sessions().find((item) => item.id === id)
+        return session === undefined
+          ? { kind: 'gone' as const }
+          : { kind: 'live' as const, session: { ...session, provider: selectedProvider } }
+      },
       stopRuns: (ids) => stopEach(ids, deps.sessions.stop),
       async stop(id) {
         stopped.push(id)
@@ -199,6 +209,8 @@ beforeEach(async () => {
   launched = []
   holis = {}
   live = []
+  runStatusUnknown = false
+  runStatusOverride = null
   stopped = []
   holiLaunched = []
   holiLaunchFault = null
@@ -316,6 +328,45 @@ describe('while the default agent is unknown', () => {
     await scheduler.tick()
     expect(launched).toHaveLength(1)
   })
+})
+
+it('refuses a schedule edited while waiting for the last run check', async () => {
+  await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+  await scheduler.enable(vault(), 'inbox')
+  await scheduler.run(vault(), 'inbox', 'ui')
+  let first = true
+  runStatusOverride = async () => {
+    if (!first)
+      await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"', 'Changed instructions.')
+    first = false
+    return { kind: 'gone' }
+  }
+  expect(await scheduler.run(vault(), 'inbox', 'ui')).toMatchObject({ outcome: 'skipped' })
+  expect(launched).toHaveLength(1)
+})
+
+it('holds a new admission when the fresh prior-run status is unknown', async () => {
+  await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+  await scheduler.enable(vault(), 'inbox')
+  expect(await scheduler.run(vault(), 'inbox', 'ui')).toMatchObject({ outcome: 'started' })
+  runStatusUnknown = true
+  const result = await scheduler.run(vault(), 'inbox', 'ui')
+  expect(result).toMatchObject({ outcome: 'skipped' })
+  expect(launched).toHaveLength(1)
+})
+
+it('does not close a missed run when a cached idle row has recovered to working', async () => {
+  await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
+  await scheduler.enable(vault(), 'inbox')
+  await scheduler.run(vault(), 'inbox', 'ui')
+  live[0]!.state = 'idle'
+  runStatusOverride = async () => ({
+    kind: 'live',
+    session: { ...live[0]!, state: 'working', provider: 'claude' },
+  })
+  clock = minutesAfter(clock, 61)
+  await scheduler.tick()
+  expect((await listed(scheduler.list(vault())))[0]!.runs[0]!.finishedAt).toBeUndefined()
 })
 
 it('shows a waiting event once and sends it with the next clock run without waiting for debounce', async () => {
@@ -3009,6 +3060,16 @@ describe('closing a run when it is done', () => {
     },
   )
 
+  it('reconciles paused background work when the session is confirmed gone', async () => {
+    const id = await started()
+    await scheduler.turnEnded(id, 2)
+    live = []
+    clock = minutesAfter(clock, 2)
+    await scheduler.tick()
+    expect((await latest()).finishedAt).toBe(clock.toISOString())
+    expect(stopped).toEqual([])
+  })
+
   it('leaves a run its Stop says is paused on background work, until a Stop with none', async () => {
     const id = await started()
     live[0]!.state = 'idle'
@@ -3112,7 +3173,9 @@ describe('deleting an automation that has a run', () => {
   it('does not end a run the agent cannot account for until it can', async () => {
     await scheduler.dispose()
     let known = false
-    scheduler = make({ goneRuns: async (ids) => (known ? ids : []) })
+    scheduler = make({
+      runStatus: async () => (known ? { kind: 'gone' as const } : { kind: 'unknown' as const }),
+    })
     scheduler.attach(vault())
     live = []
     const run = async () => (await listed(scheduler.list(vault())))[0]!.runs[0]!
@@ -3126,11 +3189,11 @@ describe('deleting an automation that has a run', () => {
   })
 
   it.each([
-    ['never answers', () => new Promise<string[]>(() => {})],
+    ['never answers', () => new Promise<{ kind: 'unknown' }>(() => {})],
     ['cannot be asked', async () => Promise.reject(new Error('no agent'))],
-  ])('finishes its check when the agent %s about an earlier run', async (_, goneRuns) => {
+  ])('finishes its check when the agent %s about an earlier run', async (_, runStatus) => {
     await scheduler.dispose()
-    scheduler = make({ goneRuns }, { goneWaitMs: 20 })
+    scheduler = make({ runStatus }, { goneWaitMs: 20 })
     scheduler.attach(vault())
     live = []
     clock = minutesAfter(clock, 2)
@@ -3146,6 +3209,21 @@ describe('deleting an automation that has a run', () => {
     await scheduler.remove(vault(), 'inbox')
     expect(stopped).toEqual([])
     expect(await there()).toBe(false)
+  })
+
+  it('refuses to delete a kept run until it can check whether it resumed', async () => {
+    live[0]!.state = 'idle'
+    watched.add('job1')
+    await scheduler.turnEnded('job1')
+    runStatusUnknown = true
+    await expect(scheduler.remove(vault(), 'inbox')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    expect(await there()).toBe(true)
+    runStatusOverride = async () => ({
+      kind: 'live',
+      session: { ...live[0]!, provider: 'claude', state: 'working' },
+    })
+    await scheduler.remove(vault(), 'inbox')
+    expect(stopped).toEqual(['job1'])
   })
 
   it('stops a finished run that is working again', async () => {

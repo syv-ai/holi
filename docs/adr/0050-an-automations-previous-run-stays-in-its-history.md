@@ -1,6 +1,6 @@
 # 0050: An automation's previous run stays in its history
 
-- Status: Proposed
+- Status: Proposed; partially superseded by [ADR 0099](0099-run-status-before-acting.md)
 - Date: 2026-12-22
 
 ## Context

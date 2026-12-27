@@ -98,12 +98,17 @@ export async function runMergeAgent({
     session = started.sessionId
     while (true) {
       workSignal.throwIfAborted()
-      const listed = await until(ctx.call('agent.sessions', {}), workSignal)
-      if (!Array.isArray(listed)) throw new Error('The agent session list is unavailable.')
-      const row = listed
-        .map(record)
-        .find((item) => item.id === session && item.provider === provider)
-      if (row === undefined) throw new Error('The merge agent disappeared before completing.')
+      const status = record(await until(ctx.call('agent.runStatus', { id: session }), workSignal))
+      if (status.kind === 'gone') throw new Error('The merge agent disappeared before completing.')
+      if (status.kind !== 'live') {
+        await delay(100, undefined, { signal: workSignal })
+        continue
+      }
+      const row = record(status.session)
+      if (row.id !== session || row.provider !== provider) {
+        await delay(100, undefined, { signal: workSignal })
+        continue
+      }
       if (row.outcome === 'failed' || row.outcome === 'aborted' || row.state === 'needs-you') {
         throw new Error('The merge agent did not complete successfully.')
       }

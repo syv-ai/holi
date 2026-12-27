@@ -45,6 +45,7 @@ export function admitAgentSessions(
     send: (args, lease) => asyncCall(() => api.send(args, lease)),
     stop: (id) => asyncCall(() => api.stop(id)),
     goneRuns: (ids) => asyncCall(() => api.goneRuns(ids)),
+    runStatus: (id) => asyncCall(() => api.runStatus(id)),
     stopRuns: (ids) => asyncCall(() => api.stopRuns(ids)),
     respawn: (id, lease) => asyncCall(() => api.respawn(id, lease)),
     duplicate: (id, geometry, lease) => asyncCall(() => api.duplicate(id, geometry, lease)),

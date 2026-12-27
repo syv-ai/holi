@@ -2,6 +2,7 @@ import type { RunPermissions } from '@holi/shared'
 import {
   CapabilityError,
   UnconfirmedOwnedProgramError,
+  type AgentRunStatus,
   type EndedRuns,
   type PluginCtx,
 } from '../../../../main/plugin-api'
@@ -115,6 +116,7 @@ export interface AgentSessions {
   ): Promise<OpenResult>
   stop(id: string): Promise<ActionResult>
   goneRuns(ids: readonly string[]): Promise<string[]>
+  runStatus(id: string): Promise<AgentRunStatus>
   stopRuns(ids: readonly string[]): Promise<EndedRuns>
   respawn(id: string, lease: PresentationLease): Promise<ActionResult>
   duplicate(
@@ -220,6 +222,10 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   const stopPending = new Map<string, number>()
   const workingPid = new Map<string, { hook?: number; listing?: number }>()
   const alive = deps.alive ?? processAlive
+  const hasProcess = (id: string) => {
+    const known = workingPid.get(id)
+    return [known?.hook, known?.listing].some((pid) => pid !== undefined && alive(pid))
+  }
 
   const coordinator: TurnCoordinator = createTurnCoordinator({
     vault: () => current?.vault ?? null,
@@ -322,6 +328,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   function confirmStopped(id: string): void {
     inventory.revision++
     inventory.pending.delete(id)
+    workingPid.delete(id)
     inventory.listed.delete(id)
   }
 
@@ -707,11 +714,10 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     }
     for (const id of coordinator.working) {
       if (bracketed.has(id) || liveIds.has(id)) continue
-      const known = workingPid.get(id)
-      const running = [known?.hook, known?.listing].some((p) => p !== undefined && alive(p))
-      if (!running) coordinator.forget(id)
+      if (!hasProcess(id)) coordinator.forget(id)
     }
-    for (const id of workingPid.keys()) if (!coordinator.working.has(id)) workingPid.delete(id)
+    for (const id of workingPid.keys())
+      if (!coordinator.working.has(id) && !hasProcess(id)) workingPid.delete(id)
     for (const id of contextPercent.keys()) if (!liveIds.has(id)) contextPercent.delete(id)
     for (const id of modelName.keys()) if (!liveIds.has(id)) modelName.delete(id)
     for (const id of channels.keys())
@@ -1007,7 +1013,45 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       const c = await ensureCurrent()
       if (!admittedFor(c, owner)) return []
       const read = await refresh()
-      return read || !provider.installed() ? ids.filter((id) => !running(id)) : []
+      return read || !provider.installed()
+        ? ids.filter((id) => !running(id) && !hasProcess(id))
+        : []
+    },
+
+    async runStatus(id) {
+      const owner = attached
+      const c = await ensureCurrent()
+      if (!admittedFor(c, owner)) return { kind: 'unknown' }
+      const read = await refresh()
+      if (!admittedFor(c, owner)) return { kind: 'unknown' }
+      if (!read)
+        return !provider.installed() &&
+          !running(id) &&
+          !hasProcess(id) &&
+          !coordinator.working.has(id)
+          ? { kind: 'gone' }
+          : { kind: 'unknown' }
+      const row = inventory.rows.find((item) => item.id === id)
+      if (row === undefined || !bg.isLive(row))
+        return hasProcess(id) ||
+          inventory.pending.has(id) ||
+          coordinator.working.has(id) ||
+          inventory.unpublished.has(id) ||
+          inventory.acting.has(id)
+          ? { kind: 'unknown' }
+          : { kind: 'gone' }
+      const session = bg.summarise(row, coordinator.working)
+      return {
+        kind: 'live',
+        session: {
+          id: row.id,
+          name: session.name,
+          provider: provider.id,
+          state: session.state,
+          ...(session.outcome === undefined ? {} : { outcome: session.outcome }),
+          ...(session.error === undefined ? {} : { error: session.error }),
+        },
+      }
     },
 
     async stopRuns(ids) {
@@ -1027,7 +1071,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       const read = refused.length > 0 && (await refresh())
       const ended = ({ id }: { id: string }): boolean => {
         const pid = inventory.rows.find((row) => row.id === id)?.pid
-        return read && (!running(id) || (pid !== undefined && !alive(pid)))
+        return read && !hasProcess(id) && (!running(id) || (pid !== undefined && !alive(pid)))
       }
       return {
         stopped,

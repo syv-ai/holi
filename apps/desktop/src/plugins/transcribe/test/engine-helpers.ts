@@ -8,7 +8,7 @@ import type { Fetch } from '../main/asr'
 import type { ChunkVad } from '../main/vad'
 import { createMeetings } from '../main/engine'
 import { DEFAULT_PROFILE, type Profiles } from '../main/profiles'
-import type { Launched, LaunchArgs } from '../main/scribe'
+import type { AgentCalls, Launched, LaunchArgs } from '../main/scribe'
 import { HEAD_BYTES } from '../main/vault-write'
 import { encodeWav } from '../main/wav'
 
@@ -78,14 +78,24 @@ export async function engineRig(
   vaults.set(root, writes)
   const removed: Array<{ rels: string[]; folder: string }> = []
   const emitted: Array<[string, unknown, number]> = []
+  let runState: 'working' | 'idle' | 'needs-you' = 'working'
   const agent = {
+    runStatus: vi.fn<AgentCalls['runStatus']>(async (session) => ({
+      kind: 'live' as const,
+      session: { id: session, name: 'Scribe', provider: 'claude', state: runState },
+    })),
+    setRunState: (state: 'working' | 'idle' | 'needs-you') => (runState = state),
     launch: vi.fn<(args: LaunchArgs) => Promise<Launched>>(
       opts.launch ?? (async () => ({ ok: false, message: 'no agent here' })),
     ),
     message: vi.fn<(session: string, text: string) => Promise<unknown>>(
       opts.message ?? (async () => ({ ok: true })),
     ),
-    reply: vi.fn<(session: string) => Promise<string | null>>(opts.reply ?? (async () => null)),
+    reply: vi.fn<(session: string) => Promise<string | null>>(async (session) => {
+      const answer = await (opts.reply ?? (async () => null))(session)
+      runState = 'idle'
+      return answer
+    }),
     stop: vi.fn(async (_session: string) => ({ ok: true })),
     createTask: vi.fn(
       async ({ title, folder }: { title: string; folder: string; description?: string }) => ({

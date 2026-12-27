@@ -223,7 +223,9 @@ describe('the scribe’s verbs', () => {
   it('are refused once the meeting is done', async () => {
     const r = await rig()
     await r.ui('meeting.stop', { meetingId: r.meetingId })
+    r.agent.runStatus.mockResolvedValue({ kind: 'gone' })
     r.meetings.scribe.hearSessions([])
+    await vi.advanceTimersByTimeAsync(0)
     await until(() => r.meeting.phase === 'done')
     expect(await refusal(r.group())).toMatchObject({ code: 'FORBIDDEN' })
   })

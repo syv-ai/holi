@@ -32,13 +32,31 @@ async function meetingRig(opts: Parameters<typeof engineRig>[0] = {}) {
     })
     await until(() => meeting.segments.some((s) => s.chunk === n))
   }
-  const sessions = (state: string) => scribe.hearSessions([{ id: SCRIBE, state }])
+  const sessions = (state: string) => {
+    if (state === 'working' || state === 'idle' || state === 'needs-you')
+      rig.agent.setRunState(state)
+    scribe.hearSessions([{ id: SCRIBE, state }])
+  }
   const sentTo = (session: string) =>
     rig.agent.message.mock.calls.filter(([s]) => s === session).map(([, text]) => text)
   return { ...rig, meetingId, meeting, scribe, say, sessions, sentTo }
 }
 
 describe('the scribe', () => {
+  it('rechecks authoritative status instead of treating an absent session-list row as gone', async () => {
+    const rig = await meetingRig()
+    rig.agent.runStatus.mockResolvedValue({ kind: 'unknown' })
+    rig.scribe.hearSessions([])
+    await settle()
+    expect(rig.meeting.scribeState).toBe('starting')
+    rig.agent.runStatus.mockResolvedValue({
+      kind: 'live',
+      session: { id: SCRIBE, name: 'Scribe', provider: 'claude', state: 'idle' },
+    })
+    rig.scribe.hearSessions([])
+    await until(() => rig.meeting.scribeState === 'idle')
+    expect(rig.meeting.scribeState).toBe('idle')
+  })
   it('starts with its brief, its rules and the profile’s model and MCP config', async () => {
     const rig = await meetingRig({
       profile: { scribeModel: 'sonnet', mcpConfig: '/Users/me/mcp.json', focus: 'Exports' },
@@ -69,8 +87,11 @@ describe('the scribe', () => {
     })
     expect(rig.meeting.scribeState).toBe('starting')
     rig.sessions('working')
+    await settle()
     expect(rig.meeting.scribeState).toBe('working')
+    rig.agent.runStatus.mockResolvedValue({ kind: 'gone' })
     rig.scribe.hearSessions([])
+    await vi.advanceTimersByTimeAsync(0)
     expect(rig.meeting.scribeState).toBe('gone')
   })
 
@@ -126,7 +147,9 @@ describe('the scribe', () => {
 
   it('cannot be asked to summarise without a scribe', async () => {
     const rig = await meetingRig()
+    rig.agent.runStatus.mockResolvedValue({ kind: 'gone' })
     rig.scribe.hearSessions([])
+    await vi.advanceTimersByTimeAsync(0)
     await expect(rig.meetings.summarise(rig.meetingId)).rejects.toMatchObject({
       code: 'UNAVAILABLE',
     })
@@ -202,7 +225,9 @@ describe('the scribe', () => {
 
   it('cannot be told anything once it is gone', async () => {
     const rig = await meetingRig()
+    rig.agent.runStatus.mockResolvedValue({ kind: 'gone' })
     rig.scribe.hearSessions([])
+    await vi.advanceTimersByTimeAsync(0)
     await expect(rig.meetings.tell(rig.meetingId, 'hello')).rejects.toMatchObject({
       code: 'UNAVAILABLE',
     })
@@ -210,6 +235,26 @@ describe('the scribe', () => {
 })
 
 describe('the end of a meeting', () => {
+  it('retries the last lines after an unreadable listing without another session event', async () => {
+    const rig = await meetingRig()
+    await rig.say(0)
+    rig.agent.runStatus.mockResolvedValue({ kind: 'unknown' })
+    await rig.meetings.stop(rig.meetingId)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(rig.sentTo(SCRIBE)).toEqual([])
+    rig.scribe.hearTurnEnd(SCRIBE)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(rig.sentTo(SCRIBE)).toEqual([])
+    expect(rig.meeting.scribeCursor).toBe(-1)
+    rig.agent.runStatus.mockResolvedValue({
+      kind: 'live',
+      session: { id: SCRIBE, name: 'Scribe', provider: 'claude', state: 'idle' },
+    })
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(rig.sentTo(SCRIBE)).toEqual([expect.stringContaining('[0] Me')])
+    rig.scribe.hearTurnEnd(SCRIBE)
+    await until(() => rig.meeting.phase === 'done')
+  })
   it('sends the last lines with the final pass once idle, the last group shown closed', async () => {
     const rig = await meetingRig()
     rig.sessions('working')
@@ -218,6 +263,7 @@ describe('the end of a meeting', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect(rig.meeting.phase).toBe('finishing')
     expect(rig.sentTo(SCRIBE)).toEqual([])
+    rig.agent.setRunState('idle')
     rig.scribe.hearTurnEnd(SCRIBE)
     await until(() => rig.sentTo(SCRIBE).length === 1)
     const final = rig.sentTo(SCRIBE)[0]!
@@ -287,6 +333,7 @@ describe('the end of a meeting', () => {
     expect(meeting.scribeState).toBe('starting')
     started!()
     await until(() => meeting.scribeSessionId === SCRIBE)
+    rig.agent.setRunState('idle')
     rig.meetings.scribe.hearSessions([{ id: SCRIBE, state: 'idle' }])
     await until(() =>
       rig.agent.message.mock.calls.some(([, text]) => text.includes('The meeting has ended')),
@@ -442,7 +489,9 @@ describe('a person’s word to a Pi assistant', () => {
       () => (outcome = 'refused'),
     )
     await vi.advanceTimersByTimeAsync(10)
+    rig.agent.runStatus.mockResolvedValue({ kind: 'gone' })
     rig.scribe.hearSessions([])
+    await vi.advanceTimersByTimeAsync(0)
     await until(() => outcome !== 'pending')
     expect(outcome).toBe('refused')
     expect(rig.sentTo(SCRIBE).some((t) => t.includes('drop the budget talk'))).toBe(false)

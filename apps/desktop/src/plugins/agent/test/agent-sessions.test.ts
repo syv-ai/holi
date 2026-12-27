@@ -199,6 +199,36 @@ function setup(
   }
 }
 
+it('does not lose a live process when sync releases the turn during a listing outage', async () => {
+  vi.useFakeTimers()
+  const t = setup([row('aaaaaaaa', { status: 'busy', pid: 4242 })])
+  try {
+    t.running.add(4242)
+    await t.attach()
+    t.cli.list.mockRejectedValue(new Error('unavailable'))
+    await vi.advanceTimersByTimeAsync(11 * 60_000)
+    t.cli.list.mockResolvedValue('[]')
+    expect(await t.sessions.runStatus('aaaaaaaa')).toEqual({ kind: 'unknown' })
+    expect(await t.sessions.stopRuns(['aaaaaaaa'])).toMatchObject({
+      gone: [],
+      failed: [{ id: 'aaaaaaaa' }],
+    })
+    t.running.delete(4242)
+    expect(await t.sessions.runStatus('aaaaaaaa')).toEqual({ kind: 'gone' })
+  } finally {
+    vi.useRealTimers()
+    await t.sessions.leave()
+  }
+})
+
+it('rechecks Claude status against a fresh listing instead of its cached session', async () => {
+  const { sessions, attach, setListing } = setup([row('live0001', { status: 'busy' })])
+  await attach()
+  setListing([])
+  await expect(sessions.runStatus('live0001')).resolves.toEqual({ kind: 'gone' })
+  await sessions.leave()
+})
+
 it
   .runIf(process.platform !== 'win32')
   .each([

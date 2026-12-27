@@ -613,6 +613,9 @@ The independent start spacing rule is in
 [ADR 0057](adr/0057-one-rule-holds-an-automations-starts-apart.md).
 Its strictly-less-than-120-seconds on-time spacing classification is independent of
 ADR 0054's inclusive 60-second `none` eligibility within an uninterrupted awake attachment.
+Before dispatch and when checking for a missed Stop, the scheduler asks the agent
+for the run’s current state, not the last displayed list. Unknown status holds a
+start and does not finish a run ([ADR 0099](adr/0099-run-status-before-acting.md)).
 Successful clock runs record their actual due occurrence in the additive `scheduledAt`
 field, including late runs; only legacy records missing the field reconstruct a moment
 from the schedule. A present invalid value does not enable that fallback. Final admission
