@@ -90,8 +90,9 @@ The plugin boundary and capability rationale is recorded in
   asks for the folder the menu was opened on (a file row's folder) where the others ask for the
   vault's root. It is offered whenever a vault is open and the plugin runs, whatever the state
   of the agent; the Files menu leaves it out on a row whose folder an app cannot be made in
-  (`appParentRefusal` in `packages/shared/src/app-bundle.ts`: inside a `.app` folder or the
-  agent's own folders, or a name that could not be told to the agent exactly), the same function
+  (`appParentRefusal` in `packages/shared/src/app-bundle.ts`: inside an app,
+  a folder named `.app`, `.git`, `node_modules` or `.holi`, the agent’s own folders,
+  or a name that could not be told to the agent exactly), the same function
   main refuses by. The + and ⋯ above the tree are not about a row: with such a folder selected
   they ask for the vault's root. The one dialog (`NewAppDialog`, mounted in the shell) has one field. Text
   that shows nothing starts nothing, Enter starts and Shift+Enter breaks the line. What is

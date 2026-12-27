@@ -71,7 +71,7 @@ export function VaultSkillsCard() {
       )}
       {notice !== null ? (
         <SettingsFieldRow
-          title="Updated when the vault opened"
+          title="Skills update"
           description={
             notice.changed.length > 0
               ? `${notice.summary} ${notice.changed.join(', ')}`

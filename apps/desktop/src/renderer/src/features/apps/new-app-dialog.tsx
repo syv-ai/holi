@@ -143,14 +143,12 @@ export function NewAppDialog(): React.JSX.Element {
           </DialogDescription>
         </DialogHeader>
         <DialogBody>
-          <Field data-invalid={error !== null || undefined}>
+          <Field>
             <FieldLabel htmlFor="new-app-ask">What should the app do?</FieldLabel>
             <Textarea
               id="new-app-ask"
               autoFocus
               readOnly={busy || sent !== null}
-              aria-invalid={error !== null || undefined}
-              aria-describedby={error !== null ? 'new-app-error' : undefined}
               value={text}
               placeholder="A dashboard of this month's spending, by category"
               {...vim.vimFieldProps}
@@ -176,10 +174,7 @@ export function NewAppDialog(): React.JSX.Element {
         <DialogFooter
           status={
             status !== null && (
-              <Alert
-                id={error !== null && over <= 0 ? 'new-app-error' : undefined}
-                variant="destructive"
-              >
+              <Alert variant="destructive">
                 <AlertDescription>{status}</AlertDescription>
               </Alert>
             )

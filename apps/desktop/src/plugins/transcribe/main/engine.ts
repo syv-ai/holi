@@ -771,19 +771,21 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
     return `Meeting ${pad(d.getHours())}.${pad(d.getMinutes())}`
   }
 
-  async function freeFolder(parent: string, name: string, at: number): Promise<string> {
+  async function freeFolder(parent: string, name: string, at: number) {
     const day = localDate(new Date(at))
     const candidate = (counter: string) => {
       const suffix = counter + MEETING_SUFFIX
       const title = folderTitle(name, 255 - Buffer.byteLength(day + ' ' + suffix))
       return `${parent === '' ? '' : `${parent}/`}${day} ${title}${suffix}`
     }
-    let folder = candidate('')
+    let counter = ''
+    let folder = candidate(counter)
     const taken = new Set([...summaries.values()].map((s) => s.folder))
     for (let k = 2; taken.has(folder) || (await exists(join(deps.root, folder))); k++) {
-      folder = candidate(` (${k})`)
+      counter = ` (${k})`
+      folder = candidate(counter)
     }
-    return folder
+    return { folder, counter }
   }
 
   const loading = new Map<string, Promise<Live>>()
@@ -1251,10 +1253,14 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
 
     async prepare({ folder: parent, title }) {
       const name = meetingTitle(title)
-      const path = await freeFolder(parent, name === '' ? defaultTitle(now()) : name, now())
+      const { folder: path, counter } = await freeFolder(
+        parent,
+        name === '' ? defaultTitle(now()) : name,
+        now(),
+      )
       await deps.writeFile(
         `${path}/${TRANSCRIPT_FILE}`,
-        `${PLACEHOLDER_HEAD}# ${name === '' ? 'Meeting' : name}\n\n${NOT_RECORDED}\n`,
+        `${PLACEHOLDER_HEAD}# ${name === '' ? 'Meeting' : name}${counter}\n\n${NOT_RECORDED}\n`,
       )
       return { path }
     },
@@ -1273,7 +1279,7 @@ export function createMeetings(deps: MeetingsDeps): Meetings {
       if (there === 'unmarked') {
         throw new CapabilityError('CONFLICT', 'that folder holds a transcript of its own')
       }
-      const folder = path ?? (await freeFolder(parent, name, at))
+      const folder = path ?? (await freeFolder(parent, name, at)).folder
       const id = randomBytes(6).toString('hex')
       const meeting: MeetingState = {
         id,

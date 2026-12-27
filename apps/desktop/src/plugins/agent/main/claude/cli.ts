@@ -348,6 +348,8 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
   }
 
   async function start(target: VaultCliTarget, args: string[]): Promise<StartResult> {
+    const message =
+      'Claude Code could not start a session. Check that you can run claude and are signed in, then try again.'
     try {
       const result = await exec(target, args, ACTION_TIMEOUT_MS, true)
       if (result.unconfirmed) return failed(result.unconfirmed)
@@ -382,10 +384,12 @@ export function createClaudeCli(deps: ClaudeCliDeps = {}): ClaudeCli {
             'Cleanup unconfirmed: Claude Code started a session but did not report its id. Holi cannot safely confirm cleanup until native session ownership is known; identify the run in Claude Code before stopping it.',
         }
       }
-      return { ok: false, message: result.error === null ? error.message : result.message, error }
+      return { ok: false, message: result.error === null ? error.message : message, error }
     } catch (err: unknown) {
-      log(`--bg failed: ${String(err)}`)
-      return failed(err)
+      const failure = failed(err)
+      return failure.cleanupUnconfirmed || failure.message === NOT_INSTALLED
+        ? failure
+        : { ...failure, message }
     }
   }
 

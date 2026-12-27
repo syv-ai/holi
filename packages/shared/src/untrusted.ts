@@ -8,8 +8,9 @@ const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\
 
 export function defuseTags(text: string, tags: readonly string[]): string {
   const names = tags.map(literal).join('|')
-  const tag = new RegExp(`<(?:\\u200B|\\u2060)?(?=\\s*(?:\\/\\s*)?(?:${names})(?![\\w-]))`, 'gi')
-  return text.replace(tag, '&lt;')
+  const gap = String.raw`[\s\p{Default_Ignorable_Code_Point}]*`
+  const tag = new RegExp(`<(${gap})(?=(?:/${gap})?(?:${names})(?![\\w-]))`, 'giu')
+  return text.replace(tag, (_open, space: string) => '&lt;' + withoutHidden(space))
 }
 
 const attribute = (value: string): string => value.replace(/["<>\r\n]/g, '').trim()

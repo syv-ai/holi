@@ -897,12 +897,7 @@ export function FilesSection({
           if (create.asksName === true) askingNext.current = { create, parent }
           else
             naming(`make the ${create.label.toLowerCase()}`, () =>
-              made(
-                create,
-                parent,
-                freeName(files.taken, parent, 'Untitled', '.app').replace(/\.app$/, ''),
-                { untitled: true },
-              ),
+              made(create, parent, 'Untitled', { untitled: true }),
             )
         },
         newApp:

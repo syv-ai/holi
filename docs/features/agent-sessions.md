@@ -252,10 +252,12 @@ is its `message`, until the next copy. All this happens before the turn's bracke
 agent leaves the vault or starts. A provider with neither is refused, never run on another agent:
 Pi has no `jobs`, so a job asked of Pi is refused. The document menu's and the file tree's **Create vault app** ([editor](editor.md)) is its caller.
 
-**Which agent a new session runs** is this machine's `agentProvider` (`app.local.yaml`, an
-agent's id; the **Agents** card in Settings → General, a row per agent with **Make default**): which
-agent is installed and signed in is the machine's, not the vault's. The menu on the Sessions + picks
-another for one session. `agent.start`, `agent.job`, `agent.scoped` and an `agent.send` to a new
+**Which agent a new session runs.** **Make default** in Settings → General → Agents
+writes `agentProvider` to the selected layer: `app.local.yaml` for this machine or
+`app.yaml` for the vault. The machine’s choice takes precedence over the vault’s.
+If neither names an agent, Holi uses Claude Code.
+The Sessions + menu refreshes availability and lets you pick another agent for one
+session. `agent.start`, `agent.job`, `agent.scoped` and an `agent.send` to a new
 session with no agent named run on that default, which main reads from the vault's settings at the
 call; a default changed after that reading is for the next start. The renderer names an agent only
 when a person picked one (the + menu): New session, a document's session, an Ask sent to a new

@@ -84,8 +84,8 @@ test('does not publish an older vault provider list after switching vaults', asy
   const first = store.set(loadProvidersAtom)
   store.set(activeRemoteAtom, 'o/second')
   const second = store.set(loadProvidersAtom)
-  await act(async () => resolveFirst(providers))
   await act(async () => resolveSecond(providers.slice(1)))
+  await act(async () => resolveFirst(providers))
   await Promise.all([first, second])
   expect(store.get(providersAtom)).toMatchObject({
     kind: 'ready',

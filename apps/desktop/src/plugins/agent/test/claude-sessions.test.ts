@@ -792,7 +792,7 @@ describe('watchConfigDir', () => {
 })
 
 describe('legacy POSIX Claude launch receipts', () => {
-  it('returns Claude stderr for an ordinary failed start without masking its error', async () => {
+  it('keeps the command error but does not show Claude stderr for a failed start', async () => {
     const commandError = Object.assign(new Error('Claude exited unsuccessfully'), {
       cmd: 'claude --bg',
     })
@@ -804,10 +804,11 @@ describe('legacy POSIX Claude launch receipts', () => {
     const result = await cli.startBg(target, {})
     expect(result).toMatchObject({
       ok: false,
-      message: 'raw Claude diagnostic',
+      message: expect.stringContaining('Claude Code'),
       error: commandError,
     })
     expect(result).not.toHaveProperty('cleanupUnconfirmed')
+    if (!result.ok) expect(result.message).not.toContain('raw Claude diagnostic')
   })
 
   it('accepts a backgrounded line after a prelude with lease-free settlement metadata', async () => {
@@ -908,7 +909,12 @@ describe('Windows Claude exec ownership metadata', () => {
       expect(lease.revoke).not.toHaveBeenCalled()
 
       const settled = await call(withReceipt(firstError, idLine, stderr, { kind: 'settled' }).cli)
-      expect(settled).toEqual({ ok: false, message: stderr, error: firstError })
+      expect(settled).toEqual({
+        ok: false,
+        message: expect.stringContaining('Claude Code'),
+        error: firstError,
+      })
+      if (!settled.ok) expect(settled.message).not.toContain(stderr)
       const missing = await call(withReceipt(firstError, idLine, stderr).cli)
       expect(missing).toMatchObject({
         ok: false,

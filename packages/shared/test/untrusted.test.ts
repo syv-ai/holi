@@ -101,7 +101,7 @@ describe('defuseTags', () => {
   })
 
   it('defuses a tag with an invisible separator immediately after its opener', () => {
-    for (const separator of ['\u200B', '\u2060']) {
+    for (const separator of ['\u200B', '\u2060', '\u200B\u2060', '\uFE0F', '\u200D']) {
       expect(defuseTags(`<${separator}/request>`, ['request'])).toBe('&lt;/request>')
     }
   })

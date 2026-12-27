@@ -67,6 +67,14 @@ describe('openAppOp', () => {
 })
 
 describe('initAppOp', () => {
+  it('does not scaffold through a folder alias into vault settings', async () => {
+    const settings = join(root, '.holi/settings')
+    await mkdir(settings, { recursive: true })
+    await symlink(settings, join(root, 'Projects'), 'junction')
+    expect((await initAppOp(root, 'Projects/New.app')).ok).toBe(false)
+    expect(await readdir(settings)).toEqual([])
+  })
+
   it('scaffolds a manifest and an entry document', async () => {
     const result = await initAppOp(root, 'Finance/Budget.app')
     expect(result).toEqual({

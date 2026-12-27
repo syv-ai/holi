@@ -1180,7 +1180,9 @@ test('New Link asks for the address first, and a refusal stays in the dialog', a
   fireEvent.change(field, { target: { value: 'not a link' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('That isn’t a web address')).toBeTruthy()
+  expect(field).toHaveAccessibleDescription('That isn’t a web address')
   fireEvent.change(field, { target: { value: 'https://example.com' } })
+  expect(field).not.toHaveAttribute('aria-invalid')
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith('link.example.md'))
   expect(makeLink).toHaveBeenLastCalledWith({
@@ -1207,6 +1209,30 @@ test('a web address dropped from a browser is saved as a link', async () => {
       parent: '',
       name: 'https://example.com/page',
     }),
+  )
+})
+
+test('an unrelated app does not number another claim’s default title', async () => {
+  const { run, store } = mount()
+  const original = store.get(snapshotAtom)!
+  act(() =>
+    store.set(snapshotAtom, {
+      ...original,
+      dirs: [...original.dirs, 'kunder/Untitled.app'],
+      docs: [
+        ...original.docs,
+        {
+          path: 'kunder/Untitled.app/index.html',
+          title: 'index',
+          updatedAt: '2026-10-23T10:00:00Z',
+        },
+      ] as never,
+    }),
+  )
+  fireEvent.contextMenu(await screen.findByText('kunder'))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'New bundle' }))
+  await waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'Untitled' })),
   )
 })
 

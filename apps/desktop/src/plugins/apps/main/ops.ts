@@ -48,7 +48,7 @@ export async function openAppOp(
 
 export async function initAppOp(root: string, path: string): Promise<AppInitResult> {
   const bundle = path
-  if (!isAppBundlePath(bundle) || appBundleRefusal(bundle) !== null) {
+  if (appBundleRefusal(bundle) !== null || (await exactPath(root, bundle)) === null) {
     return { ok: false, error: `${path}: ${BUNDLE_RULE}` }
   }
 

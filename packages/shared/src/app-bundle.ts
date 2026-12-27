@@ -50,10 +50,13 @@ export function appParentRefusal(parent: string): AppParentRefusal | null {
   }
   if (
     normalized !== parent ||
+    parent.split('/')[0]!.toLowerCase() === '.claude' ||
     parent
       .split('/')
-      .some((segment) =>
-        ['.git', 'node_modules', '.holi', '.app'].includes(segment.toLowerCase()),
+      .some(
+        (segment) =>
+          ['.git', 'node_modules', '.holi'].includes(segment.toLowerCase()) ||
+          segment.toLowerCase().endsWith(APP_SUFFIX),
       ) ||
     !isAppBundlePath(`${parent}/New.app`)
   )
