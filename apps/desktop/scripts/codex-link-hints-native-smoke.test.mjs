@@ -1813,6 +1813,8 @@ test('accounts for every native recovery delivery after the redraw probe', () =>
     ...recovery.rendererDeliveries[0],
     order: last.order,
     bytes: last.bytes,
+    invalidatedDuringDispatch: false,
+    afterToken: null,
   })
   for (const stage of stages.slice(3)) {
     stage.actionBefore.order += 2
@@ -1826,6 +1828,11 @@ test('accounts for every native recovery delivery after the redraw probe', () =>
     (r) => r.deliveries[0].nativeBytes++,
     (r) => r.deliveries[1].bytes++,
     (r) => r.after.nativeBytes++,
+    (r) => (r.rendererDeliveries[1].beforeToken = null),
+    (r) => (r.rendererDeliveries[1].beforeToken = 'invalid'),
+    (r) => (r.rendererDeliveries[1].invalidatedDuringDispatch = 'yes'),
+    (r) => (r.rendererDeliveries[1].afterToken = 42),
+    (r) => delete r.rendererDeliveries[1].afterToken,
     (r) => r.rendererDeliveries.reverse(),
     (r) => r.rendererDeliveries.push(r.rendererDeliveries.at(-1)),
   ]) {

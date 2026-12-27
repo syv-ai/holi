@@ -727,6 +727,10 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       recovery.rendererDeliveries.some(
         (observation, index, observations) =>
           !observation ||
+          !Number.isSafeInteger(recoveryHintRevision(observation.beforeToken)) ||
+          typeof observation.invalidatedDuringDispatch !== 'boolean' ||
+          (observation.afterToken !== null &&
+            !Number.isSafeInteger(recoveryHintRevision(observation.afterToken))) ||
           (index > 0 && observation.order <= observations[index - 1].order) ||
           !recovery.deliveries.some(
             (delivery) =>
