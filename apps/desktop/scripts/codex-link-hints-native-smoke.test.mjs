@@ -1649,6 +1649,25 @@ for (const [scenario, report] of [
   }
 }
 
+for (const scenario of ['navigation', 'cancellation']) {
+  test(`requires physical identity arrays for retained owners during ${scenario}`, () => {
+    const report = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const snapshots = report.receipts.flatMap(({ stages }) =>
+      stages.flatMap(({ owners, ownersBefore }) => [owners, ownersBefore]),
+    )
+    const physical = report.cleanup.owners[1].physicalIds[0]
+    for (const invalid of [{ 0: physical, length: 1 }, [null]]) {
+      for (const pair of [report.cleanup.owners, ...snapshots, report.owners].filter(Boolean)) {
+        pair[1].physicalIds = invalid
+      }
+      assert.throws(
+        () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report))),
+        /Missing distinct retained native owners/,
+      )
+    }
+  })
+}
+
 test('requires complete retained owner snapshots before navigation and each action', () => {
   const report = navigationEvidence()
   const first = report.receipts[0].stages[0]
