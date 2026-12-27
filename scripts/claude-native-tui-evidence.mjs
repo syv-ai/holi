@@ -83,6 +83,7 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
   const observations = nativeEvidence.hooks
   if (!Array.isArray(observations) || observations.length > 32) return false
   const observed = new Set()
+  let previousGeneration = 0
   let previousEpoch = 0
   for (const observation of observations) {
     if (!seen.has(observation?.hookPid)) return false
@@ -93,6 +94,16 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, ownerPid) {
     )
       return false
     observed.add(observation.hookPid)
+    if (Object.hasOwn(observation, 'generation')) {
+      const { generation } = observation
+      if (
+        !Number.isSafeInteger(generation) ||
+        generation < previousGeneration ||
+        generation > checkpointStages.at(-1).generation
+      )
+        return false
+      previousGeneration = generation
+    }
     if (!Object.hasOwn(observation, 'outputEpoch')) continue
     const { outputEpoch } = observation
     if (
