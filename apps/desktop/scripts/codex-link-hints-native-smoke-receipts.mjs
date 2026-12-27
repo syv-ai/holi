@@ -266,7 +266,7 @@ export function validateAccountTransitionReceipts(receipts) {
           stage.renderedAccount !== accounts[index] ||
           !fixtureSessionId.test(stage.sessionId) ||
           stage.sessionId !== first?.sessionId ||
-          !isNonemptyString(stage.terminalId) ||
+          !validFixtureTerminalId(stage.terminalId) ||
           stage.terminalId !== first?.terminalId ||
           !validNative(native) ||
           !sameProcess ||
