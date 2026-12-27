@@ -451,6 +451,17 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
         stage.protocolReplays.some(
           (replay) =>
             typeof replay?.live !== 'boolean' ||
+            !firstOwners.some(
+              (owner) =>
+                replay.remote === owner.remote &&
+                replay.sessionId === owner.sessionId &&
+                replay.terminalId === owner.terminalId,
+            ) ||
+            !Number.isSafeInteger(replay.epoch) ||
+            replay.epoch <= 0 ||
+            replay.leaseId !== `presentation-${replay.epoch}` ||
+            !Number.isSafeInteger(replay.attachmentEpoch) ||
+            replay.attachmentEpoch <= 0 ||
             !Number.isSafeInteger(replay.outputBytes) ||
             replay.outputBytes < 0 ||
             (replay.focusMode !== null && replay.focusMode !== '[?1004h') ||
@@ -490,9 +501,6 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
             replay.epoch === write.presentationEpoch &&
             replay.live === true &&
             (!adapter?.validWrite || adapter.validWrite(write, replay)) &&
-            replay.leaseId === `presentation-${write.presentationEpoch}` &&
-            Number.isSafeInteger(replay.attachmentEpoch) &&
-            replay.attachmentEpoch > 0 &&
             replay.outputBytes > 0 &&
             (write.protocol.kind === 'focus-out'
               ? write.data === '\x1b[O' &&

@@ -1743,7 +1743,18 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
   validateVaultNavigationReceipts(
     withUnusedReplay({ queries: [], live: false, outputBytes: 0, focusMode: null }),
   )
+  const earlier = receipt.stages[0].mainPresentation
+  validateVaultNavigationReceipts(withUnusedReplay({ ...earlier, live: false, queries: [] }))
   for (const fields of [
+    { remote: earlier.remote },
+    { sessionId: earlier.sessionId },
+    { terminalId: earlier.terminalId },
+    { epoch: 0, leaseId: 'presentation-0' },
+    { epoch: 1.5, leaseId: 'presentation-1.5' },
+    { attachmentEpoch: 0 },
+    { attachmentEpoch: Number.MAX_SAFE_INTEGER + 1 },
+    { leaseId: earlier.leaseId },
+    { leaseId: undefined },
     { live: 'false' },
     { outputBytes: -1 },
     { outputBytes: 1.5 },
