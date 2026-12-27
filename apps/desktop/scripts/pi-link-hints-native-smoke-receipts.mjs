@@ -109,7 +109,10 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !themes.includes(receipt?.theme) ||
       !owner ||
       !isNonemptyString(owner.sessionId) ||
-      !isNonemptyString(owner.terminalId) ||
+      typeof owner.terminalId !== 'string' ||
+      !/^codex-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+        owner.terminalId,
+      ) ||
       !Number.isSafeInteger(native?.pid) ||
       !validNative(native) ||
       !Number.isSafeInteger(launch?.pid) ||
@@ -189,7 +192,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     if (conversations.has(conversation)) throw new Error('Reused Pi interruption conversation')
     conversations.add(conversation)
     const session = owner.sessionId.trim()
-    const terminal = owner.terminalId.trim()
+    const terminal = owner.terminalId
     if (sessions.has(session) || terminals.has(terminal))
       throw new Error('Reused Pi interruption owner')
     sessions.add(session)
