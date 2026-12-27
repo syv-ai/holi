@@ -93,6 +93,10 @@ describe('markdown round trip', () => {
     '1. a\n\n   ![img](x.png)',
     '- a\n  - b\n\n  ![alt](x.png)',
     '- a\n  \\- esc',
+    '- a\n  1\\. literal',
+    '- \\- literal',
+    '1. [x] done\n2. [ ] pending',
+    '1. [x] done\n2. plain',
     '0. zero',
     '1. first\n10. tenth',
     '1. first\n\n2. next',
@@ -145,6 +149,7 @@ describe('markdown round trip', () => {
     ],
     ['a continuation line under a parenthesis marker', '1) a\n   b', '1) a\n   b'],
     ['nested first with lazy continuation', '- - a\n  tail', '- - a\n    tail'],
+    ['rule first in bullet', '- ***\n  tail', '- ***\n\n  tail'],
     ['rule in bullet', '- a\n  ***\n  tail', '- a\n\n  ---\n\n  tail'],
     ['a continuation line at the margin', '1. a\nb', '1. a\n   b'],
   ])('settles %s after one save', (_, markdown, settled) => {

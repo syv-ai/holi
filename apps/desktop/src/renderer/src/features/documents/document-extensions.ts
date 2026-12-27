@@ -17,9 +17,13 @@ import { MemberMention } from './member-mention'
 import { MermaidCodeBlock } from './rich-text/mermaid-code-block'
 import { MergeConflict } from './rich-text/merge-conflict'
 import { FootnoteDefinition, FootnoteList, FootnoteReference } from './footnotes'
-import { DocumentCaption, DocumentFigure, renderImageMarkdown } from './rich-text/document-figure'
+import {
+  DocumentCaption,
+  DocumentFigure,
+  renderImageMarkdown,
+  safeCodeFence,
+} from './rich-text/document-figure'
 import { HtmlBlockView } from './rich-text/html-block'
-import { safeCodeFence } from './rich-text/document-figure'
 
 const DocumentImage = Image.extend<{ folder: string }>({
   addOptions() {
@@ -55,12 +59,22 @@ const DocumentImage = Image.extend<{ folder: string }>({
         parseHTML: () => null,
         renderHTML: () => ({}),
       },
+      sourceMarkdownLinkTitle: { default: null, rendered: false },
       sourceMarkdownLinkHref: {
         default: null,
         parseHTML: () => null,
         renderHTML: () => ({}),
       },
     }
+  },
+  parseMarkdown(token, helpers) {
+    return helpers.createNode('image', {
+      src: token.href,
+      alt: token.text,
+      title: token.title,
+      sourceMarkdownLinkHref: token.imageLink ?? null,
+      sourceMarkdownLinkTitle: token.imageLinkTitle ?? null,
+    })
   },
   addNodeView() {
     const folder = this.options.folder
@@ -88,14 +102,12 @@ const DocumentImage = Image.extend<{ folder: string }>({
       typeof source === 'string' && sourceAttrs === currentAttrs
         ? source
         : renderImageMarkdown(node.attrs ?? {})
-    const link = node.marks?.find((mark) => mark.type.name === 'link')
-    const href = link?.attrs.href ?? node.attrs?.sourceMarkdownLinkHref
+    const href = node.attrs?.sourceMarkdownLinkHref
+    const linkTitle = node.attrs?.sourceMarkdownLinkTitle
     if (typeof href !== 'string') return image
     const safeHref = href.replaceAll('\\', '\\\\').replaceAll(')', '\\)')
     const title =
-      typeof link?.attrs.title === 'string' && link.attrs.title
-        ? ` "${link.attrs.title.replaceAll('"', '\\"')}"`
-        : ''
+      typeof linkTitle === 'string' && linkTitle ? ` "${linkTitle.replaceAll('"', '\\"')}"` : ''
     return `[${image}](${safeHref}${title})`
   },
 })

@@ -68,7 +68,7 @@ export const RichTextTaskItem = TaskItem.extend({
     }
     const joinedContent = hardBreak
       ? [...firstContent, ...(continuation.content ?? [])]
-      : [...firstContent, { type: 'text', text: ' ' }, ...(continuation.content ?? [])]
+      : [...firstContent, { type: 'text', text: '\n' }, ...(continuation.content ?? [])]
     return {
       ...parsed,
       content: [{ ...first, content: joinedContent }, ...content.slice(2)],

@@ -12,6 +12,14 @@ export const RichTextOrderedList = OrderedList.extend({
     const items = token.items ?? []
     const content = helpers.parseChildren(items)
     content.forEach((item, index) => {
+      const checked = items[index]?.checked
+      const paragraph = item.content?.[0]
+      if (typeof checked === 'boolean' && paragraph?.type === 'paragraph') {
+        paragraph.content = [
+          { type: 'text', text: checked ? '[x] ' : '[ ] ' },
+          ...(paragraph.content ?? []),
+        ]
+      }
       const marker = /^\s*(\d+)[.)]/.exec(items[index]?.raw ?? '')
       if (marker && Number(marker[1]) !== start + index)
         item.attrs = { ...item.attrs, sourceNumber: Number(marker[1]) }

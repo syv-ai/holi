@@ -32,7 +32,11 @@ export const RichTextListItem = ListItem.extend({
       if (i === 0 && !block.content?.length && blocks.length > 1 && blocks[1]?.type !== 'paragraph')
         return
       let text = helpers.renderChild?.(block, i) ?? helpers.renderChildren([block])
-      if (block.type === 'paragraph') text = text.replace(/\n([-+*])(?=\s)/g, '\n\\$1')
+      if (block.type === 'paragraph')
+        text = text
+          .replace(/^([-+*])(?=\s)/gm, '\\$1')
+          .replace(/^(\d{1,9})([.)])(?=\s)/gm, '$1\\$2')
+      if (block.type === 'horizontalRule' && !lines.length && marker === '- ') text = '***'
       if (
         lines.length &&
         blocks[i - 1]?.type !== 'heading' &&
@@ -42,6 +46,8 @@ export const RichTextListItem = ListItem.extend({
       lines.push(...text.split('\n'))
     })
     const indent = ' '.repeat(marker.length)
+    if (context?.parentType === 'orderedList' && lines[0])
+      lines[0] = lines[0].replace(/^\\\[([ xX])\\\] /, '[$1] ')
     const body = lines.map((line, i) => (i && line ? indent + line : line)).join('\n')
     return marker + body + (node.attrs?.blankAfter ? '\n' : '')
   },
