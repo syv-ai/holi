@@ -624,6 +624,36 @@ test('accepts one complete live ownership receipt for each caller and theme', ()
   assert.equal(validateAccountTransitionReceipts(receipts), receipts)
 })
 
+for (const field of ['start', 'command']) {
+  test('checks Pi process ' + field + ' text across account transitions', () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    const stages = receipts.flatMap((entry) => entry.stages)
+    for (const stage of stages) stage.native[field] = 'pi-🦊-�'
+    validateAccountTransitionReceipts(receipts)
+    for (const invalid of ['\0', '\ud800', '\udfff']) {
+      for (const stage of stages) stage.native[field] = 'pi-' + invalid + '-text'
+      assert.throws(
+        () => validateAccountTransitionReceipts(receipts),
+        /Incomplete account transition/,
+      )
+    }
+  })
+
+  test('checks Pi process ' + field + ' text across interruptions', () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    const stages = [held, interrupted, recovery]
+    for (const stage of stages) stage.native[field] = 'pi-🦊-�'
+    validateActiveResponseInterruptionReceipts(receipts)
+    for (const invalid of ['\0', '\ud800', '\udfff']) {
+      for (const stage of stages) stage.native[field] = 'pi-' + invalid + '-text'
+      assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+    }
+  })
+}
+
 for (const [name, identity] of [
   ['self-parenting process', { pid: 321, ppid: 321 }],
   ['out-of-range pid', { pid: 0x80000000 }],
