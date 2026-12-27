@@ -238,6 +238,24 @@ test('admits a hook reusing a completed version probe PID', () => {
   assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true)
 })
 
+for (const [parent, valid] of [
+  ['?', false],
+  ['12x', false],
+  ['1', false],
+  ['2147483648', false],
+  [String(fixtureReceipt.cleanup.hooks[0].pid), false],
+  ['2', true],
+  ['2147483647', true],
+]) {
+  test(`${valid ? 'admits' : 'rejects'} hook parent PID ${parent}`, () => {
+    const fixture = structuredClone(fixtureReceipt)
+    const hook = fixture.cleanup.hooks[0]
+    hook.identity = hook.identity.replace(/^\d+\s+\d+/, `${hook.pid}\t  ${parent}`)
+    for (const capture of captures) assert.equal(admit(capture, fixture).admitted, valid)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+  })
+}
+
 const invalidFixtures = {
   'agents-help sharing the live TUI supervisor': (f) => {
     const processes = f.cleanup.processes
