@@ -182,6 +182,34 @@ function hookReceipt(pid) {
   return { ...hook, pid, identity: hook.identity.replace(/^\d+/, String(pid)) }
 }
 
+test('checks hook process rows without assuming a direct parent, locale or single-word command', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  const hook = fixture.cleanup.hooks.at(-1)
+  const start = 'Tue Mar  3 12:34:56 2026'
+  const tail = 'ttys001 ' + start + ' /Applications/My Tools/node'
+  for (const date of [start, '日 12/27 01:14:55 2026', '2026년 12월 27일 일요일 01시 15분 00초']) {
+    hook.identity = hook.pid + '\t234  345 ttys001 ' + date + ' /Applications/My Tools/node'
+    assert.equal(admit(captures[0], fixture).admitted, true, date)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, true, date)
+    hook.identity = hook.pid + ' 234 345 ?? ' + date
+    assert.equal(admit(captures[0], fixture).admitted, false, date)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false, date)
+  }
+  for (const row of [
+    'garbage',
+    '0 345 ' + tail,
+    '234 2147483648 ' + tail,
+    '234 3e2 ' + tail,
+    '234 345 ??',
+    '234 345 ' + start + ' node',
+    '234 345 ?? ' + start + '\nnode',
+  ]) {
+    hook.identity = hook.pid + ' ' + row
+    for (const capture of captures) assert.equal(admit(capture, fixture).admitted, false, row)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false, row)
+  }
+})
+
 test('admits one through thirty-two distinct hooks at the PID boundaries', () => {
   const fixture = structuredClone(fixtureReceipt)
   fixture.cleanup.hooks = [hookReceipt(0x7fffffff)]
