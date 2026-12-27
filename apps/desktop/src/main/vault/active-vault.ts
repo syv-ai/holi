@@ -257,6 +257,7 @@ export async function openActiveVault(args: {
   let rescanTimer: NodeJS.Timeout | null = null
   let committing = false
   let commitRun: Promise<string | null> | null = null
+  let resumeRun: Promise<string | null> | null = null
   let commitTimer: NodeJS.Timeout | null = null
   let pushTimer: NodeJS.Timeout | null = null
   let manualPause: string | null = null
@@ -944,6 +945,7 @@ export async function openActiveVault(args: {
       },
       refresh: () => rescan(true),
       async commitNow() {
+        if (resumeRun !== null) return resumeRun
         if (commitTimer !== null) {
           clearTimeout(commitTimer)
           commitTimer = null
@@ -1074,7 +1076,22 @@ export async function openActiveVault(args: {
       },
       resume() {
         manualPause = null
-        void api.retry().catch((err) => console.error('[vault] retry failed:', err))
+        if (resumeRun !== null) return
+        const run = (async () => {
+          if (!reconciling) conflictPaths = null
+          while (commitRun !== null) await commitRun
+          const committed = await maybeCommit()
+          while (commitRun !== null) await commitRun
+          await maybePull()
+          await refreshState()
+          return committed
+        })()
+        resumeRun = run
+        void run
+          .catch((err) => console.error('[vault] retry failed:', err))
+          .finally(() => {
+            if (resumeRun === run) resumeRun = null
+          })
       },
       async retry() {
         if (!reconciling) conflictPaths = null
