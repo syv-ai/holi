@@ -1,6 +1,7 @@
 # 0059: A Holi's report belongs to the run that made it
 
 - Status: Proposed
+  Superseded for reports without a job by [ADR 0094](0094-reports-require-a-job.md).
 - Date: 2026-12-22
 
 ## Context

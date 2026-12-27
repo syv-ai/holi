@@ -1,6 +1,7 @@
 # 0074: A Codex job's last message is the Holi's report
 
 - Status: Proposed
+  Superseded for reports without a job by [ADR 0094](0094-reports-require-a-job.md).
 - Date: 2026-12-23
 
 ## Context
