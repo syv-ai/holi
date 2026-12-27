@@ -187,6 +187,13 @@ function validRequestLedger(fixture, firstPrompt, recovery) {
   )
 }
 
+const consentInputs = [
+  { action: 'select-native-workspace-consent', bytes: [27, 91, 66] },
+  { action: 'confirm-native-workspace-consent', bytes: [13] },
+  { action: 'select-native-api-key-consent', bytes: [27, 91, 65] },
+  { action: 'confirm-native-api-key-consent', bytes: [13] },
+]
+
 const requiredInputs = [
   ['type-held-open-prompt', 'f held-open cancellation'],
   ['submit-held-open-prompt', '\r'],
@@ -204,6 +211,7 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
   const { inputs, output } = fixture
   if (!Array.isArray(inputs)) return false
   const [first, second, resumed] = fixture.ownership.checkpoints
+  let consentIndex = 0
   let promptTyped = false
   let resumeTyped = false
   let pendingSubmit
@@ -226,6 +234,22 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
     for (const byte of input.bytes)
       if (!Number.isInteger(byte) || byte < 0 || byte > 255) return false
     previousOffset = input.outputOffset
+    if (consentInputs.some(({ action }) => action === input.action)) {
+      const expected = consentInputs[consentIndex++]
+      if (
+        index !== 0 ||
+        expected?.action !== input.action ||
+        !isDeepStrictEqual(input.bytes, expected.bytes)
+      )
+        return false
+      continue
+    }
+    if (
+      consentIndex &&
+      consentIndex < consentInputs.length &&
+      input.action !== 'terminal-readiness'
+    )
+      return false
     if (awaitingClearSubmit) {
       if (
         input.action !== 'submit-native-clear' ||
