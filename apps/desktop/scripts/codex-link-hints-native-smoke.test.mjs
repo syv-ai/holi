@@ -811,8 +811,8 @@ test('binds each Codex interruption presentation epoch to one terminal in reorde
   replay()
   last.presentationEpoch = 19
   replay()
-  last.presentationEpoch = 7
-  assert.throws(replay, /presentation epoch/)
+  last.presentationEpoch = 11
+  assert.throws(replay, /presentation epoch owner/)
 })
 
 for (const source of ['recorded owner', 'history only']) {
@@ -868,6 +868,35 @@ for (const [field, other] of [
       /Incomplete/,
     )
   })
+}
+
+for (const mode of ['account', 'interruption']) {
+  test(
+    'checks Codex presentation order across compact writes in reordered ' + mode + ' JSON',
+    () => {
+      const first = { id: accountTerminal, data: 'first', presentationEpoch: 7 }
+      const last = { ...first, data: 'last', applied: false }
+      const history = [first, { id: accountTerminal, data: 'compact' }, last]
+      const account = mode === 'account'
+      const receipts = (account ? matrix() : interruptionMatrix()).reverse()
+      if (account) {
+        for (const stage of receipts[0].stages) stage.writesBefore = stage.writes = history
+      } else {
+        for (const { held, interrupted, recovery } of receipts) {
+          for (const stage of [held, interrupted, recovery]) stage.writes.unshift(...history)
+        }
+      }
+      const validate = account
+        ? validateAccountTransitionReceipts
+        : validateActiveResponseInterruptionReceipts
+      const replay = () => validate(JSON.parse(JSON.stringify(receipts)))
+      replay()
+      last.presentationEpoch = 19
+      replay()
+      last.presentationEpoch = 6
+      assert.throws(replay, /presentation epoch/)
+    },
+  )
 }
 
 for (const [field, valid, invalid] of [

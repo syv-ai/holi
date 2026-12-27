@@ -31,6 +31,18 @@ const validPreNavigationWrite = (write) =>
   typeof write.data === 'string' &&
   write.data.length <= 65536
 
+function validatePresentationOrder(writes) {
+  let previous
+  for (const write of writes) {
+    if (write.presentationEpoch === undefined) continue
+    if (previous && write.presentationEpoch < previous.presentationEpoch)
+      throw new Error('Decreasing Codex presentation epoch')
+    if (write.presentationEpoch === previous?.presentationEpoch && write.id !== previous.id)
+      throw new Error('Inconsistent Codex interruption presentation epoch owner')
+    previous = write
+  }
+}
+
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
   const policies = new Set()
@@ -247,14 +259,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     if (!sameJson(previous.opened, current.opened))
       throw new Error('Inconsistent Codex interruption history: opened')
   }
-  const presentationTerminals = new Map()
-  for (const { id, sessionId, presentationEpoch } of ordered.at(-1).recovery.writes) {
-    if (presentationEpoch !== undefined) {
-      const terminal = presentationTerminals.get(presentationEpoch)
-      if (terminal !== undefined && terminal !== id)
-        throw new Error('Inconsistent Codex interruption presentation epoch owner')
-      presentationTerminals.set(presentationEpoch, id)
-    }
+  const history = ordered.at(-1).recovery.writes
+  validatePresentationOrder(history)
+  for (const { id, sessionId } of history) {
     if (sessionId === undefined) continue
     if (terminalSessions.has(id) && terminalSessions.get(id) !== sessionId)
       throw new Error('Inconsistent Codex interruption terminal session')
@@ -331,6 +338,7 @@ export function validateAccountTransitionReceipts(receipts) {
       }
     }
   }
+  validatePresentationOrder(previous)
   return receipts
 }
 
