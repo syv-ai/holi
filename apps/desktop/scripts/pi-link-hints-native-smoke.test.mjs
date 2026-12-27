@@ -889,6 +889,21 @@ for (const stage of ['held', 'interrupted']) {
   })
 }
 
+for (const stage of ['held', 'interrupted', 'recovery']) {
+  test('checks every Pi OCR line in reordered ' + stage + ' JSON', () => {
+    const receipts = interruptionMatrix().reverse()
+    const lines = receipts[0][stage].recognized
+    const replay = () =>
+      validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+    lines.push('Status 🧵')
+    replay()
+    for (const invalid of ['\uD800', '\uDC00']) {
+      lines[lines.length - 1] = 'Status ' + invalid
+      assert.throws(replay, /Incomplete active-response interruption evidence/)
+    }
+  })
+}
+
 test('recognizes painted reply text spanning native OCR lines', () => {
   const receipts = interruptionMatrix()
   receipts[0].recovery.recognized = [
