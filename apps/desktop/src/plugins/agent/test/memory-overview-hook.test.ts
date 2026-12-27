@@ -184,8 +184,15 @@ describe('memory-overview', () => {
       ),
     ].join('\n')
 
-    const { out, code } = await run(await vault({ '.holi/memory/index.md': `${many}\n` }))
+    const { out, code } = await run(
+      await vault({
+        '.holi/memory/index.md': many,
+        '.holi/memory/style.local.md': '# My writing style\n',
+      }),
+    )
 
+    expect(out).toContain('[[.holi/memory/style.local.md|My writing style]]')
+    expect(out).toMatch(/truncated.*`\.holi\/memory\/`/)
     expect(code).toBe(0)
     expect(out.slice(out.indexOf("# This vault's memory")).length).toBeLessThanOrEqual(3000)
     expect(out).toContain('Memory number 0')

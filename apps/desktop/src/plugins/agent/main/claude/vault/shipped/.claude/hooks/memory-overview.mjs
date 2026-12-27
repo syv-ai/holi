@@ -257,7 +257,7 @@ const plugins = communityPlugins()
 
 function capped(text) {
   if (text.length <= CAP) return text
-  const pointer = '\n…truncated. The whole list is in `.holi/memory/index.md`.\n'
+  const pointer = '\n…truncated. See `.holi/memory/` for all memories.\n'
   return text.slice(0, CAP - pointer.length) + pointer
 }
 
@@ -327,19 +327,19 @@ function render({ descriptions }) {
 
   if (plugins !== null) out.push('', plugins)
 
-  if (sections.length > 0) {
-    out.push('', `Types in use: ${sections.map((s) => `${s.type} (${s.lines.length})`).join(', ')}`)
-    for (const section of sections) {
-      out.push('', `## ${section.type}`, '', ...section.lines.map(strip))
-    }
-  }
-
   if (personal.length > 0) {
     out.push('', '## personal (this machine only, never committed)', '')
     for (const { path, title, description, expires } of personal) {
       const until = expires === null ? '' : ` (expires ${expires})`
       const line = `- [[${path}|${title}]]${until}${description ? ` — ${description}` : ''}`
       out.push(strip(line))
+    }
+  }
+
+  if (sections.length > 0) {
+    out.push('', `Types in use: ${sections.map((s) => `${s.type} (${s.lines.length})`).join(', ')}`)
+    for (const section of sections) {
+      out.push('', `## ${section.type}`, '', ...section.lines.map(strip))
     }
   }
 
