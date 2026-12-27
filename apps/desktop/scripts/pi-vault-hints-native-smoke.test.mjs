@@ -444,6 +444,29 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
   }
   const serialized = JSON.stringify(evidence)
   validateVaultNavigationReceipts(JSON.parse(serialized))
+  const [cursor] = replay.queries
+  const withUnusedReplay = (queries) => {
+    const report = JSON.parse(serialized)
+    report.receipts
+      .at(-1)
+      .stages.at(-1)
+      .protocolReplays.push({ ...replay, queries })
+    return JSON.parse(JSON.stringify(report))
+  }
+  validateVaultNavigationReceipts(withUnusedReplay([]))
+  validateVaultNavigationReceipts(withUnusedReplay([cursor, cursor]))
+  for (const queries of [
+    { 0: cursor },
+    [cursor, { ...cursor, query: 'other' }],
+    [cursor, { ...cursor, reply: [cursor.reply] }],
+    [cursor, { ...cursor, reply: 'other' }],
+  ]) {
+    const invalid = withUnusedReplay(queries)
+    assert.throws(
+      () => validateVaultNavigationReceipts(invalid),
+      /Incomplete committed vault navigation evidence/,
+    )
+  }
   for (const mutate of [
     (e) => e.receipts[1].stages[0].protocolReplays[0].outputBytes++,
     (e) => e.receipts[0].stages[3].protocolReplays.pop(),

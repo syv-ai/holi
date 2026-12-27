@@ -442,6 +442,16 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
         !sameJson(stage.writesBefore.slice(0, allWrites.length), allWrites) ||
         !sameJson(stage.navigationWrites, stage.writesBefore.slice(allWrites.length)) ||
         !Array.isArray(stage.protocolReplays) ||
+        stage.protocolReplays.some(
+          (replay) =>
+            !Array.isArray(replay?.queries) ||
+            replay.queries.some(
+              (entry) =>
+                entry?.query !== '\x1b[6n' ||
+                typeof entry.reply !== 'string' ||
+                !/^\x1b\[\d+;\d+R$/.test(entry.reply),
+            ),
+        ) ||
         !isDeepStrictEqual(
           stage.protocolReplays.slice(0, previousReplays.length),
           previousReplays,
