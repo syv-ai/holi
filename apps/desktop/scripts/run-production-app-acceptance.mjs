@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { startClaudeLoginProxy } from './production-claude-connectivity.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   access,
@@ -378,6 +379,17 @@ export async function runProductionAppAcceptance({
   }
   if (typeof evidence !== 'string' || !evidence || !resolve(evidence))
     throw new TypeError('evidence must be an absolute directory path')
+  let loginToken
+  if (
+    process.platform === 'linux' &&
+    ['claude-inbox', 'claude-banner'].includes(scenario) &&
+    process.env.HOLI_ALLOW_CLAUDE_API === '1'
+  ) {
+    const capability = join(tmpdir(), 'login-capability')
+    loginToken = await readFile(capability, 'utf8')
+    await rm(capability)
+    if (!/^[0-9a-f]{64}$/.test(loginToken)) throw new Error('Invalid Claude login capability')
+  }
   const destination = resolve(evidence)
   if (!isAbsolute(evidence)) throw new TypeError('evidence must be an absolute directory path')
   const deadline = timeoutSignal(timeoutMs, signal)
@@ -424,6 +436,8 @@ export async function runProductionAppAcceptance({
           }
         : undefined
   let claude
+  let loginProxy
+  let loginParent
   let claudeConsentPort
   let codex
   let pi
@@ -609,6 +623,25 @@ export async function runProductionAppAcceptance({
       )
       await writeFile(harnessPath, JSON.stringify(harnesses, null, 2))
       const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
+      if (claude && loginToken) {
+        loginProxy = await startClaudeLoginProxy({
+          path: join(dirname(await realpath(tmpdir())), 'claude.sock'),
+          token: loginToken,
+          authorize: async (socket) => {
+            if (!loginParent) return false
+            const identity = await claude.processBinding.bind({
+              ppid: loginParent,
+              cwd: alpha.clone,
+              signal: runSignal,
+            })
+            return claude.processBinding.verifyLoginSocket(identity, socket)
+          },
+        })
+        delete claude.fixtureEnv.ANTHROPIC_API_KEY
+        delete claude.fixtureEnv.ANTHROPIC_BASE_URL
+        claude.fixtureEnv.HTTPS_PROXY = 'http://127.0.0.1:' + loginProxy.port
+        claude.fixtureEnv.NO_PROXY = '127.0.0.1,localhost,::1'
+      }
       if (claude && alpha.remote !== 'holi-production/alpha')
         throw new Error('Claude acceptance fixture requires the pinned alpha remote')
       await mkdir(join(alpha.clone, '.holi', 'settings'), { recursive: true })
@@ -682,7 +715,11 @@ export async function runProductionAppAcceptance({
       rendererPort,
       additionalAllowedPorts:
         claude || codex || pi
-          ? [(claude ?? codex ?? pi).port, ...(claudeConsentPort ? [claudeConsentPort] : [])]
+          ? [
+              (claude ?? codex ?? pi).port,
+              ...(loginProxy ? [loginProxy.port] : []),
+              ...(claudeConsentPort ? [claudeConsentPort] : []),
+            ]
           : [],
       terminalDomRendering: claude !== undefined || codex !== undefined || pi !== undefined,
       signal: runSignal,
@@ -711,6 +748,7 @@ export async function runProductionAppAcceptance({
           { flag: 'wx' },
         )
         receipt.containment = proof
+        if (loginProxy && proof.phase === 'paused-production') loginParent = proof.process.pid
         if (completion?.provider === 'claude' && proof.phase === 'paused-production') {
           const request = {
             repository: rootDir,
@@ -882,6 +920,12 @@ export async function runProductionAppAcceptance({
     if (error.applicationOutput) receipt.applicationOutput = error.applicationOutput
   } finally {
     try {
+      if (loginProxy) {
+        await loginProxy.close()
+        receipt.claudeLoginProxy = loginProxy.receipt
+        if (!receipt.claudeLoginProxy.accepted)
+          throw new Error('No verified Claude login connection to api.anthropic.com')
+      }
       await navigationDelay?.close()
     } catch (error) {
       cleanupError ??= error

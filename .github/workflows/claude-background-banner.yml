@@ -158,6 +158,7 @@ jobs:
         id: acceptance
         continue-on-error: true
         env:
+          HOLI_ALLOW_CLAUDE_API: ${{ (matrix.scenario == 'claude-banner' || matrix.scenario == 'claude-inbox') && '1' || '0' }}
           HOLI_XRES_HELPER: ${{ runner.temp }}/holi-xres-owner
         run: |
           set +e

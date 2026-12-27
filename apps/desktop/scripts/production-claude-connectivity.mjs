@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { connect as connectSocket } from 'node:net'
-import { lstat, unlink } from 'node:fs/promises'
+import { lstat } from 'node:fs/promises'
 
 const destination = 'api.anthropic.com:443'
 const host = 'api.anthropic.com'
@@ -61,14 +61,13 @@ function connectHandler({ authenticate, dial }) {
   }
 }
 
-function createLifecycle(server, active, counters, unlinkPath) {
+function createLifecycle(server, active, counters) {
   let closing
   const close = () => {
     if (closing) return closing
     closing = (async () => {
       for (const socket of active) socket.destroy()
       await closeServer(server)
-      if (unlinkPath) await unlink(unlinkPath).catch(() => {})
     })()
     return closing
   }
@@ -77,7 +76,6 @@ function createLifecycle(server, active, counters, unlinkPath) {
     get receipt() {
       return { accepted: counters.accepted, rejected: counters.rejected }
     },
-    active,
   }
 }
 
@@ -94,8 +92,12 @@ export async function startClaudeEndpoint({ path, token }) {
   )
   const active = new Set()
   const counters = { accepted: 0, rejected: 0 }
-  const server = createServer()
+  const server = createServer({ maxHeaderSize: 4096 }, (_request, response) =>
+    response.writeHead(403, { Connection: 'close' }).end(),
+  )
   server.on('connection', (socket) => {
+    socket.on('error', () => socket.destroy())
+    if (active.size >= 32) return socket.destroy()
     active.add(socket)
     socket.once('close', () => active.delete(socket))
     socket.setTimeout(timeoutMs, () => socket.destroy())
@@ -120,7 +122,7 @@ export async function startClaudeEndpoint({ path, token }) {
         }),
     }),
   )
-  const lifecycle = createLifecycle(server, active, counters, path)
+  const lifecycle = createLifecycle(server, active, counters)
   try {
     await listen(server, path)
   } catch (error) {
@@ -140,8 +142,12 @@ export async function startClaudeLoginProxy({ path, token, authorize }) {
     throw new Error('Claude login proxy configuration is invalid')
   const active = new Set()
   const counters = { accepted: 0, rejected: 0 }
-  const server = createServer()
+  const server = createServer({ maxHeaderSize: 4096 }, (_request, response) =>
+    response.writeHead(403, { Connection: 'close' }).end(),
+  )
   server.on('connection', (socket) => {
+    socket.on('error', () => socket.destroy())
+    if (active.size >= 32) return socket.destroy()
     active.add(socket)
     socket.once('close', () => active.delete(socket))
     socket.setTimeout(timeoutMs, () => socket.destroy())
@@ -175,7 +181,8 @@ export async function startClaudeLoginProxy({ path, token, authorize }) {
       )
       let header = ''
       const onData = (chunk) => {
-        header += chunk.toString()
+        header += chunk.toString('latin1')
+        if (header.length > 4096) return upstream.destroy()
         const end = header.indexOf('\r\n\r\n')
         if (end < 0) return
         upstream.removeListener('data', onData)
