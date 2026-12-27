@@ -401,7 +401,7 @@ const interruptionReceipt = (
   theme,
   contextIndex,
   previous,
-  terminalId = `terminal-${contextIndex}`,
+  terminalId = `codex-b051100a-7b6e-4d38-9520-${String(contextIndex).padStart(12, '0')}`,
 ) => {
   const owner = {
     account: 'isolated-native-fixture',
@@ -534,6 +534,20 @@ test('accepts complete active-response interruption and recovery matrix', () => 
   const receipts = interruptionMatrix().reverse()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
 })
+
+for (const id of [
+  'terminal-3',
+  'pi-b051100a-7b6e-4d38-9520-123456789abc',
+  'codex-B051100A-7B6E-4D38-9520-123456789ABC',
+  'codex-b051100a-7b6e-1d38-9520-123456789abc',
+  'codex-b051100a-7b6e-4d38-7520-123456789abc',
+]) {
+  test('rejects impossible Codex interruption terminal ' + id, () => {
+    const receipts = interruptionMatrix()
+    receipts[3] = interruptionReceipt('agents', 'dark', 3, receipts[2].recovery, id)
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+  })
+}
 
 for (const padded of [false, true]) {
   test(`rejects a ${padded ? 'padded' : 'matching'} session ID reused across fresh Codex interruption cases`, () => {
