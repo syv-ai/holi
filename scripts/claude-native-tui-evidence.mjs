@@ -101,7 +101,31 @@ function validNativeExit({ label, nativeExit: exit }) {
     : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
 }
 
-function completeProcessCoverage(processes) {
+const listingArgs = ['agents', '--json', '--all']
+
+function validCommands(commands, byLabel, listings) {
+  if (!Array.isArray(commands) || commands.length !== listings.length + 3) return false
+  const matches = (entry, process, args) =>
+    typeof entry?.output === 'string' &&
+    isDeepStrictEqual(entry.args, args) &&
+    isDeepStrictEqual(entry.exit, process.nativeExit)
+  if (
+    !matches(commands[0], byLabel.get('help'), launchArgs.help) ||
+    !matches(commands[1], byLabel.get('agents-help'), launchArgs['agents-help']) ||
+    !commands[1].output.includes('--json') ||
+    !commands[1].output.includes('interactive')
+  )
+    return false
+  return listings.some((attempt, index) => {
+    if (attempt.nativeExit?.code !== 0) return false
+    const remaining = listings.slice(index + 1)
+    if (remaining.filter((p) => p.nativeExit?.code === 0).length < 2) return false
+    const order = listings.toSpliced(index + 1, 0, byLabel.get('listing-initial'))
+    return order.every((process, i) => matches(commands[i + 2], process, listingArgs))
+  })
+}
+
+function completeProcessCoverage(processes, nativeEvidence) {
   const required = new Set([
     'containment',
     'version',
@@ -116,14 +140,18 @@ function completeProcessCoverage(processes) {
   for (const label of required) {
     if (!byLabel.has(label)) return false
   }
-  let successes = 0
+  const attempts = []
   for (let i = 1; i <= listings; i++) {
     const listing = byLabel.get('listing-' + i)
     if (!listing) return false
-    if (listing.nativeExit?.code === 0) successes++
-    else if (i === listings) return false
+    attempts.push(listing)
   }
-  return successes >= checkpointStages.length
+  return (
+    attempts.at(-1).nativeExit?.code === 0 &&
+    attempts.filter((p) => p.nativeExit?.code === 0).length >= checkpointStages.length &&
+    (!Object.hasOwn(nativeEvidence ?? {}, 'commands') ||
+      validCommands(nativeEvidence.commands, byLabel, attempts))
+  )
 }
 
 const processPids = ({ supervisorPid, anchorPid, nativePid }) => [
@@ -447,7 +475,7 @@ function validFixture(fixture) {
     Object.hasOwn(cleanup, 'error') ||
     Object.hasOwn(cleanup, 'retainedRuntime') ||
     !Array.isArray(cleanup.processes) ||
-    !completeProcessCoverage(cleanup.processes) ||
+    !completeProcessCoverage(cleanup.processes, fixture.nativeEvidence) ||
     !cleanup.processes.every((process) => {
       const pids = processPids(process)
       return (
@@ -487,7 +515,7 @@ function validFixture(fixture) {
       if (command !== binary) return false
     }
     const listing = process.label.startsWith('listing-')
-    const expected = listing ? ['agents', '--json', '--all'] : launchArgs[process.label]
+    const expected = listing ? listingArgs : launchArgs[process.label]
     if (expected && Object.hasOwn(process, 'args') && !isDeepStrictEqual(process.args, expected))
       return false
     if (!listing && process.label !== 'agents-help') continue
