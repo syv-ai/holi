@@ -228,12 +228,12 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
 export function validateAccountTransitionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Transition receipts must be an array')
   const first = receipts[0]?.stages?.[0]
-  const seen = new Set()
+  const stagesByCase = new Map()
   for (const receipt of receipts) {
     if (!paths.includes(receipt?.path) || !themes.includes(receipt?.theme))
       throw new Error('Unexpected transition caller or theme')
     const key = `${receipt.path}:${receipt.theme}`
-    if (seen.has(key)) throw new Error('Duplicate transition receipt')
+    if (stagesByCase.has(key)) throw new Error('Duplicate transition receipt')
     if (
       receipt.action !== 'account-a-b-a-fresh-activation' ||
       receipt.status !== 'pass' ||
@@ -265,10 +265,20 @@ export function validateAccountTransitionReceipts(receipts) {
       })
     )
       throw new Error(`Incomplete account transition evidence for ${key}`)
-    seen.add(key)
+    stagesByCase.set(key, receipt.stages)
   }
-  if (seen.size !== paths.length * themes.length)
-    throw new Error('Missing account transition receipt')
+  let previous = []
+  for (const path of paths) {
+    for (const theme of themes) {
+      const observations = stagesByCase.get(`${path}:${theme}`)
+      if (!observations) throw new Error('Missing account transition receipt')
+      for (const stage of observations) {
+        if (previous.some((write, index) => stage.writesBefore[index] !== write))
+          throw new Error('Inconsistent Pi account input history')
+        previous = stage.writes
+      }
+    }
+  }
   return receipts
 }
 
