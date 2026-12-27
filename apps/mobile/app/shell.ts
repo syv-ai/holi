@@ -20,6 +20,7 @@ import type { NotesBrowser } from './notes-browser'
 import type { createMobileShell, ShellState } from './shell-model'
 import { createNotesBrowserView, refreshNotesBrowser, restorePageFocus } from './notes-browser-view'
 import type { createNoteAssistance } from './note-assistance'
+import { createRetainedMergeView, type MergeViewModel } from './retained-merge-view'
 
 type Secondary = 'chooser' | 'settings'
 type NotesRoot = { browser: NotesBrowser; remote: string; branch: string }
@@ -211,6 +212,13 @@ export function createShellView(
         if (navigationPending || !root || overlay || state.value?.browser !== root.browser) return
         if (kind === 'settings') model.showSettings()
         else model.showVaults()
+      }
+
+      const MergeView = createRetainedMergeView(model as unknown as MergeViewModel)
+      const openRetainedMerge = async () => {
+        const inspection = await model.inspectRetainedMerge()
+        if (!inspection || disposed || navigationPending || !frame?.isLoaded) return
+        navigate((owner) => $navigateTo(MergeView, { frame: owner, props: { inspection } }))
       }
 
       const NotesView = createNotesBrowserView({
@@ -493,6 +501,20 @@ export function createShellView(
               navigationRecovery(),
               ...(snapshot.vault
                 ? [
+                    button(
+                      snapshot.retainedMergeLoading
+                        ? 'Inspecting retained conflict…'
+                        : 'Inspect retained conflict',
+                      'vault-conflict-open',
+                      () => void openRetainedMerge(),
+                      !snapshot.retainedMergeLoading && !snapshot.recoveryRunning,
+                    ),
+                    snapshot.retainedMergeError
+                      ? label(
+                          `${snapshot.retainedMergeError} Refresh the retained conflict inspection to retry.`,
+                          'merge-error',
+                        )
+                      : null,
                     label(
                       snapshot.syncStatus === 'unknown'
                         ? 'Not synced this session'
