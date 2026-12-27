@@ -559,6 +559,18 @@ test('rejects a Pi context slot reused across interruption cases', () => {
   assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
+for (const directory of ['/fixture/unique/../new', '/fixture//new', '/fixture/./new', '']) {
+  test(`rejects an impossible Pi sandbox at ${directory}/policy.sb even without reuse`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery]) {
+      stage.launch.argv[1] = `${directory}/policy.sb`
+      stage.launch.argv[14] = `${directory}/sessions`
+    }
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
 for (const prefix of ['', 'other/../']) {
   test(`rejects a Pi sandbox reused across interruption cases via ${prefix}policy.sb`, () => {
     const receipts = interruptionMatrix()
