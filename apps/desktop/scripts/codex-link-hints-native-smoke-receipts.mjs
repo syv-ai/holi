@@ -358,6 +358,8 @@ function recoveryHintRevision(token) {
 export function validateVaultNavigationReceipts(evidence, adapter) {
   const receipts = evidence?.receipts
   if (!Array.isArray(receipts)) throw new TypeError('Navigation receipts must be an array')
+  if (evidence.cancelled !== undefined && typeof evidence.cancelled !== 'boolean')
+    throw new TypeError('Navigation cancellation flag must be a boolean')
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
   const remotes = adapter?.remotes ?? ['fixture/codex-links', 'fixture/codex-links-other']
