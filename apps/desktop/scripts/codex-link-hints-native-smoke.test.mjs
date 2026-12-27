@@ -66,6 +66,38 @@ for (const id of ['', 'terminal-2', ' terminal-1 ']) {
   })
 }
 
+test('accepts growing account input history in reversed report order', () => {
+  const receipts = matrix()
+  const history = []
+  for (const receipt of receipts) {
+    for (const stage of receipt.stages) {
+      stage.writesBefore = [...history]
+      stage.writes = [...history]
+      history.push({ id: stage.terminalId, data: String(history.length) })
+    }
+  }
+  validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts.reverse())))
+})
+
+for (const [change, boundary, replacement] of [
+  ['reset within a visit', 2, []],
+  ['reordering between themes', 4, ['b', 'a']],
+  ['replacement between callers', 8, ['a', 'c']],
+  ['truncation at fresh activation', 15, ['a']],
+]) {
+  test(`rejects account input history ${change}`, () => {
+    const receipts = matrix()
+    const stages = receipts.flatMap((receipt) => receipt.stages)
+    for (const [index, stage] of stages.entries()) {
+      const history = index < boundary ? ['a', 'b'] : replacement
+      stage.writesBefore = history.map((data) => ({ id: stage.terminalId, data }))
+      stage.writes = structuredClone(stage.writesBefore)
+    }
+    const report = JSON.parse(JSON.stringify(receipts.reverse()))
+    assert.throws(() => validateAccountTransitionReceipts(report), /history/)
+  })
+}
+
 const checkAccountIdentity = (identity) => {
   const receipts = matrix()
   for (const receipt of receipts) {
