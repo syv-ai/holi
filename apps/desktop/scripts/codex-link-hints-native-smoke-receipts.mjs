@@ -37,7 +37,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
   const generations = new Set()
   const userThreads = new Set()
   const sessions = new Set()
-  const terminals = new Set()
+  const terminalSessions = new Map()
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
   for (const receipt of receipts) {
@@ -210,8 +210,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     if (sessions.has(session)) throw new Error(`Reused Codex interruption session for ${key}`)
     sessions.add(session)
     const terminal = owner.terminalId
-    if (terminals.has(terminal)) throw new Error(`Reused Codex interruption terminal for ${key}`)
-    terminals.add(terminal)
+    if (terminalSessions.has(terminal))
+      throw new Error(`Reused Codex interruption terminal for ${key}`)
+    terminalSessions.set(terminal, session)
     const thread = receipt.held.stream.threadId.trim().toLowerCase()
     if (userThreads.has(thread)) throw new Error(`Reused Codex user thread for ${key}`)
     userThreads.add(thread)
@@ -245,6 +246,12 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       throw new Error('Inconsistent Codex interruption history: writes')
     if (!sameJson(previous.opened, current.opened))
       throw new Error('Inconsistent Codex interruption history: opened')
+  }
+  for (const { id, sessionId } of ordered.at(-1).recovery.writes) {
+    if (sessionId === undefined) continue
+    if (terminalSessions.has(id) && terminalSessions.get(id) !== sessionId)
+      throw new Error('Inconsistent Codex interruption terminal session')
+    terminalSessions.set(id, sessionId)
   }
   return receipts
 }
