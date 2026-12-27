@@ -10,6 +10,7 @@ export function createTerminalHintAdapter({
   isVisible,
   isCurrent,
   activationModifier,
+  isKnownDocumentLink = () => false,
 }: {
   term: Terminal
   mount: HTMLElement
@@ -17,6 +18,7 @@ export function createTerminalHintAdapter({
   isVisible(): boolean
   isCurrent(): boolean
   activationModifier?: 'meta' | 'control'
+  isKnownDocumentLink?(text: string): boolean
 }): {
   adapter: HostHintAdapter
   invalidate(): void
@@ -47,31 +49,46 @@ export function createTerminalHintAdapter({
     const cellHeight = screenRect.height / term.rows
     const found: LinkTarget[] = []
     const seen = new Set<string>()
-    for (let row = viewportY + 1; row <= viewportY + term.rows; row++) {
-      for (const provider of providers) {
+    const priorityRanges: ILink['range'][] = []
+    for (const provider of providers) {
+      const providerLinks: ILink[] = []
+      for (let row = viewportY + 1; row <= viewportY + term.rows; row++) {
         provider.provideLinks(row, (provided) => {
           for (const link of provided ?? []) {
-            const text = link.text
-            if (!/^https?:\/\//i.test(text)) continue
             const key = terminalHintToken(link, revision)
             if (seen.has(key)) continue
-            const point = visibleLinkPoint(
-              link,
-              viewportY,
-              term.cols,
-              term.rows,
-              cellWidth,
-              cellHeight,
-              screenRect,
-              clip,
-              mount,
-            )
-            if (!point) continue
             seen.add(key)
-            found.push({ link, ...point, text, revision })
+            providerLinks.push(link)
           }
         })
       }
+      const position = ({ x, y }: ILink['range']['start']) => y * term.cols + x
+      for (const link of providerLinks) {
+        const text = link.text
+        if (!/^https?:\/\//i.test(text) && !isKnownDocumentLink(text)) continue
+        if (
+          priorityRanges.some(
+            (range) =>
+              position(range.start) <= position(link.range.end) &&
+              position(link.range.start) <= position(range.end),
+          )
+        )
+          continue
+        const point = visibleLinkPoint(
+          link,
+          viewportY,
+          term.cols,
+          term.rows,
+          cellWidth,
+          cellHeight,
+          screenRect,
+          clip,
+          mount,
+        )
+        if (!point) continue
+        found.push({ link, ...point, text, revision })
+      }
+      priorityRanges.push(...providerLinks.map((link) => link.range))
     }
     return found
   }

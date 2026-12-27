@@ -118,7 +118,7 @@ try {
   await mkdir(join(root, 'swift-module-cache'))
   await writeFile(
     visionSource,
-    `import Vision\nimport Foundation\nlet url = URL(fileURLWithPath: CommandLine.arguments[1])\nlet request = VNRecognizeTextRequest()\nrequest.recognitionLevel = .accurate\nrequest.usesLanguageCorrection = false\ntry VNImageRequestHandler(url: url).perform([request])\nlet strings = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }\nlet data = try JSONSerialization.data(withJSONObject: strings)\nprint(String(data: data, encoding: .utf8)!)\n`.replaceAll(
+    `import Vision\nimport Foundation\nlet url = URL(fileURLWithPath: CommandLine.arguments[1])\nlet request = VNRecognizeTextRequest()\nrequest.recognitionLevel = .accurate\nrequest.usesLanguageCorrection = false\nif url.lastPathComponent.hasPrefix("scroll-") { request.regionOfInterest = CGRect(x: 0, y: 0, width: 1.0 / 3.0, height: 1) }\ntry VNImageRequestHandler(url: url).perform([request])\nlet strings = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }\nlet data = try JSONSerialization.data(withJSONObject: strings)\nprint(String(data: data, encoding: .utf8)!)\n`.replaceAll(
       '\\n',
       '\n',
     ),
@@ -324,8 +324,8 @@ try {
   const geometry = (await until((proof) => proof.geometry?.cols > 0, 'measured xterm geometry'))
     .geometry
   let activeSessionId
-  const start = async (mode, transcript = false) => {
-    const native = await request('fixture.start', { ...geometry, mode, transcript })
+  const start = async (mode, { transcript = false, inline = false } = {}) => {
+    const native = await request('fixture.start', { ...geometry, mode, transcript, inline })
     activeSessionId = native.sessionId
     await controls({ restart: true, path: 'surface', visible: true, native })
     await until(
@@ -340,6 +340,7 @@ try {
     await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
   }
   const hints = async (deadline = Date.now() + 10000, beforeDiscovery) => {
+    await page.locator('#host-focus').focus()
     await pause(550)
     assert(Date.now() < deadline, 'Native hint discovery did not settle')
     let last = -1
@@ -351,7 +352,7 @@ try {
     await page.evaluate(
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     )
-    await page.locator('#host-focus').focus()
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
     if (beforeDiscovery) beforeDiscovery(await proof())
     await page.keyboard.press('f')
     await link.waitFor({ state: 'visible', timeout: Math.max(1, deadline - Date.now()) })
@@ -383,7 +384,7 @@ try {
     return key
   }
   if (!transcriptOnly && !interruptionOnly && !vaultNavigationOnly) {
-    await start('success')
+    await start('success', { inline: true })
     await until(
       (proof) => proof.snapshot.consumed.some((event) => event.admitted),
       'native completed turn',
@@ -395,8 +396,28 @@ try {
         await page.locator('[data-agents-main="session"] [data-session-terminal]').waitFor()
       for (const theme of ['light', 'dark']) {
         await controls({ theme })
-        const label = await hints(),
-          before = await proof()
+        await hints()
+        const before = await proof()
+        const action = page.getByRole('button', { name: 'Show agent hints' })
+        if (theme === 'dark') {
+          const entry = page.locator('[data-hint-target="Show agent hints"]')
+          const entryKey = await entry.getAttribute('data-hint-key')
+          assert(entryKey)
+          await page.keyboard.type(entryKey)
+          await entry.waitFor({ state: 'detached' })
+        } else {
+          await cancel()
+          await action.hover()
+          await captureFrame()
+          await action.click()
+        }
+        await link.waitFor({ state: 'visible', timeout: 5000 })
+        assert.equal(
+          await page.locator('[data-hint-target]').count(),
+          await page.locator('[data-hint-target="https://example.invalid/fixture"]').count(),
+        )
+        const label = await link.getAttribute('data-hint-key')
+        assert(label)
         await snapshot(path + '-' + theme)
         await page.keyboard.type(label)
         await captureFrame()
@@ -1245,17 +1266,17 @@ try {
     }
   }
   if (!interruptionOnly && !vaultNavigationOnly) {
-    await start('success', true)
-    await until(
-      (current) => current.snapshot.consumed.some((event) => event.admitted),
-      'completed native transcript',
-    )
     const scenarios = typingOnly
       ? [runNativeTyping]
       : scrollOnly
         ? [runTranscriptScroll]
         : [runTranscriptScroll, runNativeTyping]
-    for (const run of scenarios)
+    for (const run of scenarios) {
+      await start('success', { transcript: true })
+      await until(
+        (current) => current.snapshot.consumed.some((event) => event.admitted),
+        'completed native transcript',
+      )
       cases.push(
         ...(await run({
           page,
@@ -1268,6 +1289,7 @@ try {
           observeStage,
         })),
       )
+    }
   }
   const interruptionReceipts = []
   interruptionScenarios: for (const path of transcriptOnly || vaultNavigationOnly

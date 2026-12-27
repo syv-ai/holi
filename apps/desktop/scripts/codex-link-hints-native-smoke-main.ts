@@ -192,7 +192,7 @@ const contextProof = (owner: OwnedContext) => ({
   modelResponses: owner.context.model.responses,
   snapshot: owner.context.snapshot(),
 })
-const proof = async () => {
+const proof = async (observed = [...retained.values()]) => {
   await new Promise<void>((resolve) => setImmediate(resolve))
   const owner = selected?.owner
   const output = owner?.terminalId ? owner.context.terminals.snapshot(owner.terminalId).output : ''
@@ -229,7 +229,7 @@ const proof = async () => {
     remotes: Object.fromEntries(
       [...retained].map(([remote, owner]) => [remote, contextProof(owner)]),
     ),
-    contexts: contexts.map(contextProof),
+    contexts: observed.map(contextProof),
     error: failure,
     snapshot: owner?.context.snapshot(),
   }
@@ -267,7 +267,7 @@ const cleanup = () => {
       join(evidence, 'native-proof.json'),
       JSON.stringify(
         {
-          ...(await proof()),
+          ...(await proof(contexts)),
           cleanup: {
             bridgeClosed,
             ownersDrained: owners.every((owner) => owner.removed && owner.nativeDrained),
@@ -391,6 +391,7 @@ const start = async (input: {
   cols: number
   rows: number
   transcript?: boolean
+  inline?: boolean
   mode: 'success' | 'approval' | 'held'
   remote?: string
 }) => {
@@ -422,6 +423,7 @@ const start = async (input: {
       bridge,
       remote,
       mode: input.mode,
+      inline: input.inline === true,
       assistantText: input.transcript
         ? Array.from({ length: 72 }, (_, i) => 'SCROLL-ROW-' + String(i + 1).padStart(3, '0')).join(
             '\n',
@@ -530,7 +532,9 @@ const capabilities = (presentation: Presentation) => {
       stop: disabled,
       respawn: disabled,
       duplicate: disabled,
-    } as AgentCapabilitiesDeps['sessions'],
+      goneRuns: disabled,
+      stopRuns: disabled,
+    } satisfies AgentCapabilitiesDeps['sessions'],
     terminals: {
       list: () => context.terminals.list(),
       claim: (id, claimLease) =>

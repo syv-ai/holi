@@ -9,50 +9,52 @@ export interface TerminalLinkActions {
   revealLocalFile: (path: string) => void
 }
 
-export function activateTerminalLink(text: string, actions: TerminalLinkActions): void {
+export function resolveTerminalLink(
+  text: string,
+  paths: ReadonlySet<string>,
+  root: string | null,
+): { kind: 'web' | 'document' | 'local'; value: string } | null {
   let url: URL
   try {
     url = new URL(text)
   } catch {
-    return
+    return null
   }
-
-  if (url.protocol === 'http:' || url.protocol === 'https:') {
-    actions.openExternal(url.href)
-    return
-  }
-  if (url.protocol !== 'file:' || (url.hostname !== '' && url.hostname !== 'localhost')) return
-
+  if (url.protocol === 'http:' || url.protocol === 'https:') return { kind: 'web', value: url.href }
+  if (url.protocol !== 'file:' || (url.hostname !== '' && url.hostname !== 'localhost')) return null
   let path: string
   try {
     path = decodeURIComponent(url.pathname)
   } catch {
-    return
+    return null
   }
-  if (!path || path.includes('\0')) return
+  if (!path || path.includes('\0')) return null
   const windowsPath = path.replaceAll('\\', '/')
   const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent)
   let decodedUrl: string
   try {
     decodedUrl = decodeURIComponent(text)
   } catch {
-    return
+    return null
   }
   const rawFilePath = decodedUrl.slice(decodedUrl.indexOf('://') + 3).replaceAll('\\', '/')
   if (isWindows && [windowsPath, rawFilePath].some((candidate) => /^\/+[?.]\//.test(candidate)))
-    return
-  if (isWindows && windowsPath.startsWith('//')) return
+    return null
+  if (isWindows && windowsPath.startsWith('//')) return null
   if (/^\/[a-zA-Z]:\//.test(path)) path = path.slice(1)
+  const index = windowsIndex(paths, root)
+  const below = root ? pathBelowRoot(root, path, index ? 'win32' : 'posix') : null
+  if (below === null) return { kind: 'local', value: path }
+  const spelled = index?.get(below.toLowerCase()) ?? below
+  return paths.has(spelled) ? { kind: 'document', value: spelled } : null
+}
 
-  const index = windowsIndex(actions.paths, actions.root)
-  const below = actions.root ? pathBelowRoot(actions.root, path, index ? 'win32' : 'posix') : null
-  if (below !== null) {
-    const spelled = index?.get(below.toLowerCase()) ?? below
-    if (actions.paths.has(spelled)) actions.openDocument(spelled)
-    return
-  }
-
-  actions.revealLocalFile(path)
+export function activateTerminalLink(text: string, actions: TerminalLinkActions): void {
+  const target = resolveTerminalLink(text, actions.paths, actions.root)
+  if (!target) return
+  if (target.kind === 'web') actions.openExternal(target.value)
+  else if (target.kind === 'document') actions.openDocument(target.value)
+  else actions.revealLocalFile(target.value)
 }
 
 export interface TerminalUrlLink {
