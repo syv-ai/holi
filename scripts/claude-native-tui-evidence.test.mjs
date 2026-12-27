@@ -1065,6 +1065,42 @@ test('recorded hook generations follow navigation through the final checkpoint',
   }
 })
 
+test('each ownership checkpoint needs a possible session start in recorded hooks', () => {
+  const hooks = fixtureReceipt.cleanup.hooks.map(({ pid }, index) => {
+    const { generation, outputEpoch, sessionId } = captures[Math.floor(index / 2)].checkpoint
+    return {
+      hookPid: pid,
+      generation,
+      outputEpoch,
+      native: {
+        session_id: sessionId,
+        hook_event_name: index % 2 ? 'SessionStart' : 'UserPromptSubmit',
+      },
+    }
+  })
+  const fixture = { ...fixtureReceipt, nativeEvidence: { screens: navigationScreens(), hooks } }
+  const check = (expected) => {
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, expected)
+    assert.equal(admit(captures[0], fixture).admitted, expected)
+  }
+  check(true)
+  for (const index of [1, 3, 5]) {
+    const start = hooks[index]
+    hooks[index] = { ...start, native: { hook_event_name: 'UserPromptSubmit' } }
+    check(false)
+    hooks[index] = { ...start, native: { session_id: captures[index === 3 ? 0 : 1].sessionId } }
+    check(false)
+    hooks[index] = { hookPid: start.hookPid }
+    check(true)
+    hooks[index] = start
+  }
+  hooks[1].outputEpoch++
+  check(false)
+  delete hooks[1].outputEpoch
+  hooks[1].generation = 1
+  check(false)
+})
+
 test('hook generations and output epochs agree with ownership checkpoints', () => {
   const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid }))
   const [first, second, resumed] = captures.map((capture) => capture.outputEpoch)
