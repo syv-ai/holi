@@ -112,7 +112,7 @@ const adapter = {
       posix.normalize(physical.stateDirectory) === physical.stateDirectory &&
       physical.stateDirectory.endsWith('/pty-state-1') &&
       Array.isArray(physical.argv) &&
-      physical.argv.every((arg) => typeof arg === 'string') &&
+      physical.argv.every((arg) => typeof arg === 'string' && !arg.includes('\0')) &&
       physical.argv.filter((arg) => arg === '--model').length === 1 &&
       physical.argv.filter((arg) => arg === '--session-id').length === 1 &&
       hasEffectiveLaunchOptions(physical.argv, 'openai/fixture-model', owner.pi?.conversationId) &&
