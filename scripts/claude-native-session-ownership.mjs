@@ -5,6 +5,10 @@ export function isNativeSessionId(value) {
   return typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value)
 }
 
+export function isNativeHookEvent(value) {
+  return value === 'SessionStart' || value === 'UserPromptSubmit'
+}
+
 function processRow(pid) {
   const raw = execFileSync(
     '/bin/ps',
@@ -94,7 +98,7 @@ export function createNativeSessionOwnership({ journalPath, vault, output, exite
         !ancestry.includes(owned.raw) ||
         native.cwd !== vault ||
         !isNativeSessionId(native.session_id) ||
-        !['SessionStart', 'UserPromptSubmit'].includes(native.hook_event_name)
+        !isNativeHookEvent(native.hook_event_name)
       )
         throw new Error('Hook is not associated with the physically owned terminal')
       hookProcesses.set(observation.hookPid, hookProcess)
