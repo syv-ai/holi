@@ -39,6 +39,41 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
+test('recorded navigation screens must show command discovery in the complete native sequence', () => {
+  const screens = [
+    'native-help',
+    'native-commands',
+    'native-built-in-commands',
+    'second-native-session',
+    'first-native-session-resumed',
+  ].map((stage) => ({ stage, lines: Array(40).fill('') }))
+  screens[2].lines[12] = '  /clear  Clear conversation'
+  const check = (nativeEvidence, expected) => {
+    const fixture = { ...fixtureReceipt, nativeEvidence }
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, expected)
+    assert.equal(admit(captures[0], fixture).admitted, expected)
+  }
+  check({ screens }, true)
+  for (const invalid of [null, {}, { screens: null }, { screens: [] }]) check(invalid, false)
+  for (const mutate of [
+    (entries) => entries.pop(),
+    (entries) => entries.push(entries[0]),
+    (entries) => entries.reverse(),
+    (entries) => (entries[1] = entries[0]),
+    (entries) => entries[3].lines.pop(),
+    (entries) => (entries[4].lines[0] = null),
+    (entries) => (entries[0].lines = Array(40)),
+    (entries) => {
+      entries[0].lines[0] = '/clear'
+      entries[2].lines[12] = '/help'
+    },
+  ]) {
+    const entries = structuredClone(screens)
+    mutate(entries)
+    check({ screens: entries }, false)
+  }
+})
+
 test('replay accepts an omitted output artifact but rejects conflicting names', () => {
   const fixture = structuredClone(fixtureReceipt)
   delete fixture.output.artifact

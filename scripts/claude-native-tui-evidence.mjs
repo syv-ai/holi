@@ -365,6 +365,27 @@ function validInputs(fixture, firstPrompt, cancellation, recovery) {
   )
 }
 
+const screenStages = [
+  'native-help',
+  'native-commands',
+  'native-built-in-commands',
+  'second-native-session',
+  'first-native-session-resumed',
+]
+
+function validScreens(screens) {
+  if (!Array.isArray(screens) || screens.length !== screenStages.length) return false
+  return screenStages.every((stage, index) => {
+    const screen = screens[index]
+    if (screen?.stage !== stage || !Array.isArray(screen.lines) || screen.lines.length !== 40)
+      return false
+    for (const line of screen.lines) if (typeof line !== 'string') return false
+    return (
+      stage !== 'native-built-in-commands' || screen.lines.some((line) => line.includes('/clear'))
+    )
+  })
+}
+
 function validFixture(fixture) {
   const { firstPrompt, cancellation, recovery } = fixture?.postConsent ?? {}
   const cleanup = fixture?.cleanup
@@ -403,6 +424,7 @@ function validFixture(fixture) {
     !positive(firstPrompt.outputOffset) ||
     !positive(cancellation.outputOffset) ||
     !positive(recovery.outputOffset) ||
+    (Object.hasOwn(fixture, 'nativeEvidence') && !validScreens(fixture.nativeEvidence?.screens)) ||
     fixture.navigation?.outcome !== 'verified' ||
     fixture.navigation.stage !== 'complete' ||
     (Object.hasOwn(fixture, 'nativeRequests') && fixture.nativeRequests !== 3) ||
