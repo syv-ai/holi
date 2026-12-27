@@ -893,15 +893,37 @@ test('rejects missing, duplicate, or false-pass transition evidence', () => {
     assert.throws(() => validateAccountTransitionReceipts(mutate(change)))
 })
 
+for (const [change, boundary, replacement] of [
+  ['reset within a visit', 2, []],
+  ['reordering between themes', 4, ['b', 'a']],
+  ['replacement between callers', 8, ['a', 'c']],
+  ['truncation at fresh activation', 15, ['a']],
+]) {
+  test(`rejects Pi account input history ${change}`, () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    const stages = receipts.flatMap((item) => item.stages)
+    for (const [index, stage] of stages.entries()) {
+      stage.writesBefore = index < boundary ? ['a', 'b'] : replacement
+      stage.writes = [...stage.writesBefore]
+    }
+    const report = JSON.parse(JSON.stringify(receipts.reverse()))
+    assert.throws(() => validateAccountTransitionReceipts(report), /history/)
+  })
+}
+
 test('allows preparation focus reports outside unchanged hint input windows', () => {
   const receipts = ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => receipt(path, theme)),
   )
-  for (const [index, stage] of receipts[0].stages.entries()) {
+  const stages = receipts.flatMap((item) => item.stages)
+  for (const [index, stage] of stages.entries()) {
     stage.writesBefore = Array(index + 1).fill('\u001b[O')
     stage.writes = [...stage.writesBefore]
   }
-  assert.doesNotThrow(() => validateAccountTransitionReceipts(receipts))
+  const report = JSON.parse(JSON.stringify(receipts.reverse()))
+  assert.doesNotThrow(() => validateAccountTransitionReceipts(report))
 })
 
 for (const [name, stageIndex, change] of [
