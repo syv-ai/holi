@@ -1900,6 +1900,20 @@ test('requires a boolean cancellation flag when supplied', () => {
   }
 })
 
+test('checks recorded attachment liveness without requiring it in older reports', () => {
+  const report = navigationEvidence()
+  const validate = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  validate()
+  for (const { delayedAttachment } of report.receipts) {
+    for (const live of [false, null, 0, 1, 'true', 'false']) {
+      delayedAttachment.live = live
+      assert.throws(validate, /Missing delayed native attachment or renderer recovery evidence/)
+    }
+    delayedAttachment.live = true
+    validate()
+  }
+})
+
 test('binds each delayed attachment ID to the original presentation', () => {
   const report = navigationEvidence()
   const validate = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
