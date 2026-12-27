@@ -703,6 +703,46 @@ function withListings(count) {
   return fixture
 }
 
+test('recorded commands match discovery and listing exits across ownership retries', () => {
+  const fixture = withListings(5)
+  const processes = fixture.cleanup.processes.reverse()
+  processes.find((p) => p.label === 'listing-1').nativeExit = { code: 1, signal: null }
+  processes.find((p) => p.label === 'listing-initial').nativeExit = { code: 2, signal: null }
+  const success = { code: 0, signal: null }
+  const commands = [
+    { args: ['--help'], exit: success, output: 'Claude Code' },
+    { args: ['agents', '--help'], exit: success, output: 'interactive sessions --json' },
+    ...[1, 0, 0, 2, 0, 0].map((code) => ({
+      args: ['agents', '--json', '--all'],
+      exit: { code, signal: null },
+      output: code ? '' : '[]',
+    })),
+  ]
+  const check = (entries, expected) => {
+    fixture.nativeEvidence = { screens: navigationScreens(), commands: entries }
+    assert.equal(admit(captures[0], fixture).admitted, expected)
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, expected)
+  }
+  check(commands, true)
+  for (const invalid of [null, [], commands.slice(1), [...commands, commands[2]]])
+    check(invalid, false)
+  for (const mutate of [
+    (entries) => entries.reverse(),
+    (entries) => (entries[0].exit = { code: 3, signal: null }),
+    (entries) => (entries[1].output = 'interactive'),
+    (entries) => (entries[1].output = '--json'),
+    (entries) => (entries[2].args = ['--version']),
+    (entries) => (entries[3].output = null),
+    (entries) => (entries[5].exit = success),
+    (entries) => entries.splice(3, 0, ...entries.splice(5, 1)),
+    (entries) => entries.splice(6, 0, ...entries.splice(5, 1)),
+  ]) {
+    const entries = structuredClone(commands)
+    mutate(entries)
+    check(entries, false)
+  }
+})
+
 test('admits reordered cleanup through the final allowed listing retry', () => {
   const fixture = withListings(12)
   fixture.cleanup.processes.find((p) => p.label === 'listing-11').nativeExit = {
