@@ -34,7 +34,7 @@ async function waitUntil(ui, label, observe, deadline = performance.now() + wait
   }
 }
 
-async function scopedLauncher(profile, remote, port) {
+export async function scopedLauncher(profile, remote, port) {
   const dir = join(
     await realpath(profile),
     'vault-cli',
