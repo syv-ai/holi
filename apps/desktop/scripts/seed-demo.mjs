@@ -236,7 +236,8 @@ accepts:
   - Meetings/**/*.md
 allow:
   - Edit(Meetings/**)
-  - Edit(**/task.*.md)
+  - Edit(Projects/task.*.md)
+  - Edit(kunder/*/task.*.md)
 `,
   '.holi/holis/meeting/SOUL.md': `# Soul
 
@@ -251,7 +252,8 @@ allow:
 mascot: operator
 description: Keeps the vault tidy
 allow:
-  - Edit(**/task.*.md)
+  - Edit(Projects/task.*.md)
+  - Edit(kunder/*/task.*.md)
 `,
   '.holi/holis/housekeeping/SOUL.md': `# Soul
 
@@ -266,7 +268,8 @@ name: Morning brief
 cron: '0 8 * * 1-5'
 model: sonnet
 allow:
-  - Edit(**/task.*.md)
+  - Edit(Projects/task.*.md)
+  - Edit(kunder/*/task.*.md)
 ---
 
 Read today's daily note and the board. Write a short brief at the top of the
