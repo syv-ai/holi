@@ -14,6 +14,9 @@ NS_ASSUME_NONNULL_BEGIN
                 error:(NSError *_Nullable __autoreleasing *)error;
 - (nullable NSData *)read:(NSData *)pathBytes
                     error:(NSError *_Nullable __autoreleasing *)error;
+- (nullable NSData *)readBounded:(NSData *)pathBytes
+                         maxBytes:(NSUInteger)maxBytes
+                            error:(NSError *_Nullable __autoreleasing *)error;
 - (BOOL)writeExclusive:(NSData *)pathBytes
                   data:(NSData *)bytes
                  fault:(nullable NSString *)fault

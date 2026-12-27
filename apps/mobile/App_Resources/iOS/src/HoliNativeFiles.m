@@ -161,6 +161,12 @@ static BOOL HNFIsFault(NSString *fault, NSString *stage) {
 }
 
 - (NSData *)read:(NSData *)pathBytes error:(NSError **)error {
+  return [self readBounded:pathBytes maxBytes:NSUIntegerMax error:error];
+}
+
+- (NSData *)readBounded:(NSData *)pathBytes
+               maxBytes:(NSUInteger)maxBytes
+                  error:(NSError **)error {
   char *path = HNFPath(pathBytes, error);
   if (!path)
     return nil;
@@ -181,10 +187,12 @@ static BOOL HNFIsFault(NSString *fault, NSString *stage) {
     HNFSetError(error, @"read-regular-file", EINVAL);
     ok = NO;
   }
+  NSUInteger capacity = maxBytes == NSUIntegerMax ? maxBytes : maxBytes + 1;
   NSMutableData *data = [NSMutableData data];
   unsigned char buffer[65536];
-  while (ok) {
-    ssize_t count = read(fd, buffer, sizeof(buffer));
+  while (ok && data.length < capacity) {
+    size_t requested = MIN(sizeof(buffer), capacity - data.length);
+    ssize_t count = read(fd, buffer, requested);
     if (count > 0)
       [data appendBytes:buffer length:(NSUInteger)count];
     else if (count == 0)

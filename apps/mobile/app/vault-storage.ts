@@ -74,6 +74,10 @@ export function createVaultStorage(
         return { path, bytes, revision: revision(bytes) }
       }, 'read')
     },
+    async readBounded(rawPath: string, maxBytes: number) {
+      const path = validatePath(rawPath)
+      return serialize((resolved) => adapter.readBounded(resolved, path, maxBytes), 'read')
+    },
     async create(rawPath: string, bytes: Uint8Array): Promise<StoredDocument> {
       const path = validatePath(rawPath)
       return serialize(async (resolved) => {

@@ -50,6 +50,17 @@ export const nativeIO = {
     if (!result) throw new Error('Native file bytes are unavailable')
     return bytes(result)
   },
+  readBounded(path: string, maxBytes: number): { bytes: Uint8Array; oversized: boolean } {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error('Invalid read limit')
+    const result = checked((error) =>
+      bridge().readBoundedMaxBytesError(nativePath(path), maxBytes, error),
+    )
+    if (!result) throw new Error('Native file bytes are unavailable')
+    const value = bytes(result)
+    return value.length > maxBytes
+      ? { bytes: value.slice(0, maxBytes), oversized: true }
+      : { bytes: value, oversized: false }
+  },
   writeExclusive(path: string, value: Uint8Array, fault?: string): void {
     if (
       !checked((error) =>

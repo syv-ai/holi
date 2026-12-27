@@ -330,6 +330,12 @@ draft coordinator, which checks the saved revision before modifying the draft.
 Leaving the note, changing vaults or suspending the app ends the session. See
 [ADR 0091](adr/0091-mobile-note-tool-authority.md).
 
+From the full-note panel, **Ask vault** ends the conversation and answers one
+question from up to four matching saved Markdown passages. The active browser
+searches public paths and bodies, excluding frontmatter. The panel lists the
+retrieved paths and flags partial results. The model has no tools in this mode;
+selection sessions never offer it. See [ADR 0093](adr/0093-mobile-vault-questions.md).
+
 The separate one-shot summary and explanation actions remain read-only. Summary
 work is scoped to the visible note and is cancelled when that context
 leaves or the app suspends. Opening or resuming a note does not probe availability or
@@ -1088,8 +1094,10 @@ send, is refused when the latest run reports this way. See
 electron-vite. `pnpm --filter @holi/desktop package:mac` packages it with
 electron-builder (`apps/desktop/electron-builder.yml`); `.github/workflows/release.yml`
 publishes stable and dev releases and offers a manual artifact-only preview. CI also
-contains path-gated portable mobile checks. Native release verification runs locally,
-independently of Electron.
+contains path-gated portable mobile checks. The manual **iOS verification**
+workflow runs native checks, shell UI tests, an upgrade and an unsigned archive on
+macOS independently of Electron. It retains the archive receipt, not the app.
+Signing and export remain local.
 The installed app updates itself from published feeds ([updates](features/updates.md)).
 There is no Docker, database or compose file.
 
@@ -1118,7 +1126,8 @@ There is no Docker, database or compose file.
 4. On a supported physical iPhone, upgrade the prior TestFlight build in place. Check
    offline relaunch, background draft recovery, concurrent desktop edits and conflict
    recovery. Verify VoiceOver focus, largest Dynamic Type, rotation and keyboard access.
-   With Apple Intelligence enabled, check streamed follow-ups, selection-only reads
+   With Apple Intelligence enabled, ask a vault question answered by another note,
+   check its source path, then check streamed follow-ups, selection-only reads
    and search, cancellation during a tool call, rejection, stale approval after editing
    or leaving, and a single approved replacement through explicit sync. Disable it and
    confirm ordinary editing still works. Record device, OS, builds and outcomes without

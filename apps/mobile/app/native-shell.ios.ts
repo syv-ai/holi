@@ -122,6 +122,7 @@ export function createProductionMobileShell() {
         'model-not-ready': 'Apple Intelligence is still getting ready.',
         unknown: 'Apple Intelligence is unavailable.',
       })[foundationModelsAvailability()],
+    startFoundationModelsText,
   )
   Application.ios.addNotificationObserver(UIApplicationWillResignActiveNotification, () =>
     agent.dismiss(),
