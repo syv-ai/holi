@@ -840,6 +840,44 @@ function hookReceipt(pid) {
   return { ...hook, pid, identity: hook.identity.replace(/^\d+/, String(pid)) }
 }
 
+test('recorded native hook payloads agree with the bounded raw JSON', () => {
+  const observed = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid }))
+  const native = {
+    hook_event_name: 'SessionStart',
+    session_id: fixtureReceipt.navigation.first.sessionId,
+  }
+  const raw = JSON.stringify(native)
+  const json = JSON.stringify({ prompt: 'é' })
+  const limit = json + ' '.repeat(65536 - Buffer.byteLength(json))
+  for (const [payload, valid] of [
+    [{ native }, true],
+    [
+      {
+        native,
+        raw: JSON.stringify(
+          { session_id: native.session_id, hook_event_name: 'SessionStart' },
+          null,
+          2,
+        ),
+      },
+      true,
+    ],
+    [{ native: JSON.parse(limit), raw: limit }, true],
+    [{ native: JSON.parse(limit), raw: limit + ' ' }, false],
+    [{ native: { ...native, hook_event_name: 'UserPromptSubmit' }, raw }, false],
+    [{ raw }, false],
+    [{ native, raw: '{' }, false],
+    [{ native, raw: null }, false],
+    [{ native: null, raw: 'null' }, false],
+    [{ native: [], raw: '[]' }, false],
+  ]) {
+    const hooks = [...observed, { ...observed[0], ...payload }]
+    const fixture = { ...fixtureReceipt, nativeEvidence: { screens: navigationScreens(), hooks } }
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, valid)
+    assert.equal(admit(captures[0], fixture).admitted, valid)
+  }
+})
+
 test('recorded Claude hook owners must identify the native terminal process', () => {
   const owner = fixtureReceipt.navigation.first.processId
   const hooks = fixtureReceipt.cleanup.hooks.map(({ pid }) => ({ hookPid: pid })).reverse()
