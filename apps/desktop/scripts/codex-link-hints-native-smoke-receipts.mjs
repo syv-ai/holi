@@ -404,6 +404,18 @@ function validCursorPosition(reply) {
   )
 }
 
+function validAdmissionProtocol({ protocol, data }) {
+  if (protocol === undefined || protocol === null) return true
+  if (!Number.isSafeInteger(protocol.replay) || protocol.replay < 0) return false
+  if (protocol.kind === 'focus-out') return protocol.queryIndex === null && data === '\x1b[O'
+  return (
+    protocol.kind === 'cursor-position' &&
+    Number.isSafeInteger(protocol.queryIndex) &&
+    protocol.queryIndex >= 0 &&
+    validCursorPosition(data)
+  )
+}
+
 function validCursorReplies({ outputBytes, focusMode, queries }) {
   const protocolBytes = (focusMode?.length ?? 0) + queries.length * cursorQuery.length
   let previous = '\x1b[1;1R'
@@ -512,6 +524,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
           (typeof write.sessionId !== 'string' || !fixtureSessionId.test(write.sessionId))) ||
         typeof write.data !== 'string' ||
         write.data.length > 65536 ||
+        !validAdmissionProtocol(write) ||
         firstOwners.some(
           (owner) => owner.sessionId === write.sessionId || owner.terminalId === write.id,
         ),
