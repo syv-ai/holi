@@ -842,6 +842,11 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     previousFreshActions = freshActions
     seen.add(key)
   }
+  for (const { recovery } of receipts) {
+    const order = recovery.before.deliveryOrder
+    if (order > 0 && allWrites.some((write) => write.order === order))
+      throw new Error('Recovery delivery order already used by a terminal write')
+  }
   if (evidence.cancelled === true || evidence.readiness !== undefined) {
     if (
       (evidence.cancelled === true && receipts.length !== 0) ||

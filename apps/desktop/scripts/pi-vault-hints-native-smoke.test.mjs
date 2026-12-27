@@ -1220,6 +1220,19 @@ const setAdmissionHistory = (evidence, history) => {
   }
 }
 
+test('rejects a recovery delivery that reuses a Pi write order', () => {
+  const evidence = JSON.parse(JSON.stringify(navigationEvidence()), (key, value) =>
+    ['order', 'deliveryOrder', 'deliveryBefore'].includes(key) && value > 0 ? value + 1 : value,
+  )
+  const write = { id: earlierTerminal, data: 'input', order: 1, at: 100 }
+  setAdmissionHistory(evidence, [write])
+  const validate = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
+  validate()
+  const { before, probe } = evidence.receipts[0].recovery
+  before.deliveryOrder = probe.deliveryBefore = write.order
+  assert.throws(validate, /delivery order/)
+})
+
 for (const scenario of ['navigation', 'cancellation']) {
   test('checks historical replay order at admission for ' + scenario, () => {
     const validate = (replay) => {
