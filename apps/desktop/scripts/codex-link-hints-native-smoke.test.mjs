@@ -1034,6 +1034,26 @@ for (const padded of [false, true]) {
   })
 }
 
+for (const source of ['user', 'thread_title']) {
+  test('checks native Codex thread text in reordered JSON for ' + source, () => {
+    const receipts = interruptionMatrix().reverse()
+    const { held, interrupted, recovery } = receipts[0]
+    const replay = (threadId) => {
+      for (const stage of [held, interrupted, recovery]) {
+        if (source === 'user') stage.stream.threadId = threadId
+        for (const request of stage.requests) {
+          if (request.source === source) request.threadId = threadId
+        }
+      }
+      validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+    }
+    replay('thread-🧵')
+    for (const invalid of ['thread\0id', 'thread-\uD800', '\uDC00-id']) {
+      assert.throws(() => replay(invalid), /Incomplete active-response interruption evidence/)
+    }
+  })
+}
+
 test('rejects a user thread reused across fresh Codex interruption cases', () => {
   const receipts = interruptionMatrix()
   const { held, interrupted, recovery } = receipts[3]
