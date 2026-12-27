@@ -207,6 +207,11 @@ export function FilesSection({
   const importFiles = useSetAtom(importFilesAtom)
   const loadSnapshot = useSetAtom(loadSnapshotAtom)
   const [deleting, setDeleting] = useState<string | null>(null)
+  const [deleteTitlePath, setDeleteTitlePath] = useState<string | null>(null)
+  const askDelete = (path: string) => {
+    setDeleteTitlePath(path)
+    setDeleting(path)
+  }
   const [dropping, setDropping] = useState(false)
   const [menuTarget, setMenuTarget] = useState<string | null>(null)
   const renameNext = useRef<string | null>(null)
@@ -422,7 +427,13 @@ export function FilesSection({
       toast.error('Use a name without “/”.')
       return
     }
-    const to = joinPath(parentOf(from), name)
+    const isFolder = item.getItemData()?.isFolder === true
+    const isNote = snapshot.docs.some((doc) => doc.path === from)
+    const localSuffix = isNote && from.includes('.local.') ? '.local.md' : ''
+    const noteName = isNote
+      ? `${localSuffix ? name.replace(/\.md$/i, '') + localSuffix : /\.md$/i.test(name) ? name : `${name}.md`}`
+      : name
+    const to = joinPath(parentOf(from), noteName)
     if (files.taken.has(to)) {
       toast.error(`“${name}” already exists in this folder. Choose another name.`)
       return
@@ -432,8 +443,7 @@ export function FilesSection({
     const parent = parentOf(from)
     const siblings = order[parent]
     const inside = order[from]
-    const isFolder = item.getItemData()?.isFolder === true
-    const moves = isFolder ? planRenameFolder(files.allPaths, from, name).moves : [{ from, to }]
+    const moves = isFolder ? planRenameFolder(files.allPaths, from, noteName).moves : [{ from, to }]
     const moved = await move(moves, isFolder ? [{ from, to }] : [])
     if (moved && stillCurrent(remote)) {
       if (siblings?.includes(from))
@@ -798,7 +808,7 @@ export function FilesSection({
         shift,
         moveTo: (path, dest) =>
           void attempt(`move “${basename(path)}”`, async () => land(await moveInto([path], dest))),
-        remove: setDeleting,
+        remove: askDelete,
         createVaultApp: (path) => {
           onOpen(path)
           void startVaultApp(path)
@@ -1327,9 +1337,9 @@ export function FilesSection({
           if (!open) setDeleting(null)
         }}
         destructive
-        title={`Delete “${deleting === null ? '' : basename(deleting)}”?`}
+        title={`Delete “${deleteTitlePath === null ? '' : basename(deleteTitlePath)}”?`}
         description={`${
-          deleting !== null && snapshot.dirs.includes(deleting)
+          deleteTitlePath !== null && snapshot.dirs.includes(deleteTitlePath)
             ? 'It and everything in it leave the vault for everyone it syncs with.'
             : 'It leaves the vault for everyone it syncs with.'
         } Its history keeps the last version.`}
