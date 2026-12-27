@@ -624,7 +624,11 @@ export async function runProductionAppAcceptance({
       await writeFile(harnessPath, JSON.stringify(harnesses, null, 2))
       const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
       if (claude && loginToken) {
+        let proxyPort
+        do proxyPort = await reservePort()
+        while ([bridgePort, rendererPort, port, claudeConsentPort].includes(proxyPort))
         loginProxy = await startClaudeLoginProxy({
+          proxyPort,
           path: join(dirname(await realpath(tmpdir())), 'claude.sock'),
           token: loginToken,
           authorize: async (socket) => {

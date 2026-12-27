@@ -139,7 +139,7 @@ export async function startClaudeEndpoint({ path, token }) {
   }
 }
 
-export async function startClaudeLoginProxy({ path, token, authorize }) {
+export async function startClaudeLoginProxy({ path, token, authorize, proxyPort = 0 }) {
   if (typeof path !== 'string' || typeof token !== 'string' || typeof authorize !== 'function')
     throw new Error('Claude login proxy configuration is invalid')
   const active = new Set()
@@ -214,7 +214,7 @@ export async function startClaudeLoginProxy({ path, token, authorize }) {
     }
   })
   const lifecycle = createLifecycle(server, active, counters)
-  await listen(server, { host: '127.0.0.1', port: 0 })
+  await listen(server, { host: '127.0.0.1', port: proxyPort })
   return {
     port: server.address().port,
     close: lifecycle.close,
