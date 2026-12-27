@@ -56,6 +56,31 @@ test('accepts account writes from the retained terminal in unordered reports', (
   validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts)))
 })
 
+for (const [field, other] of [
+  ['sessionId', 'pabcdef012345'],
+  ['remote', 'fixture/codex-links-other'],
+]) {
+  test(`rejects consistent account input attributed to another ${field}`, () => {
+    const receipts = matrix().reverse()
+    const { terminalId, sessionId } = receipts[0].stages[0]
+    const write = {
+      id: terminalId,
+      sessionId,
+      remote: 'fixture/codex-links',
+      data: 'earlier input',
+    }
+    for (const receipt of receipts) {
+      for (const stage of receipt.stages) {
+        stage.writesBefore = [write]
+        stage.writes = [write]
+      }
+    }
+    validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts)))
+    write[field] = other
+    assert.throws(() => validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts))))
+  })
+}
+
 for (const id of ['', otherTerminal, ` ${accountTerminal} `]) {
   test(`rejects matching account writes with terminal ID ${JSON.stringify(id)}`, () => {
     const receipts = matrix()
