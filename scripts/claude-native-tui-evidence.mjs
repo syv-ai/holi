@@ -9,7 +9,11 @@ const positive = (value) => Number.isSafeInteger(value) && value > 0
 const nonempty = (value) =>
   typeof value === 'string' && value.length <= 4096 && value.trim().length > 0
 const hash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
-const checkpointStages = ['initial-session', 'new-session', 'resumed-session']
+const checkpointStages = [
+  { stage: 'initial-session', generation: 0 },
+  { stage: 'new-session', generation: 2 },
+  { stage: 'resumed-session', generation: 3 },
+]
 
 function validProvenance(provenance) {
   return (
@@ -24,17 +28,16 @@ function validProvenance(provenance) {
   )
 }
 
-function validCheckpoint(checkpoint) {
+function validCheckpoint(checkpoint, expected) {
   return (
     checkpoint &&
-    checkpointStages.includes(checkpoint.stage) &&
+    checkpoint.stage === expected.stage &&
+    checkpoint.generation === expected.generation &&
     isNativeSessionId(checkpoint.sessionId) &&
     nonempty(checkpoint.terminal) &&
     checkpoint.terminal !== '??' &&
     !/[\s\0]/.test(checkpoint.terminal) &&
     validPid(checkpoint.processId) &&
-    Number.isSafeInteger(checkpoint.generation) &&
-    checkpoint.generation >= 0 &&
     positive(checkpoint.outputEpoch) &&
     checkpoint.outputEpoch <= maximumBytes
   )
@@ -172,9 +175,7 @@ function validFixture(fixture) {
     fixture.ownership.targets.length !== 0 ||
     !Array.isArray(checkpoints) ||
     checkpoints.length !== checkpointStages.length ||
-    checkpointStages.some(
-      (stage, index) => !validCheckpoint(checkpoints[index]) || checkpoints[index].stage !== stage,
-    ) ||
+    checkpointStages.some((expected, index) => !validCheckpoint(checkpoints[index], expected)) ||
     !positive(fixture.output?.bytes) ||
     fixture.output.bytes > maximumBytes ||
     !hash(fixture.output.sha256)
@@ -201,9 +202,6 @@ function validFixture(fixture) {
     ) &&
     a.sessionId === resumed.sessionId &&
     a.sessionId !== b.sessionId &&
-    a.generation === 0 &&
-    b.generation === 2 &&
-    resumed.generation === 3 &&
     a.outputEpoch < b.outputEpoch &&
     b.outputEpoch < resumed.outputEpoch
   )
@@ -217,13 +215,10 @@ function validCapture(receipt) {
     stages.includes(receipt.stage) &&
     receipt.provider === 'claude-code' &&
     nonempty(receipt.ptyId) &&
-    Number.isSafeInteger(receipt.generation) &&
-    receipt.generation >= 0 &&
     positive(receipt.outputEpoch) &&
     receipt.bytes === receipt.outputEpoch &&
     receipt.bytes <= maximumBytes &&
-    validCheckpoint(receipt.checkpoint) &&
-    receipt.checkpoint.stage === checkpointStages[stages.indexOf(receipt.stage)] &&
+    validCheckpoint(receipt.checkpoint, checkpointStages[stages.indexOf(receipt.stage)]) &&
     receipt.checkpoint.sessionId === receipt.sessionId &&
     receipt.checkpoint.terminal === receipt.ptyId &&
     receipt.checkpoint.generation === receipt.generation &&

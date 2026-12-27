@@ -789,6 +789,10 @@ for (const generations of [
       const generation = generations[index]
       snapshots[index].generation = generation
       snapshots[index].checkpoint.generation = generation
+      if (generation !== captures[index].generation) {
+        const bytes = output.subarray(0, snapshots[index].bytes)
+        assert.throws(() => captureNativeTuiEvidence({ ...snapshots[index], bytes }), TypeError)
+      }
       fixture.ownership.checkpoints[index].generation = generation
       fixture.navigation[stage].generation = generation
     }
