@@ -543,7 +543,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
   let lastRendererEpoch = 0
   let lastMainEpoch = 0
   let lastDeliveryOrder = 0
-  let lastAction
+  let previousFreshActions = []
   for (const receipt of receipts) {
     const key = `${receipt?.path}:${receipt?.theme}`
     const first = receipt?.stages?.[0]
@@ -746,8 +746,14 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       output.nativeBytes > 0 &&
       Number.isSafeInteger(output.deliveryOrder) &&
       output.deliveryOrder >= 0
+    const freshActions = [
+      receipt.stages[3].actionBefore,
+      receipt.stages[3].actionAfter,
+      receipt.stages[4].actionBefore,
+      receipt.stages[4].actionAfter,
+    ]
     const events = [
-      ...(lastAction ? [lastAction] : []),
+      ...previousFreshActions,
       first.commit,
       first.actionBefore,
       first.actionAfter,
@@ -762,10 +768,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       delayed?.disposed,
       recovery?.probe,
       ...(Array.isArray(recovery?.deliveries) ? recovery.deliveries : []),
-      receipt.stages[3].actionBefore,
-      receipt.stages[3].actionAfter,
-      receipt.stages[4].actionBefore,
-      receipt.stages[4].actionAfter,
+      ...freshActions,
     ]
     if (
       !delayed ||
@@ -816,6 +819,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       recovery.probe.outputBefore !== recovery.before.nativeBytes ||
       recovery.probe.deliveryBefore !== recovery.before.deliveryOrder ||
       recovery.before.deliveryOrder < lastDeliveryOrder ||
+      events.some((event) => event.order === recovery.before.deliveryOrder) ||
       recovery.before.deliveryOrder >= recovery.probe.order ||
       !Array.isArray(recovery.deliveries) ||
       recovery.deliveries.length === 0 ||
@@ -838,8 +842,13 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     lastRendererEpoch = previousEpoch
     lastMainEpoch = previousMainEpoch
     lastDeliveryOrder = recovery.after.deliveryOrder
-    lastAction = receipt.stages.at(-1).actionAfter
+    previousFreshActions = freshActions
     seen.add(key)
+  }
+  for (const { recovery } of receipts) {
+    const order = recovery.before.deliveryOrder
+    if (order > 0 && allWrites.some((write) => write.order === order))
+      throw new Error('Recovery delivery order already used by a terminal write')
   }
   if (evidence.cancelled === true || evidence.readiness !== undefined) {
     if (

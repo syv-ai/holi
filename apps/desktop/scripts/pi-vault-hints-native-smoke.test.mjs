@@ -153,7 +153,7 @@ const navigationEvidence = () => {
         token: '8:1:1:1:2:https://example.invalid/fixture',
         revision: 8,
         nativeBytes: 100,
-        deliveryOrder: 8,
+        deliveryOrder: 0,
       },
       probe: {
         ...binding(22, 2),
@@ -162,7 +162,7 @@ const navigationEvidence = () => {
         input: 'f',
         applied: true,
         outputBefore: 100,
-        deliveryBefore: 8,
+        deliveryBefore: 0,
         provenance: 'owned-native-editor-redraw',
       },
       after: {
@@ -590,6 +590,24 @@ test('requires complete recovery hint tokens but allows wrapped links', () => {
     target[field] = token(revision + ':1:75:2:5')
   }
   validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+})
+
+test('rejects recovery delivery orders already used by other events', () => {
+  const report = navigationEvidence()
+  const [previous, current] = report.receipts
+  const { before, probe } = current.recovery
+  for (const event of [
+    previous.stages[3].actionBefore,
+    previous.stages[4].actionAfter,
+    current.stages[2].commit,
+    current.delayedAttachment.disposed,
+  ]) {
+    before.deliveryOrder = probe.deliveryBefore = event.order
+    assert.throws(
+      () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report))),
+      /Missing delayed native attachment or renderer recovery evidence/,
+    )
+  }
 })
 
 test('keeps the last recovery delivery order across visits', () => {
@@ -1220,6 +1238,19 @@ const setAdmissionHistory = (evidence, history) => {
     }
   }
 }
+
+test('rejects a recovery delivery that reuses a Pi write order', () => {
+  const evidence = JSON.parse(JSON.stringify(navigationEvidence()), (key, value) =>
+    ['order', 'deliveryOrder', 'deliveryBefore'].includes(key) && value > 0 ? value + 1 : value,
+  )
+  const write = { id: earlierTerminal, data: 'input', order: 1, at: 100 }
+  setAdmissionHistory(evidence, [write])
+  const validate = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
+  validate()
+  const { before, probe } = evidence.receipts[0].recovery
+  before.deliveryOrder = probe.deliveryBefore = write.order
+  assert.throws(validate, /delivery order/)
+})
 
 for (const scenario of ['navigation', 'cancellation']) {
   test('checks historical presentation order at admission for ' + scenario, () => {

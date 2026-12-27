@@ -1578,7 +1578,7 @@ const navigationEvidence = (identity = {}) => {
         token: '8:1:1:1:2:https://example.invalid/fixture',
         revision: 8,
         nativeBytes: 100,
-        deliveryOrder: 8,
+        deliveryOrder: 0,
       },
       probe: {
         ...binding(22, 2),
@@ -1587,7 +1587,7 @@ const navigationEvidence = (identity = {}) => {
         input: 'f',
         applied: true,
         outputBefore: 100,
-        deliveryBefore: 8,
+        deliveryBefore: 0,
         provenance: 'owned-native-editor-redraw',
       },
       after: {
@@ -1830,6 +1830,24 @@ test('requires complete recovery hint tokens but allows wrapped links', () => {
     target[field] = token(revision + ':1:75:2:5')
   }
   validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+})
+
+test('rejects recovery delivery orders already used by other events', () => {
+  const report = navigationEvidence()
+  const [previous, current] = report.receipts
+  const { before, probe } = current.recovery
+  for (const event of [
+    previous.stages[3].actionBefore,
+    previous.stages[4].actionAfter,
+    current.stages[2].commit,
+    current.delayedAttachment.disposed,
+  ]) {
+    before.deliveryOrder = probe.deliveryBefore = event.order
+    assert.throws(
+      () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report))),
+      /Missing delayed native attachment or renderer recovery evidence/,
+    )
+  }
 })
 
 test('keeps the last recovery delivery order across visits', () => {
