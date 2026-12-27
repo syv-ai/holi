@@ -288,6 +288,13 @@ test(
         identity,
       )
       assert.deepEqual(api.ownedGenerations(), [identity])
+      const background = await api.background({ signal: new AbortController().signal })
+      assert(
+        background.some(
+          ({ pid, startTicks, role }) =>
+            pid === identity.pid && startTicks === identity.startTicks && role === 'worker',
+        ),
+      )
       assert.deepEqual(
         (await api.list({ binding: true })).find(({ pid }) => pid === identity.pid),
         identity,
@@ -313,7 +320,7 @@ test(
           ({ pid, startTicks }) => pid === identity.pid && startTicks === identity.startTicks,
         ),
       )
-      child.stdin.end('done\n')
+      await api.drainBackground()
       await exited
       assert.equal(
         (await api.list({ binding: true })).some(({ pid }) => pid === identity.pid),

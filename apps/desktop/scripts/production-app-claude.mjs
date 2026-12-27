@@ -218,6 +218,7 @@ export async function prepareProductionClaude({
     },
     async close({ ptySession } = {}) {
       if (process.platform === 'linux') {
+        await processBinding.drainBackground()
         const native = await processBinding.list({ binding: false })
         const pty = ptySession === undefined ? [] : await listPtySession(ptySession)
         if (native.length || pty.length)
