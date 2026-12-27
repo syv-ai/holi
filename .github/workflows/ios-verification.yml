@@ -13,7 +13,7 @@ permissions:
 jobs:
   verify:
     name: Unsigned iOS verification
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 360
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -33,7 +33,7 @@ jobs:
       - name: Install native build prerequisites
         run: |
           brew install cmake
-          gem install xcodeproj --no-document --version 1.27.0
+          gem install --user-install xcodeproj --no-document --version 1.28.1
           xcodebuild -downloadPlatform iOS
 
       - name: Verify native toolchain

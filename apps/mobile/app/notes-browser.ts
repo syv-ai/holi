@@ -154,7 +154,7 @@ export function createNotesBrowser(
       }
       assertRunning()
       const terms = [
-        ...new Set(question.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []),
+        ...new Set(question.toLowerCase().split(/[\s!-/:-@[-`{-~“”‘’—–…。，？！]+/u)),
       ].filter((term) => term.length > 1 && !searchStopWords.has(term))
       if (!terms.length) return { sources: [], incomplete: false }
       const paths = [...new Set(await inventory())].sort(comparePaths)
