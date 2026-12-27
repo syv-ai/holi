@@ -395,6 +395,31 @@ for (const [scenario, order] of [
   })
 }
 
+test('reported process IDs must identify three distinct roles per native launch', () => {
+  const evidence = consentReport()
+  const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+  const pids = { supervisorPid: 2, anchorPid: 500, nativePid: 0x7fffffff }
+  for (const { kind, receipt } of evidence.owners[0].diagnostics.native) {
+    Object.assign(receipt, pids)
+    assert.doesNotThrow(verify, kind)
+    for (const [role, pid] of Object.entries(pids)) {
+      for (const invalid of [
+        undefined,
+        null,
+        1,
+        2.5,
+        '500',
+        0x80000000,
+        ...Object.values(pids).filter((other) => other !== pid),
+      ]) {
+        receipt[role] = invalid
+        assert.throws(verify, kind + ' ' + role)
+      }
+      receipt[role] = pid
+    }
+  }
+})
+
 test('rejects serialized cleanup errors on drained launches with or without setup', () => {
   for (const evidence of [report(), consentReport()]) {
     const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
