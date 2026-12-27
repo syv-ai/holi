@@ -82,6 +82,43 @@ describe('markdown round trip', () => {
   }
 
   it.each([
+    ['heading first', '- # h\n  tail'],
+    ['quote first', '- > q\n\n  tail'],
+    ['nested list first', '- - a\n  tail'],
+    ['code fence first', '- ```\n  code\n  ```'],
+  ])('keeps a list beginning with %s schema-valid across saves', (_, markdown) => {
+    editor = new Editor({
+      extensions: [
+        ...createDocumentExtensions({
+          folder: 'notes',
+          placeholder: '',
+          onOpenLink: () => undefined,
+        }),
+        RichTextTable,
+      ],
+      content: markdown,
+      contentType: 'markdown',
+    })
+    editor.state.doc.check()
+    const saved = checkedEditor(editor).getMarkdown()
+    editor.destroy()
+    editor = new Editor({
+      extensions: [
+        ...createDocumentExtensions({
+          folder: 'notes',
+          placeholder: '',
+          onOpenLink: () => undefined,
+        }),
+        RichTextTable,
+      ],
+      content: saved,
+      contentType: 'markdown',
+    })
+    editor.state.doc.check()
+    expect(checkedEditor(editor).getMarkdown()).toBe(saved)
+  })
+
+  it.each([
     ['a continuation line', '1. a\n   b'],
     ['three paragraphs', '1. a\n\n   b\n\n   c\n2. d'],
     ['a continuation line under a two-digit marker', '10. a\n    b'],
