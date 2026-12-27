@@ -1152,6 +1152,7 @@ async function runShellSimulator() {
             name: 'phase-16-native-note-explanation',
             tests: [
               'testNativeNoteAgentProposalRequiresApprovalAndSavesDraft',
+              'testNativeAskAboutVaultShowsRetrievedSource',
               'testNativeNoteExplanationUsesExplicitSelectionOnly',
               'testNativeNoteExplanationLargestTypeLandscapeKeepsActionReachable',
               'testNativeNoteExplanationSimulatorUnavailableRefusal',
