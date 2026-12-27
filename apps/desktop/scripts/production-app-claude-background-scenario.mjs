@@ -93,11 +93,9 @@ export async function runProductionClaudeBackgroundScenario(options) {
       }
     }
   }
-  const processes = () => native.processBinding.background({ signal })
+  const processes = () => native.processBinding.background()
   const bindProcesses = processes
   const sessions = () => cap('sessions')
-  let job
-  const session = async () => (await sessions()).find(({ id }) => id === job)
   const nativeListing = async () => {
     const listed = await run(native.executable, ['agents', '--json', '--all'], {
       cwd: alpha.clone,
@@ -106,7 +104,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
       timeoutMs: 10_000,
       label: 'native Claude supervisor listing',
     })
-    if (listed.code !== 0) throw new Error('Claude supervisor listing failed')
+    if (listed.status !== 0) throw new Error('Claude supervisor listing failed')
     let rows
     try {
       rows = JSON.parse(listed.stdout)
@@ -155,7 +153,20 @@ export async function runProductionClaudeBackgroundScenario(options) {
     )
     assert.equal(app.userData, profile.profile)
     result.application = app
-    const providers = await wait('Claude provider registration', () => cap('providers'))
+    const providers = await wait('Claude provider registration', async () => {
+      try {
+        return await cap('providers')
+      } catch (error) {
+        if (error.message.includes('no such method: agent.providers')) return false
+        throw error
+      }
+    })
+    for (const { remote } of [alpha, beta]) {
+      const update = await evaluate(
+        `window.holi.trpc(${JSON.stringify({ path: 'settings.write', type: 'mutation', input: { remote, committedJson: JSON.stringify({ agentInbox: true }) } })})`,
+      )
+      assert(update.ok && update.data.warnings.length === 0)
+    }
     assert(providers.some(({ id, installed }) => id === 'claude' && installed))
     assert.deepEqual(await processes(), [])
     await wait('alpha selected in production app', () =>
@@ -172,24 +183,23 @@ export async function runProductionClaudeBackgroundScenario(options) {
     })
     assert(started?.ok, `Claude background launch refused: ${started?.message ?? 'unknown reason'}`)
     sessionId = started.sessionId
-    job = sessionId
+
     assert.match(sessionId, /^[0-9a-f]{8}$/)
     result.background = { job: sessionId, conversation: null, target: bannerTarget }
     const listed = await wait('native Claude supervisor job listing', async () => {
       const rows = await nativeListing()
       const match = rows.find((row) => row.id === sessionId && row.name === title)
-      return match ? { rows, match } : null
+      return match?.pid && match.sessionId ? { rows, match } : null
     })
-    result.background.conversation = listed.match.sessionId ?? listed.match.id
+    result.background.conversation = listed.match.sessionId
     result.background.nativeListing = listed.rows
     if (listed.match.pid) jobWorkerPids.add(listed.match.pid)
+    await wait('held local Claude generation', () => native.pendingCompletionCount === 1)
+    await native.releaseNextCompletion()
     await wait(
-      'held local Claude generation',
-      () => native.requests?.[0]?.admitted && native.pendingCompletionCount === 1,
+      'one scoped local turn completed',
+      () => native.completedCount === 1 && native.pendingCompletionCount === 0,
     )
-    assert.equal(native.requests.length, 1)
-    assert.equal(native.requests[0].path, '/v1/messages')
-    assert.equal(native.requests[0].admitted, true)
     const owned = await wait('owned Claude worker identity', async () => {
       const matches = await bindProcesses().catch((error) => {
         if (/ambiguous|eligible/i.test(error.message)) return []
@@ -206,7 +216,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
     }))
     result.background.generations = native.processBinding.ownedGenerations()
     const worker = owned.find(({ pid }) => pid === listed.match.pid)
-    const supervisor = owned.find(({ args = [] }) => args.join(' ').includes('daemon'))
+    const supervisor = owned.find(({ role }) => role === 'supervisor')
     const spares = owned.filter(({ pid }) => pid !== worker?.pid && pid !== supervisor?.pid)
     assert(worker, 'Native Claude listing worker lacks process ownership proof')
     jobWorkerPids.add(worker.pid)
@@ -302,7 +312,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
             timeoutMs: 10_000,
             label: 'native Claude supervisor removal',
           })
-          if (removed.code !== 0) throw new Error('Claude supervisor removal failed')
+          if (removed.status !== 0) throw new Error('Claude supervisor removal failed')
           const afterRemoval = await nativeListing()
           if (afterRemoval.some(({ id }) => id === sessionId))
             throw new Error('Claude supervisor retained a removed job')
@@ -312,6 +322,16 @@ export async function runProductionClaudeBackgroundScenario(options) {
         }
       },
       verifyOpened: async () => {
+        await wait('alpha selected by native click', () =>
+          evaluate(
+            `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim()==="alpha")`,
+          ),
+        )
+        const entries = (await cap('inbox')).entries.filter(
+          (entry) => entry.title === bannerTitle && entry.session === sessionId,
+        )
+        assert.equal(entries.length, 1)
+        result.background.notice = entries[0]
         if (bannerTarget === 'removed-claude') {
           const unavailable = await wait('removed Claude job unavailable notice', () =>
             evaluate(
@@ -322,7 +342,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
           assert.deepEqual(await processes(), result.background.removalProcessBaseline)
           assert.equal(
             await evaluate(
-              `(() => { const terminal = document.querySelector('[data-session="${sessionId}"]:not([hidden]) [data-session-terminal]'); return !!terminal && terminal.checkVisibility() && terminal.contains(document.activeElement) })()`,
+              `(() => { const terminal = document.querySelector('[data-pane="holi:session:agent:session:${sessionId}"] [data-session-terminal]'); return !!terminal && terminal.checkVisibility() && terminal.contains(document.activeElement) })()`,
             ),
             false,
           )
@@ -334,10 +354,17 @@ export async function runProductionClaudeBackgroundScenario(options) {
             )
             if (!selected) return false
             const tab = await evaluate(
-              `(() => { const terminal = document.querySelector('[data-session="${sessionId}"]:not([hidden]) [data-session-terminal]'); return !!terminal && terminal.checkVisibility() && terminal.contains(document.activeElement) })()`,
+              `(() => { const terminal = document.querySelector('[data-pane="holi:session:agent:session:${sessionId}"] [data-session-terminal]'); return !!terminal && terminal.checkVisibility() && terminal.contains(document.activeElement) })()`,
             )
             const terminals = await cap('terminals')
-            return tab && terminals.length > alphaTerminalBaseline.length
+            return (
+              tab &&
+              terminals.length === alphaTerminalBaseline.length + 1 &&
+              terminals.some((t) => t.launchedFor === sessionId) &&
+              (await evaluate(
+                `document.hasFocus() && document.activeElement.matches('.xterm-helper-textarea') && document.querySelectorAll('[data-tab-key="holi:session:agent:session:${sessionId}"]').length===1`,
+              ))
+            )
           })
           result.background.bannerNavigation = {
             opened: true,
@@ -350,7 +377,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
               async () => {
                 const rows = await nativeListing()
                 const row = rows.find(({ id }) => id === sessionId)
-                return row?.sessionId === result.background.conversation ? row : null
+                return row?.pid && row.sessionId === result.background.conversation ? row : null
               },
             )
             result.background.reopened = reopened

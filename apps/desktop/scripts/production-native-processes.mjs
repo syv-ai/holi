@@ -86,6 +86,7 @@ export async function listClaudeProcesses({ executable, config, cwd }, { binding
 function claudeProcessRole(row) {
   const args = row.args ?? []
   const text = args.join(' ')
+  if (/daemon|supervisor/i.test(text)) return 'supervisor'
   if (/attach/i.test(text)) return 'attach'
   if (/spare/i.test(text)) return 'spare'
   if (/worker|agent/i.test(text) || row.stdin?.startsWith('/dev/pts/')) return 'worker'
@@ -174,18 +175,8 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
         row.cwd?.startsWith(`${ownedRoot}/`) &&
         row.networkNamespace === awaitNetworkNamespace,
     )
-    const byPid = new Map(owned.map((row) => [row.pid, row]))
-    const hasGeneration = (row) => {
-      let current = row
-      const seen = new Set()
-      while (current && !seen.has(current.pid)) {
-        if (generations.has(generationKey(current))) return true
-        seen.add(current.pid)
-        current = byPid.get(current.ppid)
-      }
-      return false
-    }
-    return owned.filter(hasGeneration).map((row) => ({
+    for (const row of owned) generations.set(generationKey(row), { ...row })
+    return owned.map((row) => ({
       pid: row.pid,
       ppid: row.ppid,
       startTicks: row.startTicks,

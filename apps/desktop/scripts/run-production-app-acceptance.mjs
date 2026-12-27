@@ -522,7 +522,7 @@ export async function runProductionAppAcceptance({
       let port
       do port = await reservePort()
       while (port === bridgePort || port === rendererPort)
-      if (scenario === 'claude-print-job') {
+      if (completion?.provider === 'claude') {
         do claudeConsentPort = await reservePort()
         while ([bridgePort, rendererPort, port].includes(claudeConsentPort))
       }
@@ -613,7 +613,7 @@ export async function runProductionAppAcceptance({
               env: pi
                 ? { PI_CODING_AGENT_DIR: pi.config }
                 : claude
-                  ? scenario === 'claude-print-job'
+                  ? completion?.provider === 'claude'
                     ? { ANTHROPIC_API_KEY: claudeFixtureKey }
                     : {}
                   : {
@@ -729,7 +729,7 @@ export async function runProductionAppAcceptance({
           { flag: 'wx' },
         )
         receipt.containment = proof
-        if (scenario === 'claude-print-job' && proof.phase === 'paused-production') {
+        if (completion?.provider === 'claude' && proof.phase === 'paused-production') {
           const request = {
             repository: rootDir,
             port: claudeConsentPort,
@@ -978,7 +978,19 @@ export async function runProductionAppAcceptance({
         .map((request) => ({ ...request }))
       if (native.requestLogOverflow)
         cleanupError ??= new Error('Synthetic Codex request log overflowed')
-      if (scenario === 'claude-print-job') {
+      if (scenario === 'claude-background-banner') {
+        observation.generationReceipt = {
+          completedCount: native.completedCount,
+          validationOutcome: native.validationOutcome,
+        }
+        if (
+          !primaryError &&
+          (native.completedCount !== 1 ||
+            native.pendingCompletionCount !== 0 ||
+            native.validationOutcome !== 'complete')
+        )
+          cleanupError ??= new Error('Claude background turn did not complete')
+      } else if (scenario === 'claude-print-job') {
         observation.generationReceipt = {
           completedCount: native.completedCount,
           validationOutcome: native.validationOutcome,

@@ -234,20 +234,20 @@ async function exercise({ root, bin, setupConsent, signal, report }, mode, inter
             lifetime.throwIfAborted()
           }
           if (mode === 'failure') {
-            const missing = 'missing-' + randomUUID()
+            const missing = randomUUID().slice(0, 8)
+            const baseline = ctx.terminals.list()
             const failedAttach = await ctx.sessions.open(
               { attach: missing, cols: 80, rows: 24 },
               () => true,
             )
-            assert(failedAttach.ok, failedAttach.message)
-            const deadline = Date.now() + 10000
-            while (!terminalEvents.some((event) => event.id === failedAttach.terminalId)) {
-              assert(Date.now() < deadline, 'Native attach failure was not observed')
-              await delay(50, undefined, { signal })
-            }
-            const exit = terminalEvents.find((event) => event.id === failedAttach.terminalId)
-            assert.notEqual(exit.code, 0)
-            report.lifecycle.push({ action: 'attach-failure', job: missing, code: exit.code })
+            assert(!failedAttach.ok)
+            assert.match(failedAttach.message, /unavailable/)
+            assert.deepEqual(ctx.terminals.list(), baseline)
+            report.lifecycle.push({
+              action: 'attach-failure',
+              job: missing,
+              message: failedAttach.message,
+            })
             throw interruption
           }
           assert(ctx.model.streams.some((s) => s.scoped && s.completed))

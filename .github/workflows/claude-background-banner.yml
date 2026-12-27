@@ -16,6 +16,9 @@ jobs:
       matrix:
         include:
           - target: live
+            cancellation: ''
+            name: live
+          - target: live
             cancellation: '--cancel-when-native-ready'
             name: live-visible-cancellation
           - target: stopped-claude
