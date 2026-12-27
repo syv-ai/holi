@@ -110,6 +110,7 @@ type Helpers = {
   startModelServer(options?: {
     responseScenario?: string
     holdFirstResponse?: boolean
+    scopedPrompt?: string
   }): Promise<NativeModel>
 }
 
@@ -174,6 +175,7 @@ export async function createClaudeTuiContext({
   responseScenario = 'default',
   theme = 'dark',
   holdFirstResponse = false,
+  scopedPrompt,
   retainDirectoryOnClose = false,
   setupConsent,
 }: {
@@ -189,6 +191,7 @@ export async function createClaudeTuiContext({
   responseScenario?: 'default' | 'native-link-hint' | 'bash-tool-use'
   theme?: 'dark' | 'light'
   holdFirstResponse?: boolean
+  scopedPrompt?: string
   retainDirectoryOnClose?: boolean
   setupConsent?: 'workspace-and-synthetic-api-key'
 }) {
@@ -231,6 +234,21 @@ export async function createClaudeTuiContext({
   const policy = join(directory, 'policy.sb')
   const identities: ClaudeIdentityObservation[] = []
   const workers: ProcessIdentity[] = []
+  const spares: ProcessIdentity[] = []
+  const supervisors: ProcessIdentity[] = []
+  let pendingLine = ''
+  const observeDaemon = (chunk: Buffer) => {
+    const lines = (pendingLine + chunk.toString()).split('\n')
+    pendingLine = lines.pop()!
+    for (const line of lines) {
+      const spare = /bg spare spawned host pid=([1-9][0-9]*)/.exec(line)
+      const pid =
+        spare?.[1] ?? /daemon start .* pid=([1-9][0-9]*) origin=foreground/.exec(line)?.[1]
+      if (!pid) continue
+      const identity = processIdentity(Number(pid))
+      if (identity) ownWorker(spare ? spares : supervisors, identity)
+    }
+  }
   const terminalOwners: Array<{
     sessionId: string | null
     path: string
@@ -282,7 +300,7 @@ export async function createClaudeTuiContext({
   let terminals: ReturnType<typeof createAgentTerminals> | undefined
   let configDir = ''
   const remainingWorkers = () =>
-    workers.filter((owned) => {
+    [...workers, ...spares, ...supervisors].filter((owned) => {
       const current = processIdentity(owned.pid)
       return current?.started === owned.started
     })
@@ -310,44 +328,41 @@ export async function createClaudeTuiContext({
           entry.receipt = await entry.handle.close()
         }),
         async () => {
-          const sparePids = new Set<number>()
-          for (const entry of native) {
-            for (const match of stripVTControlCharacters(entry.handle.output.toString()).matchAll(
-              /bg spare spawned host pid=([1-9][0-9]*)/g,
-            )) {
-              const pid = Number(match[1])
-              if (Number.isSafeInteger(pid)) sparePids.add(pid)
-            }
-          }
-          for (const pid of sparePids) {
-            const identity = processIdentity(pid)
-            if (!identity) continue
-            const census = execFileSync('/bin/ps', ['-Eww', '-p', String(pid), '-o', 'command='], {
-              encoding: 'utf8',
-              timeout: 1000,
-              stdio: ['ignore', 'pipe', 'ignore'],
-            })
-            if (
-              !census.includes('HOME=' + home) ||
-              !census.includes('CLAUDE_CONFIG_DIR=' + configDir)
-            )
-              throw new Error('Observed native spare identity does not match the isolated profile')
-            if (processIdentity(pid)?.started !== identity.started) continue
-            process.kill(pid, 'SIGTERM')
-            const deadline = Date.now() + 5000
-            while (processIdentity(pid)?.started === identity.started && Date.now() < deadline)
-              await delay(50)
-            if (processIdentity(pid)?.started === identity.started) {
-              process.kill(pid, 'SIGKILL')
-              const forcedDeadline = Date.now() + 1500
-              while (
-                processIdentity(pid)?.started === identity.started &&
-                Date.now() < forcedDeadline
+          for (const { pid, started } of spares) {
+            try {
+              if (processIdentity(pid)?.started !== started) continue
+              const census = execFileSync(
+                '/bin/ps',
+                ['-Eww', '-p', String(pid), '-o', 'command='],
+                {
+                  encoding: 'utf8',
+                  timeout: 1000,
+                  stdio: ['ignore', 'pipe', 'ignore'],
+                },
               )
+              if (
+                !census.split(/\s+/).includes('HOME=' + home) ||
+                !census.split(/\s+/).includes('CLAUDE_CONFIG_DIR=' + configDir)
+              )
+                throw new Error(
+                  'Observed native spare identity does not match the isolated profile',
+                )
+              if (processIdentity(pid)?.started !== started) continue
+              process.kill(pid, 'SIGTERM')
+              const deadline = Date.now() + 5000
+              while (processIdentity(pid)?.started === started && Date.now() < deadline)
                 await delay(50)
+              if (processIdentity(pid)?.started === started) {
+                process.kill(pid, 'SIGKILL')
+                const forcedDeadline = Date.now() + 1500
+                while (processIdentity(pid)?.started === started && Date.now() < forcedDeadline)
+                  await delay(50)
+              }
+              if (processIdentity(pid)?.started === started)
+                throw new Error('Observed native spare did not drain')
+            } catch (error) {
+              failures.push(error)
             }
-            if (processIdentity(pid)?.started === identity.started)
-              throw new Error('Observed native spare did not drain')
           }
         },
         async () => {
@@ -409,6 +424,8 @@ export async function createClaudeTuiContext({
         identities: [...identities],
         terminalOwners: [...terminalOwners],
         workers: [...workers],
+        spares: snapshotWorkers(spares),
+        supervisors: snapshotWorkers(supervisors),
         native: native.map((entry) => ({
           kind: entry.kind,
           output: stripVTControlCharacters(entry.handle.output.toString()).slice(-8192),
@@ -455,7 +472,7 @@ export async function createClaudeTuiContext({
             {
               cwd: vault,
               env: {
-                ...process.env,
+                PATH: '/usr/bin:/bin',
                 HOME: home,
                 GIT_CONFIG_NOSYSTEM: '1',
                 GIT_CONFIG_GLOBAL: '/dev/null',
@@ -470,8 +487,18 @@ export async function createClaudeTuiContext({
         (error) => (error ? reject(error) : resolve()),
       )
     })
+    const repository = join(vault, '.git')
+    if (
+      (await realpath(repository)) !== repository ||
+      (await realpath(join(repository, 'HEAD'))) !== join(repository, 'HEAD')
+    )
+      throw new Error('Synthetic repository is outside its Claude vault')
     throwIfAborted()
-    model = await nativeHelpers.startModelServer({ responseScenario, holdFirstResponse })
+    model = await nativeHelpers.startModelServer({
+      responseScenario,
+      holdFirstResponse,
+      scopedPrompt,
+    })
     throwIfAborted()
     const port = bridge.port()
     if (!port) throw new Error('Production bridge is not listening')
@@ -522,6 +549,7 @@ export async function createClaudeTuiContext({
         timeoutMs: 120_000,
         maxOutputBytes: 524288,
         terminalSize: { columns: 120, rows: 40 },
+        ...(kind === 'foreground-supervisor' ? { onOutput: observeDaemon } : {}),
       })
       const entry = { kind, handle } as (typeof native)[number]
       native.push(entry)
@@ -820,6 +848,8 @@ export async function createClaudeTuiContext({
         commands: [...commands],
         terminalOwners: terminalOwners.map((record) => ({ ...record })),
         workers: snapshotWorkers(workers),
+        spares: snapshotWorkers(spares),
+        supervisors: snapshotWorkers(supervisors),
         configObservation,
         containment: JSON.stringify({
           loopback: containment.direct!.loopback,
