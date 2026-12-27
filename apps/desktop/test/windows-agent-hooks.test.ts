@@ -1,13 +1,13 @@
 import { execFile, spawn } from 'node:child_process'
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { delimiter, join, resolve as resolvePath } from 'node:path'
+import { delimiter, dirname, join, resolve as resolvePath } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { installNodeFallback } from '../src/main/bridge/node-fallback'
 import { createBridgeServer } from '../src/main/bridge/server'
 import { installSignalCommand, registerSignalRoute } from '../src/plugins/agent/main/harness/signal'
-import { notifyOverride, registerCodexRoutes } from '../src/plugins/agent/main/codex'
+import { codexProvider, notifyOverride, registerCodexRoutes } from '../src/plugins/agent/main/codex'
 import { reconcileCodexSessionStart } from '../src/plugins/agent/main/codex/hook-config'
 import { installHoliCli } from '../src/main/bridge/cli'
 import { resolveBundledWindowsNode } from '../src/main/windows-node-runtime'
@@ -162,11 +162,27 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
       }
       await invokeSessionStart(env)
       await invokeSessionStart({ ...env, HOLI_AGENT_GENERATION: 'invalid' })
-      const override = notifyOverride().slice('notify='.length)
-      const argv = JSON.parse(override) as string[]
+      const gitPath = (await exec('where.exe', ['git'])).stdout.split(/\r?\n/)[0]!.trim()
+      const provider = codexProvider({
+        base: { ...env, PATH: dirname(gitPath) },
+        resolveBin: () => 'codex.exe',
+      })
+      const terminal = provider.terminal(
+        { root: x.root, configDir: '', binDir: '' },
+        { session: 'p123456789abc', generation: 'a'.repeat(32) },
+      )
+      const withoutShell = codexProvider({
+        base: { ...env, PATH: x.root },
+        resolveBin: () => 'codex.exe',
+      }).terminal({ root: x.root, configDir: '', binDir: '' })
+      expect(withoutShell?.args).not.toContainEqual(expect.stringContaining('notify='))
+      if (!terminal) throw new Error('Codex terminal is unavailable')
+      const override = terminal.args[1] as string
+      const argv = JSON.parse(override.slice('notify='.length)) as string[]
+      expect(argv[0]).toMatch(/\\bin\\sh\.exe$/i)
       const payload = JSON.stringify({
         type: 'agent-turn-complete',
-        'input-messages': ['hello'],
+        'input-messages': ['Ada’s "café"; $(touch injected-marker)'],
         'thread-id': '123e4567-e89b-42d3-a456-426614174000',
       })
       await exec(argv[0]!, [...argv.slice(1), payload], {
@@ -174,6 +190,7 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
         env,
         timeout: 10000,
       })
+      await expect(readFile(join(x.root, 'injected-marker'))).rejects.toThrow()
       expect(starts).toEqual([
         {
           session: 'p123456789abc',
@@ -186,7 +203,7 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
           session: 'p123456789abc',
           generation: 'a'.repeat(32),
           about: {
-            name: 'hello',
+            name: 'Ada’s "café"; $(touch injected-marker)',
             conversationId: '123e4567-e89b-42d3-a456-426614174000',
           },
         },

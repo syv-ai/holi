@@ -1,4 +1,4 @@
-import { dirname } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { isRunnable, resolveBin } from '../../../../main/plugin-api'
 import { buildAgentEnv } from '../claude/cli'
 import { hasCodexHistory } from '../native-history'
@@ -51,8 +51,26 @@ export const NOTIFY_SCRIPT = [
 ].join('; ')
 
 /** @public */
-export const notifyOverride = (): string =>
-  `notify=${JSON.stringify(['sh', '-c', NOTIFY_SCRIPT, 'holi-notify'])}`
+function notifyCommand(env: NodeJS.ProcessEnv, platform = process.platform): string[] | null {
+  if (platform !== 'win32') return ['sh', '-c', NOTIFY_SCRIPT, 'holi-notify']
+  const git = resolveBin('git', env, { platform })
+  if (git === null || !isAbsolute(git)) return null
+  const gitDir = dirname(git)
+  const gitRoot = /[\\/]cmd$/i.test(gitDir) ? dirname(gitDir) : gitDir
+  const shell = join(gitRoot, 'bin', 'sh.exe')
+  if (!isAbsolute(shell) || !isRunnable(shell, { platform })) return null
+  const utilities = join(gitRoot, 'usr', 'bin').replaceAll('\\', '/')
+  const script = `PATH='${utilities.replaceAll("'", "'\\''")}:$PATH'; export PATH; ${NOTIFY_SCRIPT}`
+  return [shell, '-c', script, 'holi-notify']
+}
+
+export const notifyOverride = (
+  env: NodeJS.ProcessEnv = process.env,
+  platform = process.platform,
+): string | null => {
+  const command = notifyCommand(env, platform)
+  return command === null ? null : `notify=${JSON.stringify(command)}`
+}
 
 /** @public */
 export function readTurn(body: string): { name?: string; conversationId?: string } {
@@ -288,6 +306,7 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
       const path = bin()
       if (path === null) return null
       const env = buildAgentEnv(base, { binDir: target.binDir })
+      const notify = notifyOverride(env)
       delete env[SESSION_ENV]
       delete env[GENERATION_ENV]
       delete env[VAULT_ROOT_ENV]
@@ -302,8 +321,7 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
       return {
         bin: path,
         args: [
-          '-c',
-          notifyOverride(),
+          ...(notify === null ? [] : ['-c', notify]),
           '-c',
           NOTIFICATIONS_OVERRIDE,
           ...(opts.fence === undefined ? [] : fenceArgs(opts.fence.dir)),
