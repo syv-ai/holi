@@ -39,6 +39,8 @@ export function validatePointerActivationReceipts(
       receipt.account !== account ||
       receipt.remote !== remote ||
       receipt.provider !== provider ||
+      ((provider === 'pi' || receipt.launchedFor !== undefined) &&
+        receipt.launchedFor !== receipt.sessionId) ||
       (sessionId instanceof RegExp
         ? !sessionId.test(receipt.sessionId)
         : receipt.sessionId !== sessionId) ||

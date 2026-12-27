@@ -176,6 +176,16 @@ const pointerMatrix = (identity = {}, terminalId = 'terminal-1', sessionId = 'p0
     }),
   )
 
+for (const launchedFor of [null, 'pabcdef012345']) {
+  test(`rejects an invalid original pointer launch owner: ${launchedFor}`, () => {
+    const receipts = pointerMatrix().reverse()
+    for (const receipt of receipts) delete receipt.launchedFor
+    validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts)))
+    receipts[2].launchedFor = launchedFor
+    assert.throws(() => validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts))))
+  })
+}
+
 test('rejects a terminal switch between pointer cases', () => {
   const receipts = pointerMatrix()
   receipts[2] = pointerMatrix({}, 'another-terminal')[2]
@@ -1247,15 +1257,7 @@ test('existing receipts accept actual random session identities rather than a le
   for (const receipt of accounts)
     for (const stage of receipt.stages) stage.sessionId = 'pabcdef012345'
   assert.doesNotThrow(() => validateAccountTransitionReceipts(accounts))
-  const pointers = pointerMatrix()
-  for (const receipt of pointers) {
-    receipt.sessionId = 'pabcdef012345'
-    for (const activation of receipt.activations)
-      for (const displayed of [activation.displayedBefore, activation.displayedAfter]) {
-        displayed.sessionId = receipt.sessionId
-        displayed.launchedFor = receipt.sessionId
-      }
-  }
+  const pointers = pointerMatrix({}, 'terminal-1', 'pabcdef012345')
   assert.doesNotThrow(() => validatePointerActivationReceipts(pointers))
 })
 
