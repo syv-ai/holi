@@ -1540,15 +1540,6 @@ export function createNoteDrafts(options: {
         [item.base, item.ours, item.theirs].some((stage) => stage?.path === path),
       )
       if (!conflict) throw new Error('Path is not part of this retained merge')
-      if (
-        !conflict.base ||
-        !conflict.ours ||
-        !conflict.theirs ||
-        [conflict.base, conflict.ours, conflict.theirs].some(
-          (stage) => stage.path !== path || stage.mode !== 0o100644,
-        )
-      )
-        return { kind: 'structural' as const }
       const entries = await options.captureMergeResult?.(mergeId)
       if (!entries) throw new Error('Merge result unavailable')
       if (!Object.hasOwn(entries, path)) return { kind: 'missing' as const }

@@ -1973,9 +1973,9 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(app.buttons["merge-path-0"].waitForExistence(timeout: 30))
     }
 
-    private func inspectRetainedSides() {
+    private func inspectRetainedSides(base: String = "Base text") {
         for (identifier, text) in [
-            ("merge-side-base", "Base text"),
+            ("merge-side-base", base),
             ("merge-side-ours", "Local text"),
             ("merge-side-theirs", "Incoming text"),
             ("merge-side-result", "Local text"),
@@ -1993,7 +1993,7 @@ final class HoliShellAcceptance: XCTestCase {
 
     func testRetainedAbort() {
         openRetainedConflict("HOLI_RETAINED_UNRELATED")
-        inspectRetainedSides()
+        inspectRetainedSides(base: "This source is absent.")
         let abort = app.buttons["merge-abort"]
         XCTAssertTrue(abort.waitForExistence(timeout: 20))
         swipeUntilHittable(abort)
