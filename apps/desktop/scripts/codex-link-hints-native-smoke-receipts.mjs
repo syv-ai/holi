@@ -354,8 +354,9 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
           )) &&
       owner.registered === true &&
       owner.ready === true &&
+      Array.isArray(owner.physicalIds) &&
       owner.physicalIds.length === 1 &&
-      physical.remote === owner.remote &&
+      physical?.remote === owner.remote &&
       physical.sessionId === owner.sessionId &&
       physical.terminalId === owner.terminalId &&
       (adapter ? adapter.validPhysical(owner) : isNonemptyString(physical.generation)) &&
