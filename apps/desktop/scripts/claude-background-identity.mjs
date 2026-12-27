@@ -168,12 +168,13 @@ export function assertClaudeBackgroundIdentity(report) {
     const version = kinds.indexOf('version')
     if (
       version === -1 ||
+      version !== kinds.lastIndexOf('version') ||
       version > consent ||
       consent > kinds.indexOf('foreground-supervisor') ||
       consent !== kinds.lastIndexOf('setup-consent')
     )
       throw new Error(
-        'Claude setup consent must occur once between version and supervisor launches',
+        'Claude setup consent requires one version probe followed by one consent before supervisor launch',
       )
   }
   const observed = workerGenerations(workers, true)
