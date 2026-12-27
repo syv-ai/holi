@@ -735,6 +735,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
       delayed.leaseId !== `presentation-${initial.epoch}` ||
       delayed.attachmentEpoch !== initial.attachmentEpoch + 1 ||
       !sameJson(delayed.physicalIds, firstOwners[0].physicalIds) ||
+      (Object.hasOwn(delayed, 'live') && delayed.live !== true) ||
       delayed.leaseLiveAtCapture !== true ||
       delayed.releaseReason !== 'restored' ||
       delayed.leaseLiveAtRelease !== false ||
