@@ -1,39 +1,11 @@
 import { AccessibilityRole, AccessibilityState } from '@nativescript/core'
 import { ActionBar, defineComponent, h, onUnmounted, ref, shallowRef } from 'nativescript-vue'
-import type { RetainedMergeInspection, RetainedMergeSide } from './working-copy'
-import type { RetainedResolutionEditor } from './shell-model'
+import type { RetainedMergeInspection } from './working-copy'
+import type { RetainedResolutionEditor, createMobileShell } from './shell-model'
 import { createCancellation } from './device-auth'
-import { utf8Decode } from './utf8'
-import type { AcquisitionSignal } from './working-copy'
 
-export type MergeViewModel = {
-  inspectRetainedMerge(signal?: AcquisitionSignal): Promise<RetainedMergeInspection | null>
-  readRetainedMergeSide(
-    inspection: RetainedMergeInspection,
-    path: string,
-    side: RetainedMergeSide,
-    signal?: AcquisitionSignal,
-  ): Promise<unknown>
-  openRetainedMergeResolution(
-    inspection: RetainedMergeInspection,
-    path: string,
-    signal?: AcquisitionSignal,
-  ): Promise<RetainedResolutionEditor | null>
-  dismissRetainedMerge(inspection: RetainedMergeInspection): boolean
-  abortRetainedMerge(inspection: RetainedMergeInspection): Promise<boolean>
-  reviewRetainedMerge(inspection: RetainedMergeInspection): Promise<MergeReview | null>
-  acknowledgeRetainedMerge(review: MergeReview): Promise<boolean>
-  completeRetainedMerge(
-    review: MergeReview,
-    metadata: { message: string; author: { name: string; email: string } },
-  ): Promise<boolean>
-}
-
-type MergeReview = {
-  mergeId: string
-  entries: Readonly<Record<string, { oid: string; mode: number }>>
-  omissions: readonly string[]
-}
+type Shell = ReturnType<typeof createMobileShell>
+type MergeReview = NonNullable<Awaited<ReturnType<Shell['reviewRetainedMerge']>>>
 
 const button = (text: string, id: string, action: () => void, enabled = true) =>
   h('Button', {
@@ -54,15 +26,15 @@ const label = (text: string, id: string) =>
     style: { iosAccessibilityAdjustsFontSize: true },
   })
 
-export function createRetainedMergeView(model: MergeViewModel) {
+export function createRetainedMergeView(model: Shell, inspection: RetainedMergeInspection) {
   return defineComponent({
     name: 'HoliRetainedMerge',
-    props: { inspection: { type: Object, required: true } },
-    setup(props) {
-      const inspection = props.inspection as RetainedMergeInspection
+    setup() {
       const pathIndex = ref(0)
       const side = ref<'base' | 'ours' | 'theirs' | 'result'>('base')
       const text = ref('')
+      const saved = ref(false)
+      const draftStatus = ref('Open the result to inspect its local draft status.')
       const editor = shallowRef<RetainedResolutionEditor>()
       const review = shallowRef<MergeReview>()
       const error = ref('')
@@ -70,56 +42,77 @@ export function createRetainedMergeView(model: MergeViewModel) {
       const busy = ref(false)
       const controller = createCancellation()
       let unsubscribe: (() => void) | undefined
+      let readGeneration = 0
       const acknowledged = ref(false)
       const outcome = ref('')
       const path = () => {
         const conflict = inspection.conflicts[pathIndex.value]
         return conflict?.ours?.path ?? conflict?.theirs?.path ?? conflict?.base?.path ?? ''
       }
+      const invalidateReview = () => {
+        review.value = undefined
+        acknowledged.value = false
+      }
+      const closeEditor = () => {
+        unsubscribe?.()
+        unsubscribe = undefined
+        editor.value?.detach()
+        editor.value = undefined
+      }
       const loadSide = async (value: 'base' | 'ours' | 'theirs' | 'result') => {
+        const request = ++readGeneration
         side.value = value
+        text.value = ''
+        saved.value = false
         error.value = ''
+        closeEditor()
         if (value === 'result') {
           try {
-            editor.value ??=
-              (await model.openRetainedMergeResolution(inspection, path(), controller.signal)) ??
-              undefined
-            if (!editor.value) return
-            text.value = editor.value.getState().currentLFBody
-            unsubscribe?.()
-            unsubscribe = (
-              editor.value as RetainedResolutionEditor & {
-                subscribe?: (
-                  listener: (state: import('./note-drafts').NoteDraftState) => void,
-                ) => () => void
-              }
-            ).subscribe?.((draft) => {
-              if (!controller.signal.aborted && side.value === 'result')
+            const opened = await model.openRetainedMergeResolution(
+              inspection,
+              path(),
+              controller.signal,
+            )
+            if (!opened || request !== readGeneration || controller.signal.aborted) {
+              opened?.detach()
+              return
+            }
+            editor.value = opened
+            text.value = opened.getState().currentLFBody
+            const initialDraft = opened.getState()
+            saved.value = !initialDraft.dirty
+            draftStatus.value = `${initialDraft.dirty ? 'Unsaved' : 'Saved'} · ${initialDraft.durability}${initialDraft.recoveredLFBodies?.length ? ' · recovered draft available' : ''}`
+            unsubscribe = opened.subscribe((draft) => {
+              if (
+                request === readGeneration &&
+                side.value === 'result' &&
+                !controller.signal.aborted
+              ) {
                 text.value = draft.currentLFBody
+                saved.value = !draft.dirty
+                draftStatus.value = `${draft.dirty ? 'Unsaved' : 'Saved'} · ${draft.durability}${draft.recoveredLFBodies?.length ? ' · recovered draft available' : ''}`
+                invalidateReview()
+              }
             })
           } catch (failure) {
-            error.value = failure instanceof Error ? failure.message : 'Could not open result.'
+            if (request === readGeneration)
+              error.value = failure instanceof Error ? failure.message : 'Could not open result.'
           }
           return
         }
         try {
-          const read = (await model.readRetainedMergeSide(
-            inspection,
-            path(),
-            value,
-            controller.signal,
-          )) as { present: false } | { present: true; bytes: Uint8Array } | null
-          if (!read) text.value = 'Retained source is unavailable. Refresh and retry.'
-          else if (!read.present) text.value = 'This source is absent.'
-          else {
-            try {
-              text.value = utf8Decode(read.bytes)
-            } catch {
-              text.value = 'Binary source; text inspection is unavailable.'
-            }
-          }
+          const result = await model.readRetainedMergeResult(inspection, path(), controller.signal)
+          if (request !== readGeneration || controller.signal.aborted) return
+          if (!result) text.value = 'Retained source is unavailable. Refresh and retry.'
+          else if (result.kind === 'missing') text.value = 'This source is absent.'
+          else if (result.kind === 'binary')
+            text.value = 'Binary source; text inspection is unavailable.'
+          else if (result.kind === 'structural')
+            text.value = 'Structural conflict; this path is not a text file.'
+          else text.value = result.text.length ? result.text : '(Present, empty file.)'
         } catch (failure) {
-          error.value = failure instanceof Error ? failure.message : 'Could not read source.'
+          if (request === readGeneration)
+            error.value = failure instanceof Error ? failure.message : 'Could not read source.'
         }
       }
       const save = async () => {
@@ -127,15 +120,21 @@ export function createRetainedMergeView(model: MergeViewModel) {
         try {
           editor.value.change(text.value)
           await editor.value.save()
+          const draft = editor.value.getState()
+          saved.value = !draft.dirty
+          draftStatus.value = `Saved · ${draft.durability}${draft.recoveredLFBodies?.length ? ' · recovered draft available' : ''}`
           error.value = ''
         } catch (failure) {
+          saved.value = false
           error.value = failure instanceof Error ? failure.message : 'Draft was not saved.'
         }
       }
       const performReview = async () => {
         try {
           busy.value = true
-          const current = await model.reviewRetainedMerge(inspection)
+          invalidateReview()
+          const current = await model.reviewRetainedMerge(inspection, controller.signal)
+          if (controller.signal.aborted) return
           review.value = current ?? undefined
           if (!current) error.value = 'Review is unavailable. Refresh retained evidence and retry.'
         } catch (failure) {
@@ -146,12 +145,15 @@ export function createRetainedMergeView(model: MergeViewModel) {
       }
       const acknowledge = async () => {
         if (!review.value) return
+        const current = review.value
         try {
           busy.value = true
-          if (!(await model.acknowledgeRetainedMerge(review.value)))
+          if (!(await model.acknowledgeRetainedMerge(current, controller.signal))) {
+            invalidateReview()
             error.value = 'The exact result changed. Review it again before completion.'
-          else acknowledged.value = true
+          } else acknowledged.value = true
         } catch (failure) {
+          invalidateReview()
           error.value =
             failure instanceof Error ? failure.message : 'Review could not be acknowledged.'
         } finally {
@@ -162,15 +164,21 @@ export function createRetainedMergeView(model: MergeViewModel) {
         if (!review.value) return
         try {
           busy.value = true
-          if (
-            !(await model.completeRetainedMerge(review.value, {
+          const completed = await model.completeRetainedMerge(
+            review.value,
+            {
               message: 'Resolve retained merge',
               author: { name: 'Holi Mobile', email: 'mobile@localhost' },
-            }))
+            },
+            controller.signal,
           )
-            error.value = 'Completion was refused. Your local result remains available.'
-          else outcome.value = 'Merge completed locally. No changes were synchronized.'
+          if (completed) outcome.value = 'Merge completed locally. No changes were synchronized.'
+          else {
+            invalidateReview()
+            error.value = 'Completion was refused. Review the current result again.'
+          }
         } catch (failure) {
+          invalidateReview()
           error.value =
             failure instanceof Error
               ? failure.message
@@ -182,9 +190,12 @@ export function createRetainedMergeView(model: MergeViewModel) {
       const abort = async () => {
         try {
           busy.value = true
-          if (!(await model.abortRetainedMerge(inspection)))
+          if (await model.abortRetainedMerge(inspection, controller.signal))
+            outcome.value = 'Merge aborted locally. No changes were synchronized.'
+          else {
+            invalidateReview()
             error.value = 'Abort was refused because newer or unrelated work would be affected.'
-          else outcome.value = 'Merge aborted locally. No changes were synchronized.'
+          }
         } catch (failure) {
           error.value =
             failure instanceof Error
@@ -197,18 +208,20 @@ export function createRetainedMergeView(model: MergeViewModel) {
       }
       onUnmounted(() => {
         controller.abort()
-        unsubscribe?.()
-        editor.value?.detach()
+        ++readGeneration
+        closeEditor()
         model.dismissRetainedMerge(inspection)
       })
       return () => {
         const selected = inspection.conflicts[pathIndex.value]
         const resultReady = side.value === 'result'
+        const settled = Boolean(outcome.value)
         return h(
           'Page',
           {
             automationText: 'retained-merge-page',
             style: { iosAccessibilityAdjustsFontSize: true },
+            enableSwipeBackNavigation: !busy.value,
           },
           [
             h(ActionBar, { title: 'Review retained merge' }),
@@ -226,11 +239,14 @@ export function createRetainedMergeView(model: MergeViewModel) {
                       'Structural conflict',
                     `merge-path-${index}`,
                     () => {
+                      ++readGeneration
+                      closeEditor()
                       pathIndex.value = index
                       side.value = 'base'
                       text.value = ''
+                      invalidateReview()
                     },
-                    !busy.value,
+                    !busy.value && !settled,
                   ),
                 ),
                 selected ? label(`Selected path: ${path()}`, 'merge-selected-path') : null,
@@ -243,7 +259,7 @@ export function createRetainedMergeView(model: MergeViewModel) {
                         : value[0]!.toUpperCase() + value.slice(1),
                     value === 'result' ? 'merge-edit' : `merge-side-${value}`,
                     () => void loadSide(value),
-                    !busy.value && !!selected,
+                    !busy.value && !!selected && !settled,
                   ),
                 ),
                 resultReady
@@ -251,23 +267,32 @@ export function createRetainedMergeView(model: MergeViewModel) {
                       automationText: 'merge-source',
                       text: text.value,
                       editable: true,
+                      returnKeyType: 'done',
                       textChange: (event: { value: string }) => {
                         text.value = event.value
-                        review.value = undefined
-                        acknowledged.value = false
+                        saved.value = false
+                        invalidateReview()
                       },
                       style: { minHeight: 240, iosAccessibilityAdjustsFontSize: true },
                     })
                   : label(text.value || 'Choose a source to inspect it.', 'merge-source-display'),
+                resultReady ? label(draftStatus.value, 'merge-draft-status') : null,
                 resultReady
-                  ? button('Save local draft', 'merge-save', () => void save(), !busy.value)
+                  ? button(
+                      saved.value ? 'Draft saved' : 'Save local draft',
+                      'merge-save',
+                      () => void save(),
+                      !busy.value && !saved.value && !settled,
+                    )
                   : null,
-                button(
-                  'Review exact result',
-                  'merge-review',
-                  () => void performReview(),
-                  !busy.value,
-                ),
+                !settled
+                  ? button(
+                      'Review exact result',
+                      'merge-review',
+                      () => void performReview(),
+                      !busy.value && (!resultReady || saved.value),
+                    )
+                  : null,
                 review.value
                   ? label(
                       `Exact result paths (${Object.keys(review.value.entries).length}): ${Object.entries(
@@ -280,7 +305,7 @@ export function createRetainedMergeView(model: MergeViewModel) {
                       'merge-exact-review',
                     )
                   : null,
-                review.value
+                review.value && !acknowledged.value
                   ? button(
                       'Acknowledge this exact result',
                       'merge-acknowledge',
@@ -296,12 +321,14 @@ export function createRetainedMergeView(model: MergeViewModel) {
                       !busy.value,
                     )
                   : null,
-                button(
-                  confirmAbort.value ? 'Confirm abort' : 'Abort merge…',
-                  confirmAbort.value ? 'merge-abort-confirm' : 'merge-abort',
-                  () => (confirmAbort.value ? void abort() : (confirmAbort.value = true)),
-                  !busy.value,
-                ),
+                !settled
+                  ? button(
+                      confirmAbort.value ? 'Confirm abort' : 'Abort merge…',
+                      confirmAbort.value ? 'merge-abort-confirm' : 'merge-abort',
+                      () => (confirmAbort.value ? void abort() : (confirmAbort.value = true)),
+                      !busy.value,
+                    )
+                  : null,
                 confirmAbort.value
                   ? label(
                       'Abort restores merge-owned paths only. Newer overlapping work can refuse this operation.',

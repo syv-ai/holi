@@ -20,7 +20,7 @@ import type { NotesBrowser } from './notes-browser'
 import type { createMobileShell, ShellState } from './shell-model'
 import { createNotesBrowserView, refreshNotesBrowser, restorePageFocus } from './notes-browser-view'
 import type { createNoteAssistance } from './note-assistance'
-import { createRetainedMergeView, type MergeViewModel } from './retained-merge-view'
+import { createRetainedMergeView } from './retained-merge-view'
 
 type Secondary = 'chooser' | 'settings'
 type NotesRoot = { browser: NotesBrowser; remote: string; branch: string }
@@ -69,10 +69,10 @@ export function createShellView(
           summary?.invalidate()
         state.value = next
         if (
-          previous?.syncRunning &&
-          !next.syncRunning &&
           next.browser &&
-          previous.browser === next.browser
+          previous?.browser === next.browser &&
+          ((previous.syncRunning && !next.syncRunning) ||
+            (!previous.mergeOutcome && Boolean(next.mergeOutcome)))
         )
           refreshNotesBrowser(next.browser)
         scheduleReconcile()
@@ -214,11 +214,11 @@ export function createShellView(
         else model.showVaults()
       }
 
-      const MergeView = createRetainedMergeView(model as unknown as MergeViewModel)
       const openRetainedMerge = async () => {
         const inspection = await model.inspectRetainedMerge()
         if (!inspection || disposed || navigationPending || !frame?.isLoaded) return
-        navigate((owner) => $navigateTo(MergeView, { frame: owner, props: { inspection } }))
+        const MergeView = createRetainedMergeView(model, inspection)
+        navigate((owner) => $navigateTo(MergeView, { frame: owner }))
       }
 
       const NotesView = createNotesBrowserView({
