@@ -2073,6 +2073,7 @@ final class HoliShellAcceptance: XCTestCase {
     func testRetainedComplete() {
         app.launchEnvironment["HOLI_RETAINED_DELAY"] = "1"
         openRetainedConflict()
+        app.launchEnvironment.removeValue(forKey: "HOLI_RETAINED_DELAY")
         app.buttons["merge-side-theirs"].tap()
         overlayBack()
         overlayBack()

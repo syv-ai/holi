@@ -214,8 +214,8 @@ export function createRetainedMergeView(model: Shell, inspection: RetainedMergeI
           invalidateReview()
           error.value =
             failure instanceof Error
-              ? failure.message
-              : 'Completion failed; local result remains available.'
+              ? failure.message + '. Review the result again.'
+              : 'Completion failed. Review the current result again.'
         } finally {
           busy.value = false
         }
@@ -237,8 +237,8 @@ export function createRetainedMergeView(model: Shell, inspection: RetainedMergeI
         } catch (failure) {
           error.value =
             failure instanceof Error
-              ? failure.message
-              : 'Abort was refused; newer work was preserved.'
+              ? failure.message + '. Check newer changes before retrying.'
+              : 'Abort refused. Check newer changes before retrying.'
         } finally {
           busy.value = false
           confirmAbort.value = false
@@ -280,185 +280,195 @@ export function createRetainedMergeView(model: Shell, inspection: RetainedMergeI
               },
               [
                 h('ScrollView', [
-                  h('StackLayout', { padding: 20 }, [
-                    label(`${inspection.remote} · ${inspection.branch}`, 'merge-identity'),
-                    ...inspection.conflicts.map((item, index) =>
-                      button(
-                        item.ours?.path ??
-                          item.theirs?.path ??
-                          item.base?.path ??
-                          'Structural conflict',
-                        `merge-path-${index}`,
-                        () => {
-                          ++readGeneration
-                          closeEditor()
-                          pathIndex.value = index
-                          side.value = 'base'
-                          text.value = ''
-                          invalidateReview()
-                        },
-                        !busy.value && !settled,
-                      ),
-                    ),
-                    selected
-                      ? label(
-                          [
-                            ...new Set(
-                              [selected.base, selected.ours, selected.theirs].flatMap((stage) =>
-                                stage ? [stage.path + ' · ' + stage.mode.toString(8)] : [],
-                              ),
+                  h(
+                    'StackLayout',
+                    { padding: 20 },
+                    settled
+                      ? [label(outcome.value, 'merge-outcome')]
+                      : [
+                          label(`${inspection.remote} · ${inspection.branch}`, 'merge-identity'),
+                          ...inspection.conflicts.map((item, index) =>
+                            button(
+                              item.ours?.path ??
+                                item.theirs?.path ??
+                                item.base?.path ??
+                                'Structural conflict',
+                              `merge-path-${index}`,
+                              () => {
+                                ++readGeneration
+                                closeEditor()
+                                pathIndex.value = index
+                                side.value = 'base'
+                                text.value = ''
+                                invalidateReview()
+                              },
+                              !busy.value && !settled,
                             ),
-                          ].join('\n'),
-                          'merge-selected-path',
-                        )
-                      : null,
-                    ...(['base', 'ours', 'theirs', 'result'] as const).map((value) =>
-                      button(
-                        value === 'ours'
-                          ? 'Local'
-                          : value === 'theirs'
-                            ? 'Incoming'
-                            : value[0]!.toUpperCase() + value.slice(1),
-                        `merge-side-${value}`,
-                        () => void loadSide(value),
-                        !busy.value && !!selected && !settled,
-                      ),
-                    ),
-                    !settled && selected
-                      ? button(
-                          'Edit result',
-                          'merge-edit',
-                          () => void loadSide('edit'),
-                          !busy.value,
-                        )
-                      : null,
-                    resultReady
-                      ? h('TextView', {
-                          automationText: 'merge-source',
-                          text: text.value,
-                          editable: !busy.value && !!draftState.value?.editable,
-                          autocorrect: false,
-                          autocapitalizationType: 'none',
-                          accessibilityLabel: 'Full result source',
-                          onLoaded: (event: { object: TextView }) => {
-                            input = event.object
-                          },
-                          onTextChange: (event: { value?: string; object: TextView }) => {
-                            const next = (event.value ?? event.object.text ?? '').replace(
-                              /\r\n?/g,
-                              '\n',
-                            )
-                            if (
-                              !editor.value ||
-                              busy.value ||
-                              next === text.value ||
-                              !draftState.value?.editable ||
-                              controller.signal.aborted
-                            )
-                              return
-                            try {
-                              editor.value.change(next)
-                            } catch {
-                              event.object.text = text.value
-                              error.value = 'Edit not saved. Reopen the result and retry.'
-                            }
-                            invalidateReview()
-                          },
-                          style: { height: 160, iosAccessibilityAdjustsFontSize: true },
-                        })
-                      : label(
-                          text.value || 'Choose a source to inspect it.',
-                          'merge-source-display',
-                        ),
-                    resultReady ? label(draftStatus.value, 'merge-draft-status') : null,
-                    ...(draftState.value?.recoveredLFBodies ?? []).map((body, index) =>
-                      button(
-                        'Copy recovered text ' + (index + 1),
-                        'merge-copy-' + index,
-                        () => void copyToClipboard(body),
-                      ),
-                    ),
-                    draftState.value?.error
-                      ? button(
-                          'Copy current text',
-                          'merge-copy-current',
-                          () => void copyToClipboard(text.value),
-                        )
-                      : null,
-                    resultReady
-                      ? button(
-                          saved.value ? 'Done' : 'Save result',
-                          'merge-save',
-                          () => void save(),
-                          !busy.value && !settled && !!draftState.value?.editable,
-                        )
-                      : null,
-                    !settled
-                      ? button(
-                          'Review exact result',
-                          'merge-review',
-                          () => void performReview(),
-                          !busy.value && (!resultReady || saved.value),
-                        )
-                      : null,
-                    review.value
-                      ? label(
-                          `Exact result paths (${Object.keys(review.value.entries).length}): ${Object.entries(
-                            review.value.entries,
-                          )
-                            .map(
-                              ([name, entry]) =>
-                                `${name} (${entry.oid}, ${entry.mode.toString(8)})`,
-                            )
-                            .join(
-                              '\n',
-                            )}. Omitted contributions: ${review.value.omissions.join('; ') || 'none'}.`,
-                          'merge-exact-review',
-                        )
-                      : null,
-                    review.value && !acknowledged.value
-                      ? button(
-                          'Acknowledge this exact result',
-                          'merge-acknowledge',
-                          () => void acknowledge(),
-                          !busy.value,
-                        )
-                      : null,
-                    !settled && review.value && acknowledged.value
-                      ? button(
-                          'Complete merge locally',
-                          'merge-complete',
-                          () => void complete(),
-                          !busy.value,
-                        )
-                      : null,
-                    !settled
-                      ? button(
-                          confirmAbort.value ? 'Confirm abort' : 'Abort merge…',
-                          confirmAbort.value ? 'merge-abort-confirm' : 'merge-abort',
-                          () => (confirmAbort.value ? void abort() : (confirmAbort.value = true)),
-                          !busy.value,
-                        )
-                      : null,
-                    confirmAbort.value
-                      ? button(
-                          'Cancel',
-                          'merge-abort-cancel',
-                          () => {
-                            confirmAbort.value = false
-                          },
-                          !busy.value,
-                        )
-                      : null,
-                    confirmAbort.value
-                      ? label(
-                          'Abort restores merge-owned paths only. Newer overlapping work can refuse this operation.',
-                          'merge-abort-warning',
-                        )
-                      : null,
-                    error.value ? label(error.value, 'merge-error') : null,
-                    outcome.value ? label(outcome.value, 'merge-outcome') : null,
-                  ]),
+                          ),
+                          selected
+                            ? label(
+                                [
+                                  ...new Set(
+                                    [selected.base, selected.ours, selected.theirs].flatMap(
+                                      (stage) =>
+                                        stage ? [stage.path + ' · ' + stage.mode.toString(8)] : [],
+                                    ),
+                                  ),
+                                ].join('\n'),
+                                'merge-selected-path',
+                              )
+                            : null,
+                          ...(['base', 'ours', 'theirs', 'result'] as const).map((value) =>
+                            button(
+                              value === 'ours'
+                                ? 'Local'
+                                : value === 'theirs'
+                                  ? 'Incoming'
+                                  : value[0]!.toUpperCase() + value.slice(1),
+                              `merge-side-${value}`,
+                              () => void loadSide(value),
+                              !busy.value && !!selected && !settled,
+                            ),
+                          ),
+                          !settled && selected
+                            ? button(
+                                'Edit result',
+                                'merge-edit',
+                                () => void loadSide('edit'),
+                                !busy.value,
+                              )
+                            : null,
+                          resultReady
+                            ? h('TextView', {
+                                automationText: 'merge-source',
+                                text: text.value,
+                                editable: !busy.value && !!draftState.value?.editable,
+                                autocorrect: false,
+                                autocapitalizationType: 'none',
+                                accessibilityLabel: 'Full result source',
+                                onLoaded: (event: { object: TextView }) => {
+                                  input = event.object
+                                },
+                                onTextChange: (event: { value?: string; object: TextView }) => {
+                                  const next = (event.value ?? event.object.text ?? '').replace(
+                                    /\r\n?/g,
+                                    '\n',
+                                  )
+                                  if (
+                                    !editor.value ||
+                                    busy.value ||
+                                    next === text.value ||
+                                    !draftState.value?.editable ||
+                                    controller.signal.aborted
+                                  )
+                                    return
+                                  try {
+                                    editor.value.change(next)
+                                  } catch {
+                                    event.object.text = text.value
+                                    error.value = 'Edit not saved. Reopen the result and retry.'
+                                  }
+                                  invalidateReview()
+                                },
+                                style: { height: 160, iosAccessibilityAdjustsFontSize: true },
+                              })
+                            : label(
+                                text.value ||
+                                  (review.value
+                                    ? 'Review all paths before acknowledging.'
+                                    : 'Choose a source to inspect it.'),
+                                'merge-source-display',
+                              ),
+                          resultReady ? label(draftStatus.value, 'merge-draft-status') : null,
+                          ...(draftState.value?.recoveredLFBodies ?? []).map((body, index) =>
+                            button(
+                              'Copy recovered text ' + (index + 1),
+                              'merge-copy-' + index,
+                              () => void copyToClipboard(body),
+                            ),
+                          ),
+                          draftState.value?.error
+                            ? button(
+                                'Copy current text',
+                                'merge-copy-current',
+                                () => void copyToClipboard(text.value),
+                              )
+                            : null,
+                          resultReady
+                            ? button(
+                                saved.value ? 'Done' : 'Save result',
+                                'merge-save',
+                                () => void save(),
+                                !busy.value && !settled && !!draftState.value?.editable,
+                              )
+                            : null,
+                          !settled
+                            ? button(
+                                'Review exact result',
+                                'merge-review',
+                                () => void performReview(),
+                                !busy.value && (!resultReady || saved.value),
+                              )
+                            : null,
+                          review.value
+                            ? label(
+                                `Exact result paths (${Object.keys(review.value.entries).length}):\n${Object.entries(
+                                  review.value.entries,
+                                )
+                                  .map(
+                                    ([name, entry]) =>
+                                      `${name} (${entry.oid}, ${entry.mode.toString(8)})`,
+                                  )
+                                  .join(
+                                    '\n',
+                                  )}\nOmitted contributions: ${review.value.omissions.join('; ') || 'none'}.`,
+                                'merge-exact-review',
+                              )
+                            : null,
+                          review.value && !acknowledged.value
+                            ? button(
+                                'Acknowledge this exact result',
+                                'merge-acknowledge',
+                                () => void acknowledge(),
+                                !busy.value,
+                              )
+                            : null,
+                          !settled && review.value && acknowledged.value
+                            ? button(
+                                'Complete merge locally',
+                                'merge-complete',
+                                () => void complete(),
+                                !busy.value,
+                              )
+                            : null,
+                          !settled
+                            ? button(
+                                confirmAbort.value ? 'Confirm abort' : 'Abort merge…',
+                                confirmAbort.value ? 'merge-abort-confirm' : 'merge-abort',
+                                () =>
+                                  confirmAbort.value ? void abort() : (confirmAbort.value = true),
+                                !busy.value,
+                              )
+                            : null,
+                          confirmAbort.value
+                            ? button(
+                                'Cancel',
+                                'merge-abort-cancel',
+                                () => {
+                                  confirmAbort.value = false
+                                },
+                                !busy.value,
+                              )
+                            : null,
+                          confirmAbort.value
+                            ? label(
+                                'Restore the original files? Abort stops if it would overwrite newer changes.',
+                                'merge-abort-warning',
+                              )
+                            : null,
+                          error.value ? label(error.value, 'merge-error') : null,
+                        ],
+                  ),
                 ]),
               ],
             ),
