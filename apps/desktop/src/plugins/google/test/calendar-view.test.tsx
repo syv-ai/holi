@@ -1299,9 +1299,7 @@ describe('the calendar view', () => {
     await user.paste('Changed title')
     await user.click(form.getByRole('combobox', { name: 'From' }))
     await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
-    expect(form.getByRole('combobox', { name: 'From' })).toHaveTextContent(
-      clockLabel('09:30', clock),
-    )
+    expect(form.getByRole('combobox', { name: 'From' })).toHaveValue(clockLabel('09:30', clock))
     await user.click(form.getByRole('button', { name: 'Cancel' }))
 
     await user.click((await screen.findAllByText('Focus block'))[0]!)
@@ -1309,9 +1307,7 @@ describe('the calendar view', () => {
     expect(reopened.getByText('Focus block')).toBeInTheDocument()
     await user.click(reopened.getByRole('button', { name: 'Edit' }))
     expect(await reopened.findByRole('textbox', { name: 'Title' })).toHaveValue('Focus block')
-    expect(reopened.getByRole('combobox', { name: 'From' })).toHaveTextContent(
-      clockLabel('09:00', clock),
-    )
+    expect(reopened.getByRole('combobox', { name: 'From' })).toHaveValue(clockLabel('09:00', clock))
     expect(rescheduleMock).not.toHaveBeenCalled()
   })
 

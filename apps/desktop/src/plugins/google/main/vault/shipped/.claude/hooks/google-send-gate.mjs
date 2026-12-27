@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// holi-revision: 34
+// holi-revision: 35
+
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 let report = null
 
@@ -428,6 +431,33 @@ function stageWords(stage) {
   return out
 }
 
+let scriptsLeft = 8
+
+function reasonInScript(word, command, held) {
+  const unclear = 'Holi cannot check this shell script for outgoing mail or invitations. Check the script before allowing.'
+  if (scriptsLeft-- <= 0 || EXPANDS.test(word)) return unclear
+  let fd
+  try {
+    const cwd = realpathSync(payload.cwd ?? process.cwd())
+    const path = realpathSync(resolve(cwd, word.replaceAll('\uE000', ' ')))
+    const local = relative(cwd, path)
+    if (isAbsolute(local) || local.split(sep)[0] === '..' || !statSync(path).isFile()) return unclear
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+    const file = fstatSync(fd)
+    if (!file.isFile() || file.size > 65536) return unclear
+    const bytes = Buffer.alloc(file.size + 1)
+    if (readSync(fd, bytes) !== file.size) return unclear
+    const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, file.size))
+    if (source.includes('\0')) return unclear
+    const reason = reasonToAsk(source, command, held)
+    return reason === null ? null : 'This shell script may send mail or reach other people. Check its actions and timing before allowing.'
+  } catch {
+    return unclear
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
 function reasonInStage(tokens, held, command) {
   let at = 0
   while (
@@ -440,7 +470,24 @@ function reasonInStage(tokens, held, command) {
   }
   const first = tokens[at]
   if (first === undefined) return null
-  if (ONLY_READS_ITS_WORDS.has(first.slice(first.lastIndexOf('/') + 1))) return null
+  const executable = first.slice(first.lastIndexOf('/') + 1)
+  if (/^(?:bash|sh|dash|zsh)$/i.test(executable)) {
+    let i = at + 1
+    while (i < tokens.length && /^[-+]./.test(tokens[i])) {
+      const flag = tokens[i++]
+      if (flag === '--') break
+      if (/^-[^-]*[cs]/.test(flag)) {
+        i = tokens.length
+        break
+      }
+      if (/^[-+][^-]*[oO]$/.test(flag) || flag === '--rcfile' || flag === '--init-file') i++
+    }
+    if (i < tokens.length && tokens[i] !== '-') {
+      const reason = reasonInScript(tokens[i], command, held)
+      if (reason !== null) return reason
+    }
+  }
+  if (ONLY_READS_ITS_WORDS.has(executable)) return null
   const runs = (word, i) =>
     HOLI_WORD.test(word) || (EXPANDS.test(word) && (i === at || RUNNERS.has(first)))
   for (let i = at; i < tokens.length; i++) {

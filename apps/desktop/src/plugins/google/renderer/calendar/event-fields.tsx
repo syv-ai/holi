@@ -1,21 +1,25 @@
-import { memo, type CSSProperties } from 'react'
+import { memo, useState, type CSSProperties } from 'react'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { SuggestionField } from '@/composites/suggestion-field'
 import { localDate } from '@holi/shared'
 import { WEEK_STARTS_ON, clockLabel, type TimeFormat } from './calendar-format'
 import { useTimeFormat } from './calendar-settings'
 
 const pad = (n: number): string => String(n).padStart(2, '0')
+
+const parseTime = (input: string): string | null => {
+  const match = input.trim().match(/^(\d{1,2})[:.](\d{2})(?:\s*([ap])\.?m\.?)?$/i)
+  if (!match) return null
+  let hour = Number(match[1])
+  const minute = Number(match[2])
+  const meridiem = match[3]?.toLowerCase()
+  if (minute > 59 || hour > (meridiem ? 12 : 23) || (meridiem && hour < 1)) return null
+  if (meridiem) hour = (hour % 12) + (meridiem === 'p' ? 12 : 0)
+  return `${pad(hour)}:${pad(minute)}`
+}
 
 const TIME_STEPS = Array.from(
   { length: 96 },
@@ -40,11 +44,13 @@ export const TimeSelect = memo(function TimeSelect({
   id,
   value,
   onChange,
+  onValidityChange,
   disabled,
 }: {
   id?: string
   value: string
   onChange: (value: string) => void
+  onValidityChange?: (valid: boolean) => void
   disabled?: boolean
 }) {
   const clock = useTimeFormat()
@@ -54,23 +60,50 @@ export const TimeSelect = memo(function TimeSelect({
     : [...steps, { value, label: clockLabel(value, clock) }].sort((a, b) =>
         a.value.localeCompare(b.value),
       )
+  const [text, setText] = useState<string | null>(null)
+  const invalid = text !== null && parseTime(text) === null
+  const matches =
+    text === null
+      ? options
+      : options.filter((option) => option.label.toLowerCase().startsWith(text.toLowerCase()))
   return (
-    <Select
-      value={value}
-      onValueChange={(next: string) => next && onChange(next)}
-      disabled={disabled}
+    <SuggestionField
+      suggestions={matches}
+      getKey={(option) => option.value}
+      renderSuggestion={(option) => option.label}
+      label="Times"
+      highlight={text === null ? options.findIndex((option) => option.value === value) : 'none'}
+      onPick={(option) => {
+        setText(null)
+        onValidityChange?.(true)
+        onChange(option.value)
+      }}
     >
-      <SelectTrigger id={id} className="w-full">
-        <SelectValue>{value ? clockLabel(value, clock) : null}</SelectValue>
-      </SelectTrigger>
-      <SelectContent position="popper">
-        {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+      <Input
+        id={id}
+        disabled={disabled}
+        value={text ?? clockLabel(value, clock)}
+        aria-invalid={invalid}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => {
+          const next = event.target.value
+          setText(next)
+          const parsed = parseTime(next)
+          onValidityChange?.(parsed !== null)
+          if (parsed) onChange(parsed)
+        }}
+        onBlur={() => {
+          if (!invalid) setText(null)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!invalid) event.currentTarget.blur()
+          }
+        }}
+      />
+    </SuggestionField>
   )
 })
 
@@ -88,8 +121,9 @@ export function DateField({
   from?: Date
 }) {
   const selected = new Date(`${value}T00:00:00`)
+  const [open, setOpen] = useState(false)
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           id={id}
@@ -104,11 +138,17 @@ export function DateField({
       <PopoverContent size="fit">
         <Calendar
           mode="single"
+          required
           selected={selected}
           defaultMonth={selected}
           weekStartsOn={WEEK_STARTS_ON}
           disabled={from === undefined ? undefined : { before: from }}
-          onSelect={(date: Date | undefined) => date && onSelect(localDate(date))}
+          onSelect={(date: Date | undefined) => {
+            if (date) {
+              onSelect(localDate(date))
+              setOpen(false)
+            }
+          }}
         />
       </PopoverContent>
     </Popover>
