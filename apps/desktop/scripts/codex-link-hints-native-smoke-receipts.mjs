@@ -284,6 +284,7 @@ export function validateAccountTransitionReceipts(receipts) {
               write?.id !== stage.terminalId ||
               (write.sessionId !== undefined && write.sessionId !== stage.sessionId) ||
               (write.remote !== undefined && write.remote !== 'fixture/codex-links') ||
+              (write.protocol !== undefined && write.protocol !== null) ||
               typeof write.data !== 'string' ||
               write.data.length > 65536,
           ) ||

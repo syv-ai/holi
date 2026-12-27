@@ -94,6 +94,26 @@ for (const id of ['', otherTerminal, ` ${accountTerminal} `]) {
   })
 }
 
+for (const timing of ['initial', 'later']) {
+  test('rejects navigation protocol claims in ' + timing + ' account input', () => {
+    const receipts = matrix()
+    const stages = receipts.flatMap((receipt) => receipt.stages)
+    const input = { id: accountTerminal, data: 'reply', protocol: null }
+    for (const stage of stages) {
+      stage.writesBefore = [{ id: accountTerminal, data: 'prompt' }]
+      if (timing === 'initial' || stage === stages.at(-1)) stage.writesBefore.push(input)
+      stage.writes = [...stage.writesBefore]
+    }
+    receipts.reverse()
+    const replay = () => validateAccountTransitionReceipts(JSON.parse(JSON.stringify(receipts)))
+    replay()
+    for (const protocol of [{ replay: 0, kind: 'cursor-position', queryIndex: 0 }, false, 0, '']) {
+      input.protocol = protocol
+      assert.throws(replay, /Incomplete account transition/)
+    }
+  })
+}
+
 test('accepts growing account input history in reversed report order', () => {
   const receipts = matrix()
   const history = []
