@@ -52,6 +52,8 @@ function validHookCleanup(hooks) {
     const row = tail.join(' ')
     const clock = / (?:\d{2}[:.]\d{2}[:.]\d{2}|\d{2}시 \d{2}분 \d{2}초)(?= |$)/.exec(row)
     if (!clock) return false
+    const [hour, minute, second] = clock[0].match(/\d+/g).map(Number)
+    if (hour > 23 || minute > 59 || second > 60) return false
     const afterClock = row.slice(clock.index + clock[0].length).trimStart()
     const command = afterClock.replace(/^(?:\d{4}|\([^)]+\))(?: |$)/, '')
     if (
