@@ -151,9 +151,10 @@ function validRequestLedger(fixture, firstPrompt, recovery) {
       (typeof request?.url === 'string' && request.url.split('?', 1)[0] === '/v1/messages'),
   )
   return (
-    messages.length >= 2 &&
+    messages.length === 3 &&
     newestUser(messages[0]) === firstPrompt.text &&
-    newestUser(messages[1]) === recovery.text
+    newestUser(messages[1]) === recovery.text &&
+    newestUser(messages[2]) === 'f second native session'
   )
 }
 

@@ -38,7 +38,7 @@ test('admits actual bounded A/B/resumed-A prefixes as historical replay, includi
   assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
 })
 
-test('a request ledger binds the first two message requests to the recorded prompts', () => {
+test('a request ledger binds cancellation, recovery and second-session prompts in order', () => {
   const request = (...messages) => ({ body: { messages } })
   const user = (content) => ({ role: 'user', content })
   const probe = { method: 'GET', url: '/probe', status: 404 }
@@ -52,20 +52,30 @@ test('a request ledger binds the first two message requests to the recorded prom
       { type: 'text', text: 'recovery' },
     ]),
   )
-  const valid = [probe, held, recovery, request(user('navigation'))]
+  const navigation = request(
+    user([
+      { type: 'text', text: 'f second ' },
+      { type: 'text', text: 'native session' },
+    ]),
+  )
+  const valid = [probe, held, recovery, navigation]
   for (const requests of [
     valid,
     null,
     [],
     [probe],
     [held],
-    [recovery, held],
-    [held, request(user('f native recovery'), user('native recovery'))],
-    [held, { url: '/v1/messages?beta=true', body: { messages: null } }, recovery],
-    [held, { url: '/v1/messages', malformed: true }, recovery],
-    [held, request(user('f native recovery'), null)],
-    [held, request(user([null]))],
-    [held, { body: { messages: {} } }, recovery],
+    [held, recovery],
+    [held, recovery, recovery],
+    [held, recovery, request(user('f second native session'), user('wrong'))],
+    [...valid, navigation],
+    [recovery, held, navigation],
+    [held, request(user('f native recovery'), user('native recovery')), navigation],
+    [held, { url: '/v1/messages?beta=true', body: { messages: null } }, recovery, navigation],
+    [held, { url: '/v1/messages', malformed: true }, recovery, navigation],
+    [held, request(user('f native recovery'), null), navigation],
+    [held, request(user([null])), navigation],
+    [held, { body: { messages: {} } }, recovery, navigation],
   ]) {
     const fixture = { ...fixtureReceipt, requests }
     for (const capture of captures)
