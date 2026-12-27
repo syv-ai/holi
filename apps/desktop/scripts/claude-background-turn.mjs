@@ -63,9 +63,33 @@ async function completed(ctx, conversation, prompt) {
   return false
 }
 
-async function measureLifecycle(ctx, job, conversation, report, terminalEvents, terminalData) {
-  const observed = (action, details = {}) =>
-    report.lifecycle.push({ action, job, ...details, processes: ctx.snapshot() })
+async function attachClient(ctx, job, prompt, signal) {
+  const lease = () => !signal.aborted
+  const attached = await ctx.sessions.open({ attach: job, cols: 80, rows: 24 }, lease)
+  assert(attached.ok, attached.message)
+  const deadline = Date.now() + 10000
+  for (;;) {
+    signal.throwIfAborted()
+    const output = stripVTControlCharacters(await ctx.terminals.attach(attached.terminalId, lease))
+    if (output.replace(/\s/g, '').includes(prompt.replace(/\s/g, ''))) {
+      const client = await ctx.terminalIdentity(job)
+      assert(client.nativePid)
+      return { terminalId: attached.terminalId, client, output: output.slice(-1200) }
+    }
+    assert(
+      ctx.terminals.list().some((t) => t.id === attached.terminalId) && Date.now() < deadline,
+      'Missing original turn in Claude attach',
+    )
+    await delay(100, undefined, { signal })
+  }
+}
+
+async function measureLifecycle(ctx, job, conversation, report, prompt, signal) {
+  const observed = (action, details = {}) => {
+    const { workers, spares, supervisors, terminalOwners } = ctx.snapshot()
+    report.lifecycle.push({ action, job, ...details, workers, spares, supervisors, terminalOwners })
+    console.log(action, job, details.pid ?? '')
+  }
   const initial = (await ctx.listing()).find((row) => row.id === job)
   assert(initial?.sessionId === conversation)
   const initialSnapshot = ctx.snapshot()
@@ -83,8 +107,9 @@ async function measureLifecycle(ctx, job, conversation, report, terminalEvents, 
   assert(stoppedRow, 'Stopped native Claude job disappeared before reopening')
   observed('stop', { status: stoppedRow.status })
 
-  const reopened = await ctx.sessions.respawn(job, () => true)
-  assert(reopened.ok, reopened.message)
+  const direct = await attachClient(ctx, job, prompt, signal)
+  observed('reopen', direct)
+  await ctx.terminals.close(direct.terminalId)
   const reopenedRow = (await ctx.listing()).find((row) => row.id === job)
   assert(reopenedRow?.sessionId === conversation)
   const reopenedSnapshot = ctx.snapshot()
@@ -102,26 +127,11 @@ async function measureLifecycle(ctx, job, conversation, report, terminalEvents, 
     ),
   )
   assert(reopenedSnapshot.spares.some((worker) => worker.present))
-  observed('respawn', { status: reopenedRow.status, pid: reopenedRow.pid })
-
-  const attached = await ctx.sessions.open({ attach: job, cols: 80, rows: 24 }, () => true)
-  assert(attached.ok, attached.message)
-  assert(ctx.terminals.list().some((terminal) => terminal.id === attached.terminalId))
-  await delay(250)
-  const attachExit = terminalEvents.find((event) => event.id === attached.terminalId)
-  const attachOutput = stripVTControlCharacters(
-    terminalData
-      .filter((event) => event.id === attached.terminalId)
-      .map((event) => event.data)
-      .join(''),
-  )
-  observed('attach', {
-    terminalId: attached.terminalId,
-    priorSparePid: spare.pid,
-    exitCode: attachExit?.code,
-    output: attachOutput.slice(-1000),
-  })
-
+  const attached = await attachClient(ctx, job, prompt, signal)
+  assert.notEqual(attached.client.nativePid, reopenedWorker.pid)
+  assert.equal((await ctx.listing()).find((row) => row.id === job)?.pid, reopenedWorker.pid)
+  observed('attach', { ...attached, pid: reopenedWorker.pid })
+  await ctx.terminals.close(attached.terminalId)
   const stoppedAgain = await ctx.sessions.stop(job)
   assert(stoppedAgain.ok, stoppedAgain.message)
   const removed = await ctx.cli.rm(ctx.target, job)
@@ -131,7 +141,11 @@ async function measureLifecycle(ctx, job, conversation, report, terminalEvents, 
     false,
   )
   assert(await ctx.sessions.refresh())
-  observed('remove', { absent: true })
+  const absent = await ctx.sessions.open({ attach: job, cols: 80, rows: 24 }, () => true)
+  assert(!absent.ok)
+  assert.match(absent.message, /unavailable/)
+  assert.deepEqual(ctx.terminals.list(), [])
+  observed('remove', { message: absent.message })
 }
 
 async function exercise({ root, bin, setupConsent, signal, report }, mode, interruption) {
@@ -140,8 +154,7 @@ async function exercise({ root, bin, setupConsent, signal, report }, mode, inter
   const lifetime = AbortSignal.any([signal, controller.signal])
   const bridge = createBridgeServer()
   const contexts = []
-  const terminalEvents = []
-  const terminalData = []
+
   try {
     await bridge.start()
     for (const name of mode === 'success' ? ['alpha', 'beta'] : ['alpha']) {
@@ -156,10 +169,7 @@ async function exercise({ root, bin, setupConsent, signal, report }, mode, inter
         holdFirstResponse: mode !== 'success',
         remote,
         bridge,
-        emit: (eventRemote, name, payload) => {
-          if (name === 'pty-exit') terminalEvents.push({ remote: eventRemote, ...payload })
-          if (name === 'pty-data') terminalData.push({ remote: eventRemote, ...payload })
-        },
+        emit: () => {},
         onOwned: (owner) => report.owners.push(owner),
       })
       contexts.push(ctx)
@@ -220,39 +230,15 @@ async function exercise({ root, bin, setupConsent, signal, report }, mode, inter
           }
           report.turns.push(turn)
           console.log('agent.launch', turn)
-          if (mode === 'cancel') {
-            let leaseChecks = 0
-            const terminalCount = ctx.terminals.list().length
-            const cancelledAttach = await ctx.sessions.open(
-              { attach: job, cols: 80, rows: 24 },
-              () => ++leaseChecks < 2,
-            )
-            assert(!cancelledAttach.ok)
-            assert.equal(ctx.terminals.list().length, terminalCount)
-            report.lifecycle.push({ action: 'attach-cancel', job, leaseChecks })
-            controller.abort(interruption)
+          if (mode !== 'success') {
+            const attached = await attachClient(ctx, job, prompt, lifetime)
+            report.lifecycle.push({ action: 'attach-' + mode, job, ...attached })
+            if (mode === 'cancel') controller.abort(interruption)
             lifetime.throwIfAborted()
-          }
-          if (mode === 'failure') {
-            const missing = randomUUID().slice(0, 8)
-            const baseline = ctx.terminals.list()
-            const failedAttach = await ctx.sessions.open(
-              { attach: missing, cols: 80, rows: 24 },
-              () => true,
-            )
-            assert(!failedAttach.ok)
-            assert.match(failedAttach.message, /unavailable/)
-            assert.deepEqual(ctx.terminals.list(), baseline)
-            report.lifecycle.push({
-              action: 'attach-failure',
-              job: missing,
-              message: failedAttach.message,
-            })
             throw interruption
           }
           assert(ctx.model.streams.some((s) => s.scoped && s.completed))
-          if (mode === 'success')
-            await measureLifecycle(ctx, job, row.sessionId, report, terminalEvents, terminalData)
+          await measureLifecycle(ctx, job, row.sessionId, report, prompt, lifetime)
           assert.deepEqual(await other.listing(), [])
           assert.equal(other.model.streams.length, 0)
           break
@@ -269,6 +255,7 @@ async function exercise({ root, bin, setupConsent, signal, report }, mode, inter
     for (const ctx of contexts) {
       const snapshot = ctx.snapshot()
       assert(snapshot.removed)
+      assert(snapshot.terminalOwners.every((record) => record.retired))
       assert(snapshot.native.every((n) => n.receipt?.drained && !n.failure))
       const daemon = snapshot.native.find((n) => n.kind === 'foreground-supervisor')
       assert.equal(daemon.receipt.nativePid, snapshot.supervisors[0].pid)

@@ -577,6 +577,37 @@ test('deny remains default and completion is scoped to two validated Codex turns
   }
 })
 
+test('Claude background turns require the exact final prompt after native reminders', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      background: true,
+      turns: [{ prompt: 'expected', reply: 'answer' }],
+    },
+  })
+  const send = (...blocks) =>
+    sendResume(transport.port, {
+      path: '/v1/messages?beta=true',
+      body: {
+        model: 'x',
+        max_tokens: 1,
+        stream: true,
+        messages: [{ role: 'user', content: blocks.map((text) => ({ type: 'text', text })) }],
+      },
+    })
+  try {
+    const reminder = '<system-reminder>local fixture</system-reminder>'
+    assert.equal((await send('unexpected', 'expected')).status, 400)
+    assert.equal((await send(reminder, 'prefix expected')).status, 400)
+    assert.equal((await send(reminder, reminder, 'expected')).status, 200)
+    assert.equal((await send(reminder, 'expected')).status, 400)
+    assert.equal(transport.completedCount, 1)
+  } finally {
+    await transport.close()
+  }
+})
+
 test('Claude turn receipts preserve empty and sampled system context', async () => {
   const blocks = Array.from({ length: 65 }, () => ({ type: 'text', text: 'private context' }))
   blocks.at(-1).text = ''

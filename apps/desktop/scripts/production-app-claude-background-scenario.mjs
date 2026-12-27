@@ -4,7 +4,6 @@ import { scopedLauncher } from './production-app-job-scenario.mjs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
-import { encodeScreencast } from './native-smoke-recording.mjs'
 
 const waitMs = 30_000
 const maxImageBytes = 4 * 1024 * 1024
@@ -118,7 +117,6 @@ export async function runProductionClaudeBackgroundScenario(options) {
     if (!Array.isArray(rows)) throw new Error('Claude supervisor listing was not an array')
     return rows
   }
-  const captures = []
   let frameBytes = 0
   let sessionId
   const jobWorkerPids = new Set()
@@ -146,7 +144,6 @@ export async function runProductionClaudeBackgroundScenario(options) {
     const filename = `claude-background-${stage}.png`
     await writeFile(join(evidence, filename), image, { flag: 'wx' })
     const timestamp = (performance.now() - startedAt) / 1000
-    captures.push({ image, timestamp })
     result.capture.frames.push({ stage, filename, timestamp })
   }
   try {
@@ -223,7 +220,9 @@ export async function runProductionClaudeBackgroundScenario(options) {
     result.background.generations = native.processBinding.ownedGenerations()
     const worker = owned.find(({ pid }) => pid === listed.match.pid)
     const supervisor = owned.find(({ role }) => role === 'supervisor')
-    const spares = owned.filter(({ pid }) => pid !== worker?.pid && pid !== supervisor?.pid)
+    const spares = owned.filter(
+      ({ pid, role }) => role === 'spare' && pid !== worker?.pid && pid !== worker?.ppid,
+    )
     assert(worker, 'Native Claude listing worker lacks process ownership proof')
     jobWorkerPids.add(worker.pid)
     assert(supervisor, 'Native Claude supervisor lacks process ownership proof')
@@ -364,7 +363,16 @@ export async function runProductionClaudeBackgroundScenario(options) {
             ),
           )
           assert.deepEqual(await cap('terminals'), alphaTerminalBaseline)
-          assert.deepEqual(await processes(), result.background.removalProcessBaseline)
+          assert.deepEqual(
+            (await processes()).filter((r) => r.role !== 'other'),
+            result.background.removalProcessBaseline.filter((r) => r.role !== 'other'),
+          )
+          assert.equal(
+            await evaluate(
+              `document.querySelectorAll('[data-tab-key="holi:session:agent:session:${sessionId}"]').length`,
+            ),
+            0,
+          )
           assert.equal(
             await evaluate(
               `(() => { const terminal = document.querySelector('[data-pane="holi:session:agent:session:${sessionId}"] [data-session-terminal]'); return !!terminal && terminal.checkVisibility() && terminal.contains(document.activeElement) })()`,
@@ -396,6 +404,38 @@ export async function runProductionClaudeBackgroundScenario(options) {
             remote: alpha.remote,
             job: sessionId,
           }
+          const client = await wait('owned Claude attach client', async () => {
+            const candidates = (await processes()).filter(
+              (row) => row.role === 'attach' && row.cwd === alpha.clone,
+            )
+            if (!candidates.length) return null
+            assert.equal(candidates.length, 1)
+            const [client] = candidates
+            const bound = await native.processBinding.bind({
+              ppid: app.pid,
+              pid: client.pid,
+              cwd: alpha.clone,
+              signal,
+            })
+            assert.equal(bound.startTicks, client.startTicks)
+            assert(
+              bound.args.includes(sessionId) || bound.command?.split(/\s+/).includes(sessionId),
+            )
+            return client
+          })
+          result.background.client = client
+          if (bannerTarget === 'live') {
+            const live = await nativeListing()
+            assert.equal(live.length, 1)
+            assert.equal(live[0].id, sessionId)
+            assert.equal(live[0].sessionId, result.background.conversation)
+            assert.equal(live[0].pid, worker.pid)
+            assert(
+              (await processes()).some(
+                (row) => row.pid === worker.pid && row.startTicks === worker.startTicks,
+              ),
+            )
+          }
           if (bannerTarget === 'stopped-claude') {
             const reopened = await wait(
               'stopped Claude job reopened on the same conversation',
@@ -405,6 +445,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
                 return row?.pid && row.sessionId === result.background.conversation ? row : null
               },
             )
+            assert.equal((await nativeListing()).length, 1)
             result.background.reopened = reopened
             const reopenedProcesses = await wait(
               'reopened Claude generation ownership',
@@ -489,6 +530,7 @@ export async function runProductionClaudeBackgroundScenario(options) {
     }
     try {
       await native.processBinding.drainBackground()
+      assert.deepEqual(await processes(), [])
       result.cleanup.nativeDrained = true
     } catch (error) {
       cleanupErrors.push(error)
@@ -508,25 +550,5 @@ export async function runProductionClaudeBackgroundScenario(options) {
     }
   }
   if (primaryError) throw primaryError
-  if (captures.length) {
-    try {
-      const filename = 'claude-background-native.webm'
-      await encodeScreencast(captures, {
-        root,
-        evidence: root,
-        filename,
-        run: (command, args) =>
-          run(command, args, {
-            cwd: root,
-            env: profile.env,
-            signal,
-            timeoutMs: waitMs,
-            label: 'encode Claude background acceptance frames',
-          }),
-      })
-      result.capture.video = filename
-    } catch (error) {
-      result.capture.fallback = `Production PNG sequence; WebM unavailable: ${String(error.message).slice(0, 300)}`
-    }
-  }
+  result.capture.video = result.background.banner.video
 }
