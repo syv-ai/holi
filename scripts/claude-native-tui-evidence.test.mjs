@@ -443,6 +443,9 @@ const invalidFixtures = {
   'dirty source': (f) => {
     f.source.dirty = true
   },
+  'null source revision': (f) => {
+    f.source.commit = '0'.repeat(40)
+  },
   'missing source revision': (f) => {
     delete f.source.commit
   },

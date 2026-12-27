@@ -128,6 +128,7 @@ function validFixture(fixture) {
     fixture.source?.dirty !== false ||
     typeof fixture.source?.commit !== 'string' ||
     !/^[a-f0-9]{40}$/.test(fixture.source.commit) ||
+    fixture.source.commit === '0'.repeat(40) ||
     fixture.nativeLaunched !== true ||
     fixture.workspaceConsent?.selected !== 'Yes, I trust this folder' ||
     fixture.workspaceConsent?.confirmed !== true ||
