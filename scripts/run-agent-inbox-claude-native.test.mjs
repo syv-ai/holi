@@ -310,8 +310,42 @@ function consentReport() {
   )
   evidence.context.executableVersion = '2.1.0 (Claude Code)'
   evidence.owners[0].diagnostics.executableVersion = evidence.context.executableVersion
+  evidence.context.setupConsent = {
+    selected: 'Yes, I trust this folder',
+    confirmed: true,
+    apiKeyApproved: true,
+    apiKeyPromptObserved: true,
+    progressedBeyondApiKeyConsent: true,
+  }
+  evidence.owners[0].diagnostics.setupConsent = { ...evidence.context.setupConsent }
   return evidence
 }
+
+test('requires workspace and synthetic-key consent in both serialized setup snapshots', () => {
+  const evidence = consentReport()
+  const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+  const { context } = evidence
+  const { diagnostics } = evidence.owners[0]
+  const approved = context.setupConsent
+  assert.doesNotThrow(verify)
+  for (const invalid of [
+    undefined,
+    null,
+    { ...approved, selected: 'No, exit' },
+    { ...approved, confirmed: false },
+    { ...approved, apiKeyApproved: false },
+    { ...approved, apiKeyPromptObserved: 'true' },
+    { ...approved, progressedBeyondApiKeyConsent: undefined },
+  ]) {
+    context.setupConsent = invalid
+    assert.throws(verify)
+    diagnostics.setupConsent = invalid
+    assert.throws(verify)
+    context.setupConsent = approved
+    assert.throws(verify)
+    diagnostics.setupConsent = approved
+  }
+})
 
 test('requires matching nonblank executable versions for serialized setup consent', () => {
   const evidence = consentReport()
