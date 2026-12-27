@@ -158,7 +158,7 @@ const navigationEvidence = () => {
         nativeBytes: 120,
         deliveryOrder: 14,
       },
-      deliveries: [{ ...binding(22, 2), order: 14, bytes: 20, nativeBytes: 120 }],
+      deliveries: [{ ...binding(22, 2), order: 14, at: 114, bytes: 20, nativeBytes: 120 }],
       rendererDeliveries: [
         {
           order: 14,
@@ -364,6 +364,31 @@ test('requires complete recovery hint tokens but allows wrapped links', () => {
   validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
 })
 
+test('requires chronological recovery through fresh activation and the next visit', () => {
+  const report = navigationEvidence()
+  const [first, next] = report.receipts
+  const { recovery, stages } = first
+  const [delivery] = recovery.deliveries
+  next.stages[0].commit.at = stages[4].actionAfter.at
+  validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report)))
+  for (const [event, at] of [
+    [delivery, undefined],
+    [delivery, recovery.probe.at - 1],
+    [delivery, delivery.at + 0.5],
+    [stages[3].actionBefore, delivery.at - 1],
+    [stages[4].actionBefore, stages[3].actionAfter.at - 1],
+    [next.stages[0].commit, stages[4].actionAfter.at - 1],
+  ]) {
+    const original = event.at
+    event.at = at
+    assert.throws(
+      () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(report))),
+      /Missing delayed native attachment or renderer recovery evidence/,
+    )
+    event.at = original
+  }
+})
+
 test('accounts for every native recovery delivery after the redraw probe', () => {
   const report = navigationEvidence()
   const { recovery, stages } = report.receipts.at(-1)
@@ -393,6 +418,7 @@ test('accounts for every native recovery delivery after the redraw probe', () =>
   for (const corrupt of [
     (r) => (r.before.deliveryOrder = r.probe.deliveryBefore = r.probe.order),
     (r) => (r.before.deliveryOrder = r.probe.deliveryBefore = r.after.deliveryOrder),
+    (r) => r.deliveries[1].at--,
     (r) => r.deliveries[0].nativeBytes++,
     (r) => r.deliveries[1].bytes++,
     (r) => r.after.nativeBytes++,
