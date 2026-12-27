@@ -58,26 +58,48 @@ export const TimeSelect = memo(function TimeSelect({
     : [...steps, { value, label: clockLabel(value, clock) }].sort((a, b) =>
         a.value.localeCompare(b.value),
       )
+  const [text, setText] = useState<string | null>(null)
+  const invalid = text !== null && parseTime(text) === null
+  const matches =
+    text === null
+      ? options
+      : options.filter((option) => option.label.toLowerCase().startsWith(text.toLowerCase()))
   return (
-    <>
+    <SuggestionField
+      suggestions={matches}
+      getKey={(option) => option.value}
+      renderSuggestion={(option) => option.label}
+      label="Times"
+      highlight={text === null ? options.findIndex((option) => option.value === value) : 'none'}
+      onPick={(option) => {
+        setText(null)
+        onChange(option.value)
+      }}
+    >
       <Input
         id={id}
-        type="text"
-        inputMode="text"
-        value={clockLabel(value, clock)}
-        list={`${id ?? 'event-time'}-presets`}
         disabled={disabled}
+        value={text ?? clockLabel(value, clock)}
+        aria-invalid={invalid}
+        onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => {
-          const parsed = parseTime(event.target.value)
+          const next = event.target.value
+          setText(next)
+          const parsed = parseTime(next)
           if (parsed) onChange(parsed)
         }}
+        onBlur={() => {
+          if (!invalid) setText(null)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!invalid) event.currentTarget.blur()
+          }
+        }}
       />
-      <datalist id={`${id ?? 'event-time'}-presets`}>
-        {options.map((option) => (
-          <option key={option.value} value={option.label} />
-        ))}
-      </datalist>
-    </>
+    </SuggestionField>
   )
 })
 

@@ -442,11 +442,17 @@ function reasonInStage(tokens, held, command) {
   if (first === undefined) return null
   const executable = first.slice(first.lastIndexOf('/') + 1)
   if (/^(?:bash|sh|dash|zsh)$/i.test(executable)) {
-    const args = tokens.slice(at + 1)
-    const script = args.some((word) => /^-(?:[^-]*c|c)/.test(word))
-      ? undefined
-      : args.find((word) => !word.startsWith('-') && !ASSIGNMENT.test(word))
-    if (script !== undefined && script !== '-')
+    let i = at + 1
+    while (i < tokens.length && /^[-+]./.test(tokens[i])) {
+      const flag = tokens[i++]
+      if (flag === '--') break
+      if (/^-[^-]*[cs]/.test(flag)) {
+        i = tokens.length
+        break
+      }
+      if (['-o', '+o', '-O', '+O', '--rcfile', '--init-file'].includes(flag)) i++
+    }
+    if (i < tokens.length && tokens[i] !== '-')
       return 'This command executes a shell script whose contents are not inspected. Holi cannot tell whether it sends something; check the script before allowing.'
   }
   if (ONLY_READS_ITS_WORDS.has(executable)) return null

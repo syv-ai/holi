@@ -76,15 +76,14 @@ export function useMail(account: string | null, visible = true) {
   const scheduled = useScheduledSends(remote, account)
   const params = useMemo(
     () => ({
-      ...(searching ? { query: submitted } : {}),
+      ...(searching ? { query: folder === 'drafts' ? submitted + ' in:drafts' : submitted } : {}),
       mailbox:
         folder === 'sent'
           ? ('sent' as const)
           : folder === 'starred' || (folder === 'drafts' && searching)
             ? ('all' as const)
             : ('inbox' as const),
-      ...(folder === 'drafts' ? { query: [submitted, 'in:drafts'].filter(Boolean).join(' ') } : {}),
-      unread: unreadOnly && folder !== 'sent' ? true : undefined,
+      unread: unreadOnly && folder !== 'sent' && folder !== 'drafts' ? true : undefined,
       starred: folder === 'starred' ? true : undefined,
     }),
     [searching, submitted, unreadOnly, folder],

@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event'
 import { fireEvent, render, screen, within } from '@/test/render'
 import { describe, expect, test, vi } from 'vitest'
 import { DateField, TimeSelect } from '../renderer/calendar/event-fields'
@@ -18,32 +19,19 @@ describe('calendar event fields', () => {
     expect(screen.queryByRole('grid')).not.toBeInTheDocument()
   })
 
-  test('accepts typed off-grid minutes and retains quarter-hour presets', () => {
+  test.each([
+    ['24h', '14:07'],
+    ['12h', '2:07 PM'],
+  ] as const)('accepts keystrokes between presets in %s', async (format, time) => {
+    clock.format = format
+    const user = userEvent.setup()
     const onChange = vi.fn()
     render(<TimeSelect id="start-time" value="09:00" onChange={onChange} />)
     const input = screen.getByRole('combobox')
-
-    expect(input).toHaveAttribute('type', 'text')
-    expect(document.getElementById('start-time-presets')?.querySelectorAll('option')).toHaveLength(
-      96,
-    )
-
-    fireEvent.change(input, { target: { value: '09:07' } })
-    expect(onChange).toHaveBeenCalledWith('09:07')
-  })
-
-  test('formats typed time and presets in the selected 12-hour clock', () => {
-    clock.format = '12h'
-    const onChange = vi.fn()
-    render(<TimeSelect id="start-time" value="13:00" onChange={onChange} />)
-    const input = screen.getByRole('combobox')
-
-    fireEvent.change(input, { target: { value: '1:07 PM' } })
-
-    expect(onChange).toHaveBeenCalledWith('13:07')
-    expect(document.getElementById('start-time-presets')?.querySelector('option')?.value).toMatch(
-      /12.00 AM/i,
-    )
-    clock.format = '24h'
+    await user.clear(input)
+    await user.type(input, time)
+    expect(input).toHaveValue(time)
+    await user.tab()
+    expect(onChange).toHaveBeenLastCalledWith('14:07')
   })
 })

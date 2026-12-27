@@ -484,14 +484,17 @@ describe('the send gate has no opinion', () => {
     expect(decisionOf(await decide(bash("holi google api 'get' calendar/v3/colors")))).toBe('none')
   })
 
-  it('asks before executing a shell script without inspecting its contents', async () => {
-    const result = await decide(bash('bash send.sh'))
-    const reason = result.hookSpecificOutput?.permissionDecisionReason ?? ''
+  it.each(['bash send.sh', 'sh send.sh -c', 'bash -- -check.sh', '/bin/bash -eu send.sh'])(
+    'asks before executing %s',
+    async (command) => {
+      const result = await decide(bash(command))
+      const reason = result.hookSpecificOutput?.permissionDecisionReason ?? ''
 
-    expect(decisionOf(result)).toBe('ask')
-    expect(reason).toMatch(/script/i)
-    expect(reason).not.toMatch(/recipient|audience/i)
-  })
+      expect(decisionOf(result)).toBe('ask')
+      expect(reason).toMatch(/script/i)
+      expect(reason).not.toMatch(/recipient|audience/i)
+    },
+  )
 
   it('passes on an unrelated command that merely contains the word send', async () => {
     expect(decisionOf(await decide(bash('grep send notes.md')))).toBe('none')

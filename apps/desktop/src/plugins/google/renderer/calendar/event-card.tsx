@@ -698,9 +698,18 @@ function EventForm({
     },
     [onDraftChange],
   )
+  const eventFields = useRef<HTMLFieldSetElement>(null)
   const setStart = useCallback((start: string) => patch({ start }), [patch])
   const setEnd = useCallback((end: string) => patch({ end }), [patch])
   const onSave = () => {
+    const invalid = eventFields.current?.querySelector<HTMLInputElement>(
+      'input[aria-invalid="true"]',
+    )
+    if (invalid) {
+      invalid.focus()
+      toast.error('Enter a valid time.', { id: EVENT_CHECK_TOAST })
+      return
+    }
     if (mode === 'edit') return save(draft)
     toast.dismiss(EVENT_CHECK_TOAST)
     const refuse = (message: string) => toast.error(message, { id: EVENT_CHECK_TOAST })
@@ -749,6 +758,7 @@ function EventForm({
             onKeyDown={(event) => {
               if (
                 mode === 'edit' &&
+                !event.defaultPrevented &&
                 event.key === 'Enter' &&
                 !event.nativeEvent.isComposing &&
                 event.target instanceof HTMLInputElement &&
@@ -759,7 +769,7 @@ function EventForm({
               }
             }}
           >
-            <FieldSet disabled={locked || meeting.loading}>
+            <FieldSet ref={eventFields} disabled={locked || meeting.loading}>
               <Field>
                 <FieldLabel htmlFor="event-title">Title</FieldLabel>
                 <Input

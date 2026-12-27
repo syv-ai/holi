@@ -27,14 +27,15 @@ export function SuggestionField<T>({
   renderSuggestion: (suggestion: T) => ReactNode
   onPick: (suggestion: T) => void
   label: string
-  highlight: 'first' | 'none'
+  highlight: 'first' | 'none' | number
   pickKeys?: readonly string[]
   children: ReactElement
 }) {
-  const start = highlight === 'first' ? 0 : -1
+  const start = highlight === 'none' ? -1 : 0
+  const initial = typeof highlight === 'number' ? highlight : start
   const [focused, setFocused] = useState(false)
   const [dismissed, setDismissed] = useState(false)
-  const [highlighted, setHighlighted] = useState(start)
+  const [highlighted, setHighlighted] = useState(initial)
   const listId = useId()
 
   const open = focused && !dismissed && suggestions.length > 0
@@ -48,7 +49,7 @@ export function SuggestionField<T>({
   const pick = (suggestion: T) => {
     onPick(suggestion)
     setDismissed(true)
-    setHighlighted(start)
+    setHighlighted(initial)
   }
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
@@ -84,6 +85,7 @@ export function SuggestionField<T>({
         aria-activedescendant={open && current >= 0 ? `${listId}-${current}` : undefined}
         onFocus={() => {
           setFocused(true)
+          setHighlighted(initial)
           setDismissed(false)
         }}
         onBlur={() => {
