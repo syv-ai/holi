@@ -784,6 +784,20 @@ for (const padding of ['', ' ']) {
   })
 }
 
+for (const policy of [
+  '/policy.sb',
+  '/unique//policy.sb',
+  '/new/../unique/policy.sb',
+  '/unique/./policy.sb',
+]) {
+  test(`rejects an impossible Codex sandbox policy even without reuse: ${policy}`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[3]
+    for (const { launch } of [held, interrupted, recovery]) launch.argv[1] = policy
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
 for (const collision of ['context index', 'sandbox policy', 'aliased sandbox policy']) {
   test(`rejects a reused Codex ${collision} across interruption cases`, () => {
     const receipts = interruptionMatrix()

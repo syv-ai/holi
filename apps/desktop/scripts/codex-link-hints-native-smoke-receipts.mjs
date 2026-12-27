@@ -91,6 +91,8 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       stage.launch.argv[0] === '-f' &&
       stage.launch.argv[1]?.startsWith('/') &&
       stage.launch.argv[1].endsWith('/policy.sb') &&
+      stage.launch.argv[1] !== '/policy.sb' &&
+      posix.normalize(stage.launch.argv[1]) === stage.launch.argv[1] &&
       stage.launch.argv[2]?.startsWith('/') &&
       stage.launch.argv[2].endsWith('/codex') &&
       stage.launch.argv[3] === '--no-daemon' &&
@@ -199,7 +201,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const thread = receipt.held.stream.threadId.trim().toLowerCase()
     if (userThreads.has(thread)) throw new Error(`Reused Codex user thread for ${key}`)
     userThreads.add(thread)
-    const policy = posix.normalize(launch.argv[1])
+    const policy = launch.argv[1]
     if (policies.has(policy)) throw new Error(`Reused Codex interruption policy for ${key}`)
     policies.add(policy)
     seen.add(key)
