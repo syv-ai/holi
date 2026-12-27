@@ -83,6 +83,16 @@ export async function listClaudeProcesses({ executable, config, cwd }, { binding
   )
 }
 
+function claudeProcessRole(row) {
+  const args = row.args ?? []
+  const text = args.join(' ')
+  if (/attach/i.test(text)) return 'attach'
+  if (/spare/i.test(text)) return 'spare'
+  if (/worker|agent/i.test(text) || row.stdin?.startsWith('/dev/pts/')) return 'worker'
+  if (row.sid === row.pid && row.group === row.pid) return 'supervisor'
+  return 'other'
+}
+
 export async function prepareClaudeProcessBinding({ root, executable, profile, config }) {
   if (process.platform !== 'linux') throw new Error('Claude process binding requires Linux')
   const ownedRoot = await realpath(root)
@@ -95,6 +105,7 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
   if (!expectedConfig.startsWith(`${ownedProfile}/agent-config/`))
     throw new Error('Claude expected config escaped its owned production profile')
   const generations = new Map()
+  const awaitNetworkNamespace = await readlink('/proc/self/ns/net')
   const generationKey = ({ pid, startTicks }) => `${pid}:${startTicks}`
   const observe = (binding) =>
     listNativeProcesses(
@@ -152,7 +163,62 @@ export async function prepareClaudeProcessBinding({ root, executable, profile, c
     return { ...candidate }
   }
   const ownedGenerations = () => [...generations.values()].map((row) => ({ ...row }))
-  return { list, bind, ownedGenerations }
+  const background = async ({ signal } = {}) => {
+    signal?.throwIfAborted()
+    const rows = await observe(true)
+    signal?.throwIfAborted()
+    const owned = rows.filter(
+      (row) =>
+        row.CLAUDE_CONFIG_DIR === expectedConfig &&
+        row.executable === ownedExecutable &&
+        row.cwd?.startsWith(`${ownedRoot}/`) &&
+        row.networkNamespace === awaitNetworkNamespace,
+    )
+    const byPid = new Map(owned.map((row) => [row.pid, row]))
+    const hasGeneration = (row) => {
+      let current = row
+      const seen = new Set()
+      while (current && !seen.has(current.pid)) {
+        if (generations.has(generationKey(current))) return true
+        seen.add(current.pid)
+        current = byPid.get(current.ppid)
+      }
+      return false
+    }
+    return owned.filter(hasGeneration).map((row) => ({
+      pid: row.pid,
+      ppid: row.ppid,
+      startTicks: row.startTicks,
+      args: row.args ?? [],
+      cwd: row.cwd,
+      role: claudeProcessRole(row),
+    }))
+  }
+  const drainBackground = async () => {
+    const deadline = Date.now() + 5000
+    for (;;) {
+      const rows = await background()
+      if (!rows.length) return
+      for (const row of rows.sort((a, b) => b.pid - a.pid)) {
+        const current = (await observe(true)).find(({ pid }) => pid === row.pid)
+        if (!current || current.startTicks !== row.startTicks) continue
+        if (
+          current.CLAUDE_CONFIG_DIR !== expectedConfig ||
+          current.executable !== ownedExecutable ||
+          !current.cwd?.startsWith(`${ownedRoot}/`)
+        )
+          continue
+        try {
+          process.kill(row.pid, 'SIGTERM')
+        } catch (error) {
+          if (error.code !== 'ESRCH') throw error
+        }
+      }
+      if (Date.now() >= deadline) throw new Error('Claude background processes did not drain')
+      await delay(50)
+    }
+  }
+  return { list, bind, ownedGenerations, background, drainBackground }
 }
 
 export async function listPidNamespace(namespace) {
