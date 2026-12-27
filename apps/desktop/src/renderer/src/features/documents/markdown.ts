@@ -1,3 +1,4 @@
+import type { JSONContent } from '@tiptap/react'
 import { Markdown } from '@tiptap/markdown'
 import { installFootnoteMarkdown } from './footnotes'
 import { Lexer, Marked, Tokenizer, type TokensList } from 'marked'
@@ -133,20 +134,11 @@ function unhandledCaptionRanges(
   return outermost
 }
 
-function inlineImagesInParagraphs(document: any) {
-  const convert = (node: any): any => {
-    if (!node || typeof node !== 'object') return node
-    const content = Array.isArray(node.content) ? node.content.map(convert) : node.content
-    if (node.type !== 'paragraph' || !Array.isArray(content))
-      return content === node.content ? node : { ...node, content }
-    return {
-      ...node,
-      content: content.map((child: any) =>
-        child?.type === 'image' ? { ...child, type: 'inlineDocumentImage' } : child,
-      ),
-    }
+function inlineImagesInParagraphs(node: JSONContent) {
+  for (const child of node.content ?? []) {
+    if (node.type === 'paragraph' && child.type === 'image') child.type = 'inlineDocumentImage'
+    else inlineImagesInParagraphs(child)
   }
-  return { ...document, content: document.content?.map(convert) }
 }
 
 function withDocumentFigures(manager: { parse: (source: string) => any }, source: string) {
@@ -345,8 +337,7 @@ export const DocumentMarkdown = Markdown.extend({
       references = sourceMarkdown.lexer(source).links
       try {
         const conflicts = readMergeConflicts(source)
-        if (!conflicts.length)
-          return inlineImagesInParagraphs(withDocumentFigures({ parse }, source))
+        if (!conflicts.length) return withDocumentFigures({ parse }, source)
         const blocks: Array<{ from: number; to: number }> = []
         let offset = 0
         for (const token of sourceMarkdown.lexer(source)) {
@@ -404,7 +395,11 @@ export const DocumentMarkdown = Markdown.extend({
         references = previous
       }
     }
-    manager.parse = parseDocument
+    manager.parse = (source) => {
+      const parsed = parseDocument(source)
+      inlineImagesInParagraphs(parsed)
+      return parsed
+    }
     if (typeof initial !== 'string') return
     if (
       initialType === 'markdown' &&
@@ -412,16 +407,9 @@ export const DocumentMarkdown = Markdown.extend({
         standaloneImageBlocks(initial, []).length ||
         Object.keys(sourceMarkdown.lexer(initial).links).length ||
         readMergeConflicts(initial).length ||
-        sourceMarkdown
-          .lexer(initial)
-          .some(
-            (token) =>
-              token.type === 'paragraph' &&
-              token.tokens?.some((child) => child.type === 'image') &&
-              token.tokens.some((child) => child.type !== 'image'),
-          ))
+        initial.includes('!['))
     ) {
-      this.editor.options.content = parseDocument(initial)
+      this.editor.options.content = manager.parse(initial)
       this.editor.options.contentType = 'json'
     }
   },

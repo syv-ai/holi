@@ -82,40 +82,29 @@ describe('markdown round trip', () => {
   }
 
   it.each([
-    ['heading first', '- # h\n  tail'],
-    ['quote first', '- > q\n\n  tail'],
-    ['nested list first', '- - a\n  tail'],
-    ['code fence first', '- ```\n  code\n  ```'],
-  ])('keeps a list beginning with %s schema-valid across saves', (_, markdown) => {
-    editor = new Editor({
-      extensions: [
-        ...createDocumentExtensions({
-          folder: 'notes',
-          placeholder: '',
-          onOpenLink: () => undefined,
-        }),
-        RichTextTable,
-      ],
-      content: markdown,
-      contentType: 'markdown',
-    })
-    editor.state.doc.check()
-    const saved = checkedEditor(editor).getMarkdown()
-    editor.destroy()
-    editor = new Editor({
-      extensions: [
-        ...createDocumentExtensions({
-          folder: 'notes',
-          placeholder: '',
-          onOpenLink: () => undefined,
-        }),
-        RichTextTable,
-      ],
-      content: saved,
-      contentType: 'markdown',
-    })
-    editor.state.doc.check()
-    expect(checkedEditor(editor).getMarkdown()).toBe(saved)
+    '1. a\n   <div>\n   html\n   </div>',
+    '1. ```\n   code\n   ```',
+    '- # h\n  tail',
+    '- > q\n\n  tail',
+    '- - a\n    tail',
+    '- ```\n  code\n  ```',
+    '1. > a',
+    '1. a\n\n   ---\n\n   b',
+    '1. a\n\n   ![img](x.png)',
+    '- a\n  - b\n\n  ![alt](x.png)',
+    '- a\n  \\- esc',
+    '0. zero',
+    '1. first\n10. tenth',
+    '1. first\n\n2. next',
+    '- one\n\n- two',
+    '1. a\n   - b\n     1. c\n        d',
+  ])('preserves list structure and markers: %s', (source) => {
+    const saved = roundTrip(source)
+    const shape = listItems()
+    expect(saved).toBe(source)
+    editor?.destroy()
+    expect(roundTrip(saved)).toBe(saved)
+    expect(listItems()).toEqual(shape)
   })
 
   it.each([
@@ -142,19 +131,21 @@ describe('markdown round trip', () => {
     [
       'three paragraphs in a nested ordered item',
       '1. a\n   1. x\n\n      y\n\n      z',
-      '1. a\n   1. x\n   \n      y\n   \n      z',
+      '1. a\n   1. x\n\n      y\n\n      z',
     ],
     [
       'a second paragraph in a task under an ordered item',
       '1. a\n   - [ ] t1\n\n     second',
-      '1. a\n   - [ ] t1\n   \n     second',
+      '1. a\n   - [ ] t1\n\n     second',
     ],
     [
       'text after a code fence in an ordered item under a bullet',
       '- a\n  1. b\n     ```\n     c\n     ```\n     tail',
-      '- a\n  1. b\n     ```\n     c\n     ```\n  \n     tail',
+      '- a\n  1. b\n     ```\n     c\n     ```\n\n     tail',
     ],
-    ['a continuation line under a parenthesis marker', '1) a\n   b', '1. a\n   b'],
+    ['a continuation line under a parenthesis marker', '1) a\n   b', '1) a\n   b'],
+    ['nested first with lazy continuation', '- - a\n  tail', '- - a\n    tail'],
+    ['rule in bullet', '- a\n  ***\n  tail', '- a\n\n  ---\n\n  tail'],
     ['a continuation line at the margin', '1. a\nb', '1. a\n   b'],
   ])('settles %s after one save', (_, markdown, settled) => {
     const saved = roundTrip(markdown)

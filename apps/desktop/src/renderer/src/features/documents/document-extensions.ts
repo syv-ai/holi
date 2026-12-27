@@ -87,6 +87,9 @@ const InlineDocumentImage = DocumentImage.extend({
   name: 'inlineDocumentImage',
   inline: true,
   group: 'inline',
+  addCommands: () => ({}),
+  addInputRules: () => [],
+  parseHTML: () => [],
 })
 
 const HtmlBlock = Node.create({

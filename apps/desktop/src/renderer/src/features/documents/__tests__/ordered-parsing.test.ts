@@ -33,8 +33,8 @@ function blockShape(markdown: string): string[] {
 describe('ordered list parsing', () => {
   it.each([
     ['html', '1. a\n   <div>\n   html\n   </div>', ['orderedList[paragraph,htmlBlock]']],
-    ['first code block', '1. ```\n   code\n   ```', ['orderedList[codeBlock]']],
-    ['first quote', '1. > a', ['orderedList[blockquote]']],
+    ['first code block', '1. ```\n   code\n   ```', ['orderedList[paragraph,codeBlock]']],
+    ['first quote', '1. > a', ['orderedList[paragraph,blockquote]']],
     ['roman marker', 'i. roman', ['orderedList[paragraph]']],
     ['alpha marker', 'a. alpha', ['orderedList[paragraph]']],
     [
