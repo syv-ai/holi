@@ -395,6 +395,15 @@ function validRendererRecovery(recovery, restored, rendererEpoch) {
   return recovered
 }
 
+function validCursorPosition(reply) {
+  const match = /^\x1b\[([1-9]\d*);([1-9]\d*)R$/.exec(reply)
+  return (
+    match !== null &&
+    Number.isSafeInteger(Number(match[1])) &&
+    Number.isSafeInteger(Number(match[2]))
+  )
+}
+
 function validCursorReplies({ outputBytes, focusMode, queries }) {
   const protocolBytes = (focusMode?.length ?? 0) + queries.length * cursorQuery.length
   if (outputBytes < protocolBytes) return false
@@ -404,7 +413,7 @@ function validCursorReplies({ outputBytes, focusMode, queries }) {
       typeof entry.reply === 'string' &&
       (outputBytes === protocolBytes
         ? entry.reply === '\x1b[1;1R'
-        : /^\x1b\[[1-9]\d*;[1-9]\d*R$/.test(entry.reply)),
+        : validCursorPosition(entry.reply)),
   )
 }
 
