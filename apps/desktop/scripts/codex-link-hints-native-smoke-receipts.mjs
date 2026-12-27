@@ -395,6 +395,19 @@ function validRendererRecovery(recovery, restored, rendererEpoch) {
   return recovered
 }
 
+function validCursorReplies({ outputBytes, focusMode, queries }) {
+  const protocolBytes = (focusMode?.length ?? 0) + queries.length * cursorQuery.length
+  if (outputBytes < protocolBytes) return false
+  return queries.every(
+    (entry) =>
+      entry?.query === cursorQuery &&
+      typeof entry.reply === 'string' &&
+      (outputBytes === protocolBytes
+        ? entry.reply === '\x1b[1;1R'
+        : /^\x1b\[[1-9]\d*;[1-9]\d*R$/.test(entry.reply)),
+  )
+}
+
 export function validateVaultNavigationReceipts(evidence, adapter) {
   const receipts = evidence?.receipts
   if (!Array.isArray(receipts)) throw new TypeError('Navigation receipts must be an array')
@@ -572,14 +585,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
             replay.outputBytes < 0 ||
             (replay.focusMode !== null && replay.focusMode !== '[?1004h') ||
             !Array.isArray(replay.queries) ||
-            replay.outputBytes <
-              (replay.focusMode?.length ?? 0) + replay.queries.length * cursorQuery.length ||
-            replay.queries.some(
-              (entry) =>
-                entry?.query !== cursorQuery ||
-                typeof entry.reply !== 'string' ||
-                !/^\x1b\[[1-9]\d*;[1-9]\d*R$/.test(entry.reply),
-            ),
+            !validCursorReplies(replay),
         ) ||
         !isDeepStrictEqual(
           stage.protocolReplays.slice(0, previousReplays.length),
