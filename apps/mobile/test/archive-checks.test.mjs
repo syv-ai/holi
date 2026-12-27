@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, writeFile, rm, access } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { archiveIos } from '../scripts/archive-ios.mjs'
+import { exportIpaIos } from '../scripts/export-ipa-ios.mjs'
 import { expect, test } from 'vitest'
 import { validateArchiveEvidence } from '../scripts/archive-checks.mjs'
 
@@ -27,18 +28,77 @@ function deviceArchive() {
     buildVersion: 'platform IOS\n minos 26.0\n sdk 26.2\n',
     signed: false,
     gitSha: 'a'.repeat(40),
-    bundleFiles: ['app/package.json', 'app/bundle.mjs', 'app/shared-bundle-graph.json'],
+    bundleFiles: [
+      'PrivacyInfo.xcprivacy',
+      'app/package.json',
+      'app/bundle.mjs',
+      'app/shared-bundle-graph.json',
+    ],
   }
 }
 
+test('signed export requires explicit local distribution settings', async () => {
+  await expect(exportIpaIos('/tmp/holi-export-test', {})).rejects.toThrow(/explicit signed export/)
+})
+
 test('accepts unsigned Release device evidence with the application and shared graph', () => {
   expect(() => validateArchiveEvidence(deviceArchive())).not.toThrow()
+})
+
+test('refuses release artifacts without a bundled app privacy manifest', () => {
+  const archive = deviceArchive()
+  archive.bundleFiles = archive.bundleFiles.filter((name) => name !== 'PrivacyInfo.xcprivacy')
+  expect(() => validateArchiveEvidence(archive)).toThrow(/privacy manifest/)
 })
 
 test('rejects an arm64 simulator even though its architecture matches the device', () => {
   const evidence = deviceArchive()
   evidence.buildVersion = 'platform IOSSIMULATOR\n minos 26.0\n sdk 26.2\n'
   expect(() => validateArchiveEvidence(evidence)).toThrow()
+})
+
+test('signed distribution checks the actual app against the provisioned release', () => {
+  const distribution = {
+    bundle: 'example.holi',
+    team: 'EXAMPLETEA',
+    build: '2',
+    version: '1.0.0',
+    client: 'public-client',
+  }
+  const device = deviceArchive()
+  const evidence = {
+    ...device,
+    signed: true,
+    distribution,
+    archiveInfo: {
+      ApplicationProperties: {
+        ...device.archiveInfo.ApplicationProperties,
+        Team: distribution.team,
+      },
+    },
+    settings: {
+      ...device.settings,
+      CODE_SIGNING_ALLOWED: 'YES',
+      PRODUCT_BUNDLE_IDENTIFIER: distribution.bundle,
+    },
+    appInfo: {
+      ...device.appInfo,
+      CFBundleIdentifier: distribution.bundle,
+      CFBundleVersion: distribution.build,
+      CFBundleShortVersionString: distribution.version,
+      HoliGitHubOAuthClientID: distribution.client,
+      CFBundleIcons: { CFBundlePrimaryIcon: { CFBundleIconName: 'AppIcon' } },
+    },
+  }
+  expect(() => validateArchiveEvidence(evidence)).not.toThrow()
+  for (const mismatch of [
+    { signed: false },
+    { distribution: { ...distribution, team: 'OTHER' } },
+    { distribution: { ...distribution, build: '1' } },
+    { distribution: { ...distribution, bundle: 'example.different' } },
+    { distribution: { ...distribution, client: '' } },
+  ])
+    expect(() => validateArchiveEvidence({ ...evidence, ...mismatch })).toThrow()
 })
 
 test('rejects signed archives and signing metadata', () => {

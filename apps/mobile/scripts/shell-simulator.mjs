@@ -184,6 +184,7 @@ async function runShellSimulator() {
   let provenance
   let primaryError
   const selectedPhaseNames = process.env.HOLI_IOS_PHASE?.split(',').filter(Boolean) ?? []
+  const upgradeEnabled = process.env.HOLI_IOS_UPGRADE === '1'
   const expectedTests = []
   let cleanupResult
   let finalizationCommand
@@ -248,6 +249,8 @@ async function runShellSimulator() {
           command,
           receipts,
           signal,
+          release: upgradeEnabled,
+          buildNumber: 1,
         })
         const info = JSON.parse(
           await command(
@@ -257,6 +260,7 @@ async function runShellSimulator() {
           ),
         )
         const build = validateCredentialBuildIdentity(info, bundleId)
+        if (upgradeEnabled) assert.equal(build.build, '1')
         const hash = async (path) =>
           createHash('sha256')
             .update(await readFile(join(app, path)))
@@ -1326,8 +1330,83 @@ async function runShellSimulator() {
                 remoteUnchanged: true,
                 sourceHead: provenance.sourceHead,
               })
+              if (upgradeEnabled) {
+                const checkout = join(appData, 'vaults', 'fixture', 'vault')
+                const offlineData = {
+                  selected: await readFile(join(checkout, 'selected.md')),
+                  managedIdentity: await readFile(join(checkout, '.git', 'holi-managed.json')),
+                }
+                await mkdir(join(buildRoot, 'upgrade-build'), { mode: 0o700 })
+                const secondApp = await buildCredentialApp({
+                  root: join(buildRoot, 'upgrade-build'),
+                  sourceHead: provenance.sourceHead,
+                  command,
+                  receipts,
+                  signal,
+                  release: true,
+                  buildNumber: 2,
+                })
+                const secondInfo = JSON.parse(
+                  await command(
+                    '/usr/bin/plutil',
+                    ['-convert', 'json', '-o', '-', join(secondApp, 'Info.plist')],
+                    { drainProcessGroup: true },
+                  ),
+                )
+                const secondBuild = validateCredentialBuildIdentity(secondInfo, bundleId)
+                assert.equal(Number(secondBuild.build), 2)
+                await command('xcrun', ['simctl', 'install', simulator, secondApp], {
+                  drainProcessGroup: true,
+                })
+                const installed = await command(
+                  'xcrun',
+                  ['simctl', 'get_app_container', simulator, bundleId, 'app'],
+                  { drainProcessGroup: true },
+                )
+                const installedInfo = JSON.parse(
+                  await command(
+                    '/usr/bin/plutil',
+                    ['-convert', 'json', '-o', '-', join(installed, 'Info.plist')],
+                    { drainProcessGroup: true },
+                  ),
+                )
+                assert.deepEqual(
+                  validateCredentialBuildIdentity(installedInfo, bundleId),
+                  secondBuild,
+                )
+                appData = join(
+                  await command(
+                    'xcrun',
+                    ['simctl', 'get_app_container', simulator, bundleId, 'data'],
+                    { drainProcessGroup: true },
+                  ),
+                  'Documents',
+                )
+                const upgraded = join(appData, 'vaults', 'fixture', 'vault')
+                assert.deepEqual(
+                  await readFile(join(upgraded, 'selected.md')),
+                  offlineData.selected,
+                )
+                assert.deepEqual(
+                  await readFile(join(upgraded, '.git', 'holi-managed.json')),
+                  offlineData.managedIdentity,
+                )
+                await receipt('release-upgrade-offline.json', {
+                  bundleId,
+                  firstBuild: provenance.builtApp.build,
+                  secondBuild: secondBuild.build,
+                  installedWithoutUninstall: true,
+                  reseeded: false,
+                  selectedBytesPreserved: true,
+                  managedIdentityPreserved: true,
+                  sourceHead,
+                })
+              }
             },
           },
+          ...(upgradeEnabled
+            ? [{ name: 'phase-17-upgraded-offline', tests: ['testUpgradedOfflineNote'] }]
+            : []),
           {
             name: 'phase-17b-mobile-sync-reconnect-explicit',
             tests: ['testReconnectRequiresExplicitSyncAndPublishesSelectedNote'],
@@ -1510,6 +1589,13 @@ async function runShellSimulator() {
           ? selectShellPhases(phases, selectedPhaseNames)
           : phases
         const selectedNames = new Set(selectedPhases.map(({ name }) => name))
+        if (upgradeEnabled)
+          assert.ok(
+            selectedNames.has('phase-17-upgraded-offline') &&
+              selectedNames.has('phase-17a-mobile-sync-offline-restart') &&
+              selectedNames.has('phase-17b-mobile-sync-reconnect-explicit'),
+            'Release upgrade verification requires phases 17a and 17b',
+          )
         if (selectedNames.has('phase-3b-partial-pack-retry'))
           assert.ok(
             selectedNames.has('phase-3-partial-pack-recovery'),
@@ -1727,7 +1813,7 @@ async function runShellSimulator() {
   return artifacts
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runShellSimulator().catch((error) => {
     console.error(error)
     process.exitCode = 1

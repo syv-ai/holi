@@ -40,7 +40,15 @@ export async function snapshotCredentialSource({ root, sourceHead, run }) {
   return source
 }
 
-export async function buildCredentialApp({ root, sourceHead, command, receipts, signal }) {
+export async function buildCredentialApp({
+  root,
+  sourceHead,
+  command,
+  receipts,
+  signal,
+  release = false,
+  buildNumber = 1,
+}) {
   const run = (stage, exe, args, options) =>
     recordCredentialCommand(
       receipts,
@@ -136,6 +144,14 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
   assert.ok(lock.equals(await readFile(lockfile)), 'Fixture dependency lockfile changed')
   await build('xcode-project-tools', 'ruby', ['-e', "require 'xcodeproj'"])
   await build('libgit2', process.execPath, ['scripts/build-libgit2-ios.mjs'])
+  if (release)
+    await build('release-version', '/usr/bin/plutil', [
+      '-replace',
+      'CFBundleVersion',
+      '-string',
+      String(buildNumber),
+      'App_Resources/iOS/Info.plist',
+    ])
   const preload = join(root, 'keep-build-children.cjs')
   await writeFile(
     preload,
@@ -157,6 +173,7 @@ require('node:module').syncBuiltinESMExports();
       'prepare',
       'ios',
       '--emulator',
+      ...(release ? ['--release'] : []),
       '--no-hmr',
       '--env.production',
       '--force',
@@ -181,7 +198,7 @@ require('node:module').syncBuiltinESMExports();
         '-scheme',
         'mobile',
         '-configuration',
-        'Debug',
+        release ? 'Release' : 'Debug',
         '-sdk',
         'iphonesimulator',
         '-destination',

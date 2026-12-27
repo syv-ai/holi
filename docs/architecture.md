@@ -1087,9 +1087,44 @@ send, is refused when the latest run reports this way. See
 electron-vite. `pnpm --filter @holi/desktop package:mac` packages it with
 electron-builder (`apps/desktop/electron-builder.yml`); `.github/workflows/release.yml`
 publishes stable and dev releases and offers a manual artifact-only preview. CI also
-contains path-gated portable mobile checks; mobile has no dedicated native runtime checks.
+contains path-gated portable mobile checks. Native release verification runs locally,
+independently of Electron.
 The installed app updates itself from published feeds ([updates](features/updates.md)).
 There is no Docker, database or compose file.
+
+### iPhone release checklist
+
+1. On a clean Mac checkout with Node 24, pinned pnpm, Ruby xcodeproj, Xcode with the
+   iOS 26+ SDK and a matching simulator runtime, run `pnpm install --frozen-lockfile`
+   then `pnpm --filter @holi/mobile release:ios`. Keep the source fixed. Check mobile
+   tests, native Git, compatibility, credentials, the Release upgrade and the unsigned
+   arm64 archive receipt in `apps/mobile/.artifacts/ios`. The Git fixture uses desktop
+   save rules without building Electron. Verify frontmatter, relative and wiki links,
+   private exclusions, scoped approval, offline retry and conflicts. Never execute
+   vault hooks, plugins or desktop CLIs on iPhone.
+2. Check simulator evidence: acquire a non-default branch, edit offline, terminate and
+   relaunch, install the higher build without uninstalling, reopen the exact edit
+   offline, then reconnect and explicitly sync. Confirm the default branch stays
+   untouched. Exercise retained conflicts, cancellation and large text in landscape.
+3. For distribution only, install the Apple Distribution identity and matching App
+   Store profile separately. Supply `HOLI_IOS_TEAM_IDENTIFIER`,
+   `HOLI_IOS_BUNDLE_IDENTIFIER`, `HOLI_IOS_PROFILE_UUID`, `HOLI_IOS_VERSION` (three
+   numbers), increasing `HOLI_IOS_BUILD` and the public device-flow
+   `HOLI_IOS_GITHUB_CLIENT_ID`. Run `pnpm --filter @holi/mobile export:ios`. Match the
+   Git SHA and IPA hash in `.artifacts/distribution/export.json` before an authorized
+   operator uploads the local IPA with Transporter for TestFlight. Keep credentials,
+   profiles, settings and archives out of Git. See [ADR 0092](adr/0092-ios-release-boundary.md).
+4. On a supported physical iPhone, upgrade the prior TestFlight build in place. Check
+   offline relaunch, background draft recovery, concurrent desktop edits and conflict
+   recovery. Verify VoiceOver focus, largest Dynamic Type, rotation and keyboard access.
+   With Apple Intelligence enabled, check streamed follow-ups, selection-only reads
+   and search, cancellation during a tool call, rejection, stale approval after editing
+   or leaving, and a single approved replacement through explicit sync. Disable it and
+   confirm ordinary editing still works. Record device, OS, builds and outcomes without
+   vault data. Require this evidence before public release; simulator fixtures do not
+   establish device inference.
+
+### Hosted workflows
 
 Workflows cover CI, Release, Pages deployment, pull-request author assignment and
 native agent acceptance. The native job workflows run `pnpm smoke:production-app` with
