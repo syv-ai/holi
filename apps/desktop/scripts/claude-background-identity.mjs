@@ -64,6 +64,17 @@ function assertHookWorkers(observations, workers, vault, now) {
   }
 }
 
+function preservesRawOutput(before, after) {
+  if (typeof before !== 'string' || typeof after !== 'string') return false
+  const prefix = Buffer.from(before, 'base64')
+  const output = Buffer.from(after, 'base64')
+  return (
+    prefix.toString('base64') === before &&
+    output.toString('base64') === after &&
+    output.subarray(0, prefix.length).equals(prefix)
+  )
+}
+
 export function assertClaudeBackgroundIdentity(report) {
   const identity = report?.identity
   const job = identity?.nativeJob
@@ -176,6 +187,8 @@ export function assertClaudeBackgroundIdentity(report) {
         return (
           prior?.kind !== launch.kind ||
           prior.failure !== undefined ||
+          (prior.rawOutput !== undefined &&
+            !preservesRawOutput(prior.rawOutput, launch.rawOutput)) ||
           (prior.receipt !== undefined && !isDeepStrictEqual(prior.receipt, launch.receipt))
         )
       }))
