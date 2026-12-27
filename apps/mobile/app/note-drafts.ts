@@ -1528,6 +1528,37 @@ export function createNoteDrafts(options: {
       if (!options.readMergeSide) throw new Error('Merge side reading unavailable')
       return options.readMergeSide(mergeId, path, side)
     })
+  const readMergeResult = (mergeId: string, pathInput: string) =>
+    enqueue(async () => {
+      if (!options.inspectMerge) throw new Error('Merge inspection unavailable')
+      const path = vaultRelPath(pathInput)
+      const merge = await options.inspectMerge()
+      if (!merge || merge.id !== mergeId) throw new Error('Retained merge identity changed')
+      const conflict = merge.conflicts.find((item) =>
+        [item.base, item.ours, item.theirs].some((stage) => stage?.path === path),
+      )
+      if (!conflict) throw new Error('Path is not part of this retained merge')
+      if (
+        !conflict.base ||
+        !conflict.ours ||
+        !conflict.theirs ||
+        [conflict.base, conflict.ours, conflict.theirs].some(
+          (stage) => stage.path !== path || stage.mode !== 0o100644,
+        )
+      )
+        return { kind: 'structural' as const }
+      const entries = await options.captureMergeResult?.(mergeId)
+      if (!entries) throw new Error('Merge result unavailable')
+      if (!Object.hasOwn(entries, path)) return { kind: 'missing' as const }
+      const stored = await options.storage.read(path)
+      if (stored.bytes.includes(0)) return { kind: 'binary' as const }
+      try {
+        return { kind: 'text' as const, text: utf8Decode(stored.bytes) }
+      } catch (error) {
+        if (error instanceof URIError) return { kind: 'binary' as const }
+        throw error
+      }
+    })
   const copyInventory = (entries: MergeResultEntries): MergeResultEntries =>
     Object.fromEntries(
       Object.entries(entries).map(([path, entry]) => [path, { oid: entry.oid, mode: entry.mode }]),
@@ -1699,6 +1730,7 @@ export function createNoteDrafts(options: {
     workingCopyStatus,
     inspectMerge,
     readMergeSide,
+    readMergeResult,
     reviewMerge,
     acknowledgeReviewedMerge,
     completeMerge,
