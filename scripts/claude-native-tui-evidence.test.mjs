@@ -216,6 +216,12 @@ test('input ledger proves delivered prompt cancellation and recovery bytes', () 
 
   for (const mutate of [
     (inputs) => {
+      inputs.unshift({ ...inputs[0], action: 'unrecognized-write', bytes: [13] })
+    },
+    (inputs) => {
+      inputs.push({ ...help[0], action: 'discover-native-commands-again' })
+    },
+    (inputs) => {
       inputs.splice(2, 0, { ...inputs[1], action: 'terminal-readiness' })
     },
     (inputs) => {
