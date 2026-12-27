@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
-import { validFixtureTerminalId, validNative } from './native-process-identity.mjs'
+import {
+  fixtureSessionId,
+  validFixtureTerminalId,
+  validNative,
+} from './native-process-identity.mjs'
 
 const codexNotifyOverrideSha256 = '1bac04b3485b1ea6fd7ab207b12dae6f684aab4fe2c7c0e3289efea63e35720c'
 const paths = ['surface', 'agents']
@@ -15,7 +19,6 @@ const accounts = [
 const url = 'https://example.invalid/fixture'
 
 const interruptionStages = ['held', 'interrupted', 'recovery']
-const fixtureSessionId = /^p[0-9a-f]{12}$/
 const isNonemptyString = (value) => typeof value === 'string' && value.trim().length > 0
 const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 

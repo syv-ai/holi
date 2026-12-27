@@ -280,7 +280,7 @@ const interruptionReceipt = (path, theme, contextIndex) => {
     account: 'isolated-native-fixture',
     remote: 'native-fixture/pi-links',
     provider: 'pi',
-    sessionId: `session-${contextIndex}`,
+    sessionId: `pabcdef${String(contextIndex).padStart(6, '0')}`,
     terminalId: `codex-b051100a-7b6e-4d38-9520-${String(contextIndex).padStart(12, '0')}`,
   }
   const pid = 123 + contextIndex
@@ -433,6 +433,23 @@ for (const terminalId of [
       for (const write of stage.writes) if (write.id === original) write.id = terminalId
     }
     escape.terminalId = terminalId
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
+for (const sessionId of [
+  'session-6',
+  'qabcdef012345',
+  'pABCDEF012345',
+  'pabcdef01234g',
+  'pabcdef01234',
+  'pabcdef0123456',
+  ' pabcdef012345 ',
+]) {
+  test('rejects a consistent but impossible Pi host session: ' + sessionId, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery]) stage.owner.sessionId = sessionId
     assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
   })
 }
