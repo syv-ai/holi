@@ -1381,7 +1381,8 @@ async function runShellSimulator() {
             },
             after: async () => {
               const checkout = join(appData, 'vaults', 'fixture', 'vault')
-              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Changed result')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Local text123')
+              assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'Changed result')
               assert.equal(
                 await fixture.git(checkout, 'rev-parse', 'HEAD'),
                 retainedExpectedParents[0],
@@ -1405,13 +1406,18 @@ async function runShellSimulator() {
             },
             after: async () => {
               const checkout = join(appData, 'vaults', 'fixture', 'vault')
-              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Changed result')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Local text123')
+              assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'Changed result')
               assert.equal(
                 await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'),
                 'Incoming text',
               )
               assert.deepEqual(
                 await fixture.gitBytes(checkout, 'show', 'HEAD:selected.md'),
+                Buffer.from('Local text123'),
+              )
+              assert.deepEqual(
+                await fixture.gitBytes(checkout, 'show', 'HEAD:main.md'),
                 Buffer.from('Changed result'),
               )
               assert.deepEqual(
@@ -1419,7 +1425,7 @@ async function runShellSimulator() {
                 retainedExpectedParents,
               )
               await receipt('retained-complete.json', {
-                exactCommittedBytes: 'Changed result',
+                exactCommittedBytes: 'Local text123',
                 orderedParentsVerified: true,
                 refusalAfterChangedResult: true,
                 remoteUnchanged: true,
@@ -1493,6 +1499,8 @@ async function runShellSimulator() {
             selectedNames.has('phase-2-picker-acquisition'),
             'Retained merge phases require phase 2',
           )
+        if (selectedNames.has('phase-18c-complete'))
+          assert.ok(selectedNames.has('phase-18b-save'), 'Completion requires retained save')
         if (selectedNames.has('phase-17b-mobile-sync-reconnect-explicit'))
           assert.ok(
             selectedNames.has('phase-17a-mobile-sync-offline-restart'),

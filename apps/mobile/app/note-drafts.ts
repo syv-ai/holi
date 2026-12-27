@@ -765,8 +765,10 @@ export function createNoteDrafts(options: {
         },
       })
       if (existing) {
-        if (switching) controls.get(existing)?.retire()
-        else forwarded.set(existing, handle)
+        if (switching) {
+          controls.get(existing)?.retire()
+          notify(existing)
+        } else forwarded.set(existing, handle)
       }
       handles.set(key, handle)
       if (candidateReconciled) persist()

@@ -272,7 +272,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     const controller = (syncController = createCancellation())
     const request = ++syncGeneration
     invalidateMergeInspection()
-    state = { ...state, syncRunning: true, syncStatus: 'syncing' }
+    state = { ...state, syncRunning: true, syncStatus: 'syncing', mergeOutcome: undefined }
     emit()
     const promise = coordinator
       .sync(
@@ -349,7 +349,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       return null
     invalidateMergeInspection()
     const request = mergeGeneration
-    state = { ...state, retainedMergeLoading: true }
+    state = { ...state, retainedMergeLoading: true, mergeOutcome: undefined }
     const detach = () => {
       if (request !== mergeGeneration) return
       invalidateMergeInspection()
@@ -635,6 +635,14 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     )
       return null
     const request = ++mergeGeneration
+    state = {
+      ...state,
+      pendingMergeSide: undefined,
+      retainedMergeSide: undefined,
+      retainedMergeError: undefined,
+    }
+    emit()
+    if (disposed || signal?.aborted || request !== mergeGeneration) return null
     const selected = selectionKey(merge)
     try {
       const result = await coordinator.readMergeResult(merge.id, path)

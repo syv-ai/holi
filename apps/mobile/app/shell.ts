@@ -216,7 +216,16 @@ export function createShellView(
 
       const openRetainedMerge = async () => {
         const inspection = await model.inspectRetainedMerge()
-        if (!inspection || disposed || navigationPending || !frame?.isLoaded) return
+        if (!inspection) return
+        if (
+          disposed ||
+          navigationPending ||
+          !frame?.isLoaded ||
+          state.value?.screen !== 'settings'
+        ) {
+          model.dismissRetainedMerge(inspection)
+          return
+        }
         const MergeView = createRetainedMergeView(model, inspection)
         navigate((owner) => $navigateTo(MergeView, { frame: owner }))
       }
@@ -501,14 +510,24 @@ export function createShellView(
               navigationRecovery(),
               ...(snapshot.vault
                 ? [
-                    button(
-                      snapshot.retainedMergeLoading
-                        ? 'Inspecting retained conflict…'
-                        : 'Inspect retained conflict',
-                      'vault-conflict-open',
-                      () => void openRetainedMerge(),
-                      !snapshot.retainedMergeLoading && !snapshot.recoveryRunning,
-                    ),
+                    snapshot.mergeOutcome
+                      ? label(
+                          snapshot.mergeOutcome === 'merged' ? 'Merged locally' : 'Aborted locally',
+                          'merge-outcome',
+                        )
+                      : null,
+                    snapshot.syncStatus === 'conflict'
+                      ? button(
+                          snapshot.retainedMergeLoading
+                            ? 'Inspecting retained conflict…'
+                            : 'Inspect retained conflict',
+                          'vault-conflict-open',
+                          () => void openRetainedMerge(),
+                          !snapshot.retainedMergeLoading &&
+                            !snapshot.recoveryRunning &&
+                            !snapshot.syncRunning,
+                        )
+                      : null,
                     snapshot.retainedMergeError
                       ? label(
                           `${snapshot.retainedMergeError} Refresh the retained conflict inspection to retry.`,
@@ -529,7 +548,7 @@ export function createShellView(
                                 : snapshot.syncStatus === 'syncing'
                                   ? 'Syncing…'
                                   : snapshot.syncStatus === 'conflict'
-                                    ? 'Pending — resolve the retained conflict in Git'
+                                    ? 'Pending — resolve conflict'
                                     : 'Pending',
                       'vault-sync-status',
                     ),
@@ -543,7 +562,7 @@ export function createShellView(
                             ? 'vault-sync-retry'
                             : 'vault-sync-start',
                           () => void model.syncVault(),
-                          true,
+                          !snapshot.recoveryRunning && !snapshot.retainedMergeLoading,
                         ),
                   ]
                 : []),

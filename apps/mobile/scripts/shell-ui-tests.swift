@@ -2007,6 +2007,14 @@ final class HoliShellAcceptance: XCTestCase {
         capture("retained-merge-abort-preserves-unrelated-work")
     }
 
+    private func verifyInventory() {
+        let inventory = app.staticTexts["merge-exact-review"]
+        XCTAssertTrue(inventory.waitForExistence(timeout: 20))
+        for path in ["selected.md", "main.md", "run.sh", "assets/binary.bin", "100755", "100644", "Omitted contributions: none"] {
+            XCTAssertTrue(inventory.label.contains(path), inventory.label)
+        }
+    }
+
     func testRetainedSave() {
         openRetainedConflict("HOLI_RETAINED_CHANGE")
         inspectRetainedSides()
@@ -2047,6 +2055,7 @@ final class HoliShellAcceptance: XCTestCase {
         let review = app.buttons["merge-review"]
         swipeUntilHittable(review)
         review.tap()
+        verifyInventory()
         let acknowledge = app.buttons["merge-acknowledge"]
         XCTAssertTrue(acknowledge.waitForExistence(timeout: 20))
         swipeUntilHittable(acknowledge)
@@ -2062,9 +2071,20 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     func testRetainedComplete() {
+        app.launchEnvironment["HOLI_RETAINED_DELAY"] = "1"
         openRetainedConflict()
+        app.buttons["merge-side-theirs"].tap()
+        overlayBack()
+        overlayBack()
+        openRememberedVault("fixture/shell")
+        notesHome("fixture/shell")
+        openRememberedVault("fixture/vault")
+        notesHome("fixture/vault")
+        showSettings()
+        enterInspection()
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", "Incoming text")).firstMatch.exists)
         app.buttons["merge-side-result"].tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", "Changed result")).firstMatch.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", "Local text123")).firstMatch.waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["merge-complete"].exists)
         overlayBack()
         enterInspection()
@@ -2073,16 +2093,35 @@ final class HoliShellAcceptance: XCTestCase {
         swipeUntilHittable(review)
         review.tap()
         XCTAssertTrue(app.staticTexts["merge-source-display"].waitForExistence(timeout: 20))
+        verifyInventory()
         let acknowledge = app.buttons["merge-acknowledge"]
         XCTAssertTrue(acknowledge.waitForExistence(timeout: 20))
         swipeUntilHittable(acknowledge)
         acknowledge.tap()
         let complete = app.buttons["merge-complete"]
         XCTAssertTrue(complete.waitForExistence(timeout: 20))
+        app.terminate()
+        app.launch()
+        notesHome("fixture/vault")
+        showSettings()
+        enterInspection()
+        XCTAssertFalse(complete.exists)
+        XCTAssertFalse(acknowledge.exists)
+        swipeUntilHittable(review)
+        review.tap()
+        verifyInventory()
+        swipeUntilHittable(acknowledge)
+        acknowledge.tap()
+        XCTAssertTrue(complete.waitForExistence(timeout: 20))
         swipeUntilHittable(complete)
         complete.tap()
         XCTAssertTrue(app.staticTexts["merge-outcome"].waitForExistence(timeout: 30))
         capture("retained-merge-explicit-completion")
+        app.terminate()
+        app.launch()
+        notesHome("fixture/vault")
+        showSettings()
+        XCTAssertFalse(app.buttons["vault-conflict-open"].exists)
     }
 
     func testOfflineVaultStatusRemainsVisible() {

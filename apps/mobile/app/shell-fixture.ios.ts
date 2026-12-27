@@ -472,6 +472,9 @@ export function createFixtureMobileShell() {
     ['fixture/shell', fixtureStorage],
   ])
   const fixtureDraftRegistry = new Map<string, ReturnType<typeof createNoteDrafts>>()
+  let releaseSide: (() => void) | undefined
+  const delayedSide = environment.objectForKey('HOLI_RETAINED_DELAY') === '1'
+  let delayNextSide = delayedSide
   let retainedInspectionCount = 0
   const retainedChange = environment.objectForKey('HOLI_RETAINED_CHANGE') === '1'
   const retainedUnrelated = environment.objectForKey('HOLI_RETAINED_UNRELATED') === '1'
@@ -555,6 +558,8 @@ export function createFixtureMobileShell() {
         workingCopyStatus: () => workingCopyFor(selection).status(),
         inspectMerge: async () => {
           const inspection = await workingCopyFor(selection).inspectMerge()
+          releaseSide?.()
+          releaseSide = undefined
           if (inspection && retainedUnrelated && retainedInspectionCount++ === 0)
             await storageFor(selection.remote).create(
               'retained-unrelated.txt',
@@ -562,18 +567,24 @@ export function createFixtureMobileShell() {
             )
           return inspection
         },
-        readMergeSide: (mergeId, path, side) =>
-          workingCopyFor(selection).readMergeSide(mergeId, path, side),
+        readMergeSide: async (mergeId, path, side) => {
+          const result = await workingCopyFor(selection).readMergeSide(mergeId, path, side)
+          if (delayNextSide && side === 'theirs') {
+            delayNextSide = false
+            await new Promise<void>((resolve) => {
+              releaseSide = resolve
+              setTimeout(resolve, 30000)
+            })
+          }
+          return result
+        },
         captureMergeResult: (mergeId) => workingCopyFor(selection).captureMergeResult(mergeId),
         acknowledgeMerge: async (mergeId, entries) => {
           const acknowledgment = await workingCopyFor(selection).acknowledgeMerge(mergeId, entries)
           if (retainedChange) {
-            const current = await storageFor(selection.remote).read('selected.md')
-            await storageFor(selection.remote).save(
-              'selected.md',
-              utf8Encode('Changed result'),
-              current.revision,
-            )
+            const storage = storageFor(selection.remote)
+            const current = await storage.read('main.md')
+            await storage.save('main.md', utf8Encode('Changed result'), current.revision)
           }
           return acknowledgment
         },
@@ -596,6 +607,10 @@ export function createFixtureMobileShell() {
     },
     restoreVault: () => acquisition.restore(),
     openVault: async (selection) => {
+      if (selection.remote === 'fixture/vault') {
+        releaseSide?.()
+        releaseSide = undefined
+      }
       if (checkoutUnavailable && selection.remote === 'fixture/vault')
         await new Promise((resolve) => setTimeout(resolve, 8000))
       return acquisition.open(selection)
