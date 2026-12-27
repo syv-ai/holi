@@ -428,6 +428,37 @@ test('serialized native launches retain their order and completed receipts throu
   }
 })
 
+test('serialized native launches preserve earlier PTY bytes at cleanup', () => {
+  const prefix = Buffer.from([0xff, 0]).toString('base64')
+  const extended = Buffer.from([0xff, 0, 0x80]).toString('base64')
+  for (const evidence of [report(), consentReport()]) {
+    const launches = evidence.owners[0].diagnostics.native
+    const snapshot = launches.map(({ kind }) => ({ kind }))
+    const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
+    for (const [index, launch] of launches.entries()) {
+      for (const [before, after, valid] of [
+        ['', '', true],
+        ['', prefix, true],
+        [prefix, prefix, true],
+        [prefix, extended, true],
+        [extended, prefix, false],
+        [prefix, Buffer.from([0xfe, 0, 0x80]).toString('base64'), false],
+        [prefix, undefined, false],
+        [null, prefix, false],
+        [prefix, null, false],
+        [prefix + '!', prefix, false],
+        [prefix, prefix + '!', false],
+      ]) {
+        evidence.context.native = snapshot.with(index, { kind: launch.kind, rawOutput: before })
+        launch.rawOutput = after
+        if (valid) assert.doesNotThrow(verify, launch.kind)
+        else assert.throws(verify, launch.kind)
+      }
+      delete launch.rawOutput
+    }
+  }
+})
+
 test('reported process IDs must identify three distinct roles per native launch', () => {
   const evidence = consentReport()
   const verify = () => assertClaudeBackgroundIdentity(JSON.parse(JSON.stringify(evidence)))
