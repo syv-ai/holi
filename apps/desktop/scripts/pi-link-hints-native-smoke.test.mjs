@@ -101,6 +101,35 @@ const pointerMatrix = (identity = {}, terminalId = 'native-pi-hint-terminal') =>
     }),
   )
 
+for (const [mode, validate, matrix] of [
+  [
+    'account',
+    validateAccountTransitionReceipts,
+    () =>
+      ['surface', 'agents'].flatMap((path) =>
+        ['light', 'dark'].map((theme) => receipt(path, theme)),
+      ),
+  ],
+  ['pointer', validatePointerActivationReceipts, pointerMatrix],
+]) {
+  test(`bounds each Pi ${mode} write by its serialized bridge request`, () => {
+    const receipts = matrix().reverse()
+    const replay = (data) => {
+      for (const entry of receipts) {
+        for (const stage of entry.stages ?? entry.activations) {
+          stage.writesBefore = ['earlier input', data]
+          stage.writes = [...stage.writesBefore]
+        }
+      }
+      validate(receipts)
+    }
+    const limit = 'é'.repeat(65525)
+    replay(limit)
+    assert.throws(() => replay(limit + 'x'))
+    assert.throws(() => replay(limit.slice(1) + '"'))
+  })
+}
+
 for (const launchedFor of [undefined, null, 'other-session']) {
   test(`rejects an invalid original pointer launch owner: ${launchedFor}`, () => {
     const receipts = pointerMatrix().reverse()

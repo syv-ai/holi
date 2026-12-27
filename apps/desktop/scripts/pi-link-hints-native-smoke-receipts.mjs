@@ -228,6 +228,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
   return receipts
 }
 
+const validBridgeWrite = (data) =>
+  typeof data === 'string' && data.length <= 65536 && JSON.stringify({ data }).length <= 65536
+
 export function validateAccountTransitionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Transition receipts must be an array')
   const first = receipts[0]?.stages?.[0]
@@ -260,7 +263,7 @@ export function validateAccountTransitionReceipts(receipts) {
           (index < 3 && stage.opened.length !== 0) ||
           (index === 3 && (stage.opened.length !== 1 || stage.opened[0] !== fixtureUrl)) ||
           !Array.isArray(stage.writesBefore) ||
-          stage.writesBefore.some((write) => typeof write !== 'string') ||
+          !stage.writesBefore.every(validBridgeWrite) ||
           stage.writes.length !== stage.writesBefore.length ||
           stage.writes.some((write, writeIndex) => write !== stage.writesBefore[writeIndex])
         )
@@ -284,6 +287,11 @@ export function validateAccountTransitionReceipts(receipts) {
   return receipts
 }
 
+function pointerWrite(data) {
+  if (!validBridgeWrite(data)) throw new Error('Invalid Pi pointer input')
+  return { id: fixtureTerminalId, data }
+}
+
 export function validatePointerActivationReceipts(receipts) {
   if (receipts.some((receipt) => receipt.terminalId !== fixtureTerminalId))
     throw new Error('Unexpected Pi pointer terminal')
@@ -292,8 +300,8 @@ export function validatePointerActivationReceipts(receipts) {
       ...receipt,
       activations: receipt.activations.map((activation) => ({
         ...activation,
-        writesBefore: activation.writesBefore.map((data) => ({ id: receipt.terminalId, data })),
-        writes: activation.writes.map((data) => ({ id: receipt.terminalId, data })),
+        writesBefore: activation.writesBefore.map(pointerWrite),
+        writes: activation.writes.map(pointerWrite),
       })),
     })),
     {
