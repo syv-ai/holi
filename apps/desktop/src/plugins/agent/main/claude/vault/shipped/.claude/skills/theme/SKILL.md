@@ -48,10 +48,24 @@ through for them. In `theme.css`, change a value in place. A token commented out
 there falls back to Holi's built-in value. To put a whole mode back to Holi's,
 the user has Reset light and Reset dark in Settings, Appearance.
 
-Two blocks, `[data-theme='dark']` and `[data-theme='light']`, both listing the
-same tokens. The app is dark today, so put your values under `dark` unless you
-are asked otherwise. **Those two selectors are the only ones read.** Any other
-rule you add is ignored.
+## Choose the active block
+
+Holi reads only `[data-theme='light']` and `[data-theme='dark']`. Check Settings →
+Appearance before editing. **System** follows the OS appearance and switches between
+those two blocks. Edit both if the change should apply in either mode.
+
+## Which colours reach the window?
+
+- **Main content:** `--background` is the page colour and `--foreground` is its text.
+- **Sidebar, navigation rail and tab header:** in light mode they use `--background`.
+  In dark mode Holi mixes 92% `--background` with 8% `--foreground` in Oklab. On macOS
+  the footer (status bar) shares this colour, and glass can make the surfaces translucent.
+- **Tabs and rail buttons:** hover and active fills overlay `--foreground` at different
+  opacities. Idle rail icons use `--muted-foreground`.
+
+You can't recolour just the rail, a single bar or one of those fills. `--sidebar` is
+internal, not a theme token. If a small background change is hard to see, try a more
+distinct shade in the active local block and check text contrast on the page too.
 
 ## It is CSS, and Holi reads it as data
 
