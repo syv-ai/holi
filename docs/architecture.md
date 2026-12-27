@@ -99,7 +99,10 @@ evidence and never replays that text over restored or completed files. A native 
 leaves the retained resolution handle and its text intact. In iPhone Settings a retained
 conflict opens a native inspection page. Base, Local and Incoming read recorded stages;
 Result reads the current working file without acquiring a writer. Editing uses the
-coordinator’s full-source resolution draft and revokes an existing body editor. Saving
+coordinator’s full-source resolution draft and revokes an existing body editor. Before
+granting a resolution editor or preparing drafts for review, the coordinator checks that
+every conflict supports text resolution. An unsupported sibling leaves inspection and
+safe abort available without a partial resolution replacing a working file. Saving
 is not consent. The page shows the captured path, mode and blob inventory and omissions,
 then offers acknowledgment and local completion separately. Leaving the page or restarting
 requires fresh review, even if a native receipt exists. Confirmed abort and completion

@@ -1387,6 +1387,93 @@ it('revokes a mounted body editor when full-source resolution takes ownership', 
   unsubscribe()
 })
 
+it.each(['binary', 'add/add'] as const)(
+  'preflights every conflict before preparing a supported sibling when another is %s',
+  async (unsupported) => {
+    const f = await resolutionFixture()
+    const otherPath = unsupported === 'binary' ? 'binary.md' : 'added.md'
+    const stage = (oid: string) => ({
+      path: otherPath,
+      oid: oid.repeat(40),
+      mode: 0o100644 as const,
+    })
+    const second = {
+      base: unsupported === 'add/add' ? null : stage('1'),
+      ours: stage('2'),
+      theirs: stage('3'),
+    }
+    const inspection = {
+      ...f.inspection,
+      conflicts: [...f.inspection.conflicts, second],
+      oursEntries: { ...f.inspection.oursEntries, [otherPath]: second.ours },
+      theirsEntries: { ...f.inspection.theirsEntries, [otherPath]: second.theirs },
+    }
+    await f.storage.create(otherPath, utf8Encode('other'))
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      inspectMerge: async () => inspection,
+      readMergeSide: async (_id, path, side) => {
+        const stage = (path === otherPath ? second : inspection.conflicts[0]!)[side]
+        if (!stage) return { present: false, bytes: null, mode: null, oid: null }
+        return {
+          present: true,
+          ...stage,
+          bytes:
+            path === otherPath
+              ? side === 'theirs' && unsupported === 'binary'
+                ? Uint8Array.of(0)
+                : utf8Encode('other')
+              : utf8Encode('# Note\noriginal\n'),
+        }
+      },
+    })
+    coordinators.push(drafts)
+    await expect(drafts.openResolution(mergeId, 'note.md')).rejects.toThrow(otherPath)
+    await expect(drafts.prepareResolution(mergeId)).rejects.toThrow(otherPath)
+    expect(await f.read()).toBe('# Note\noriginal\n')
+  },
+)
+
+it('prepares every supported conflict in one review', async () => {
+  const f = await resolutionFixture()
+  const first = f.inspection.conflicts[0]!
+  const secondPath = 'second.md'
+  await f.storage.create(secondPath, utf8Encode('second original'))
+  const second = {
+    base: { path: secondPath, oid: '1'.repeat(40), mode: 0o100644 as const },
+    ours: { path: secondPath, oid: '2'.repeat(40), mode: 0o100644 as const },
+    theirs: { path: secondPath, oid: '3'.repeat(40), mode: 0o100644 as const },
+  }
+  f.inspection.conflicts.push(second)
+  const readMergeSide = async (_id: string, path: string, side: 'base' | 'ours' | 'theirs') => {
+    const conflict = path === 'note.md' ? first : second
+    return {
+      present: true,
+      ...conflict[side],
+      bytes: utf8Encode(
+        side === 'ours' ? (path === 'note.md' ? '# Note\noriginal\n' : 'second original') : 'side',
+      ),
+    }
+  }
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => f.inspection,
+    readMergeSide,
+    captureMergeResult: async () => ({}),
+  })
+  coordinators.push(drafts)
+  await expect(drafts.prepareResolution(mergeId)).resolves.toMatchObject({
+    mergeId,
+    prepared: expect.arrayContaining(['note.md', 'second.md']),
+  })
+})
+
 it('prepares cold full source with mixed endings, BOM and frontmatter intact', async () => {
   const source = '\uFEFF---\ntitle: Note\n---\n\nbody\r\n'
   const f = await resolutionFixture(source)
