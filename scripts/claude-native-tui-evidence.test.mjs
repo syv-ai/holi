@@ -59,6 +59,15 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
       { type: 'text', text: 'native session' },
     ]),
   )
+  const missingBlocks = [
+    [request(user([, { type: 'text', text: 'f held-open cancellation' }])), recovery, navigation],
+    [
+      held,
+      request(user([{ type: 'text', text: 'f native ' }, , { type: 'text', text: 'recovery' }])),
+      navigation,
+    ],
+    [held, recovery, request(user([{ type: 'text', text: 'f second native session' }, ,]))],
+  ]
   const atLimit = [...Array(5).fill(probe), held, recovery, navigation]
   const valid = [
     atLimit,
@@ -72,6 +81,8 @@ test('a request ledger binds cancellation, recovery and second-session prompts i
   ]
   for (const requests of [
     ...valid,
+    ...missingBlocks,
+    ...JSON.parse(JSON.stringify(missingBlocks)),
     [...atLimit, probe],
     [held, , recovery, navigation],
     ...[null, false, 0, '/probe', []].map((entry) => [held, recovery, navigation, entry]),
