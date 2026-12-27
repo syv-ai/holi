@@ -901,10 +901,24 @@ test('recorded hook parents match the original process row by hook PID', () => {
   }
 })
 
+test('Claude hooks cannot report the terminal supervisor or anchor as their parent', () => {
+  const fixture = structuredClone(fixtureReceipt)
+  const tui = fixture.cleanup.processes.find((process) => process.label === 'tui')
+  const hook = fixture.cleanup.hooks.at(-1)
+  const original = hook.identity
+  for (const parent of [tui.supervisorPid, tui.anchorPid]) {
+    hook.identity = original.replace(String(tui.nativePid), String(parent))
+    assert.equal(validateNativeTuiEvidenceSequence(captures, fixture).valid, false)
+    assert.equal(admit(captures[0], fixture).admitted, false)
+  }
+})
+
 test('replays supplied Claude hook ancestry only when it reaches the terminal owner', () => {
   const fixture = structuredClone(fixtureReceipt)
   const { processId, terminal } = fixture.navigation.first
-  const { anchorPid } = fixture.cleanup.processes.find((process) => process.label === 'tui')
+  const { anchorPid, supervisorPid } = fixture.cleanup.processes.find(
+    (process) => process.label === 'tui',
+  )
   const owner = [
     processId,
     anchorPid,
@@ -940,6 +954,8 @@ test('replays supplied Claude hook ancestry only when it reaches the terminal ow
     ['unrelated'],
     [direct, owner],
     chain(7),
+    [first.identity, row(32000, supervisorPid), row(supervisorPid, processId), owner],
+    [first.identity, row(32000, anchorPid), row(anchorPid, processId), owner],
     [first.identity, owner],
     [first.identity, row(32000, 32001)],
     [first.identity, row(32000, 32000), row(32000, processId), owner],

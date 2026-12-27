@@ -100,7 +100,7 @@ function validAncestry(ancestry, hook, tui, terminal) {
     ancestry[0] !== hook.identity
   )
     return false
-  const seen = new Set([hook.pid])
+  const seen = new Set([hook.pid, tui.supervisorPid, tui.anchorPid])
   let pid = hook.parent
   for (let i = 1; i < ancestry.length; i++) {
     if (seen.has(pid)) return false
@@ -112,8 +112,7 @@ function validAncestry(ancestry, hook, tui, terminal) {
         i === ancestry.length - 1 &&
         row.parent === tui.anchorPid &&
         row.group === tui.anchorPid &&
-        row.tty === terminal &&
-        !seen.has(row.parent)
+        row.tty === terminal
       )
     pid = row.parent
   }
@@ -129,7 +128,7 @@ function validHookCleanup(hooks, nativeEvidence, outputBytes, tui, checkpoints) 
     if (hook?.drained !== true || Object.hasOwn(hook, 'failure') || byPid.has(hook.pid))
       return false
     const row = processIdentity(hook.identity, hook.pid)
-    if (!row) return false
+    if (!row || row.parent === tui.supervisorPid || row.parent === tui.anchorPid) return false
     byPid.set(hook.pid, { pid: hook.pid, ...row })
   }
   if (!Object.hasOwn(nativeEvidence ?? {}, 'hooks')) return true
