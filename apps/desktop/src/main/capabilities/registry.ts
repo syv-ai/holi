@@ -9,6 +9,7 @@ export interface CommandCaller {
   answered?: boolean
   inHoliSession: boolean
   cwd: string | null
+  reportToken?: string
 }
 
 export interface CapabilityContext {
