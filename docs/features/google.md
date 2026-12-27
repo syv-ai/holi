@@ -327,8 +327,11 @@ The mail-state and send-consent decisions are recorded in
   `main/index.ts`). Ordinary checks can therefore dispatch up to 20 seconds after the chosen
   time; a later ordinary check holds the send as missed. Explicit startup and system-resume
   recovery hold every scheduled send whose time has passed, including one only seconds late,
-  without sending it. Quitting Holi with mail scheduled asks nothing: what came due meanwhile is
-  held as missed at the next start. Removing the vault, turning the Google plugin off or
+  without sending it. Quitting Holi with scheduled mail asks before quitting, showing its count and
+  the next local date and time without exposing mail details. The schedule is reread at quit; held
+  and currently sending entries are excluded. If Holi quits, scheduled mail is not sent while it is
+  closed, and a send that becomes overdue is held as missed at the next start. An unreadable schedule
+  does not prevent quitting. Removing the vault, turning the Google plugin off or
   quitting while a check or Send now runs cancels its wait for a token and its draft read, and the
   message goes back to scheduled or held; a scheduled one that was already due is then held as
   missed at the next start. If Holi cannot write that, for example on a full disk, a message already

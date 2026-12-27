@@ -1,4 +1,5 @@
 export function createQuitCoordinator(options: {
+  vaultStartup?: Promise<void>
   confirm(): Promise<boolean>
   teardown(): Promise<boolean>
   recover(error: unknown): Promise<void>
@@ -13,6 +14,7 @@ export function createQuitCoordinator(options: {
       const request = (async () => {
         let confirmed: boolean
         try {
+          if (options.vaultStartup) await options.vaultStartup
           confirmed = await options.confirm()
         } catch {
           return false

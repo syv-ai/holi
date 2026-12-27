@@ -2,6 +2,25 @@ import { describe, expect, it, vi } from 'vitest'
 import { createQuitCoordinator } from '../src/main/quit-coordination'
 
 describe('quit coordination', () => {
+  it('lets a vault still starting veto a quit requested before its guards register', async () => {
+    let activate!: () => void
+    const starting = new Promise<void>((resolve) => (activate = resolve))
+    let pendingMail = false
+    const teardown = vi.fn(async () => true)
+    const coordinator = createQuitCoordinator({
+      vaultStartup: starting.then(() => {
+        pendingMail = true
+      }),
+      confirm: async () => !pendingMail,
+      teardown,
+      recover: vi.fn(async () => {}),
+    })
+    const quit = coordinator.request()
+    activate()
+    await expect(quit).resolves.toBe(false)
+    expect(teardown).not.toHaveBeenCalled()
+  })
+
   it('vetoes confirmation and a non-destructive flush refusal', async () => {
     const teardown = vi.fn(async () => false)
     const recover = vi.fn(async () => {})

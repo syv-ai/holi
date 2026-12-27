@@ -48,7 +48,7 @@ async function fixture() {
 }
 
 function binding(env: Record<string, string>, bin: string) {
-  expect(env.HOLI_BIN).toBe(join(bin, 'holi'))
+  expect(env.HOLI_BIN).toBe(join(bin, process.platform === 'win32' ? 'holi.exe' : 'holi'))
   const path = Object.entries(env).find(([key]) => key.toUpperCase() === 'PATH')?.[1]
   expect(path?.split(delimiter)[0]).toBe(bin)
 }

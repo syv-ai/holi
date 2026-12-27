@@ -490,7 +490,7 @@ describe('the harness registry', () => {
     expect(command).toEqual({ bin: '/bin/codex', args: ['--x', 'own'] })
     const { HOLI_BIN, PATH, ...presetEnv } = env
     expect(presetEnv).toEqual({ A: '1', B: '2' })
-    expect(HOLI_BIN).toBe(join(TARGET.binDir, 'holi'))
+    expect(HOLI_BIN).toBe(join(TARGET.binDir, process.platform === 'win32' ? 'holi.exe' : 'holi'))
     expect(PATH?.split(delimiter)[0]).toBe(TARGET.binDir)
     await reg.remove('codex')
     expect(codex.label).toBe('Codex')

@@ -18,7 +18,7 @@ import { agentConfigDir } from './claude/config-dir'
 import { claudeDoctor } from './claude/doctor'
 import { wiredHook, wiredHookParams } from './claude/wired-hook'
 import { claudeProvider } from './claude'
-import { resolveClaudeBin } from './claude/cli'
+import { holiExecutable, resolveClaudeBin } from './claude/cli'
 import { claudeSeed } from './claude/seed'
 import { codexProvider, resolveCodexBin } from './codex'
 import { piCommand, piProvider } from './pi'
@@ -90,7 +90,7 @@ export const agentMain: MainPlugin = {
           withPreset(
             claudeProvider({
               userData: ctx.userData,
-              holiBin: () => join(ctx.binDir(), 'holi'),
+              holiBin: () => holiExecutable(ctx.binDir()),
               systemPrefersDark: () => nativeTheme.shouldUseDarkColors,
               resolveBin: bin,
             }),

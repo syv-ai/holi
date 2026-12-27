@@ -1,4 +1,4 @@
-import { dirname } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { isRunnable, resolveBin } from '../../../../main/plugin-api'
 import { buildAgentEnv } from '../claude/cli'
 import { hasCodexHistory } from '../native-history'
@@ -51,8 +51,25 @@ export const NOTIFY_SCRIPT = [
 ].join('; ')
 
 /** @public */
-export const notifyOverride = (): string =>
-  `notify=${JSON.stringify(['sh', '-c', NOTIFY_SCRIPT, 'holi-notify'])}`
+export function notifyOverride(env: NodeJS.ProcessEnv = process.env): string {
+  let shell = 'sh'
+  let script = NOTIFY_SCRIPT
+  if (process.platform === 'win32') {
+    const git = resolveBin('git.exe', env)
+    if (!git || !isAbsolute(git)) throw new Error('Codex notifications require Git for Windows.')
+    const dir = dirname(git)
+    const root = /\\(?:mingw32|mingw64|ucrt64|clang64|clangarm64|usr)\\bin$/i.test(dir)
+      ? dirname(dirname(dir))
+      : dirname(dir)
+    shell = join(root, 'bin', 'sh.exe')
+    if (!isRunnable(shell))
+      throw new Error(
+        'Git for Windows is missing bin/sh.exe. Reinstall Git to use Codex notifications.',
+      )
+    script = `PATH=/usr/bin:/mingw64/bin:$PATH; export PATH; ${NOTIFY_SCRIPT}`
+  }
+  return `notify=${JSON.stringify([shell, '-c', script, 'holi-notify'])}`
+}
 
 /** @public */
 export function readTurn(body: string): { name?: string; conversationId?: string } {
@@ -303,7 +320,7 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
         bin: path,
         args: [
           '-c',
-          notifyOverride(),
+          notifyOverride(env),
           '-c',
           NOTIFICATIONS_OVERRIDE,
           ...(opts.fence === undefined ? [] : fenceArgs(opts.fence.dir)),

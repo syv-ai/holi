@@ -1267,7 +1267,7 @@ async function main(): Promise<void> {
   installAppMenu(() => mainWindow)
 
   async function confirmQuit(): Promise<boolean> {
-    const questions = plugins.quitQuestions()
+    const questions = await plugins.quitQuestions()
     if (questions.length === 0) return true
     const options: Electron.MessageBoxOptions = {
       type: 'warning',
@@ -1289,6 +1289,7 @@ async function main(): Promise<void> {
     }
   }
   const quitCoordinator = createQuitCoordinator({
+    vaultStartup,
     confirm: confirmQuit,
     teardown,
     recover: async (error) => {
@@ -1365,7 +1366,6 @@ async function main(): Promise<void> {
           await drainShutdown({
             stopBackground: async () => {
               await mdxExecutionHost.close()
-              await vaultStartup
               await plugins.stopBackground()
             },
             stopPlugins: () => plugins.stopAll(),

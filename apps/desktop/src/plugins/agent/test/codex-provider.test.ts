@@ -91,10 +91,13 @@ describe('the Codex provider', () => {
     expect(missing.installed()).toBe(false)
   })
 
-  it('writes the hook as a TOML array of strings', () => {
-    const value = notifyOverride().slice('notify='.length)
-    expect(JSON.parse(value)).toEqual(['sh', '-c', NOTIFY_SCRIPT, 'holi-notify'])
-  })
+  it.skipIf(process.platform === 'win32')(
+    'writes the POSIX hook as a TOML array of strings',
+    () => {
+      const value = notifyOverride().slice('notify='.length)
+      expect(JSON.parse(value)).toEqual(['sh', '-c', NOTIFY_SCRIPT, 'holi-notify'])
+    },
+  )
 
   it('has a hook that parses as shell and does nothing outside a session', () => {
     execFileSync('sh', ['-n', '-c', NOTIFY_SCRIPT])
