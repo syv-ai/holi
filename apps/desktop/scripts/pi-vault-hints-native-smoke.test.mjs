@@ -803,11 +803,9 @@ test('accepts evidenced native remount replies but rejects arbitrary text and wr
   }
 })
 
-test('limits each serialized pre-navigation write to 65536 UTF-16 code units', () => {
-  const evidence = navigationEvidence()
-  const earlier = { id: 'previous-terminal', sessionId: 'previous-session', data: 'input' }
-  const paste = { ...earlier, data: '😀'.repeat(32768) }
-  const history = [earlier, paste]
+const earlierTerminal = 'pi-abcdef012345:codex-12345678-1234-4234-8234-123456789abc'
+
+const setAdmissionHistory = (evidence, history) => {
   evidence.writesAtAdmission = history
   for (const receipt of evidence.receipts) {
     for (const stage of receipt.stages) {
@@ -815,6 +813,27 @@ test('limits each serialized pre-navigation write to 65536 UTF-16 code units', (
       stage.actionBefore.writes = stage.actionAfter.writes = history
     }
   }
+}
+
+for (const scenario of ['navigation', 'cancellation']) {
+  test('checks historical terminal IDs at admission for ' + scenario, () => {
+    const evidence = scenario === 'navigation' ? navigationEvidence() : navigationCancellation()
+    const write = { id: earlierTerminal, data: 'input' }
+    setAdmissionHistory(evidence, [write])
+    const replay = () => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
+    replay()
+    for (const id of ['invalid', 'codex-12345678-1234-4234-8234-123456789abc', [earlierTerminal]]) {
+      write.id = id
+      assert.throws(replay, /Missing immutable pre-navigation input history/)
+    }
+  })
+}
+
+test('limits each serialized pre-navigation write to 65536 UTF-16 code units', () => {
+  const evidence = navigationEvidence()
+  const earlier = { id: earlierTerminal, sessionId: 'previous-session', data: 'input' }
+  const paste = { ...earlier, data: '😀'.repeat(32768) }
+  setAdmissionHistory(evidence, [earlier, paste])
   validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence)))
   paste.data += 'x'
   assert.throws(() => validateVaultNavigationReceipts(JSON.parse(JSON.stringify(evidence))))
@@ -824,7 +843,7 @@ test('preserves earlier acceptance inputs as an immutable prefix without classif
   const evidence = navigationEvidence()
   const history = [
     {
-      id: 'previous-terminal',
+      id: earlierTerminal,
       data: 'native acceptance input',
       sessionId: 'previous-session',
       remote: 'native-fixture/pi-links',

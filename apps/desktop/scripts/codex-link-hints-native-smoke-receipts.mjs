@@ -372,6 +372,11 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     evidence.cancelled === true || evidence.owners !== undefined
       ? evidence.owners
       : receipts[0]?.stages?.[0]?.owners
+  const validTerminal = (id) =>
+    typeof id === 'string' &&
+    (adapter
+      ? adapter.validTerminal(id)
+      : /^codex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
   const validBinding = (binding) =>
     Number.isSafeInteger(binding.epoch) &&
     binding.epoch > 0 &&
@@ -384,11 +389,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     return (
       owner?.remote === remotes[index] &&
       fixtureSessionId.test(owner.sessionId) &&
-      (adapter
-        ? adapter.validTerminal(owner.terminalId)
-        : /^codex-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-            owner.terminalId,
-          )) &&
+      validTerminal(owner.terminalId) &&
       owner.registered === true &&
       owner.ready === true &&
       Array.isArray(owner.physicalIds) &&
@@ -424,7 +425,7 @@ export function validateVaultNavigationReceipts(evidence, adapter) {
     !Array.isArray(admissionWrites) ||
     admissionWrites.some(
       (write) =>
-        !isNonemptyString(write?.id) ||
+        !validTerminal(write?.id) ||
         typeof write.data !== 'string' ||
         write.data.length > 65536 ||
         firstOwners.some(
