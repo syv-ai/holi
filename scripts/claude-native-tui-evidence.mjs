@@ -249,7 +249,15 @@ function validFixture(fixture) {
   const tui = cleanup.processes.find((process) => process.label === 'tui')
   const tuiPids = new Set(processPids(tui))
   if (cleanup.hooks.some((hook) => tuiPids.has(hook.pid))) return false
+  let binary
   for (const process of cleanup.processes) {
+    if (process.label === 'containment') continue
+    if (Object.hasOwn(process, 'command')) {
+      const { command } = process
+      if (!nonempty(command) || !command.startsWith('/') || command.includes('\0')) return false
+      binary ??= command
+      if (command !== binary) return false
+    }
     const listing = process.label.startsWith('listing-')
     const expected = listing ? ['agents', '--json', '--all'] : launchArgs[process.label]
     if (expected && Object.hasOwn(process, 'args') && !isDeepStrictEqual(process.args, expected))
