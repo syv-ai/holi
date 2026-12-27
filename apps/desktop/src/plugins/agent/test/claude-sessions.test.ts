@@ -630,9 +630,12 @@ describe('claude-cli', () => {
     const args = calls[0]!
     const options = args.slice(0, args.indexOf('--'))
     expect(options[options.indexOf('--permission-mode') + 1]).toBe('default')
-    expect(JSON.parse(options[options.indexOf('--settings') + 1]!)).toEqual({
-      permissions: { ask: RUN_ASK_RULES },
-    })
+    expect(options).toContain('--allowedTools=Edit(inbox/**)')
+    const settings = JSON.parse(options[options.indexOf('--settings') + 1]!)
+    expect(settings).toEqual({ permissions: { ask: RUN_ASK_RULES } })
+    expect(settings.permissions.ask).toEqual(
+      expect.arrayContaining(['Edit(AGENTS.md)', 'Edit(CLAUDE.md)', 'Edit(.claude/**)']),
+    )
   })
 
   it('starts a guarded run with the paths it asks about, in the mode it would have anyway', async () => {

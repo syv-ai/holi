@@ -310,6 +310,10 @@ outranks an allow in every scope, so getting a tool back means removing it from 
 `settings.json`; a skill comes back by setting it to `"on"`, which the merge leaves alone.
 
 **Permissions.** Each agent's native prompts are the permission UX, answered in its terminal.
+In a Holi or schedule, a write rule across folders names a literal file, as in
+`Edit(**/journal.md)`. For a pattern, name a folder: `Edit(Projects/task.*.md)`
+([ADR 0103](../adr/0103-literal-names.md)).
+
 A Claude Code run that Holi starts for a Holi, an automation or a community plugin starts in the
 permission mode that asks (`--permission-mode default`), whatever the vault's settings say, and
 with an ask rule for each path that steers agents (`RUN_ASK_RULES`): `AGENTS.md`,
