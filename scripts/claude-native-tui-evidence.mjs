@@ -92,11 +92,18 @@ function completeProcessCoverage(processes) {
   ])
   const listings = processes.length - required.size
   if (listings < checkpointStages.length || listings > 12) return false
-  for (let i = 1; i <= listings; i++) required.add('listing-' + i)
-  for (const process of processes) {
-    if (!required.delete(process?.label)) return false
+  const byLabel = new Map(Array.from(processes, (process) => [process?.label, process]))
+  for (const label of required) {
+    if (!byLabel.has(label)) return false
   }
-  return required.size === 0
+  let successes = 0
+  for (let i = 1; i <= listings; i++) {
+    const listing = byLabel.get('listing-' + i)
+    if (!listing) return false
+    if (listing.nativeExit?.code === 0) successes++
+    else if (i === listings) return false
+  }
+  return successes >= checkpointStages.length
 }
 
 const processPids = ({ supervisorPid, anchorPid, nativePid }) => [
