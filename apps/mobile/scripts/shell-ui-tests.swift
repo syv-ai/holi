@@ -1952,29 +1952,25 @@ final class HoliShellAcceptance: XCTestCase {
         if let change { app.launchEnvironment[change] = "1" }
         app.launch()
         XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
-        signIn()
-        addVault()
-        let repository = app.buttons["repository-fixture-vault"]
-        XCTAssertTrue(repository.waitForExistence(timeout: 30))
-        swipeUntilHittable(repository)
-        repository.tap()
-        let branch = app.buttons["branch-review/mobile"]
-        XCTAssertTrue(branch.waitForExistence(timeout: 30))
-        swipeUntilHittable(branch)
-        branch.tap()
-        swipeUntilHittable(app.buttons["acquisition-start"])
-        app.buttons["acquisition-start"].tap()
-        notesHome("fixture/vault", timeout: 60)
+        notesHome("fixture/vault")
         showSettings()
-        let sync = app.buttons["vault-sync-start"]
-        XCTAssertTrue(sync.waitForExistence(timeout: 30))
-        swipeUntilHittable(sync)
-        sync.tap()
+        if change != nil {
+            let sync = app.buttons["vault-sync-start"]
+            swipeUntilHittable(sync)
+            sync.tap()
+            let status = app.staticTexts["vault-sync-status"]
+            let held = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS[c] %@", "conflict"), object: status)
+            XCTAssertEqual(XCTWaiter.wait(for: [held], timeout: 60), .completed, status.label)
+        }
+        enterInspection()
+    }
+
+    private func enterInspection() {
         let conflict = app.buttons["vault-conflict-open"]
         XCTAssertTrue(conflict.waitForExistence(timeout: 60))
-        swipeUntilHittable(conflict)
+        swipeUntilHittable(conflict, swipingUp: false)
         conflict.tap()
-        XCTAssertTrue(app.staticTexts["merge-path-0"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["merge-path-0"].waitForExistence(timeout: 30))
     }
 
     private func inspectRetainedSides() {
@@ -1982,6 +1978,7 @@ final class HoliShellAcceptance: XCTestCase {
             ("merge-side-base", "Base text"),
             ("merge-side-ours", "Local text"),
             ("merge-side-theirs", "Incoming text"),
+            ("merge-side-result", "Local text"),
         ] {
             let side = app.buttons[identifier]
             XCTAssertTrue(side.waitForExistence(timeout: 20))
@@ -2020,19 +2017,21 @@ final class HoliShellAcceptance: XCTestCase {
         let source = app.textViews["merge-source"]
         XCTAssertTrue(source.waitForExistence(timeout: 20))
         XCTAssertTrue((source.value as? String)?.contains("Local text") == true)
-        source.tap()
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.9)).tap()
         typeNativeKeyboardText("123")
         let save = app.buttons["merge-save"]
         XCTAssertTrue(save.waitForExistence(timeout: 20))
         swipeUntilHittable(save)
         save.tap()
-        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
         XCTAssertTrue(source.waitForExistence(timeout: 20))
         XCTAssertTrue((source.value as? String)?.contains("Local text123") == true)
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons["vault-conflict-open"].waitForExistence(timeout: 30))
-        app.buttons["vault-conflict-open"].tap()
+        notesHome("fixture/vault")
+        showSettings()
+        enterInspection()
+        app.buttons["merge-edit"].tap()
         XCTAssertTrue(app.textViews["merge-source"].waitForExistence(timeout: 20))
         XCTAssertTrue((app.textViews["merge-source"].value as? String)?.contains("Local text123") == true)
         XCTAssertFalse(app.buttons["merge-acknowledge"].exists)
@@ -2056,19 +2055,19 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(complete.waitForExistence(timeout: 20))
         swipeUntilHittable(complete)
         complete.tap()
-        XCTAssertTrue(app.staticTexts["merge-outcome"].waitForExistence(timeout: 30))
-        capture("retained-merge-save-restart-overlap-and-completion")
+        XCTAssertTrue(app.staticTexts["merge-error"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.staticTexts["merge-outcome"].exists)
+        XCTAssertFalse(app.buttons["merge-complete"].exists)
+        capture("retained-merge-changed-result-refusal")
     }
 
     func testRetainedComplete() {
         openRetainedConflict()
-        let result = app.buttons["merge-edit"]
-        XCTAssertTrue(result.waitForExistence(timeout: 20))
-        swipeUntilHittable(result)
-        result.tap()
-        XCTAssertTrue(app.textViews["merge-source"].waitForExistence(timeout: 20))
-        let back = app.buttons["BackButton"]
-        if back.exists { back.tap() }
+        app.buttons["merge-side-result"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", "Changed result")).firstMatch.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["merge-complete"].exists)
+        overlayBack()
+        enterInspection()
         let review = app.buttons["merge-review"]
         XCTAssertTrue(review.waitForExistence(timeout: 20))
         swipeUntilHittable(review)

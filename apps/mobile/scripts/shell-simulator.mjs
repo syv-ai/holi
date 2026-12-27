@@ -36,9 +36,7 @@ export function selectShellPhases(phases, selectors) {
     )
       throw new Error('Invalid shell phase selector')
     const prefix = selector.endsWith('*') ? selector.slice(0, -1) : undefined
-    const matches = names.filter((name) =>
-      prefix ? name.startsWith(prefix) : name === selector,
-    )
+    const matches = names.filter((name) => (prefix ? name.startsWith(prefix) : name === selector))
     if (!matches.length) throw new Error(`Unknown shell phase selector: ${selector}`)
     for (const name of matches) {
       if (selected.has(name)) throw new Error(`Duplicate shell phase selection: ${name}`)
@@ -1320,53 +1318,6 @@ async function runShellSimulator() {
             },
           },
           {
-            name: 'phase-18a-abort',
-            tests: ['testRetainedAbort'],
-            before: async () => {
-              await prepareRetainedConflict('abort')
-            },
-            after: async () => {
-              const checkout = join(appData, 'vaults', 'fixture', 'vault')
-              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Local text')
-              assert.equal(await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'), 'Incoming text')
-              assert.equal(await readFile(join(checkout, 'retained-unrelated.txt'), 'utf8'), 'unrelated work')
-              await rm(join(checkout, 'retained-unrelated.txt'))
-              await receipt('retained-abort.json', { localBytes: 'Local text', incomingBytes: 'Incoming text', unrelatedWorkPreserved: true })
-            },
-          },
-          {
-            name: 'phase-18b-save',
-            tests: ['testRetainedSave'],
-            before: async () => {
-              await prepareRetainedConflict('save')
-              const checkout = join(appData, 'vaults', 'fixture', 'vault')
-              retainedExpectedParents = [
-                await fixture.git(checkout, 'rev-parse', 'HEAD'),
-                await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'),
-              ]
-            },
-            after: async () => {
-              const checkout = join(appData, 'vaults', 'fixture', 'vault')
-              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Local text123')
-              assert.equal(await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'), 'Incoming text')
-              await receipt('retained-save.json', { exactLocalBytes: 'Local text123', mergeRetained: true, remoteUnchanged: true })
-            },
-          },
-          {
-            name: 'phase-18c-complete',
-            tests: ['testRetainedComplete'],
-            before: async () => {
-              await fixture.online()
-            },
-            after: async () => {
-              const checkout = join(appData, 'vaults', 'fixture', 'vault')
-              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Changed result')
-              assert.equal(await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'), 'Incoming text')
-              assert.deepEqual((await fixture.git(checkout, 'show', '-s', '--format=%P', 'HEAD')).split(' '), retainedExpectedParents)
-              await receipt('retained-complete.json', { exactCommittedBytes: 'Changed result', orderedParentsVerified: true, refusalAfterChangedResult: true, remoteUnchanged: true })
-            },
-          },
-          {
             name: 'phase-17b-mobile-sync-reconnect-explicit',
             tests: ['testReconnectRequiresExplicitSyncAndPublishesSelectedNote'],
             before: async () => fixture.online(),
@@ -1392,6 +1343,89 @@ async function runShellSimulator() {
               })
             },
           },
+          {
+            name: 'phase-18a-abort',
+            tests: ['testRetainedAbort'],
+            before: async () => {
+              await prepareRetainedConflict('abort')
+            },
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Local text')
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'),
+                'Incoming text',
+              )
+              assert.equal(
+                await readFile(join(checkout, 'retained-unrelated.txt'), 'utf8'),
+                'unrelated work',
+              )
+              await rm(join(checkout, 'retained-unrelated.txt'))
+              await receipt('retained-abort.json', {
+                localBytes: 'Local text',
+                incomingBytes: 'Incoming text',
+                unrelatedWorkPreserved: true,
+              })
+            },
+          },
+          {
+            name: 'phase-18b-save',
+            tests: ['testRetainedSave'],
+            before: async () => {
+              await prepareRetainedConflict('save')
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              retainedExpectedParents = [
+                await fixture.git(checkout, 'rev-parse', 'HEAD'),
+                await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'),
+              ]
+            },
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Changed result')
+              assert.equal(
+                await fixture.git(checkout, 'rev-parse', 'HEAD'),
+                retainedExpectedParents[0],
+              )
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'),
+                'Incoming text',
+              )
+              await receipt('retained-save.json', {
+                refusedBytes: 'Changed result',
+                mergeRetained: true,
+                remoteUnchanged: true,
+              })
+            },
+          },
+          {
+            name: 'phase-18c-complete',
+            tests: ['testRetainedComplete'],
+            before: async () => {
+              await fixture.online()
+            },
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Changed result')
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'),
+                'Incoming text',
+              )
+              assert.deepEqual(
+                await fixture.gitBytes(checkout, 'show', 'HEAD:selected.md'),
+                Buffer.from('Changed result'),
+              )
+              assert.deepEqual(
+                (await fixture.git(checkout, 'show', '-s', '--format=%P', 'HEAD')).split(' '),
+                retainedExpectedParents,
+              )
+              await receipt('retained-complete.json', {
+                exactCommittedBytes: 'Changed result',
+                orderedParentsVerified: true,
+                refusalAfterChangedResult: true,
+                remoteUnchanged: true,
+              })
+            },
+          },
         ]
         const prepareRetainedConflict = async (label) => {
           const checkout = join(appData, 'vaults', 'fixture', 'vault')
@@ -1399,19 +1433,46 @@ async function runShellSimulator() {
           await fixture.git(checkout, 'checkout', '--', 'selected.md')
           await writeFile(join(checkout, 'selected.md'), baseBytes)
           await fixture.git(checkout, 'add', 'selected.md')
-          await fixture.git(checkout, 'commit', '-m', `retained ${label} base`)
+          await fixture.git(
+            checkout,
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=fixture@example.invalid',
+            'commit',
+            '-m',
+            `retained ${label} base`,
+          )
           const base = await fixture.git(checkout, 'rev-parse', 'HEAD')
-          await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', base)
+          await fixture.git(checkout, 'push', fixture.bare, '+HEAD:refs/heads/review/mobile')
           const peer = join(buildRoot, `retained-${label}-peer`)
           await fixture.git(buildRoot, 'clone', '--no-hardlinks', fixture.bare, peer)
           await fixture.git(peer, 'checkout', '-B', 'review/mobile', base)
           await writeFile(join(peer, 'selected.md'), 'Incoming text')
           await fixture.git(peer, 'add', 'selected.md')
-          await fixture.git(peer, 'commit', '-m', `retained ${label} incoming`)
+          await fixture.git(
+            peer,
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=fixture@example.invalid',
+            'commit',
+            '-m',
+            `retained ${label} incoming`,
+          )
           await fixture.git(peer, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
           await writeFile(join(checkout, 'selected.md'), 'Local text')
           await fixture.git(checkout, 'add', 'selected.md')
-          await fixture.git(checkout, 'commit', '-m', `retained ${label} local`)
+          await fixture.git(
+            checkout,
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=fixture@example.invalid',
+            'commit',
+            '-m',
+            `retained ${label} local`,
+          )
         }
         const selectedPhases = selectedPhaseNames.length
           ? selectShellPhases(phases, selectedPhaseNames)
@@ -1427,9 +1488,7 @@ async function runShellSimulator() {
             selectedNames.has('phase-4-native-acquisition-cancellation'),
             'Cancellation retry requires phase 4',
           )
-        if (
-          [...selectedNames].some((name) => name.startsWith('phase-18'))
-        )
+        if ([...selectedNames].some((name) => name.startsWith('phase-18')))
           assert.ok(
             selectedNames.has('phase-2-picker-acquisition'),
             'Retained merge phases require phase 2',
@@ -1466,8 +1525,7 @@ async function runShellSimulator() {
           const resultBundle = join(privateArtifacts, `${phase.name}.xcresult`)
           let phaseError
           const videoDir = join(privateArtifacts, `${phase.name}-video-captures`)
-          const recordVideo =
-            phase.name.startsWith('phase-17') || phase.name.startsWith('phase-18')
+          const recordVideo = phase.name.startsWith('phase-17') || phase.name.startsWith('phase-18')
           if (recordVideo) await mkdir(videoDir, { mode: 0o700 })
           const video = join(videoDir, `${phase.name}.mp4`)
           const stopVideo = recordVideo

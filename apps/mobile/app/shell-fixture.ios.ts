@@ -473,7 +473,6 @@ export function createFixtureMobileShell() {
   ])
   const fixtureDraftRegistry = new Map<string, ReturnType<typeof createNoteDrafts>>()
   let retainedInspectionCount = 0
-  let retainedAcknowledged = false
   const retainedChange = environment.objectForKey('HOLI_RETAINED_CHANGE') === '1'
   const retainedUnrelated = environment.objectForKey('HOLI_RETAINED_UNRELATED') === '1'
   const storageFor = (remote: string) => {
@@ -556,8 +555,11 @@ export function createFixtureMobileShell() {
         workingCopyStatus: () => workingCopyFor(selection).status(),
         inspectMerge: async () => {
           const inspection = await workingCopyFor(selection).inspectMerge()
-          if (retainedUnrelated && retainedInspectionCount++ === 0)
-            await storageFor(selection.remote).create('retained-unrelated.txt', utf8Encode('unrelated work'))
+          if (inspection && retainedUnrelated && retainedInspectionCount++ === 0)
+            await storageFor(selection.remote).create(
+              'retained-unrelated.txt',
+              utf8Encode('unrelated work'),
+            )
           return inspection
         },
         readMergeSide: (mergeId, path, side) =>
@@ -565,10 +567,13 @@ export function createFixtureMobileShell() {
         captureMergeResult: (mergeId) => workingCopyFor(selection).captureMergeResult(mergeId),
         acknowledgeMerge: async (mergeId, entries) => {
           const acknowledgment = await workingCopyFor(selection).acknowledgeMerge(mergeId, entries)
-          retainedAcknowledged = true
-          if (retainedChange && retainedAcknowledged) {
+          if (retainedChange) {
             const current = await storageFor(selection.remote).read('selected.md')
-            await storageFor(selection.remote).save('selected.md', utf8Encode('Changed result'), current.revision)
+            await storageFor(selection.remote).save(
+              'selected.md',
+              utf8Encode('Changed result'),
+              current.revision,
+            )
           }
           return acknowledgment
         },
