@@ -383,15 +383,20 @@ const interruptionMatrix = () => {
   for (const receipt of [second, third, last]) {
     for (const stage of [receipt.held, receipt.interrupted, receipt.recovery]) {
       stage.writes.unshift(...structuredClone(previous.writes))
-      stage.opened = [
-        ...previous.opened,
-        `https://example.invalid/${receipt.path}-${receipt.theme}`,
-      ]
+      stage.opened = [...previous.opened, 'https://example.invalid/fixture']
     }
     previous = receipt.recovery
   }
   return [last, first, third, second]
 }
+
+test('rejects a non-fixture URL repeated throughout Pi interruption history', () => {
+  const receipts = interruptionMatrix()
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery])
+      if (stage.opened.length) stage.opened[0] = 'https://example.invalid/fixture?other'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
 
 test('bounds historical Pi interruption writes in UTF-16 code units', () => {
   const receipts = interruptionMatrix()
