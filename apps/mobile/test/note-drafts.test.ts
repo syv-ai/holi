@@ -41,6 +41,31 @@ afterEach(async () => {
 })
 
 describe('mobile note drafts', () => {
+  it('refuses approval if storage changed outside the editor', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    const before = draft.getState()
+    const file = await f.storage.read('note.md')
+    await f.storage.save('note.md', utf8Encode('external'), file.revision)
+    expect(
+      await draft.approveIfCurrent?.(before.currentLFBody, before.savedSource, 'obsolete'),
+    ).toBe(false)
+    expect(draft.getState().currentLFBody).toBe(before.currentLFBody)
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('external')
+  })
+  it('revalidates storage before an approved replacement and saves it durably', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    const captured = draft.getState()
+    expect(
+      await draft.approveIfCurrent?.(captured.currentLFBody, captured.savedSource, 'approved'),
+    ).toBe(true)
+    expect(
+      await draft.approveIfCurrent?.(captured.currentLFBody, captured.savedSource, 'stale'),
+    ).toBe(false)
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toContain('approved')
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).not.toContain('stale')
+  })
   it('publishes the retained draft before committing and reports typing during the commit', async () => {
     const f = await fixture()
     let release!: () => void
@@ -206,6 +231,26 @@ describe('mobile note drafts', () => {
     expect((await f.create().open('note.md')).getState().recoveredLFBodies).toEqual([
       'retained local draft',
     ])
+  })
+
+  it('does not leave an exact recovered body pending after save and restart', async () => {
+    const f = await fixture()
+    const first = await f.create().open('note.md')
+    first.change('recovered body')
+    const original = await f.storage.read('note.md')
+    await f.storage.save('note.md', utf8Encode('external'), original.revision)
+    await expect(first.flush()).rejects.toThrow()
+    await first.reloadSaved!()
+    const recovered = await f.create().open('note.md')
+    recovered.change('recovered body')
+    await recovered.flush()
+    const restarted = f.create()
+    expect(restarted.hasPendingDrafts()).toBe(false)
+    expect((await restarted.open('note.md')).getState()).toMatchObject({
+      currentLFBody: 'recovered body',
+      recoveredLFBodies: ['recovered body'],
+      dirty: false,
+    })
   })
 
   it('does not lose the old draft if recording its recovery fails', async () => {
@@ -1284,6 +1329,7 @@ it('serializes read-only retained merge inspection with note draft publication',
     author: { name: 'Ada', email: 'ada@example.com' },
   })
   await entered
+  inspected = false
   const queuedInspection = drafts.inspectMerge()
   await Promise.resolve()
   expect(inspected).toBe(false)
@@ -1346,6 +1392,133 @@ async function resolutionFixture(source = '# Note\noriginal\n', incoming = utf8E
     read: async () => utf8Decode((await f.storage.read('note.md')).bytes),
   }
 }
+
+it.each([
+  { source: '', mode: 0o100644, expected: { kind: 'text', text: '' } },
+  { source: 'script', mode: 0o100755, expected: { kind: 'text', text: 'script' } },
+  { source: 'a\0b', mode: 0o100644, expected: { kind: 'binary' } },
+  { source: '', mode: null, expected: { kind: 'missing' } },
+] as const)(
+  'reads a $expected.kind result with mode $mode independently of missing stages',
+  async ({ source, mode, expected }) => {
+    const f = await resolutionFixture(source)
+    const conflict = f.inspection.conflicts[0]!
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      inspectMerge: async () => ({
+        ...f.inspection,
+        conflicts: [mode === null ? { ...conflict, ours: null } : { ...conflict, base: null }],
+      }),
+      captureMergeResult: async () =>
+        Object.fromEntries(mode === null ? [] : [['note.md', { oid: conflict.ours.oid, mode }]]),
+    })
+    coordinators.push(drafts)
+    expect(await drafts.readMergeResult(mergeId, 'note.md')).toEqual(expected)
+  },
+)
+
+it('revokes a mounted body editor when full-source resolution takes ownership', async () => {
+  const f = await resolutionFixture()
+  const drafts = f.create()
+  const body = await drafts.open('note.md')
+  let editable = true
+  const unsubscribe = body.subscribe((state) => {
+    editable = state.editable
+  })
+  await drafts.openResolution(mergeId, 'note.md')
+  expect(editable).toBe(false)
+  unsubscribe()
+})
+
+it.each(['binary', 'add/add'] as const)(
+  'preflights every conflict before preparing a supported sibling when another is %s',
+  async (unsupported) => {
+    const f = await resolutionFixture()
+    const otherPath = unsupported === 'binary' ? 'binary.md' : 'added.md'
+    const stage = (oid: string) => ({
+      path: otherPath,
+      oid: oid.repeat(40),
+      mode: 0o100644 as const,
+    })
+    const second = {
+      base: unsupported === 'add/add' ? null : stage('1'),
+      ours: stage('2'),
+      theirs: stage('3'),
+    }
+    const inspection = {
+      ...f.inspection,
+      conflicts: [...f.inspection.conflicts, second],
+      oursEntries: { ...f.inspection.oursEntries, [otherPath]: second.ours },
+      theirsEntries: { ...f.inspection.theirsEntries, [otherPath]: second.theirs },
+    }
+    await f.storage.create(otherPath, utf8Encode('other'))
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      inspectMerge: async () => inspection,
+      readMergeSide: async (_id, path, side) => {
+        const stage = (path === otherPath ? second : inspection.conflicts[0]!)[side]
+        if (!stage) return { present: false, bytes: null, mode: null, oid: null }
+        return {
+          present: true,
+          ...stage,
+          bytes:
+            path === otherPath
+              ? side === 'theirs' && unsupported === 'binary'
+                ? Uint8Array.of(0)
+                : utf8Encode('other')
+              : utf8Encode('# Note\noriginal\n'),
+        }
+      },
+    })
+    coordinators.push(drafts)
+    await expect(drafts.openResolution(mergeId, 'note.md')).rejects.toThrow(otherPath)
+    await expect(drafts.prepareResolution(mergeId)).rejects.toThrow(otherPath)
+    expect(await f.read()).toBe('# Note\noriginal\n')
+  },
+)
+
+it('prepares every supported conflict in one review', async () => {
+  const f = await resolutionFixture()
+  const first = f.inspection.conflicts[0]!
+  const secondPath = 'second.md'
+  await f.storage.create(secondPath, utf8Encode('second original'))
+  const second = {
+    base: { path: secondPath, oid: '1'.repeat(40), mode: 0o100644 as const },
+    ours: { path: secondPath, oid: '2'.repeat(40), mode: 0o100644 as const },
+    theirs: { path: secondPath, oid: '3'.repeat(40), mode: 0o100644 as const },
+  }
+  f.inspection.conflicts.push(second)
+  const readMergeSide = async (_id: string, path: string, side: 'base' | 'ours' | 'theirs') => {
+    const conflict = path === 'note.md' ? first : second
+    return {
+      present: true,
+      ...conflict[side],
+      bytes: utf8Encode(
+        side === 'ours' ? (path === 'note.md' ? '# Note\noriginal\n' : 'second original') : 'side',
+      ),
+    }
+  }
+  const drafts = createNoteDrafts({
+    remote: 'holi/notes',
+    branch: 'main',
+    storage: f.storage,
+    settings: f.settings,
+    inspectMerge: async () => f.inspection,
+    readMergeSide,
+    captureMergeResult: async () => ({}),
+  })
+  coordinators.push(drafts)
+  await expect(drafts.prepareResolution(mergeId)).resolves.toMatchObject({
+    mergeId,
+    prepared: expect.arrayContaining(['note.md', 'second.md']),
+  })
+})
 
 it('prepares cold full source with mixed endings, BOM and frontmatter intact', async () => {
   const source = '\uFEFF---\ntitle: Note\n---\n\nbody\r\n'

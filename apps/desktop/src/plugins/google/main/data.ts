@@ -465,7 +465,13 @@ export function createGoogleData({
           if (threadId !== undefined) return await sendInThread(api(), threadId, mail)
           return await sendMessage(api(), mail)
         },
-        () => draftDelta(threadId, false),
+        () => {
+          try {
+            draftDelta(threadId, false)
+          } catch {
+            return
+          }
+        },
       )
     },
 

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { getEventListeners } from 'node:events'
 import { createServer } from 'node:http'
 import { access, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
@@ -6,19 +7,59 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createBridgeServer } from '../../../main/bridge/server'
-import { createClaudeTuiContext, observeClaudeIdentity } from './fixtures/claude-tui-context'
+import {
+  createClaudeTuiContext,
+  admitClaudeIdentity,
+  observeClaudeIdentity,
+  processIdentity,
+  snapshotWorkers,
+} from './fixtures/claude-tui-context'
 
 const startModelServer = createRequire(import.meta.url)(
   '../../../../../../scripts/claude-native-model.mjs',
 ).startModelServer as (options?: Record<string, unknown>) => Promise<{
   port: number
   server: ReturnType<typeof createServer>
-  requests: Array<{ url: string; body?: unknown }>
+  requestCount: number
+  requests: Array<{ method: string; url: string; body?: unknown; status?: number }>
 }>
 const id = '123e4567-e89b-42d3-a456-426614174000'
 
 describe('Claude context admission and cleanup', () => {
   const nativeOnly = it.skipIf(process.platform !== 'darwin')
+
+  nativeOnly(
+    'keeps the worker start and command separate under a Danish locale',
+    ({ onTestFinished }) => {
+      const locale = process.env.LC_ALL
+      onTestFinished(() => {
+        if (locale === undefined) delete process.env.LC_ALL
+        else process.env.LC_ALL = locale
+      })
+      process.env.LC_ALL = 'da_DK.UTF-8'
+      const field = (name: string) =>
+        execFileSync('/bin/ps', ['-ww', '-p', String(process.pid), '-o', name], {
+          encoding: 'utf8',
+          env: { ...process.env, LC_ALL: 'C' },
+        }).trim()
+      expect(processIdentity(process.pid)).toEqual({
+        pid: process.pid,
+        started: field('lstart='),
+        command: field('command='),
+      })
+      expect(process.env.LC_ALL).toBe('da_DK.UTF-8')
+    },
+  )
+
+  nativeOnly('retains the old worker but marks only the current generation present', () => {
+    const current = processIdentity(process.pid)
+    if (!current) throw new Error('Missing test process')
+    const previous = { ...current, started: 'Sun Dec  1 11:10:33 2024' }
+    expect(snapshotWorkers([previous, current])).toEqual([
+      { ...previous, present: false },
+      { ...current, present: true },
+    ])
+  })
 
   nativeOnly('cleans the real model server when native allocation refuses', async () => {
     const root = await mkdtemp(join(tmpdir(), 'claude-context-test-'))
@@ -113,7 +154,12 @@ describe('Claude context admission and cleanup', () => {
             await new Promise<void>((resolve) => {
               release = resolve
             })
-            return { port: (server.address() as { port: number }).port, server, requests: [] }
+            return {
+              port: (server.address() as { port: number }).port,
+              server,
+              requestCount: 0,
+              requests: [],
+            }
           },
           async startOwnedPty() {
             nativeBirths++
@@ -135,8 +181,44 @@ describe('Claude context admission and cleanup', () => {
     }
   })
 
-  for (const scenario of ['consented', 'cancelled', 'wrong-key', 'unexpected-request'] as const) {
+  const outcomes = {
+    consented: 'daemon allocation refused',
+    cancelled: 'setup cancelled',
+    'wrong-key': 'API-key selector',
+    'unexpected-request': 'Unexpected request before native trust selection',
+    'shutdown-request': 'Unexpected request during native setup consent',
+    'shutdown-unlogged': expect.objectContaining({
+      errors: [
+        new Error('Unexpected request during native setup consent'),
+        expect.any(AggregateError),
+      ],
+    }),
+    'unlogged-request': expect.objectContaining({
+      errors: [
+        new Error('Unexpected request before native trust selection'),
+        expect.any(AggregateError),
+      ],
+    }),
+    containment: 'Loopback-only containment was not physically established',
+    version: 'Native Claude version observation failed',
+    'version-conflict': 'Native Claude version observation failed',
+    'consent-not-started': 'Native setup consent PTY failed',
+    'setup-consent': 'Native setup consent PTY failed',
+  }
+  for (const [scenario, outcome] of Object.entries(outcomes)) {
     nativeOnly(`owns setup consent and cleans up after ${scenario}`, async () => {
+      const stage =
+        scenario === 'version-conflict'
+          ? 'version'
+          : scenario === 'consent-not-started'
+            ? 'setup-consent'
+            : scenario
+      const fault =
+        scenario === 'version-conflict'
+          ? { nativeExit: { code: 0, signal: 'SIGTERM' } }
+          : scenario === 'consent-not-started'
+            ? { started: false }
+            : { failure: '' }
       const root = await mkdtemp(join(tmpdir(), 'claude-context-consent-'))
       const bridge = createBridgeServer()
       await bridge.start()
@@ -212,10 +294,21 @@ describe('Claude context admission and cleanup', () => {
                 }
                 const probe = args.includes('-e')
                 const version = args.includes('--version')
+                const kind = probe ? 'containment' : version ? 'version' : 'setup-consent'
                 if (probe || (!version && scenario === 'unexpected-request')) {
                   await fetch('http://127.0.0.1:' + model!.port + '/probe')
                   await fetch('http://127.0.0.1:' + model!.port + '/probe')
                 }
+                const oversizedRequest = async () => {
+                  const response = await fetch('http://127.0.0.1:' + model!.port + '/v1/messages', {
+                    method: 'POST',
+                    body: 'x'.repeat(2_000_001),
+                  })
+                  await response.text()
+                  expect(response.status).toBe(500)
+                }
+                if (kind === 'setup-consent' && scenario === 'unlogged-request')
+                  await oversizedRequest()
                 const handle = {
                   closed: false,
                   output: Buffer.from(
@@ -246,8 +339,13 @@ describe('Claude context admission and cleanup', () => {
                   },
                   async close() {
                     await access(owner!.directory!)
+                    if (!this.closed && kind === 'setup-consent') {
+                      if (scenario === 'shutdown-request')
+                        await fetch('http://127.0.0.1:' + model!.port + '/probe')
+                      if (scenario === 'shutdown-unlogged') await oversizedRequest()
+                    }
                     this.closed = true
-                    return { drained: true }
+                    return { drained: true, ...(kind === stage && fault) }
                   },
                 }
                 handles.push(handle)
@@ -255,22 +353,42 @@ describe('Claude context admission and cleanup', () => {
               },
             },
           }),
-        ).rejects.toThrow(
-          scenario === 'consented'
-            ? 'daemon allocation refused'
-            : scenario === 'cancelled'
-              ? 'setup cancelled'
-              : scenario === 'unexpected-request'
-                ? 'Unexpected request before native trust selection'
-                : 'API-key selector',
-        )
+        ).rejects.toThrow(outcome)
+        const stages = ['containment', 'version', 'setup-consent']
+        if (stages.includes(stage)) {
+          expect(owner!.diagnostics).toMatchObject({
+            native: stages.slice(0, stages.indexOf(stage) + 1).map((kind) => ({
+              kind,
+              receipt: { drained: true, ...(kind === stage && fault) },
+            })),
+          })
+        }
         expect(handles.every((handle) => handle.closed)).toBe(true)
         expect(model!.server.listening).toBe(false)
         expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
+        if (scenario.startsWith('shutdown-')) {
+          expect(owner!.diagnostics).toMatchObject({ setupConsent: { apiKeyApproved: true } })
+        }
+        if (scenario === 'shutdown-request') {
+          expect(model!.requestCount).toBe(3)
+          expect(model!.requests).toHaveLength(3)
+        }
+        if (scenario === 'unlogged-request' || scenario === 'shutdown-unlogged') {
+          if (scenario === 'unlogged-request') expect(deliveries).toEqual([])
+          expect(model!.requestCount).toBe(3)
+          expect(model!.requests).toHaveLength(2)
+          expect(owner!.nativeDrained).toBe(false)
+          expect(owner!.removed).toBe(false)
+          return
+        }
         expect(owner!.nativeDrained).toBe(true)
         expect(owner!.removed).toBe(!retain)
         expect(deliveries.filter((text) => text === '\r')).toHaveLength(
-          scenario === 'consented' ? 2 : scenario === 'wrong-key' ? 1 : 0,
+          scenario === 'consented' || stage === 'setup-consent' || scenario === 'shutdown-request'
+            ? 2
+            : scenario === 'wrong-key'
+              ? 1
+              : 0,
         )
         if (scenario === 'consented') {
           expect(owner!.diagnostics).toMatchObject({
@@ -307,8 +425,14 @@ describe('Claude context admission and cleanup', () => {
     'bad-descendant-denial',
     'child-exit-failure',
     'probe-exit-failure',
+    'probe-signalled',
+    'probe-close-conflict',
+    'probe-not-started',
+    'malformed-drainage',
     'missing-model-observations',
     'one-model-observation',
+    'post-probe',
+    'extra-request',
     'undrained-probe',
   ] as const) {
     nativeOnly(
@@ -367,8 +491,14 @@ describe('Claude context admission and cleanup', () => {
                       ? 1
                       : 2
                 for (let index = 0; index < observations; index++) {
-                  const response = await fetch('http://127.0.0.1:' + model!.port + '/probe')
+                  const response = await fetch('http://127.0.0.1:' + model!.port + '/probe', {
+                    method: fault === 'post-probe' && index === 1 ? 'POST' : 'GET',
+                  })
                   expect(response.status).toBe(404)
+                  await response.text()
+                }
+                if (fault === 'extra-request') {
+                  const response = await fetch('http://127.0.0.1:' + model!.port + '/other')
                   await response.text()
                 }
                 return {
@@ -377,17 +507,29 @@ describe('Claude context admission and cleanup', () => {
                     throw new Error('Containment probe accepts no input')
                   },
                   async waitForExit() {
-                    return { code: fault === 'probe-exit-failure' ? 2 : 0, signal: null }
+                    return {
+                      code: fault === 'probe-exit-failure' ? 2 : 0,
+                      signal: fault === 'probe-signalled' ? 'SIGTERM' : null,
+                    }
                   },
                   async close() {
                     closed = true
-                    return { drained: fault !== 'undrained-probe' }
+                    return {
+                      drained:
+                        fault === 'malformed-drainage'
+                          ? ('yes' as unknown as boolean)
+                          : fault !== 'undrained-probe',
+                      ...(fault === 'probe-close-conflict' && {
+                        nativeExit: { code: 2, signal: null },
+                      }),
+                      ...(fault === 'probe-not-started' && { started: false }),
+                    }
                   },
                 }
               },
             },
           })
-          if (fault === 'undrained-probe') {
+          if (fault === 'undrained-probe' || fault === 'malformed-drainage') {
             const error = await admission.catch((error: unknown) => error)
             expect(error).toBeInstanceOf(AggregateError)
             expect((error as AggregateError).errors[0]).toMatchObject({
@@ -478,6 +620,31 @@ describe('Claude context admission and cleanup', () => {
 })
 
 describe('Claude native identity observations', () => {
+  it('records only the generation admitted by the hook process lookup', () => {
+    const admitted = {
+      event: 'SessionStart' as const,
+      sessionId: id,
+      cwd: '/vault',
+      observedAt: Date.now(),
+      pid: 4321,
+    }
+    const identities: (typeof admitted)[] = []
+    const workers: Array<{ pid: number; started: string; command: string }> = []
+    const generations = [
+      { pid: 4321, started: 'first', command: 'claude-hook' },
+      { pid: 4321, started: 'replacement', command: 'other-process' },
+    ]
+    const lookup = () => generations.shift() ?? null
+
+    expect(admitClaudeIdentity(admitted, identities, workers, lookup)).toBe(true)
+    expect(workers).toEqual([{ pid: 4321, started: 'first', command: 'claude-hook' }])
+    expect(identities).toEqual([admitted])
+    expect(admitClaudeIdentity(admitted, identities, workers, lookup)).toBe(true)
+    expect(admitClaudeIdentity(admitted, identities, workers, lookup)).toBe(false)
+    expect(identities).toEqual([admitted, admitted])
+    expect(workers.map((worker) => worker.started)).toEqual(['first', 'replacement'])
+  })
+
   it('accepts a recent native hook identity for its exact working directory', () => {
     const now = Date.now()
     expect(
@@ -486,6 +653,13 @@ describe('Claude native identity observations', () => {
         '/vault',
       )?.sessionId,
     ).toBe(id)
+  })
+
+  it.each(['SessionStart', 'UserPromptSubmit'])('rejects non-string %s session IDs', (event) => {
+    for (const sessionId of [[id], { toString: null }]) {
+      const payload = JSON.stringify({ event, sessionId, cwd: '/vault', observedAt: Date.now() })
+      expect(observeClaudeIdentity(JSON.parse(payload), '/vault')).toBeNull()
+    }
   })
 
   it('refuses stale or cross-directory identity instead of attributing it', () => {

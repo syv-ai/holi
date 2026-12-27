@@ -14,6 +14,7 @@ import { startOwnedPty } from './pi-native-tui-process.mjs'
 import { createNativeSessionOwnership } from './claude-native-session-ownership.mjs'
 import {
   captureNativeTuiEvidence,
+  newestUser,
   validateNativeTuiEvidenceSequence,
 } from './claude-native-tui-evidence.mjs'
 
@@ -552,24 +553,6 @@ console.log(JSON.stringify({local,denied}));`,
       if (requireEditor && !editor(lines, expected))
         throw new Error('Native editor changed before ' + action)
       await sendInput(action, [...Buffer.from(text)], text)
-    }
-    const newestUser = (request) => {
-      const message = request?.body?.messages?.findLast((entry) => entry.role === 'user')
-      if (message?.role !== 'user') return null
-      if (typeof message.content === 'string') return message.content
-      if (
-        Array.isArray(message.content) &&
-        message.content.every((part) => part.type === 'text' && typeof part.text === 'string')
-      )
-        return message.content
-          .filter(
-            (part) =>
-              !/^<system-reminder>[\s\S]*<\/system-reminder>\s*$/.test(part.text) &&
-              !/^\[Request interrupted by user\]\n?$/.test(part.text),
-          )
-          .map((part) => part.text)
-          .join('')
-      return null
     }
     const messageRequests = () => model.requests.filter((request) => request.body?.messages)
     await wait('editor', (lines) => editor(lines, ''))

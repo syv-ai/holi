@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { gzipSync } from 'node:zlib'
 import { request } from 'node:http'
 import test from 'node:test'
+import { hasProductionClaudeTurnReceipt } from './production-claude-turn-receipt.mjs'
 import { prepareProductionModelTransport } from './production-model-transport.mjs'
 
 const fixture = () => ({
@@ -384,9 +385,12 @@ test('completion interfaces cannot be combined, including Claude and a job fixtu
   )
 })
 
-test('rejects missing completion turns even when the sequence has the required length', async () => {
+test('rejects malformed hold flags and missing turns in otherwise valid completion sequences', async () => {
   const turn = { prompt: 'prompt', reply: 'answer' }
   for (const completion of [
+    { provider: 'claude', hold: 'true', turns: [turn] },
+    { provider: 'codex', hold: null, turns: [turn, turn] },
+    { provider: 'pi', hold: 0, turns: [turn, turn] },
     { provider: 'claude', turns: new Array(1) },
     { provider: 'pi', hold: true, turns: new Array(1) },
     { provider: 'codex', turns: new Array(1).concat(turn) },
@@ -409,7 +413,7 @@ test('invalid opt-in fixture fails before binding', async () => {
   )
 })
 
-function sendResume(port, { path = '/v1/responses', method = 'POST', body = {} } = {}) {
+function sendResume(port, { path = '/v1/responses', method = 'POST', body = {}, headers } = {}) {
   const text = JSON.stringify(body)
   return new Promise((resolve, reject) => {
     const req = request(
@@ -418,7 +422,7 @@ function sendResume(port, { path = '/v1/responses', method = 'POST', body = {} }
         port,
         path,
         method,
-        headers: { 'content-length': Buffer.byteLength(text) },
+        headers: { 'content-length': Buffer.byteLength(text), ...headers },
       },
       (res) => {
         let data = ''
@@ -569,6 +573,257 @@ test('deny remains default and completion is scoped to two validated Codex turns
     assert(transport.requests.some((entry) => entry.generation === 'refused'))
   } finally {
     await denied.close()
+    await transport.close()
+  }
+})
+
+test('Claude turn receipts preserve empty and sampled system context', async () => {
+  const blocks = Array.from({ length: 65 }, () => ({ type: 'text', text: 'private context' }))
+  blocks.at(-1).text = ''
+  for (const system of [undefined, '', 'context', [], blocks.slice(0, 1), blocks]) {
+    const transport = await prepareProductionModelTransport({
+      port: 0,
+      completion: { provider: 'claude', turns: [{ prompt: 'prompt', reply: 'answer' }] },
+    })
+    try {
+      const response = await sendResume(transport.port, {
+        path: '/v1/messages',
+        body: {
+          model: 'x',
+          max_tokens: 1,
+          stream: true,
+          messages: [{ role: 'user', content: 'prompt' }],
+          system,
+        },
+      })
+      assert.equal(response.status, 200)
+      const receipt = { ...transport, cancelled: false }
+      assert.equal(hasProductionClaudeTurnReceipt(receipt), true)
+      const undersized = structuredClone(receipt.requests)
+      undersized[0].bytes--
+      assert.equal(hasProductionClaudeTurnReceipt({ ...receipt, requests: undersized }), false)
+      assert.doesNotMatch(JSON.stringify(receipt.requests), /private context/)
+      if (system !== blocks) continue
+      const { systemBlocks } = receipt.requests[0].claudeRequestShape
+      for (const change of [
+        { systemLength: 0 },
+        { systemBlockCount: -1 },
+        { systemBlockCount: 8192 },
+        { systemBlocks: systemBlocks.slice(1) },
+        { systemBlocks: [{ type: 'other', textLength: 0 }, ...systemBlocks.slice(1)] },
+        { systemBlocks: [{ type: 'text', textLength: -1 }, ...systemBlocks.slice(1)] },
+        {
+          systemBlocks: [
+            { type: 'text', textLength: receipt.requests[0].bytes },
+            ...systemBlocks.slice(1),
+          ],
+        },
+      ]) {
+        const requests = structuredClone(receipt.requests)
+        Object.assign(requests[0].claudeRequestShape, change)
+        assert.equal(hasProductionClaudeTurnReceipt({ ...receipt, requests }), false)
+      }
+    } finally {
+      await transport.close()
+    }
+  }
+})
+
+for (const cancelled of [false, true]) {
+  test(`Claude turn receipt requires one fully received ${cancelled ? 'cancelled' : 'completed'} generation`, async () => {
+    const transport = await prepareProductionModelTransport({
+      port: 0,
+      completion: {
+        provider: 'claude',
+        hold: cancelled,
+        turns: [{ prompt: 'prompt', reply: 'answer' }],
+      },
+    })
+    try {
+      const body = {
+        model: 'x',
+        max_tokens: 1,
+        stream: true,
+        messages: [{ role: 'user', content: 'prompt' }],
+        system: '',
+      }
+      body.system = 'x'.repeat(65536 - Buffer.byteLength(JSON.stringify(body)))
+      const path = cancelled ? '/v1/messages?beta=true' : '/v1/messages'
+      const response = sendResume(transport.port, { path, body })
+      if (cancelled) {
+        const rejected = assert.rejects(response)
+        const deadline = Date.now() + 5000
+        while (!transport.pendingCompletionCount && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        await transport.close()
+        await rejected
+      } else assert.equal((await response).status, 200)
+    } finally {
+      await transport.close()
+    }
+    const { requests, completedCount, pendingCompletionCount, validationOutcome } = transport
+    const receipt = {
+      requests,
+      completedCount,
+      pendingCompletionCount,
+      validationOutcome,
+      cancelled,
+    }
+    assert.equal(requests[0].bytes, 65536)
+    assert(hasProductionClaudeTurnReceipt(receipt))
+    const { claudeRequestShape } = requests[0]
+    const [user] = claudeRequestShape.userContent
+    for (const change of [
+      { systemType: 'null' },
+      { systemType: undefined },
+      { systemLength: -1 },
+      { systemLength: 65537 },
+      { systemLength: 65535 },
+      { systemBlockCount: 0 },
+      { systemBlocks: [] },
+      { stream: false },
+      { stream: 'true' },
+      { stream: undefined },
+      { modelType: 'null' },
+      { modelType: undefined },
+      { maxTokensType: 'string' },
+      { maxTokensType: undefined },
+      { messageCount: 2 },
+      { roles: ['assistant'] },
+      { roles: ['user', 'assistant'] },
+      { expectedPromptUserIndex: null },
+      { expectedPromptUserIndex: 1 },
+      { userContent: undefined },
+      { userContent: [] },
+      { userContent: [user, user] },
+      { userContent: [null] },
+      { userContent: [{ ...user, exactExpectedPrompt: false }] },
+      { userContent: [{ ...user, containsExpectedPrompt: false }] },
+      { userContent: [{ ...user, exactExpectedPrompt: 1 }] },
+      { userContent: [{ ...user, containsExpectedPrompt: undefined }] },
+      { userContent: [{ ...user, textLength: 0 }] },
+      { userContent: [{ ...user, textLength: 4097 }] },
+      { userContent: [{ ...user, textLength: 1.5 }] },
+      { userContent: [{ ...user, contentType: 'object' }] },
+      { userContent: [{ ...user, contentType: 'string', blockCount: 1 }] },
+      { userContent: [{ ...user, contentType: 'array', blockCount: 0, blocks: [] }] },
+      { userContent: [{ ...user, contentType: 'array', blockCount: 1, blocks: [] }] },
+    ]) {
+      const request = { ...requests[0], claudeRequestShape: { ...claudeRequestShape, ...change } }
+      assert.equal(
+        hasProductionClaudeTurnReceipt({ ...receipt, requests: [request] }),
+        false,
+        JSON.stringify(change),
+      )
+    }
+    for (const key of Object.keys(claudeRequestShape.predicates)) {
+      for (const value of key === 'betaRouteAlias' ? [undefined, 'false'] : [undefined, false, 1]) {
+        const predicates = { ...claudeRequestShape.predicates, [key]: value }
+        const request = {
+          ...requests[0],
+          claudeRequestShape: { ...claudeRequestShape, predicates },
+        }
+        assert.equal(
+          hasProductionClaudeTurnReceipt({ ...receipt, requests: [request] }),
+          false,
+          key,
+        )
+      }
+    }
+    for (const change of [
+      { requests: [] },
+      { requests: [...requests, ...requests] },
+      { pendingCompletionCount: 1 },
+      { completedCount: 1 - completedCount },
+      { validationOutcome: undefined },
+      { validationOutcome: 'pending' },
+      { cancelled: !cancelled },
+      { cancelled: undefined },
+      { cancelled: null },
+      { cancelled: Number(cancelled) },
+      { cancelled: 'false' },
+    ])
+      assert(!hasProductionClaudeTurnReceipt({ ...receipt, ...change }))
+    for (const change of [
+      { method: 'GET' },
+      { path: '/v1/responses' },
+      { admitted: 1 },
+      { claudeRequestShape: undefined },
+      { claudeRequestShape: {} },
+      { bytes: undefined },
+      { bytes: 0 },
+      { bytes: -1 },
+      { bytes: 1.5 },
+      { bytes: '97' },
+      { bytes: 65535 },
+      { bytes: 65537 },
+      { completion: 'incomplete' },
+      { generation: 'pending' },
+    ])
+      assert(
+        !hasProductionClaudeTurnReceipt({ ...receipt, requests: [{ ...requests[0], ...change }] }),
+      )
+  })
+}
+
+test('Claude receipts preserve split text and the capped text-block sample', async () => {
+  const prompt = 'p'.repeat(65)
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: { provider: 'claude', turns: [{ prompt, reply: 'answer' }] },
+  })
+  try {
+    const response = await sendResume(transport.port, {
+      path: '/v1/messages?beta=true',
+      body: {
+        model: 'x',
+        max_tokens: 1,
+        stream: true,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: '' },
+              { type: 'text', text: 'p'.repeat(64) },
+              ...Array.from({ length: 63 }, () => ({ type: 'text', text: '' })),
+              { type: 'text', text: 'p' },
+            ],
+          },
+        ],
+      },
+    })
+    assert.equal(response.status, 200)
+    const receipt = {
+      requests: transport.requests,
+      completedCount: transport.completedCount,
+      pendingCompletionCount: transport.pendingCompletionCount,
+      validationOutcome: transport.validationOutcome,
+      cancelled: false,
+    }
+    assert.equal(hasProductionClaudeTurnReceipt(receipt), true)
+    const undersized = structuredClone(receipt.requests)
+    undersized[0].bytes--
+    assert.equal(hasProductionClaudeTurnReceipt({ ...receipt, requests: undersized }), false)
+    const [user] = transport.requests[0].claudeRequestShape.userContent
+    assert.equal(user.contentType, 'array')
+    assert.equal(user.textLength, 65)
+    assert.equal(user.blockCount, 66)
+    assert.equal(user.blocks.length, 64)
+    assert.equal(user.blocks[0].textLength, 0)
+    for (const change of [
+      { blockCount: 64 },
+      { blockCount: 8192 },
+      { textLength: 63 },
+      { blocks: user.blocks.slice(1) },
+      { blocks: [{ type: 'other', textLength: 0 }, ...user.blocks.slice(1)] },
+      { blocks: [{ type: 'text', textLength: -1 }, ...user.blocks.slice(1)] },
+    ]) {
+      const requests = structuredClone(receipt.requests)
+      Object.assign(requests[0].claudeRequestShape.userContent[0], change)
+      assert.equal(hasProductionClaudeTurnReceipt({ ...receipt, requests }), false)
+    }
+    assert.doesNotMatch(JSON.stringify(transport.requests), /p{20}/)
+  } finally {
     await transport.close()
   }
 })
@@ -959,6 +1214,23 @@ test('Claude accepts native text blocks and top-level system context without ext
   }
 })
 
+test('unsupported HTTP expectations count as consent traffic without admitting a turn', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0 })
+  try {
+    const result = await sendResume(transport.port, {
+      path: '/v1/messages?token=private-marker',
+      headers: { Expect: 'private-marker' },
+    })
+    assert.equal(result.status, 417)
+    assert.equal(transport.requests.length, 1)
+    assert.equal(transport.requests[0].path, '/v1/messages')
+    assert.equal(transport.requests[0].admitted, false)
+    assert(!JSON.stringify(transport.requests).includes('private-marker'))
+  } finally {
+    await transport.close()
+  }
+})
+
 test('Claude refuses invalid and oversized traffic without consuming the turn or retaining raw input', async () => {
   const transport = await prepareProductionModelTransport({
     port: 0,
@@ -971,6 +1243,60 @@ test('Claude refuses invalid and oversized traffic without consuming the turn or
     messages: [{ role: 'user', content: 'allowed' }],
   }
   try {
+    await assert.rejects(
+      new Promise((resolve, reject) => {
+        request(transport.endpoint, {
+          method: 'CONNECT',
+          path: 'private-marker.invalid:443',
+          headers: { 'Proxy-Authorization': 'private-marker' },
+          signal: AbortSignal.timeout(3000),
+        })
+          .on('connect', (_, socket) => {
+            socket.destroy()
+            resolve()
+          })
+          .on('error', reject)
+          .end('private-marker')
+      }),
+      { code: 'ECONNRESET' },
+    )
+    assert.equal(transport.requests.length, 1)
+    assert.equal(transport.requests[0].method, 'CONNECT')
+    assert.equal(transport.requests[0].admitted, false)
+    assert(!JSON.stringify(transport.requests).includes('private-marker'))
+    for (const expect of [undefined, '100-continue', 'unsupported']) {
+      const before = transport.requests.length
+      const statuses = []
+      const connection = await new Promise((resolve, reject) => {
+        request(transport.endpoint, {
+          method: 'POST',
+          path: '/v1/messages?token=private-marker',
+          setHost: false,
+          headers: { 'X-Private': 'private-marker', ...(expect && { Expect: expect }) },
+          signal: AbortSignal.timeout(3000),
+        })
+          .on('information', (info) => statuses.push(info.statusCode))
+          .on('response', (response) => {
+            statuses.push(response.statusCode)
+            response.resume()
+            resolve(response.headers.connection)
+          })
+          .on('error', reject)
+          .end(JSON.stringify({ ...body, system: 'private-marker' }))
+      })
+      assert.equal(connection, 'close')
+      assert.deepEqual(statuses, [400])
+      assert.equal(transport.requests.length, before + 1)
+      assert.equal(transport.requests.at(-1).admitted, false)
+      assert(!JSON.stringify(transport.requests).includes('private-marker'))
+    }
+    const rejected = await sendResume(transport.port, {
+      path: '/v1/messages',
+      headers: { Expect: 'unsupported' },
+      body,
+    })
+    assert.equal(rejected.status, 417)
+    assert.equal(transport.completedCount, 0)
     for (const options of [
       { method: 'PUT', path: '/v1/messages', body },
       { path: '/v1/chat/completions', body },

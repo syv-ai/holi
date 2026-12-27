@@ -23,6 +23,7 @@ import { toast } from '@/lib/toast'
 import {
   appParentRefusal,
   holiWebLink,
+  isLocalOnlyPath,
   isSecretPath,
   TASKS_CLAIM,
   unreadFolders,
@@ -154,6 +155,13 @@ export function FilesSection({
   const folderClaims = useAtomValue(folderClaimsAtom)
   const claims = useAtomValue(claimsAtom)
   const snapshot = useAtomValue(snapshotAtom)
+  const notes = useMemo(() => {
+    const paths = new Set(snapshot.docs.map((doc) => doc.path))
+    for (const { path } of snapshot.files) {
+      if (path.endsWith('.md') && isLocalOnlyPath(path) && !isSecretPath(path)) paths.add(path)
+    }
+    return paths
+  }, [snapshot.docs, snapshot.files])
   const ignored = useAtomValue(ignoredPathsAtom)
   const heldBack = useAtomValue(heldBackAtom)
   const resolveHeldBack = useSetAtom(resolveHeldBackAtom)
@@ -207,6 +215,11 @@ export function FilesSection({
   const importFiles = useSetAtom(importFilesAtom)
   const loadSnapshot = useSetAtom(loadSnapshotAtom)
   const [deleting, setDeleting] = useState<string | null>(null)
+  const [deleteTitlePath, setDeleteTitlePath] = useState<string | null>(null)
+  const askDelete = (path: string) => {
+    setDeleteTitlePath(path)
+    setDeleting(path)
+  }
   const [dropping, setDropping] = useState(false)
   const [menuTarget, setMenuTarget] = useState<string | null>(null)
   const renameNext = useRef<string | null>(null)
@@ -417,12 +430,15 @@ export function FilesSection({
   async function rename(item: ItemInstance<TreeItemData>, value: string) {
     const from = item.getId()
     const name = value.trim()
-    if (name === '' || name === basename(from)) return
+    if (name === '' || name === item.getItemName()) return
     if (name.includes('/')) {
       toast.error('Use a name without “/”.')
       return
     }
-    const to = joinPath(parentOf(from), name)
+    const isFolder = item.getItemData()?.isFolder === true
+    const noteName = notes.has(from) ? name.replace(/\.md$/i, '') + '.md' : name
+    const to = joinPath(parentOf(from), noteName)
+    if (to === from) return
     if (files.taken.has(to)) {
       toast.error(`“${name}” already exists in this folder. Choose another name.`)
       return
@@ -432,7 +448,6 @@ export function FilesSection({
     const parent = parentOf(from)
     const siblings = order[parent]
     const inside = order[from]
-    const isFolder = item.getItemData()?.isFolder === true
     const moves = isFolder ? planRenameFolder(files.allPaths, from, name).moves : [{ from, to }]
     const moved = await move(moves, isFolder ? [{ from, to }] : [])
     if (moved && stillCurrent(remote)) {
@@ -476,7 +491,10 @@ export function FilesSection({
     hotkeys: {
       completeRenaming: { ...renamingFeature.hotkeys!.completeRenaming!, preventDefault: true },
     },
-    getItemName: (item) => item.getItemData()?.name ?? '',
+    getItemName: (item) => {
+      const name = item.getItemData()?.name ?? ''
+      return notes.has(item.getId()) ? name.slice(0, -3) : name
+    },
     isItemFolder: (item) =>
       item.getItemData()?.isFolder === true &&
       (item.getItemData()?.isDocument !== true || browsable.has(item.getId())),
@@ -500,7 +518,7 @@ export function FilesSection({
     },
     canRename: (item) => item.getId() !== ROOT_ID,
     onRename: (item, value) =>
-      void attempt(`rename “${item.getItemName()}”`, () => rename(item, value)),
+      void attempt(`rename “${basename(item.getId())}”`, () => rename(item, value)),
     canReorder: true,
     onDrop: (items, target) => void attempt('move the files', () => onDrop(items, target)),
     canDropForeignDragObject: (dataTransfer) =>
@@ -798,7 +816,7 @@ export function FilesSection({
         shift,
         moveTo: (path, dest) =>
           void attempt(`move “${basename(path)}”`, async () => land(await moveInto([path], dest))),
-        remove: setDeleting,
+        remove: askDelete,
         createVaultApp: (path) => {
           onOpen(path)
           void startVaultApp(path)
@@ -1157,7 +1175,7 @@ export function FilesSection({
                       aria-current={
                         tabKey(tabForPath(item.getId())) === activeId ? 'page' : undefined
                       }
-                      aria-label={`${item.getItemName()}${
+                      aria-label={`${basename(item.getId())}${
                         unread.has(item.getId())
                           ? ', unread, changed since you last looked'
                           : !item.isExpanded() && unreadUnder.has(item.getId())
@@ -1221,7 +1239,7 @@ export function FilesSection({
                                     item.getRenameInputProps().onBlur?.(event)
                                   }}
                                   autoFocus
-                                  aria-label={`Rename ${item.getItemName()}`}
+                                  aria-label={`Rename ${basename(item.getId())}`}
                                   onFocus={(event) => {
                                     renameVim.vimFieldProps.onFocus?.(event)
                                     item.getRenameInputProps().onFocus?.(event)
@@ -1230,7 +1248,9 @@ export function FilesSection({
                                       0,
                                       item.isFolder() && !browsable.has(item.getId())
                                         ? value.length
-                                        : nameStemEnd(value),
+                                        : notes.has(item.getId())
+                                          ? nameStemEnd(basename(item.getId()))
+                                          : nameStemEnd(value),
                                     )
                                   }}
                                   onClick={(event) => event.stopPropagation()}
@@ -1262,13 +1282,13 @@ export function FilesSection({
                                   const inherited = scope.coveredBy !== null
                                   const label = scope.explicit
                                     ? inherited
-                                      ? `Remove explicit subscription for ${item.getItemName()} (still covered by ${scope.coveredBy || 'the vault'})`
+                                      ? `Remove explicit subscription for ${basename(item.getId())} (still covered by ${scope.coveredBy || 'the vault'})`
                                       : scope.baseline === null
-                                        ? `Unsubscribe ${item.getItemName()} (starting revision pending)`
-                                        : `Unsubscribe ${item.getItemName()}`
+                                        ? `Unsubscribe ${basename(item.getId())} (starting revision pending)`
+                                        : `Unsubscribe ${basename(item.getId())}`
                                     : inherited
-                                      ? `Subscribe ${item.getItemName()} explicitly (already covered by ${scope.coveredBy || 'the vault'})`
-                                      : `Subscribe ${item.getItemName()}`
+                                      ? `Subscribe ${basename(item.getId())} explicitly (already covered by ${scope.coveredBy || 'the vault'})`
+                                      : `Subscribe ${basename(item.getId())}`
                                   return (
                                     <Tooltip>
                                       <TooltipTrigger asChild>
@@ -1327,9 +1347,9 @@ export function FilesSection({
           if (!open) setDeleting(null)
         }}
         destructive
-        title={`Delete “${deleting === null ? '' : basename(deleting)}”?`}
+        title={`Delete “${deleteTitlePath === null ? '' : basename(deleteTitlePath)}”?`}
         description={`${
-          deleting !== null && snapshot.dirs.includes(deleting)
+          deleteTitlePath !== null && snapshot.dirs.includes(deleteTitlePath)
             ? 'It and everything in it leave the vault for everyone it syncs with.'
             : 'It leaves the vault for everyone it syncs with.'
         } Its history keeps the last version.`}

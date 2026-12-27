@@ -1,7 +1,9 @@
 import { createServer } from 'vite'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { assertProductionClaudeSetupRequest } from './production-claude-setup-receipt.mjs'
+import { readBoundedJson } from './read-bounded-json.mjs'
 
 const fixtureKey = 'synthetic-local-fixture-not-a-credential'
 const timeoutMs = 30_000
@@ -33,11 +35,21 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
     request.repository,
   ])
     assert(typeof path === 'string' && path.length > 0, 'Setup paths are required')
+  for (const path of [request.repository, request.evidence, request.executable])
+    assert(!/[\0\uD800-\uDFFF]/u.test(path), 'Invalid setup path')
   assert(isAbsolute(request.repository), 'Repository path must be absolute')
-  const repository = await realpath(request.repository)
-  const desktop = join(repository, 'apps/desktop')
+  assert(isAbsolute(request.executable), 'Executable path must be absolute')
+  assert(isAbsolute(request.evidence), 'Evidence path must be absolute')
+  assertProductionClaudeSetupRequest(request)
   const evidence = resolve(request.evidence)
   const runtime = resolve(request.runtime)
+  const fromRuntime = relative(runtime, evidence)
+  assert(
+    fromRuntime === '..' || fromRuntime.startsWith('..' + sep) || isAbsolute(fromRuntime),
+    'Evidence must be outside the disposable runtime',
+  )
+  const repository = await realpath(request.repository)
+  const desktop = join(repository, 'apps/desktop')
   const userData = resolve(request.userData)
   const profile = resolve(request.profile)
   await mkdir(evidence, { recursive: true, mode: 0o700 })
@@ -50,7 +62,7 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
   const transport = await transportModule.prepareProductionModelTransport({ port: request.port })
   let loader: Awaited<ReturnType<typeof createServer>> | undefined
   const receipts: unknown[] = []
-  let failure: unknown
+  let failure: { error: unknown } | undefined
   try {
     loader = await createServer({
       configFile: false,
@@ -133,7 +145,6 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
       })
       const inputs: unknown[] = []
       const decisions: unknown[] = []
-      let receipt: unknown
       try {
         const consent = await consentToSyntheticWorkspace({
           tui,
@@ -149,7 +160,9 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
         })
         assert(transport.requests.length === 0, 'Model traffic occurred during consent')
         const consentOutputBytes = tui.output.length
-        receipt = await tui.close()
+        const receipt = await tui.close()
+        if (Object.hasOwn(receipt, 'failure')) throw new Error('Claude setup PTY failed')
+        assert(transport.requests.length === 0, 'Model traffic occurred during consent')
         const transcript = Buffer.from(tui.output).toString('base64')
         const result = {
           label,
@@ -162,45 +175,48 @@ export async function runProductionClaudePrintSetup(request: SetupRequest) {
           inputs,
           ownership: receipt,
         }
+        await writeFile(join(evidence, `${label}-transcript.base64`), transcript, { mode: 0o600 })
         await writeFile(join(evidence, `${label}-consent.json`), JSON.stringify(result, null, 2), {
           mode: 0o600,
         })
-        await writeFile(join(evidence, `${label}-transcript.base64`), transcript, { mode: 0o600 })
         receipts.push(result)
       } catch (error) {
-        receipt = await tui
+        const receipt = await tui
           .close()
           .catch((closeError: unknown) => ({ cleanupError: String(closeError) }))
-        await writeFile(
-          join(evidence, `${label}-transcript.base64`),
-          Buffer.from(tui.output).toString('base64'),
-          { mode: 0o600 },
-        )
-        await writeFile(
-          join(evidence, `${label}-failed.json`),
-          JSON.stringify(
-            { label, decisions, inputs, ownership: receipt, error: String(error) },
-            null,
-            2,
+        await Promise.allSettled([
+          writeFile(
+            join(evidence, `${label}-transcript.base64`),
+            Buffer.from(tui.output).toString('base64'),
+            { mode: 0o600 },
           ),
-          { mode: 0o600 },
-        )
+          writeFile(
+            join(evidence, `${label}-failed.json`),
+            JSON.stringify(
+              { label, decisions, inputs, ownership: receipt, error: String(error) },
+              null,
+              2,
+            ),
+            { mode: 0o600 },
+          ),
+        ])
         throw error
       }
     }
   } catch (error) {
-    failure = error
+    failure = { error }
   } finally {
     await loader?.close().catch((error: unknown) => {
-      failure ??= error
+      failure ??= { error }
     })
     const consentRequestCount = transport.requests.length
     await transport.close().catch((error: unknown) => {
-      failure ??= error
+      failure ??= { error }
     })
-    if (consentRequestCount !== 0) failure ??= new Error('Unexpected model requests during setup')
+    if (consentRequestCount !== 0)
+      failure ??= { error: new Error('Unexpected model requests during setup') }
   }
-  if (failure) throw failure
+  if (failure) throw failure.error
   const receipt = {
     outcome: 'complete',
     endpoint: transport.endpoint,
@@ -217,14 +233,7 @@ if (process.argv[1]) {
   const entry = await realpath(fileURLToPath(import.meta.url)).catch(() => '')
   if (invoked && invoked === entry) {
     try {
-      const chunks: Buffer[] = []
-      let bytes = 0
-      for await (const chunk of process.stdin) {
-        bytes += chunk.length
-        if (bytes > 32768) throw new Error('Setup request exceeds its byte limit')
-        chunks.push(Buffer.from(chunk))
-      }
-      await runProductionClaudePrintSetup(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      await runProductionClaudePrintSetup(await readBoundedJson(process.stdin))
     } catch (error) {
       process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
       process.exitCode = 1

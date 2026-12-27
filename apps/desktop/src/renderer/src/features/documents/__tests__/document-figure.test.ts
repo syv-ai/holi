@@ -700,6 +700,18 @@ describe('document code captions', () => {
     expect(reopened.state.doc.firstChild?.firstChild?.textContent).toContain('```')
   })
 
+  it('saves captions on source fences with a framing newline and reopens them', () => {
+    const source = '~~~ts\nconst value = 1\n~~~\n'
+    const instance = open(source)
+    expect(addCodeCaption(instance, 0)).toBe(true)
+    instance.commands.insertContent('saved caption')
+    const saved = instance.getMarkdown()
+    expect(readMarkdownCodeCaptions(saved)).toHaveLength(1)
+    const reopened = open(saved)
+    expect(reopened.state.doc.firstChild?.lastChild?.textContent).toBe('saved caption')
+    expect(reopened.state.doc.firstChild?.firstChild?.textContent).toBe('const value = 1')
+  })
+
   it('round-trips an authored caption with leading spaces and literal brackets', () => {
     const instance = open('```ts\nx\n```')
     expect(addCodeCaption(instance, 0)).toBe(true)
@@ -912,6 +924,27 @@ describe('document code captions', () => {
     expect(serialized).toContain('A **portable** caption. Updated')
   })
 
+  it('preserves source fence style when a caption is added and removed', () => {
+    for (const fence of ['~~~typescript extra', '````typescript extra']) {
+      let instance = open(
+        `${fence}\nconst value = 1\n${fence.slice(0, fence.startsWith('~') ? 3 : 4)}\n`,
+      )
+      expect(addCodeCaption(instance, 0)).toBe(true)
+      instance.commands.insertContent('A caption')
+      let markdown = instance.getMarkdown()
+      expect(markdown).toContain(
+        `${fence}\nconst value = 1\n${fence.slice(0, fence.startsWith('~') ? 3 : 4)}`,
+      )
+      expect(removeCodeCaption(instance, 0)).toBe(true)
+      markdown = instance.getMarkdown()
+      expect(markdown).toContain(
+        `${fence}\nconst value = 1\n${fence.slice(0, fence.startsWith('~') ? 3 : 4)}`,
+      )
+      instance.destroy()
+      editor = null
+    }
+  })
+
   it('preserves a parsed source fence when a caption is added to an existing code block', () => {
     const instance = open('~~~typescript extra\nconst value = 1\n~~~')
     expect(addCodeCaption(instance, 0)).toBe(true)
@@ -1054,8 +1087,16 @@ const value = 1
     ).toHaveLength(1)
   })
 
-  it.fails('loads an envelope in a list item as a valid document (#1396)', () => {
-    load(`- ${captioned.replace(/\n/g, '\n  ')}`).state.doc.check()
+  it('loads an envelope in a list item as valid ordinary blocks (#1396)', () => {
+    const source = `- ${captioned.replace(/\n/g, '\n  ')}`
+    const listed = open(source)
+    listed.state.doc.check()
+    expect(JSON.stringify(listed.state.doc.toJSON())).not.toContain('documentFigure')
+    const saved = listed.getMarkdown()
+    listed.destroy()
+    const reopened = open(saved)
+    reopened.state.doc.check()
+    expect(reopened.getMarkdown()).toBe(saved)
   })
 
   it('authors Mermaid captions and does not turn malformed envelopes into figures', () => {

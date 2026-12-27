@@ -29,6 +29,17 @@ function mount() {
   return { store, view, ask }
 }
 
+test.each([
+  ['moves', 'drafts.local.d/Plan.md', 'Team/Plan.md'],
+  ['folders', 'drafts.local.d', 'Team/Published'],
+])('shows the destination before confirming %s', async (kind, from, to) => {
+  const { store } = mount()
+  act(() => {
+    void store.set(confirmShareAtom, { remote: REMOTE, moves: [], [kind]: [{ from, to }] })
+  })
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(to)
+})
+
 test('names the files a move would share, up to a few', async () => {
   const { ask } = mount()
   void ask(['a', 'b', 'c', 'd', 'e', 'f', 'g'])

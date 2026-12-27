@@ -41,6 +41,7 @@ export function observeClaudeIdentity(
   if (
     !observation ||
     !['SessionStart', 'UserPromptSubmit'].includes(observation.event) ||
+    typeof observation.sessionId !== 'string' ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
       observation.sessionId,
     ) ||
@@ -62,11 +63,33 @@ type NativeHandle = {
   waitForExit(): Promise<{ code: number; signal: string | null }>
   close(): Promise<{
     drained: boolean
+    started?: boolean
+    nativeExit?: { code: number; signal: string | null }
+    failure?: string
     nativePid?: number
     anchorPid?: number
     supervisorPid?: number
   }>
 }
+type NativeReceipt = Awaited<ReturnType<NativeHandle['close']>>
+
+function launchFailed(receipt: NativeReceipt) {
+  return (
+    receipt.failure !== undefined || (receipt.started !== undefined && receipt.started !== true)
+  )
+}
+
+function probeSucceeded(exit: NonNullable<NativeHandle['nativeExit']>, receipt: NativeReceipt) {
+  return (
+    receipt.drained === true &&
+    !launchFailed(receipt) &&
+    exit?.code === 0 &&
+    exit.signal == null &&
+    (receipt.nativeExit === undefined ||
+      (receipt.nativeExit?.code === 0 && receipt.nativeExit.signal == null))
+  )
+}
+
 type SetupConsentReceipt = {
   selected: string
   confirmed: boolean
@@ -77,7 +100,8 @@ type SetupConsentReceipt = {
 type NativeModel = {
   port: number
   server: import('node:http').Server
-  requests: Array<{ url: string; body?: unknown; status?: number }>
+  requestCount: number
+  requests: Array<{ method: string; url: string; body?: unknown; status?: number }>
   handlerError?: Error
   streams?: Array<{ started: boolean; closed: boolean; completed: boolean }>
 }
@@ -90,19 +114,51 @@ type Helpers = {
 }
 
 type ProcessIdentity = { pid: number; started: string; command: string }
-function processIdentity(pid: number): ProcessIdentity | null {
+export function processIdentity(pid: number): ProcessIdentity | null {
   if (!Number.isSafeInteger(pid) || pid <= 1) return null
   try {
     const result = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart=', '-o', 'command='], {
+      env: { ...process.env, LC_ALL: 'C' },
       encoding: 'utf8',
       timeout: 1000,
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim()
-    return result ? { pid, started: result.slice(0, 24), command: result.slice(25) } : null
+    return result
+      ? { pid, started: result.slice(0, 24), command: result.slice(24).trimStart() }
+      : null
   } catch (error) {
     if ((error as { status?: number }).status === 1) return null
     throw error
   }
+}
+
+function ownWorker(workers: ProcessIdentity[], identity: ProcessIdentity) {
+  if (!workers.some((worker) => worker.pid === identity.pid && worker.started === identity.started))
+    workers.push(identity)
+}
+
+export function admitClaudeIdentity(
+  observation: ClaudeIdentityObservation,
+  identities: ClaudeIdentityObservation[],
+  workers: ProcessIdentity[],
+  lookup = processIdentity,
+) {
+  const { pid } = observation
+  if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 1) return false
+  const identity = lookup(pid)
+  if (!identity) return false
+  ownWorker(workers, identity)
+  identities.push(observation)
+  return true
+}
+
+export function snapshotWorkers(workers: readonly ProcessIdentity[]) {
+  const starts = new Map<number, string | undefined>()
+  return workers.map((worker) => {
+    const { pid, started } = worker
+    if (!starts.has(pid)) starts.set(pid, processIdentity(pid)?.started)
+    return { ...worker, present: starts.get(pid) === started }
+  })
 }
 
 export async function createClaudeTuiContext({
@@ -204,7 +260,7 @@ export async function createClaudeTuiContext({
   const native: Array<{
     kind: string
     handle: NativeHandle
-    receipt?: Awaited<ReturnType<NativeHandle['close']>>
+    receipt?: NativeReceipt
   }> = []
   const setupInputs: Array<{
     action: string
@@ -225,14 +281,6 @@ export async function createClaudeTuiContext({
   let ptySessions: ReturnType<typeof createPtySessions> | undefined
   let terminals: ReturnType<typeof createAgentTerminals> | undefined
   let configDir = ''
-  const ownWorker = (pid: number) => {
-    const identity = processIdentity(pid)
-    if (
-      identity &&
-      !workers.some((worker) => worker.pid === pid && worker.started === identity.started)
-    )
-      workers.push(identity)
-  }
   const remainingWorkers = () =>
     workers.filter((owned) => {
       const current = processIdentity(owned.pid)
@@ -372,7 +420,7 @@ export async function createClaudeTuiContext({
       }
       owner.nativeDrained =
         failures.length === 0 &&
-        native.every((entry) => entry.receipt?.drained) &&
+        native.every((entry) => entry.receipt?.drained === true) &&
         !remainingWorkers().length
       if (!owner.nativeDrained)
         throw new AggregateError(failures, 'Native Claude cleanup is incomplete')
@@ -506,16 +554,19 @@ export async function createClaudeTuiContext({
     const validObservation = (value: { loopback?: number; denied?: string } | undefined) =>
       value?.loopback === 404 && allowedErrors.includes(value.denied ?? '')
     if (
-      probeExit.code !== 0 ||
-      !probe.receipt.drained ||
+      !probeSucceeded(probeExit, probe.receipt) ||
       !validObservation(containment.direct) ||
       !validObservation(containment.descendant) ||
       containment.childExit !== 0 ||
-      model.requests.filter((request) => request.url === '/probe' && request.status === 404)
-        .length !== 2
+      model.handlerError !== undefined ||
+      model.requestCount !== 2 ||
+      model.requests.length !== 2 ||
+      !model.requests.every(
+        (request) => request.method === 'GET' && request.url === '/probe' && request.status === 404,
+      )
     )
       throw new Error('Loopback-only containment was not physically established')
-    const containmentRequests = model.requests.length
+    const containmentRequests = model.requestCount
     const hookFile = join(directory, 'identity-hook.mjs')
     const endpoint =
       'http://127.0.0.1:' + port + '/fixture/claude-identity?t=' + bridge.tokenForVault(remote)
@@ -551,15 +602,8 @@ export async function createClaudeTuiContext({
             return { status: 400 }
           }
           const admitted = observeClaudeIdentity(observation, vault)
-          if (
-            !admitted ||
-            !Number.isSafeInteger(admitted.pid) ||
-            admitted.pid! <= 1 ||
-            !processIdentity(admitted.pid!)
-          )
+          if (!admitted || !admitClaudeIdentity(admitted, identities, workers))
             return { status: 400 }
-          ownWorker(admitted.pid!)
-          identities.push(admitted)
           return { status: 204 }
         },
       },
@@ -576,7 +620,7 @@ export async function createClaudeTuiContext({
       const exit = await version.handle.waitForExit()
       version.receipt = await version.handle.close()
       executableVersion = stripVTControlCharacters(version.handle.output.toString()).trim()
-      if (exit.code !== 0 || !version.receipt.drained || !executableVersion)
+      if (!probeSucceeded(exit, version.receipt) || !executableVersion)
         throw new Error('Native Claude version observation failed')
       const setup = await launch('setup-consent', [])
       const controllerUrl = pathToFileURL(
@@ -614,7 +658,7 @@ export async function createClaudeTuiContext({
       workspaceConsent = await consentToSyntheticWorkspace({
         tui: consentTui,
         deadline: Date.now() + 20_000,
-        requestCount: () => model!.requests.length - containmentRequests,
+        requestCount: () => model!.requestCount - containmentRequests,
         fakeApiKey: 'synthetic-local-fixture-not-a-credential',
         async sendInput(action, bytes, text) {
           throwIfAborted()
@@ -633,7 +677,10 @@ export async function createClaudeTuiContext({
       })
       throwIfAborted()
       setup.receipt = await setup.handle.close()
-      if (!setup.receipt.drained) throw new Error('Native setup consent PTY did not drain')
+      if (setup.receipt.drained !== true) throw new Error('Native setup consent PTY did not drain')
+      if (launchFailed(setup.receipt)) throw new Error('Native setup consent PTY failed')
+      if (model.requestCount !== containmentRequests)
+        throw new Error('Unexpected request during native setup consent')
     }
     const provider = claudeProvider({
       userData,
@@ -671,7 +718,10 @@ export async function createClaudeTuiContext({
             if (error) observation.error = String(error)
             if (args[0] === 'agents' && !error) {
               try {
-                for (const row of parseListing(stdout, vault)) if (row.pid) ownWorker(row.pid)
+                for (const row of parseListing(stdout, vault)) {
+                  const identity = row.pid && processIdentity(row.pid)
+                  if (identity) ownWorker(workers, identity)
+                }
               } catch {}
             }
             done(error, stdout, stderr, ownership)
@@ -769,12 +819,7 @@ export async function createClaudeTuiContext({
         identities: [...identities],
         commands: [...commands],
         terminalOwners: terminalOwners.map((record) => ({ ...record })),
-        workers: workers.map((worker) => ({
-          ...worker,
-          present: remainingWorkers().some(
-            (live) => live.pid === worker.pid && live.started === worker.started,
-          ),
-        })),
+        workers: snapshotWorkers(workers),
         configObservation,
         containment: JSON.stringify({
           loopback: containment.direct!.loopback,

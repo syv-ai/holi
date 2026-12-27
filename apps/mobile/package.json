@@ -5,6 +5,9 @@
   "main": "app/app.ts",
   "scripts": {
     "build:ios": "node scripts/build-libgit2-ios.mjs && ns build ios --emulator --no-hmr --env.production --force --timeout 600",
+    "release:ios": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:native-host && pnpm test:ios && pnpm test:ios:credentials && pnpm test:ios:upgrade && pnpm archive:ios",
+    "test:ios:upgrade": "HOLI_IOS_UPGRADE=1 HOLI_IOS_PHASE='phase-2-picker-acquisition,phase-15*,phase-16*,phase-17*,phase-18*' pnpm test:ios:shell",
+    "export:ios": "node --import tsx scripts/export-ipa-ios.mjs",
     "archive:ios": "node --import tsx scripts/archive-ios.mjs",
     "test:ios": "node --import tsx scripts/ios-simulator.mjs",
     "test:ios:credentials": "node --import tsx scripts/credential-simulator.mjs",

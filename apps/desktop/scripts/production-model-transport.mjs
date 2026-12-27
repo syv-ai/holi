@@ -1,11 +1,13 @@
 import { isUtf8 } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { gunzipSync } from 'node:zlib'
-import { createServer } from 'node:http'
+import { createServer, ServerResponse } from 'node:http'
 
 const MAX_REQUEST_BYTES = 1024 * 1024
 const MAX_WIRE_BYTES = 1024 * 1024
-const RESUME_BODY_BYTES = 65536
+export const RESUME_BODY_BYTES = 65536
+export const MAX_COMPLETION_PROMPT_LENGTH = 4096
+export const MAX_CLAUDE_CONTENT_BLOCK_SAMPLE = 64
 const textOf = (content) =>
   typeof content === 'string'
     ? content
@@ -252,6 +254,7 @@ export async function prepareProductionModelTransport({
     completion !== undefined &&
     (!completion ||
       !['claude', 'codex', 'pi'].includes(completion.provider) ||
+      (completion.hold !== undefined && typeof completion.hold !== 'boolean') ||
       !Array.isArray(completion.turns) ||
       completion.turns.length !==
         (completion.provider === 'claude' ||
@@ -265,7 +268,7 @@ export async function prepareProductionModelTransport({
           typeof turn.reply !== 'string' ||
           !turn.prompt ||
           !turn.reply ||
-          turn.prompt.length > 4096 ||
+          turn.prompt.length > MAX_COMPLETION_PROMPT_LENGTH ||
           turn.reply.length > 4096,
       ))
   )
@@ -284,7 +287,7 @@ export async function prepareProductionModelTransport({
   const requests = []
   const sockets = new Set()
   const held = []
-  const server = createServer((request, response) => {
+  function recordRequest(request) {
     const entry = {
       method: request.method,
       path: sanitizedRoute(request.url ?? ''),
@@ -295,6 +298,16 @@ export async function prepareProductionModelTransport({
     }
     if (requests.length < 32) requests.push(entry)
     else requestLogOverflow = true
+    return entry
+  }
+  class FixtureResponse extends ServerResponse {
+    constructor(request, options) {
+      super(request, options)
+      this.entry = recordRequest(request)
+    }
+  }
+  const server = createServer({ ServerResponse: FixtureResponse }, (request, response) => {
+    const { entry } = response
     const chunks = []
     let receivedBytes = 0
     let oversized = false
@@ -387,7 +400,7 @@ export async function prepareProductionModelTransport({
             ['user', 'assistant', 'system'].includes(role) ? role : 'other'
           const blocks = (value) =>
             Array.isArray(value)
-              ? value.slice(0, 64).map((block) => ({
+              ? value.slice(0, MAX_CLAUDE_CONTENT_BLOCK_SAMPLE).map((block) => ({
                   type: block?.type === 'text' ? 'text' : 'other',
                   textLength: typeof block?.text === 'string' ? block.text.length : null,
                 }))
@@ -684,6 +697,14 @@ export async function prepareProductionModelTransport({
         })
       }
     })
+  })
+  server.on('connect', (request, socket) => {
+    recordRequest(request)
+    socket.destroy()
+  })
+  server.on('checkExpectation', (_, response) => {
+    response.writeHead(417, { connection: 'close' })
+    response.end()
   })
   server.on('connection', (socket) => {
     socket.unref()

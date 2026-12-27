@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { validateRequestedTests } from '../scripts/shell-simulator.mjs'
+import { selectShellPhases, validateRequestedTests } from '../scripts/shell-simulator.mjs'
+
+describe('shell simulator phase selection', () => {
+  const phases = [
+    { name: 'phase-17a-mobile-sync-offline-restart' },
+    { name: 'phase-18a-retained-merge-inspection' },
+    { name: 'phase-18b-retained-merge-completion' },
+  ]
+
+  it('selects a targeted phase family while preserving declared order', () => {
+    expect(selectShellPhases(phases, ['phase-18*'])).toEqual(phases.slice(1))
+  })
+
+  it('rejects unknown and overlapping selectors instead of silently narrowing evidence', () => {
+    expect(() => selectShellPhases(phases, ['phase-19*'])).toThrow()
+    expect(() =>
+      selectShellPhases(phases, ['phase-18*', 'phase-18a-retained-merge-inspection']),
+    ).toThrow()
+  })
+})
 
 describe('shell simulator XCTest evidence', () => {
   it('accepts passed modern test-tree nodes with parameterized identifiers', () => {

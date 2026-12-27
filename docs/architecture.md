@@ -96,7 +96,21 @@ durable publication and cleanup. The app-owned note-draft coordinator retires it
 resolution writers after successful native abort or completion. It preserves newer text as
 recovered content while fencing queued saves; cold open uses the same native lifecycle
 evidence and never replays that text over restored or completed files. A native refusal
-leaves the retained resolution handle and its text intact. See the
+leaves the retained resolution handle and its text intact. In iPhone Settings a retained
+conflict opens a native inspection page. Base, Local and Incoming read recorded stages;
+Result reads the current working file without acquiring a writer. Editing uses the
+coordinator’s full-source resolution draft and revokes an existing body editor. Before
+granting a resolution editor or preparing drafts for review, the coordinator checks that
+every conflict supports text resolution. An unsupported sibling leaves inspection and
+safe abort available without a partial resolution replacing a working file. Saving
+is not consent. The page shows the captured path, mode and blob inventory and omissions,
+then offers acknowledgment and local completion separately. Leaving the page or restarting
+requires fresh review, even if a native receipt exists. Confirmed abort and completion
+report local outcomes, never a successful sync. The mobile shell also lets
+Settings dismiss the exact inspection it returned, clearing local evidence, side reads,
+review, consent and editor authority without changing the retained merge. Late reads and
+reviews cannot restore dismissed evidence; admitted recovery remains owned until it drains,
+and a later inspection of the same merge is a new selection. See the
 [retained lifecycle](adr/0002-retained-mobile-merge-lifecycle.md) and
 [acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 
@@ -187,7 +201,11 @@ completion.
 managed publication and a final working-copy status observation. It stops before push
 when integration reports a retained merge. Its outcome applies only to the fetched
 history and confirmed publication; newer drafts or working-copy changes remain pending,
-and it does not claim permanent remote freshness. Nothing runs automatically. See
+and it does not claim permanent remote freshness. Recovery copies are history, not
+pending edits. A stale relocation records unresolved work separately until reload.
+Before an ordinary save touches a conflicted path, the coordinator checks the live
+merge for text resolution support. If that check fails, the draft stays local and
+the working file remains available for safe abort. Sync never runs automatically. See
 [ADR 0032](adr/0032-mobile-note-draft-checkpoints.md) and
 [ADR 0037](adr/0037-mobile-note-draft-publication.md).
 
@@ -201,16 +219,40 @@ before the coordinator returns consent. Completion snapshots metadata at invocat
 requires the current native receipt and no pending drafts, including after restart.
 Edits during an admitted native action remain separate from the approved work.
 The production shell exposes read-only retained conflict inspection and base, ours and
-incoming side reads through the app-owned draft coordinator. Results are scoped to the
-active remote, branch and retained merge identity; selection changes and sync invalidate
-in-flight evidence. Starting a saved vault restore also clears inspections, pending
+incoming side reads through the app-owned draft coordinator. Inspection accepts an
+optional shell cancellation signal: a pre-cancelled call does not disturb an existing
+request, while cancellation during inspection immediately clears that request's loading
+state and fences its late result or error without granting inspection authority. The
+cancellation listener is removed when inspection settles. Results are scoped to the active
+remote, branch and retained merge identity; selection changes and sync invalidate in-flight
+evidence. Starting a saved vault restore also clears inspections, pending
 reads and review consent, even if restore fails or finds no vault. A new inspection
-must wait until restore finishes. Reads do not flush drafts or commit changes. The model
+must wait until restore finishes. The shell publishes the requested path and side in
+`pendingMergeSide` until the latest read settles, the inspection is invalidated or an
+abort or completion attempt starts. A side detail can pass a cancellation signal to
+retire its pending read, bytes and error without dismissing the inspection. A cancelled
+request or a superseded detail cannot disturb another read. Cancellation fences
+results without interrupting coordinator work. The listener is removed when the read
+settles. If a subscriber dismisses the inspection or starts
+another side read during notification, the shell skips dispatch of the superseded read
+or returns null instead of handing its bytes to the caller. Reads do not flush drafts
+or commit changes. Each accepted read pairs the original evidence with
+`retainedMergeSide.content`: missing, binary (NUL or invalid UTF-8), or exact text.
+An empty file is text with an empty string. Decoding preserves the BOM and line
+endings. Snapshots copy the classification and bytes without decoding again. The model
 requires the exact current inspection for side reads, review, explicit abort and opening
 a resolution editor. Paths are checked against the shell’s own snapshot, not the copy
-returned to the caller. Switching away and back requires a fresh inspection. Back from
-Settings clears conflict evidence, revokes the editor and drops review consent without
-releasing a running recovery operation before it drains. The shell opens an
+returned to the caller. Opening the vault list, browsing repositories or reopening
+any vault clears conflict evidence, revokes the editor and drops review consent before
+publishing the new screen. Even reopening the same vault with its existing browser
+requires a fresh inspection. Back from Settings does the same without releasing a
+running recovery operation before it drains. The shell publishes
+`recoveryRunning` from the start of review, acknowledgment, completion, abort or editor
+open or save until the operation succeeds or fails. Before dispatch and after notifying
+idle subscribers, review and acknowledgment check the inspection and selected vault against
+the privately retained merge ID and remote/branch. A changed target or review merge ID
+invalidates the request, including its result, error and consent. Inspection and side
+reads do not hold this lock. The shell opens an
 editor only for a conflict path whose base, ours and theirs stages all name that path.
 It wraps the coordinator's full-source draft handle in a revocable editor exposing draft
 state, source changes and explicit save, never the coordinator handle itself. Detachment,
@@ -218,12 +260,33 @@ replacement, inspection refresh, sync, vault restore or switch, settlement and d
 revoke the editor. Opening and saving hold shell operation ownership through coordinator
 queue drainage; a late open cannot attach after revocation. Editing invalidates prior
 review and acknowledgment, but does not infer consent or publish. Review returns the
-coordinator's exact inventory and omissions. A separate acknowledgment consumes that
-review once, even on refusal. Only explicit completion with the same review object can
+coordinator's exact inventory and omissions. A review screen can pass a cancellation
+signal without tying its lifetime to the inspection. A pre-cancelled request leaves any
+review or receipt intact. Detaching or dismissing the inspection during the busy
+notification prevents dispatch. Once dispatched, review holds recovery ownership until
+it drains. The shell checks attachment again after notifying idle subscribers, before
+granting review authority or reporting an error. A detached or superseded request
+returns null. Acknowledgment accepts the same optional signal. A pre-cancelled
+attempt preserves the review. Once admitted, acknowledgment consumes it even on
+refusal. Detachment during the busy notification prevents dispatch. After dispatch,
+the shell waits for the coordinator to settle and notifies idle subscribers before
+making the receipt available. A detached or superseded attempt returns false without
+exposing a receipt or error. Only explicit completion with the same review object can
 use the resulting receipt. The shell never restores this authority from an inspection
 or after restart. A new review, inspection refresh, sync, vault switch, disposal or
 settlement attempt retires it. Recovery operations block each other, sync and vault
-switches until the coordinator settles. Refused completion or abort preserves the
+switches until the coordinator settles. Abort and completion accept a confirmation
+signal. A pre-cancelled attempt leaves the editor and consent intact. Once admitted,
+the attempt revokes both. After the busy notification, the shell dispatches only if
+the inspection still belongs to the selected vault and both the inspection and any
+confirmed review still name the retained merge. Dismissal or cancellation during
+that notification also prevents dispatch. After dispatch, cancelling confirmation
+cannot undo the mutation or hide its outcome. Detaching the editor during the busy
+notification
+prevents opening or saving it. The shell checks attachment again after the idle
+notification before returning an editor or reporting an open failure. A detached or
+replaced request returns null even if opening failed. Detachment does not cancel work
+already sent to the coordinator. Refused completion or abort preserves the
 inspection but requires fresh review before completion. Success clears the conflict
 locally without pushing or claiming synchronization. The coordinator's
 `openResolution(mergeId, path)` opens a full-source, merge-bound draft only when all
@@ -260,10 +323,15 @@ best-effort flush; confirmed draft persistence remains the recovery guarantee. T
 local file writes do not imply a Git commit, push or sync. See the
 [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
-The native note page offers an explicit, read-only on-device summary of the current
-unsaved draft. It shows a compact plain-text response with progress, cancellation and
-dismissal; it never edits notes or adds tools, chat, history, search, persistence or cloud
-fallback. Summary work is scoped to the visible note and is cancelled when that context
+The native note page offers Ask AI for the current public draft or selected passage.
+Its on-device session supports follow-ups, read and search with source references,
+and a replacement preview. Only explicit approval can send the replacement to the
+draft coordinator, which checks the saved revision before modifying the draft.
+Leaving the note, changing vaults or suspending the app ends the session. See
+[ADR 0091](adr/0091-mobile-note-tool-authority.md).
+
+The separate one-shot summary and explanation actions remain read-only. Summary
+work is scoped to the visible note and is cancelled when that context
 leaves or the app suspends. Opening or resuming a note does not probe availability or
 start generation. The iOS `HoliFoundationModels` NSObject bridge preserves availability
 queries and exposes explicit one-shot text requests through `startFoundationModelsText(prompt,
@@ -1019,9 +1087,44 @@ send, is refused when the latest run reports this way. See
 electron-vite. `pnpm --filter @holi/desktop package:mac` packages it with
 electron-builder (`apps/desktop/electron-builder.yml`); `.github/workflows/release.yml`
 publishes stable and dev releases and offers a manual artifact-only preview. CI also
-contains path-gated portable mobile checks; mobile has no dedicated native runtime checks.
+contains path-gated portable mobile checks. Native release verification runs locally,
+independently of Electron.
 The installed app updates itself from published feeds ([updates](features/updates.md)).
 There is no Docker, database or compose file.
+
+### iPhone release checklist
+
+1. On a clean Mac checkout with Node 24, pinned pnpm, Ruby xcodeproj, Xcode with the
+   iOS 26+ SDK and a matching simulator runtime, run `pnpm install --frozen-lockfile`
+   then `pnpm --filter @holi/mobile release:ios`. Keep the source fixed. Check mobile
+   tests, native Git, compatibility, credentials, the Release upgrade and the unsigned
+   arm64 archive receipt in `apps/mobile/.artifacts/ios`. The Git fixture uses desktop
+   save rules without building Electron. Verify frontmatter, relative and wiki links,
+   private exclusions, scoped approval, offline retry and conflicts. Never execute
+   vault hooks, plugins or desktop CLIs on iPhone.
+2. Check simulator evidence: acquire a non-default branch, edit offline, terminate and
+   relaunch, install the higher build without uninstalling, reopen the exact edit
+   offline, then reconnect and explicitly sync. Confirm the default branch stays
+   untouched. Exercise retained conflicts, cancellation and large text in landscape.
+3. For distribution only, install the Apple Distribution identity and matching App
+   Store profile separately. Supply `HOLI_IOS_TEAM_IDENTIFIER`,
+   `HOLI_IOS_BUNDLE_IDENTIFIER`, `HOLI_IOS_PROFILE_UUID`, `HOLI_IOS_VERSION` (three
+   numbers), increasing `HOLI_IOS_BUILD` and the public device-flow
+   `HOLI_IOS_GITHUB_CLIENT_ID`. Run `pnpm --filter @holi/mobile export:ios`. Match the
+   Git SHA and IPA hash in `.artifacts/distribution/export.json` before an authorized
+   operator uploads the local IPA with Transporter for TestFlight. Keep credentials,
+   profiles, settings and archives out of Git. See [ADR 0092](adr/0092-ios-release-boundary.md).
+4. On a supported physical iPhone, upgrade the prior TestFlight build in place. Check
+   offline relaunch, background draft recovery, concurrent desktop edits and conflict
+   recovery. Verify VoiceOver focus, largest Dynamic Type, rotation and keyboard access.
+   With Apple Intelligence enabled, check streamed follow-ups, selection-only reads
+   and search, cancellation during a tool call, rejection, stale approval after editing
+   or leaving, and a single approved replacement through explicit sync. Disable it and
+   confirm ordinary editing still works. Record device, OS, builds and outcomes without
+   vault data. Require this evidence before public release; simulator fixtures do not
+   establish device inference.
+
+### Hosted workflows
 
 Workflows cover CI, Release, Pages deployment, pull-request author assignment and
 native agent acceptance. The native job workflows run `pnpm smoke:production-app` with

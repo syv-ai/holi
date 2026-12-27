@@ -57,6 +57,19 @@ describe('enterDemoMode', () => {
     ).toBeNull()
   })
 
+  it('records external URLs without opening the browser', async () => {
+    const demo = enterDemoMode(fakeApp(false), { HOLI_DEMO_PROFILE: '/tmp/demo' }, scratch())!
+    const shell = {
+      openExternal: async (_url: string) => {
+        throw new Error('opened a browser')
+      },
+    }
+    demo.stubExternal(shell)
+
+    await expect(shell.openExternal('https://accounts.google.com/add')).resolves.toBeUndefined()
+    expect(demo.externalUrls()).toEqual(['https://accounts.google.com/add'])
+  })
+
   it('is off without the variable', () => {
     const app = fakeApp(false)
     expect(enterDemoMode(app, {}, scratch())).toBeNull()

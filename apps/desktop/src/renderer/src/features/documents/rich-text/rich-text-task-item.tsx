@@ -38,6 +38,46 @@ function TaskItemView({ node, editor, updateAttributes }: ReactNodeViewProps) {
 }
 
 export const RichTextTaskItem = TaskItem.extend({
+  parseMarkdown(token, helpers) {
+    const parsed = this.parent?.(token, helpers) ?? []
+    if (Array.isArray(parsed) || !('type' in parsed)) return parsed
+    if (parsed.type !== 'taskItem') return parsed
+    const content = parsed.content ?? []
+    if (content[0]?.type !== 'paragraph') {
+      return { ...parsed, content: [{ type: 'paragraph', content: [] }, ...content] }
+    }
+    const nestedTokens = token.nestedTokens ?? []
+    const firstNestedToken = nestedTokens[0]
+    const continuation =
+      firstNestedToken?.type === 'text' ||
+      (firstNestedToken?.type === 'paragraph' && !firstNestedToken.raw.endsWith('\n'))
+        ? content[1]
+        : undefined
+    if (!continuation || continuation.type !== 'paragraph') return parsed
+    const first = content[0]
+    const firstText = token.mainContent ?? ''
+    const hardBreak = / {2}$/.test(firstText)
+    const firstContent = [...(first.content ?? [])]
+    if (hardBreak) {
+      const last = firstContent.at(-1)
+      if (last?.type === 'text') {
+        last.text = (last.text ?? '').replace(/ {2}$/, '')
+        if (!last.text) firstContent.pop()
+      }
+      firstContent.push({ type: 'hardBreak' })
+    }
+    const joinedContent = hardBreak
+      ? [...firstContent, ...(continuation.content ?? [])]
+      : [...firstContent, { type: 'text', text: '\n' }, ...(continuation.content ?? [])]
+    return {
+      ...parsed,
+      content: [{ ...first, content: joinedContent }, ...content.slice(2)],
+    }
+  },
+  renderMarkdown(node, helpers, context) {
+    const rendered = this.parent?.(node, helpers, context) ?? ''
+    return rendered.replace(/(?<!\n)\n(?=[^\n ])/g, '\n  ')
+  },
   addNodeView() {
     return ReactNodeViewRenderer(TaskItemView, {
       as: 'li',

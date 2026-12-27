@@ -1,4 +1,9 @@
+import { constants } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
+
+const { SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT } = constants.signals
+const maxExitSignal = process.platform === 'darwin' ? 31 : 64
+const jobControlSignals = new Set([SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU, SIGCONT])
 
 const configSlugs = {
   alpha: 'holi-production-alpha-1741b2e0',
@@ -28,6 +33,7 @@ function validOwnedPtyReceipt(ownership, pausedPid) {
   if (
     ownership?.drained !== true ||
     Object.hasOwn(ownership, 'failure') ||
+    Object.hasOwn(ownership, 'cleanupError') ||
     (Object.hasOwn(ownership, 'started') && ownership.started !== true)
   )
     return false
@@ -37,33 +43,35 @@ function validOwnedPtyReceipt(ownership, pausedPid) {
     new Set([...pids, pausedPid]).size !== 4
   )
     return false
-  const { code, signal } = ownership.nativeExit ?? {}
+  return validNativeExit(ownership.nativeExit)
+}
+
+export function validNativeExit(exit) {
+  const { code, signal } = exit ?? {}
   return code === null
-    ? Number.isInteger(signal) && signal > 0 && signal <= 64
+    ? Number.isInteger(signal) &&
+        signal > 0 &&
+        signal <= maxExitSignal &&
+        !jobControlSignals.has(signal)
     : signal === null && Number.isInteger(code) && code >= 0 && code <= 255
 }
 
-function hasNativeConsentEvidence(item) {
-  if (
-    item.consent?.selected !== 'Yes, I trust this folder' ||
-    item.consent?.confirmed !== true ||
-    item.consent?.apiKeyApproved !== true ||
-    item.consent?.apiKeyPromptObserved !== true ||
-    item.consent?.progressedBeyondApiKeyConsent !== true ||
-    !Array.isArray(item.decisions) ||
-    item.decisions.length !== 1 ||
-    item.decisions[0]?.kind !== 'native-api-key-consent' ||
-    item.decisions[0]?.approved !== true ||
-    !Number.isSafeInteger(item.consentOutputBytes) ||
-    item.consentOutputBytes > 262144 ||
-    !Array.isArray(item.inputs) ||
-    item.inputs.length !== nativeInputs.length
+export function hasWorkspaceAndKeyConsent(consent) {
+  return (
+    consent?.selected === 'Yes, I trust this folder' &&
+    consent.confirmed === true &&
+    consent.apiKeyApproved === true &&
+    consent.apiKeyPromptObserved === true &&
+    consent.progressedBeyondApiKeyConsent === true
   )
-    return false
+}
+
+export function hasClaudeSetupInputs(inputs, consentOutputBytes) {
+  if (!Array.isArray(inputs) || inputs.length !== nativeInputs.length) return false
   let previousOffset = 0
   let queryBytes = 0
   for (let index = 0; index < nativeInputs.length; index += 1) {
-    const input = item.inputs[index]
+    const input = inputs[index]
     const expected = nativeInputs[index]
     if (index < readinessQueries.length) queryBytes += Buffer.byteLength(readinessQueries[index])
     if (
@@ -74,11 +82,10 @@ function hasNativeConsentEvidence(item) {
       input.bytes.some((byte, byteIndex) => byte !== expected.bytes[byteIndex]) ||
       !Number.isSafeInteger(input.outputOffset) ||
       input.outputOffset < queryBytes ||
-      input.outputOffset >= item.consentOutputBytes ||
+      input.outputOffset >= consentOutputBytes ||
       input.outputOffset < previousOffset ||
       (index === 3 &&
-        input.outputOffset <
-          Math.max(queryBytes, item.inputs[0].outputOffset) + readinessAckBytes) ||
+        input.outputOffset < Math.max(queryBytes, inputs[0].outputOffset) + readinessAckBytes) ||
       (index > 3 && input.outputOffset === previousOffset)
     )
       return false
@@ -87,10 +94,27 @@ function hasNativeConsentEvidence(item) {
   return true
 }
 
-export function assertProductionClaudeWorkspaces(request) {
+function hasNativeConsentEvidence(item) {
+  if (
+    !hasWorkspaceAndKeyConsent(item.consent) ||
+    !Array.isArray(item.decisions) ||
+    item.decisions.length !== 1 ||
+    item.decisions[0]?.kind !== 'native-api-key-consent' ||
+    item.decisions[0]?.approved !== true ||
+    !Number.isSafeInteger(item.consentOutputBytes) ||
+    item.consentOutputBytes > 262144 ||
+    !hasClaudeSetupInputs(item.inputs, item.consentOutputBytes)
+  )
+    return false
+  return true
+}
+
+export function assertProductionClaudeSetupRequest(request) {
   const runtime = request?.runtime
   if (
     typeof runtime !== 'string' ||
+    runtime.includes('\0') ||
+    !runtime.isWellFormed() ||
     !isAbsolute(runtime) ||
     runtime !== resolve(runtime) ||
     request.profile !== resolve(runtime, 'claude-consent-home') ||
@@ -106,11 +130,13 @@ export function assertProductionClaudeWorkspaces(request) {
     )
       throw new Error('Invalid Claude consent workspace for ' + label)
   }
+  if (!Number.isInteger(request.port) || request.port < 1 || request.port > 65535)
+    throw new Error('Invalid Claude consent port')
 }
 
 export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) {
   if (
-    setup?.error ||
+    setup?.error != null ||
     setup?.status !== 0 ||
     typeof setup.stdout !== 'string' ||
     Buffer.byteLength(setup.stdout) > 32768
@@ -127,16 +153,14 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
   } catch {
     throw new Error('Claude native consent setup returned an invalid receipt')
   }
-  assertProductionClaudeWorkspaces(request)
+  assertProductionClaudeSetupRequest(request)
   if (
     !Number.isInteger(pausedPid) ||
     pausedPid <= 1 ||
     pausedPid > 0x7fffffff ||
     setup.policy !== pausedPid ||
-    !Number.isInteger(request.port) ||
-    request.port < 1 ||
-    request.port > 65535 ||
     consent?.endpoint !== `http://127.0.0.1:${request.port}` ||
+    Object.hasOwn(consent, 'error') ||
     consent.outcome !== 'complete' ||
     consent.consentTraffic !== 'none' ||
     consent.consentRequestCount !== 0 ||
@@ -148,6 +172,7 @@ export function validateProductionClaudeSetupReceipt(setup, request, pausedPid) 
       if (matches.length !== 1) return true
       const [item] = matches
       return (
+        Object.hasOwn(item, 'error') ||
         item.remote !== vault.remote ||
         item.configDir !== resolve(request.userData, 'agent-config', configSlugs[label]) ||
         item.clone !== vault.clone ||

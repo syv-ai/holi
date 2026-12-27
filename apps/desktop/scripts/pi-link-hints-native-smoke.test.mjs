@@ -35,14 +35,22 @@ const receipt = (path, theme) => ({
   ),
 })
 
-const pointerMatrix = () =>
+const pointerMatrix = (identity = {}, terminalId = 'native-pi-hint-terminal') =>
   ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => {
-      const native = { pid: 123, ppid: 1, pgid: 123, start: 'start', command: 'pi', alive: true }
+      const native = {
+        pid: 123,
+        ppid: 1,
+        pgid: 123,
+        start: 'start',
+        command: 'pi',
+        alive: true,
+        ...identity,
+      }
       const displayed = {
         path,
         theme,
-        terminalId: 'native-pi-hint-terminal',
+        terminalId,
         account: 'isolated-native-fixture',
         remote: 'native-fixture/pi-links',
         provider: 'pi',
@@ -70,7 +78,14 @@ const pointerMatrix = () =>
             ...pointer,
             modifier,
             bounds: { left: 20, top: 40, right: 500, bottom: 300 },
-            target: { x: 120, y: 80, token: 'native-url' },
+            target: {
+              x: 120,
+              y: 80,
+              token:
+                modifier === 'meta'
+                  ? '9:1:70:2:20:https://example.invalid/fixture'
+                  : '8:1:1:1:31:https://example.invalid/fixture',
+            },
             nativeBefore: structuredClone(native),
             nativeAfter: structuredClone(native),
             displayedBefore: structuredClone(displayed),
@@ -78,21 +93,204 @@ const pointerMatrix = () =>
             observations: [{ ...pointer }],
             opened: modifier === 'meta' ? ['https://example.invalid/fixture'] : [],
             callbackCount: modifier === 'meta' ? 1 : 0,
-            writesBefore: [{ id: displayed.terminalId, data: 'earlier native input' }],
-            writes: [{ id: displayed.terminalId, data: 'earlier native input' }],
+            writesBefore: ['earlier native input'],
+            writes: ['earlier native input'],
           }
         }),
       }
     }),
   )
 
-test('accepts trusted passive and Cmd-click receipts for both Pi terminal surfaces', () => {
-  const receipts = pointerMatrix()
-  for (const receipt of receipts)
-    for (const activation of receipt.activations) {
-      activation.writesBefore = ['earlier native input']
-      activation.writes = ['earlier native input']
+for (const [mode, validate, matrix] of [
+  [
+    'account',
+    validateAccountTransitionReceipts,
+    () =>
+      ['surface', 'agents'].flatMap((path) =>
+        ['light', 'dark'].map((theme) => receipt(path, theme)),
+      ),
+  ],
+  ['pointer', validatePointerActivationReceipts, pointerMatrix],
+]) {
+  test(`bounds each Pi ${mode} write by its serialized bridge request`, () => {
+    const receipts = matrix().reverse()
+    const replay = (data) => {
+      for (const entry of receipts) {
+        for (const stage of entry.stages ?? entry.activations) {
+          stage.writesBefore = ['earlier input', data]
+          stage.writes = [...stage.writesBefore]
+        }
+      }
+      validate(receipts)
     }
+    const limit = 'é'.repeat(65525)
+    replay(limit)
+    assert.throws(() => replay(limit + 'x'))
+    assert.throws(() => replay(limit.slice(1) + '"'))
+  })
+}
+
+for (const launchedFor of [undefined, null, 'other-session']) {
+  test(`rejects an invalid original pointer launch owner: ${launchedFor}`, () => {
+    const receipts = pointerMatrix().reverse()
+    validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts)))
+    receipts[2].launchedFor = launchedFor
+    assert.throws(() => validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts))))
+  })
+}
+
+test('rejects a terminal switch between pointer cases', () => {
+  const receipts = pointerMatrix()
+  receipts[2] = pointerMatrix({}, 'another-terminal')[2]
+  assert.throws(() => validatePointerActivationReceipts(receipts))
+})
+
+for (const terminalId of ['another-terminal', ' native-pi-hint-terminal ']) {
+  test(`rejects a consistent non-fixture pointer terminal: ${terminalId}`, () => {
+    const receipts = pointerMatrix({}, terminalId).reverse()
+    assert.throws(() => validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts))))
+  })
+}
+
+for (const terminalId of ['  ', 42]) {
+  test(`rejects pointer terminal ${JSON.stringify(terminalId)} even without prior input`, () => {
+    const receipts = pointerMatrix({}, terminalId)
+    for (const receipt of receipts)
+      for (const activation of receipt.activations) {
+        activation.writesBefore = []
+        activation.writes = []
+      }
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
+
+for (const [name, identity] of [
+  ['self-parenting process', { ppid: 123 }],
+  ['oversized pid', { pid: 0x80000000 }],
+  ['oversized ppid', { ppid: 0x80000000 }],
+  ['oversized pgid', { pgid: 0x80000000 }],
+]) {
+  test(`rejects a consistent ${name} across all pointer receipts`, () => {
+    assert.throws(() => validatePointerActivationReceipts(pointerMatrix(identity)))
+  })
+}
+
+for (const change of ['truncate', 'replace', 'reorder']) {
+  test(`rejects a pointer history change across presentations: ${change}`, () => {
+    const receipts = pointerMatrix()
+    const history = ['first', 'second', 'third']
+    for (const [index, receipt] of receipts.entries()) {
+      for (const activation of receipt.activations) {
+        activation.writesBefore = history.slice(0, index)
+        activation.writes = structuredClone(activation.writesBefore)
+      }
+    }
+    receipts.reverse()
+    validatePointerActivationReceipts(receipts)
+    const writes = structuredClone(history)
+    if (change === 'truncate') writes.length = 1
+    if (change === 'replace') writes[0] = 'other input'
+    if (change === 'reorder') writes.reverse()
+    for (const activation of receipts[0].activations) {
+      activation.writesBefore = writes
+      activation.writes = structuredClone(writes)
+    }
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
+
+test('accepts empty pointer histories in unordered reports', () => {
+  const receipts = pointerMatrix().reverse()
+  for (const receipt of receipts) {
+    for (const activation of receipt.activations) {
+      activation.writesBefore = []
+      activation.writes = []
+    }
+  }
+  validatePointerActivationReceipts(receipts)
+})
+
+for (const change of ['insert', 'remove', 'replace']) {
+  test(`rejects a pointer history change between clicks: ${change}`, () => {
+    const receipts = pointerMatrix().reverse()
+    const cmd = receipts[2].activations[1]
+    const writes = cmd.writesBefore
+    if (change === 'insert') writes.push('extra input')
+    if (change === 'remove') writes.pop()
+    if (change === 'replace') writes[0] = 'different input'
+    cmd.writes = structuredClone(writes)
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
+
+test('accepts a wrapped pointer target at revision zero', () => {
+  const receipts = pointerMatrix().reverse()
+  receipts[0].activations[0].target.token = '0:1:70:2:20:https://example.invalid/fixture'
+  validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts)))
+})
+
+for (const token of [
+  '   ',
+  '00:1:1:1:31:https://example.invalid/fixture',
+  '8:01:1:1:31:https://example.invalid/fixture',
+  '8:1:01:1:31:https://example.invalid/fixture',
+  '8:1:1:01:31:https://example.invalid/fixture',
+  '8:1:1:1:031:https://example.invalid/fixture',
+  '0:0:1:1:31:https://example.invalid/fixture',
+  '8:1:0:1:31:https://example.invalid/fixture',
+  '8:1:1:2:0:https://example.invalid/fixture',
+  '8:2:1:1:31:https://example.invalid/fixture',
+  '8:1:50:1:31:https://example.invalid/fixture',
+  '9007199254740992:1:1:1:31:https://example.invalid/fixture',
+  '8:1:1:1:9007199254740992:https://example.invalid/fixture',
+  '8:1:1:1:31:',
+  '8:1:x:1:31:https://example.invalid/fixture',
+  '8:1:1:1:31:https://example.invalid/other',
+  '8:1:1:1:31:https://example.invalid/other:https://example.invalid/fixture',
+]) {
+  test(`rejects pointer target token ${JSON.stringify(token)}`, () => {
+    for (const index of [0, 1]) {
+      const receipts = pointerMatrix()
+      receipts[0].activations[index].target.token = token
+      assert.throws(() => validatePointerActivationReceipts(JSON.parse(JSON.stringify(receipts))))
+    }
+  })
+}
+
+for (const field of ['x', 'y', 'left', 'top', 'right', 'bottom']) {
+  test(`rejects pointer geometry changes between clicks: ${field}`, () => {
+    const receipts = pointerMatrix().reverse()
+    const cmd = receipts[2].activations[1]
+    if (field === 'x' || field === 'y') {
+      cmd.target[field] += 1
+      cmd[field] = cmd.observations[0][field] = cmd.target[field]
+    } else {
+      cmd.bounds[field] += 1
+    }
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
+
+for (const [edge, axis, offset] of [
+  ['left', 'x', -1],
+  ['top', 'y', -1],
+  ['right', 'x', 1],
+  ['bottom', 'y', 1],
+]) {
+  test(`rejects a pointer target outside the ${edge} edge despite rounding tolerance`, () => {
+    const receipts = pointerMatrix().reverse()
+    for (const { bounds, target } of receipts[0].activations) {
+      target[axis] += offset
+      bounds[edge] = target[axis] + (offset < 0 ? 0 : 1)
+    }
+    assert.doesNotThrow(() => validatePointerActivationReceipts(receipts))
+    for (const { bounds } of receipts[0].activations) bounds[edge] -= offset
+    assert.throws(() => validatePointerActivationReceipts(receipts))
+  })
+}
+
+test('accepts trusted passive and Cmd-click receipts for both Pi terminal surfaces', () => {
+  const receipts = pointerMatrix().reverse()
   const validated = validatePointerActivationReceipts(receipts)
   assert.equal(validated.length, receipts.length)
   assert.deepEqual(validated[0].activations[0].writes, [
@@ -123,8 +321,8 @@ const interruptionReceipt = (path, theme, contextIndex) => {
     account: 'isolated-native-fixture',
     remote: 'native-fixture/pi-links',
     provider: 'pi',
-    sessionId: 'session',
-    terminalId: 'terminal',
+    sessionId: `pabcdef${String(contextIndex).padStart(6, '0')}`,
+    terminalId: `codex-b051100a-7b6e-4d38-9520-${String(contextIndex).padStart(12, '0')}`,
   }
   const pid = 123 + contextIndex
   const native = { pid, ppid: 1, pgid: pid, start: 'same-second', command: 'pi', alive: true }
@@ -155,8 +353,8 @@ const interruptionReceipt = (path, theme, contextIndex) => {
       `Held initial ${path}-${theme}`,
     ],
   }
-  const baseline = [{ id: 'terminal', data: 'prompt' }]
-  const interruptedWrites = [...baseline, { id: 'terminal', data: '\u001b' }]
+  const baseline = [{ id: owner.terminalId, data: 'prompt' }]
+  const interruptedWrites = [...baseline, { id: owner.terminalId, data: '\u001b' }]
   const stage = (stream, requestCount, writes, recognized) => ({
     owner: structuredClone(owner),
     native: structuredClone(native),
@@ -186,8 +384,8 @@ const interruptionReceipt = (path, theme, contextIndex) => {
         2,
         [
           ...structuredClone(interruptedWrites),
-          { id: 'terminal', data: 'Recovery ' },
-          { id: 'terminal', data: `${path}-${theme}\r` },
+          { id: owner.terminalId, data: 'Recovery ' },
+          { id: owner.terminalId, data: `${path}-${theme}\r` },
         ],
         ['Native fixture says hello.'],
       ),
@@ -200,21 +398,195 @@ const interruptionReceipt = (path, theme, contextIndex) => {
       trusted: true,
       modifiers: { alt: false, ctrl: false, meta: false, shift: false },
       target: 'terminal',
-      terminalId: 'terminal',
+      terminalId: owner.terminalId,
     },
   }
 }
 
-const interruptionMatrix = () => [
-  interruptionReceipt('agents', 'dark', 6),
-  interruptionReceipt('surface', 'light', 0),
-  interruptionReceipt('agents', 'light', 4),
-  interruptionReceipt('surface', 'dark', 2),
-]
+const interruptionMatrix = () => {
+  const first = interruptionReceipt('surface', 'light', 0)
+  const second = interruptionReceipt('surface', 'dark', 2)
+  const third = interruptionReceipt('agents', 'light', 4)
+  const last = interruptionReceipt('agents', 'dark', 6)
+  let previous = first.recovery
+  for (const receipt of [second, third, last]) {
+    for (const stage of [receipt.held, receipt.interrupted, receipt.recovery]) {
+      stage.writes.unshift(...structuredClone(previous.writes))
+      stage.opened = [...previous.opened, ...Array(4).fill('https://example.invalid/fixture')]
+    }
+    previous = receipt.recovery
+  }
+  return [last, first, third, second]
+}
+
+for (const stageName of ['held', 'interrupted', 'recovery']) {
+  test('requires exact Pi interruption write fields from ' + stageName, () => {
+    const receipts = JSON.parse(JSON.stringify(interruptionMatrix())).reverse()
+    const index = receipts[0][stageName].writes.length - 1
+    const { id, data } = receipts[0][stageName].writes[index]
+    const snapshots = receipts
+      .flatMap(({ held, interrupted, recovery }) => [held, interrupted, recovery])
+      .filter((stage) => stage.writes.length > index)
+    for (const stage of snapshots) stage.writes[index] = { data, id }
+    assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+    for (const stage of snapshots) stage.writes[index].applied = false
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
+test('rejects a non-fixture URL repeated throughout Pi interruption history', () => {
+  const receipts = interruptionMatrix()
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery])
+      if (stage.opened.length) stage.opened[0] = 'https://example.invalid/fixture?other'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
+
+test('bounds historical Pi interruption writes in UTF-16 code units', () => {
+  const receipts = interruptionMatrix()
+  const limit = '🦊'.repeat(32768)
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery]) stage.writes[0].data = limit
+  assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery]) stage.writes[0].data = limit + 'x'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
+
+test('rejects a non-fixture terminal throughout Pi interruption write history', () => {
+  const receipts = interruptionMatrix()
+  for (const { held, interrupted, recovery } of receipts)
+    for (const stage of [held, interrupted, recovery]) stage.writes[0].id = 'not-a-terminal'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+})
+
+for (const field of ['writes', 'opened']) {
+  for (const change of ['truncate', 'replace']) {
+    test(`rejects Pi interruption cases that ${change} earlier ${field}`, () => {
+      const receipts = interruptionMatrix()
+      const { held, interrupted, recovery } = receipts[0]
+      const length = held[field].length
+      for (const stage of [held, interrupted, recovery]) {
+        if (change === 'truncate') stage[field].splice(0, length)
+        else if (field === 'writes') stage.writes[0].data = 'changed'
+        else stage.opened[0] = 'https://other.invalid'
+      }
+      assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+    })
+  }
+}
 
 test('accepts complete active-response interruption and recovery matrix', () => {
   const receipts = interruptionMatrix()
   assert.equal(validateActiveResponseInterruptionReceipts(receipts), receipts)
+})
+
+for (const index of [2, 18]) {
+  test(`requires lossless Unicode in Pi interruption argument ${index}`, () => {
+    for (const value of ['�🌍', '\ud800', '\udfff']) {
+      const receipts = interruptionMatrix()
+      for (const receipt of receipts)
+        for (const stage of ['held', 'interrupted', 'recovery'])
+          receipt[stage].launch.argv[index] =
+            index === 2 ? '/' + value + '/dist/bundle/cli.js' : 'guidance ' + value
+      const validate = () => validateActiveResponseInterruptionReceipts(receipts)
+      if (value === '�🌍') assert.doesNotThrow(validate)
+      else assert.throws(validate)
+    }
+  })
+}
+
+for (const terminalId of [
+  'not-a-terminal',
+  'pi-b051100a-7b6e-4d38-9520-123456789abc',
+  'codex-B051100A-7B6E-4D38-9520-123456789ABC',
+  'codex-b051100a-7b6e-1d38-9520-123456789abc',
+  'codex-b051100a-7b6e-4d38-7520-123456789abc',
+]) {
+  test('rejects a consistent but impossible Pi terminal owner: ' + terminalId, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery, escape } = receipts[0]
+    const original = held.owner.terminalId
+    for (const stage of [held, interrupted, recovery]) {
+      stage.owner.terminalId = terminalId
+      for (const write of stage.writes) if (write.id === original) write.id = terminalId
+    }
+    escape.terminalId = terminalId
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
+for (const sessionId of [
+  'session-6',
+  'qabcdef012345',
+  'pABCDEF012345',
+  'pabcdef01234g',
+  'pabcdef01234',
+  'pabcdef0123456',
+  ' pabcdef012345 ',
+]) {
+  test('rejects a consistent but impossible Pi host session: ' + sessionId, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery]) stage.owner.sessionId = sessionId
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
+for (const field of ['sessionId', 'terminalId']) {
+  for (const padded of [false, true]) {
+    test(`rejects a reused Pi interruption ${field} (padded: ${padded})`, () => {
+      const receipts = interruptionMatrix()
+      const original = receipts[3].held.owner[field]
+      const duplicate = padded ? ` ${original} ` : original
+      const receipt = receipts[0]
+      const terminal = receipt.held.owner.terminalId
+      for (const stage of [receipt.held, receipt.interrupted, receipt.recovery]) {
+        stage.owner[field] = duplicate
+        if (field === 'terminalId')
+          for (const write of stage.writes) if (write.id === terminal) write.id = duplicate
+      }
+      if (field === 'terminalId') receipt.escape.terminalId = duplicate
+      assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
+    })
+  }
+}
+
+for (const directory of ['/opt/.', '/opt//pi', '/opt/pkg/../pi']) {
+  test(`rejects a shared noncanonical Pi bundle directory: ${directory}`, () => {
+    const receipts = interruptionMatrix()
+    for (const { held, interrupted, recovery } of receipts)
+      for (const stage of [held, interrupted, recovery])
+        stage.launch.argv[2] = `${directory}/dist/bundle/cli.js`
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
+
+test('requires identical Pi system prompts across interruption cases in either order', () => {
+  const receipts = interruptionMatrix()
+  for (const receipt of receipts)
+    for (const stage of [receipt.held, receipt.interrupted, receipt.recovery])
+      stage.launch.argv[18] = 'Shared guidance\n🌍'
+  const replay = () =>
+    validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+  assert.doesNotThrow(replay)
+  const changed = receipts[0]
+  for (const stage of [changed.held, changed.interrupted, changed.recovery])
+    stage.launch.argv[18] += ' '
+  assert.throws(replay, /Inconsistent Pi interruption system prompt/)
+  receipts.reverse()
+  assert.throws(replay, /Inconsistent Pi interruption system prompt/)
+})
+
+test('requires the same Pi bundle path across interruption cases', () => {
+  const receipts = interruptionMatrix()
+  for (const receipt of receipts)
+    for (const stage of ['held', 'interrupted', 'recovery'])
+      receipt[stage].launch.argv[2] = '/π/dist/bundle/cli.js'
+  assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
+  for (const stage of ['held', 'interrupted', 'recovery'])
+    receipts[3][stage].launch.argv[2] = '/other/dist/bundle/cli.js'
+  assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
 test('requires a distinct Pi conversation for each fresh interruption case', () => {
@@ -253,6 +625,25 @@ test('allows Pi PID reuse across cases only with a different process start', () 
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
+test('distinguishes the largest Pi context index from the largest launch count', () => {
+  const receipts = interruptionMatrix()
+  const { held, interrupted, recovery } = receipts[0]
+  const stages = [held, interrupted, recovery]
+  for (const stage of stages) {
+    stage.launch.contextIndex = 2 ** 32 - 2
+    stage.launchCount = 2 ** 32 - 1
+  }
+  const validate = () => validateActiveResponseInterruptionReceipts(receipts)
+  assert.doesNotThrow(validate)
+  for (const stage of stages) stage.launch.contextIndex = 2 ** 32 - 1
+  assert.throws(validate)
+  for (const stage of stages) {
+    stage.launch.contextIndex = 2 ** 32 - 2
+    stage.launchCount = 2 ** 32
+  }
+  assert.throws(validate)
+})
+
 for (const increment of [-1, 0, 1, 2, 3, 4]) {
   test(`checks a Pi launch count change of ${increment} between interruption cases`, () => {
     const receipts = interruptionMatrix()
@@ -272,6 +663,18 @@ test('rejects a Pi context slot reused across interruption cases', () => {
     stage.launch.contextIndex = receipts[1].held.launch.contextIndex
   assert.throws(() => validateActiveResponseInterruptionReceipts(receipts))
 })
+
+for (const directory of ['/fixture/unique/../new', '/fixture//new', '/fixture/./new', '']) {
+  test(`rejects an impossible Pi sandbox at ${directory}/policy.sb even without reuse`, () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    for (const stage of [held, interrupted, recovery]) {
+      stage.launch.argv[1] = `${directory}/policy.sb`
+      stage.launch.argv[14] = `${directory}/sessions`
+    }
+    assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+  })
+}
 
 for (const prefix of ['', 'other/../']) {
   test(`rejects a Pi sandbox reused across interruption cases via ${prefix}policy.sb`, () => {
@@ -382,7 +785,7 @@ test('rejects interruption evidence that could mistake completion or stale recov
       r.escape.modifiers.ctrl = true
     },
     (r) => {
-      r.interrupted.writes[1].data = 'ESC'
+      r.interrupted.writes.at(-1).data = 'ESC'
     },
     (r) => {
       r.recovery.receivedPrompt = `${r.recovery.prompt} stale`
@@ -453,11 +856,25 @@ test('rejects interruption evidence that could mistake completion or stale recov
   assert.throws(() => validateActiveResponseInterruptionReceipts([...complete, complete[0]]))
 })
 
+for (const openings of [0, 3, 4, 5]) {
+  test(`replays ${openings} new Pi link openings between interruption cases`, () => {
+    const receipts = JSON.parse(JSON.stringify(interruptionMatrix())).reverse()
+    for (const { held, interrupted, recovery } of receipts) {
+      if (held.launch.contextIndex < 4) continue
+      for (const stage of [held, interrupted, recovery])
+        stage.opened.splice(4, 4, ...Array(openings).fill('https://example.invalid/fixture'))
+    }
+    const replay = () => validateActiveResponseInterruptionReceipts(receipts)
+    if (openings < 4) assert.throws(replay, /opening count/)
+    else assert.doesNotThrow(replay)
+  })
+}
+
 test('preserves earlier link openings while refusing new interruption openings', () => {
   const receipts = interruptionMatrix()
   for (const receipt of receipts) {
     for (const name of ['held', 'interrupted', 'recovery'])
-      receipt[name].opened = ['https://example.invalid/fixture']
+      receipt[name].opened.unshift('https://example.invalid/fixture')
   }
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
   receipts[0].recovery.opened.push('https://example.invalid/fixture')
@@ -472,6 +889,21 @@ for (const stage of ['held', 'interrupted']) {
   })
 }
 
+for (const stage of ['held', 'interrupted', 'recovery']) {
+  test('checks every Pi OCR line in reordered ' + stage + ' JSON', () => {
+    const receipts = interruptionMatrix().reverse()
+    const lines = receipts[0][stage].recognized
+    const replay = () =>
+      validateActiveResponseInterruptionReceipts(JSON.parse(JSON.stringify(receipts)))
+    lines.push('Status 🧵')
+    replay()
+    for (const invalid of ['\uD800', '\uDC00']) {
+      lines[lines.length - 1] = 'Status ' + invalid
+      assert.throws(replay, /Incomplete active-response interruption evidence/)
+    }
+  })
+}
+
 test('recognizes painted reply text spanning native OCR lines', () => {
   const receipts = interruptionMatrix()
   receipts[0].recovery.recognized = [
@@ -482,12 +914,93 @@ test('recognizes painted reply text spanning native OCR lines', () => {
   assert.doesNotThrow(() => validateActiveResponseInterruptionReceipts(receipts))
 })
 
+for (const field of ['path', 'theme']) {
+  test(`rejects an array in the account transition ${field}`, () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    receipts[0][field] = [receipts[0][field]]
+    assert.throws(() => validateAccountTransitionReceipts(receipts))
+  })
+}
+
 test('accepts one complete live ownership receipt for each caller and theme', () => {
   const receipts = ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => receipt(path, theme)),
   )
+  receipts.reverse()
   assert.equal(validateAccountTransitionReceipts(receipts), receipts)
 })
+
+for (const field of ['start', 'command']) {
+  test('checks Pi process ' + field + ' text across account transitions', () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    const stages = receipts.flatMap((entry) => entry.stages)
+    for (const stage of stages) stage.native[field] = 'pi-🦊-�'
+    validateAccountTransitionReceipts(receipts)
+    for (const invalid of ['\0', '\ud800', '\udfff']) {
+      for (const stage of stages) stage.native[field] = 'pi-' + invalid + '-text'
+      assert.throws(
+        () => validateAccountTransitionReceipts(receipts),
+        /Incomplete account transition/,
+      )
+    }
+  })
+
+  test('checks Pi process ' + field + ' text across interruptions', () => {
+    const receipts = interruptionMatrix()
+    const { held, interrupted, recovery } = receipts[0]
+    const stages = [held, interrupted, recovery]
+    for (const stage of stages) stage.native[field] = 'pi-🦊-�'
+    validateActiveResponseInterruptionReceipts(receipts)
+    for (const invalid of ['\0', '\ud800', '\udfff']) {
+      for (const stage of stages) stage.native[field] = 'pi-' + invalid + '-text'
+      assert.throws(() => validateActiveResponseInterruptionReceipts(receipts), /Incomplete/)
+    }
+  })
+}
+
+for (const [name, identity] of [
+  ['self-parenting process', { pid: 321, ppid: 321 }],
+  ['out-of-range pid', { pid: 0x80000000 }],
+  ['out-of-range ppid', { ppid: 0x80000000 }],
+  ['out-of-range pgid', { pgid: 0x80000000 }],
+]) {
+  test(`rejects a retained ${name} across all account presentations`, () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    for (const entry of receipts) {
+      for (const stage of entry.stages) Object.assign(stage.native, identity)
+      entry.ownership.nativePid = entry.stages[0].native.pid
+    }
+    assert.throws(
+      () => validateAccountTransitionReceipts(receipts),
+      /Incomplete account transition/,
+    )
+  })
+}
+
+for (const [field, replacement] of [
+  ['pid', 124],
+  ['ppid', 2],
+  ['pgid', 125],
+  ['start', '2'],
+  ['command', 'other-pi'],
+]) {
+  test(`rejects a different Pi ${field} throughout one account presentation`, () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    for (const stage of receipts[2].stages) stage.native[field] = replacement
+    assert.throws(
+      () => validateAccountTransitionReceipts(receipts),
+      /Incomplete account transition/,
+    )
+  })
+}
 
 test('rejects missing, duplicate, or false-pass transition evidence', () => {
   const complete = ['surface', 'agents'].flatMap((path) =>
@@ -514,15 +1027,37 @@ test('rejects missing, duplicate, or false-pass transition evidence', () => {
     assert.throws(() => validateAccountTransitionReceipts(mutate(change)))
 })
 
+for (const [change, boundary, replacement] of [
+  ['reset within a visit', 2, []],
+  ['reordering between themes', 4, ['b', 'a']],
+  ['replacement between callers', 8, ['a', 'c']],
+  ['truncation at fresh activation', 15, ['a']],
+]) {
+  test(`rejects Pi account input history ${change}`, () => {
+    const receipts = ['surface', 'agents'].flatMap((path) =>
+      ['light', 'dark'].map((theme) => receipt(path, theme)),
+    )
+    const stages = receipts.flatMap((item) => item.stages)
+    for (const [index, stage] of stages.entries()) {
+      stage.writesBefore = index < boundary ? ['a', 'b'] : replacement
+      stage.writes = [...stage.writesBefore]
+    }
+    const report = JSON.parse(JSON.stringify(receipts.reverse()))
+    assert.throws(() => validateAccountTransitionReceipts(report), /history/)
+  })
+}
+
 test('allows preparation focus reports outside unchanged hint input windows', () => {
   const receipts = ['surface', 'agents'].flatMap((path) =>
     ['light', 'dark'].map((theme) => receipt(path, theme)),
   )
-  for (const [index, stage] of receipts[0].stages.entries()) {
+  const stages = receipts.flatMap((item) => item.stages)
+  for (const [index, stage] of stages.entries()) {
     stage.writesBefore = Array(index + 1).fill('\u001b[O')
     stage.writes = [...stage.writesBefore]
   }
-  assert.doesNotThrow(() => validateAccountTransitionReceipts(receipts))
+  const report = JSON.parse(JSON.stringify(receipts.reverse()))
+  assert.doesNotThrow(() => validateAccountTransitionReceipts(report))
 })
 
 for (const [name, stageIndex, change] of [

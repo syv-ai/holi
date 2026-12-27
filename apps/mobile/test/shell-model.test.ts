@@ -740,6 +740,25 @@ describe('mobile shell model', () => {
     return { ...model, inspection, inspectMerge, readMergeSide, coordinator, restoreVault }
   }
 
+  it('discards late result content after reinspection of the same merge', async () => {
+    const { shell, coordinator } = conflictShell()
+    let finish!: (value: { kind: 'text'; text: string }) => void
+    const delayed = new Promise<{ kind: 'text'; text: string }>((resolve) => {
+      finish = resolve
+    })
+    Object.assign(coordinator, { readMergeResult: () => delayed })
+    await shell.restore()
+    const before = (await shell.inspectRetainedMerge())!
+    const read = shell.readRetainedMergeResult(before, 'note.md')
+    const current = (await shell.inspectRetainedMerge())!
+    finish({ kind: 'text', text: 'result' })
+    expect(await read).toBeNull()
+    expect(await shell.readRetainedMergeResult(current, 'note.md')).toEqual({
+      kind: 'text',
+      text: 'result',
+    })
+  })
+
   const absent = { present: false, bytes: null, mode: null, oid: null } as const
   const content = (...bytes: number[]) =>
     ({ present: true, bytes: new Uint8Array(bytes), mode: 0o100644, oid: 'e'.repeat(40) }) as const
@@ -748,15 +767,18 @@ describe('mobile shell model', () => {
     message: 'Resolve conflict',
     author: { name: 'Ada', email: 'ada@example.test' },
   }
-  async function completionShell() {
-    const { shell, coordinator, restoreVault } = conflictShell()
-    const reviewMerge = async () =>
-      Object.freeze({ mergeId: 'merge-1', entries: {}, omissions: [] })
-    const acknowledgeReviewedMerge = async () => ({
+  async function completionShell(
+    reviewMerge = async () => {
+      const review = { mergeId: 'merge-1', entries: {}, omissions: [] }
+      return Object.freeze(review)
+    },
+  ) {
+    const { shell, coordinator, restoreVault, publish } = conflictShell()
+    const acknowledgeReviewedMerge = vi.fn(async () => ({
       acknowledgmentId: 'ack-1',
       mergeId: 'merge-1',
       resultTreeOID: 'f'.repeat(40),
-    })
+    }))
     const completeMerge = vi.fn(async () => ({
       outcome: 'completed',
       branch: 'main',
@@ -768,8 +790,189 @@ describe('mobile shell model', () => {
     await shell.restore()
     const inspection = (await shell.inspectRetainedMerge())!
     const review = (await shell.reviewRetainedMerge(inspection))!
-    return { shell, coordinator, completeMerge, inspection, review, restoreVault }
+    return {
+      shell,
+      coordinator,
+      completeMerge,
+      inspection,
+      review,
+      restoreVault,
+      publish,
+      acknowledgeReviewedMerge,
+    }
   }
+
+  it.each(['inspection ID', 'inspection branch', 'both branches'] as const)(
+    'skips review if the busy notification changes the %s',
+    async (field) => {
+      const { shell, coordinator, publish } = conflictShell()
+      const reviewMerge = vi.fn(async () => ({ mergeId: 'merge-1', entries: {}, omissions: [] }))
+      Object.assign(coordinator, { reviewMerge })
+      const vault = (await shell.openVault({ remote: 'owner/repo', branch: 'main' }))!
+      const inspection = (await shell.inspectRetainedMerge())!
+      publish.mockImplementationOnce(() => {
+        if (field === 'inspection ID') inspection.id = 'other-merge'
+        else inspection.branch = 'other'
+        if (field === 'both branches') vault.branch = 'other'
+      })
+      expect(await shell.reviewRetainedMerge(inspection)).toBeNull()
+      expect(reviewMerge).not.toHaveBeenCalled()
+      expect(shell.getState().recoveryRunning).toBe(false)
+      shell.dispose()
+    },
+  )
+
+  it.each(['receipt', 'failure'] as const)(
+    'discards a late acknowledgment %s if the inspection changes on idle',
+    async (outcome) => {
+      const { shell, inspection, review, publish, acknowledgeReviewedMerge } =
+        await completionShell()
+      const result = deferred<Awaited<ReturnType<typeof acknowledgeReviewedMerge>>>()
+      acknowledgeReviewedMerge.mockReturnValueOnce(result.promise)
+      const pending = shell.acknowledgeRetainedMerge(review)
+      expect(shell.getState().recoveryRunning).toBe(true)
+      publish.mockImplementationOnce(() => {
+        inspection.id = 'other-merge'
+      })
+      if (outcome === 'failure') result.reject(new Error('stale acknowledgment'))
+      else
+        result.resolve({
+          acknowledgmentId: 'late',
+          mergeId: review.mergeId,
+          resultTreeOID: 'f'.repeat(40),
+        })
+      await expect(pending).resolves.toBe(false)
+      inspection.id = review.mergeId
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      shell.dispose()
+    },
+  )
+  it('does not acknowledge a review whose ID changes in the busy notification', async () => {
+    const { shell, review, publish, acknowledgeReviewedMerge } = await completionShell(
+      async () => ({
+        mergeId: 'merge-1',
+        entries: {},
+        omissions: [],
+      }),
+    )
+    publish.mockImplementationOnce((state) => {
+      if (state.recoveryRunning) review.mergeId = 'other-merge'
+    })
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+    expect(acknowledgeReviewedMerge).not.toHaveBeenCalled()
+    shell.dispose()
+  })
+
+  it.each([true, false])(
+    'refuses acknowledgment when dismissed on recoveryRunning=%s',
+    async (running) => {
+      const { shell, inspection, review, publish, acknowledgeReviewedMerge } =
+        await completionShell()
+      publish.mockImplementation((state) => {
+        if (state.retainedMerge && state.recoveryRunning === running)
+          shell.dismissRetainedMerge(inspection)
+      })
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+      expect(acknowledgeReviewedMerge).toHaveBeenCalledTimes(running ? 0 : 1)
+      expect(shell.getState().recoveryRunning).toBe(false)
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      shell.dispose()
+    },
+  )
+
+  it.each([true, false])(
+    'discards acknowledgment detached on recoveryRunning=%s',
+    async (running) => {
+      const { shell, review, publish, acknowledgeReviewedMerge } = await completionShell()
+      const cancellation = new AbortController()
+      publish.mockImplementation((state) => {
+        if (state.recoveryRunning === running) cancellation.abort()
+      })
+      expect(await shell.acknowledgeRetainedMerge(review, cancellation.signal)).toBe(false)
+      expect(acknowledgeReviewedMerge).toHaveBeenCalledTimes(running ? 0 : 1)
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      shell.dispose()
+    },
+  )
+
+  it('discards an acknowledgment receipt and failure after detachment', async () => {
+    for (const outcome of ['receipt', 'failure'] as const) {
+      const { shell, inspection, review, acknowledgeReviewedMerge } = await completionShell()
+      const cancellation = new AbortController()
+      const pendingResult = deferred<{
+        acknowledgmentId: string
+        mergeId: string
+        resultTreeOID: string
+      }>()
+      const failure = new Error('acknowledgment failed')
+      acknowledgeReviewedMerge.mockReturnValueOnce(pendingResult.promise)
+      const pending = shell.acknowledgeRetainedMerge(review, cancellation.signal)
+      cancellation.abort()
+      expect(shell.getState().recoveryRunning).toBe(true)
+      expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+      if (outcome === 'receipt')
+        pendingResult.resolve({
+          acknowledgmentId: 'late-ack',
+          mergeId: 'merge-1',
+          resultTreeOID: 'f'.repeat(40),
+        })
+      else pendingResult.reject(failure)
+      await expect(pending).resolves.toBe(false)
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      expect(shell.getState().recoveryRunning).toBe(false)
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+      expect(await shell.reviewRetainedMerge(inspection)).not.toBeNull()
+      shell.dispose()
+    }
+  })
+
+  it('discards acknowledgment detached during idle notification without replacing a new review', async () => {
+    const { shell, inspection, review, publish } = await completionShell()
+    const cancellation = new AbortController()
+    let replacement: ReturnType<typeof shell.reviewRetainedMerge> | undefined
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning && !replacement) {
+        replacement = shell.reviewRetainedMerge(inspection)
+        cancellation.abort()
+      }
+    })
+    expect(await shell.acknowledgeRetainedMerge(review, cancellation.signal)).toBe(false)
+    const fresh = await replacement
+    expect(fresh).not.toBeNull()
+    expect(await shell.acknowledgeRetainedMerge(fresh!)).toBe(true)
+    shell.dispose()
+  })
+
+  it('does not expose a provisional receipt to completion during idle notification', async () => {
+    const { shell, review, publish, completeMerge } = await completionShell()
+    let completion: Promise<boolean> | undefined
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning && !completion)
+        completion = shell.completeRetainedMerge(review, metadata)
+    })
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    expect(await completion).toBe(false)
+    expect(completeMerge).not.toHaveBeenCalled()
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(true)
+    shell.dispose()
+  })
+
+  it('requires fresh consent when the idle notification starts a new review', async () => {
+    const { shell, inspection, review, publish } = await completionShell()
+    let replacement: ReturnType<typeof shell.reviewRetainedMerge> | undefined
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning && !replacement)
+        replacement = shell.reviewRetainedMerge(inspection)
+    })
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
+    const fresh = await replacement
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+    expect(await shell.acknowledgeRetainedMerge(fresh!)).toBe(true)
+    expect(await shell.completeRetainedMerge(fresh!, metadata)).toBe(true)
+    shell.dispose()
+  })
+
   it.each(['failed', 'empty'])('retires reads and consent when restore is %s', async (outcome) => {
     const { shell, coordinator, completeMerge, inspection, review, restoreVault } =
       await completionShell()
@@ -804,6 +1007,146 @@ describe('mobile shell model', () => {
     expect(await shell.inspectRetainedMerge()).toEqual(inspection)
   })
 
+  it('refuses abort when both the opened vault and inspection change branches together', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    const vault = (await shell.openVault({ remote: 'owner/repo', branch: 'main' }))!
+    const inspection = (await shell.inspectRetainedMerge())!
+    publish.mockImplementationOnce((state) => {
+      if (!state.recoveryRunning) return
+      vault.branch = 'other'
+      inspection.branch = 'other'
+    })
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
+  it.each([
+    ['abort', 'inspection ID'],
+    ['completion', 'inspection ID'],
+    ['completion', 'review ID'],
+    ['abort', 'branch'],
+  ] as const)(
+    'refuses %s when the %s changes during the busy notification',
+    async (target, field) => {
+      const { shell, coordinator, inspection, review, publish, completeMerge } =
+        await completionShell(async () => ({ mergeId: 'merge-1', entries: {}, omissions: [] }))
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+      publish.mockImplementationOnce((state) => {
+        if (!state.recoveryRunning) return
+        if (field === 'review ID') review.mergeId = 'different-merge'
+        else if (field === 'branch') inspection.branch = 'different-branch'
+        else inspection.id = 'different-merge'
+      })
+      const result =
+        target === 'abort'
+          ? await shell.abortRetainedMerge(inspection)
+          : await shell.completeRetainedMerge(review, metadata)
+      expect(result).toBe(false)
+      expect(coordinator.abortMerge).not.toHaveBeenCalled()
+      expect(completeMerge).not.toHaveBeenCalled()
+      expect(shell.getState().recoveryRunning).toBe(false)
+      const fresh = (await shell.inspectRetainedMerge())!
+      expect(fresh.id).toBe('merge-1')
+      const freshReview = (await shell.reviewRetainedMerge(fresh))!
+      expect(await shell.acknowledgeRetainedMerge(freshReview)).toBe(true)
+      expect(await shell.completeRetainedMerge(freshReview, metadata)).toBe(true)
+      shell.dispose()
+    },
+  )
+
+  it.each(['abort', 'completion'] as const)(
+    'consumes consent without dispatch when %s is cancelled while becoming busy',
+    async (operation) => {
+      const { shell, coordinator, inspection, review, publish, completeMerge } =
+        await completionShell()
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+      const settle = (signal: AbortSignal) =>
+        operation === 'abort'
+          ? shell.abortRetainedMerge(inspection, signal)
+          : shell.completeRetainedMerge(review, metadata, signal)
+      const view = new AbortController()
+      publish.mockImplementation((state) => {
+        if (state.recoveryRunning) view.abort()
+      })
+      expect(await settle(view.signal)).toBe(false)
+      expect(shell.getState().recoveryRunning).toBe(false)
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      expect(coordinator.abortMerge).not.toHaveBeenCalled()
+      expect(completeMerge).not.toHaveBeenCalled()
+      expect(await shell.reviewRetainedMerge(inspection)).not.toBeNull()
+      shell.dispose()
+    },
+  )
+
+  it('preserves acknowledged consent when either settlement is pre-cancelled', async () => {
+    const { shell, review, inspection } = await completionShell()
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    const view = new AbortController()
+    view.abort()
+    expect(await shell.abortRetainedMerge(inspection, view.signal)).toBe(false)
+    expect(await shell.completeRetainedMerge(review, metadata, view.signal)).toBe(false)
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(true)
+    shell.dispose()
+  })
+
+  it('keeps the editor until an abort attempt is admitted', async () => {
+    const { shell, inspection, open, publish } = await resolutionShell()
+    const editor = (await open())!
+    const view = new AbortController()
+    view.abort()
+    expect(await shell.abortRetainedMerge(inspection, view.signal)).toBe(false)
+    editor.change('still attached')
+    const next = new AbortController()
+    publish.mockImplementation((state) => {
+      if (state.recoveryRunning) next.abort()
+    })
+    expect(await shell.abortRetainedMerge(inspection, next.signal)).toBe(false)
+    expect(() => editor.getState()).toThrow('Resolution editor is detached')
+    shell.dispose()
+  })
+
+  it('reports a dispatched abort refusal even after confirmation detaches', async () => {
+    const { shell, coordinator, inspection } = await completionShell()
+    const gate = deferred<void>()
+    coordinator.abortMerge.mockReturnValueOnce(gate.promise)
+    const view = new AbortController()
+    const pending = shell.abortRetainedMerge(inspection, view.signal)
+    view.abort()
+    expect(shell.getState().recoveryRunning).toBe(true)
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    const refusal = new Error('newer work')
+    gate.reject(refusal)
+    await expect(pending).rejects.toBe(refusal)
+    expect(shell.getState().recoveryRunning).toBe(false)
+    expect(await shell.reviewRetainedMerge(inspection)).not.toBeNull()
+    shell.dispose()
+  })
+
+  it('does not dispatch settlement after the busy notification dismisses its inspection', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    publish.mockImplementation((state) => {
+      if (state.recoveryRunning) shell.dismissRetainedMerge(inspection)
+    })
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+  })
+
+  it('skips acknowledged completion if the busy notification dismisses the inspection', async () => {
+    const { shell, inspection, review, publish, completeMerge } = await completionShell()
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    publish.mockImplementation((state) => {
+      if (state.recoveryRunning) shell.dismissRetainedMerge(inspection)
+    })
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+    expect(completeMerge).not.toHaveBeenCalled()
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
   it('holds recovery through completion and clears the conflict only locally', async () => {
     const { shell, coordinator, completeMerge, inspection, review } = await completionShell()
     expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
@@ -816,22 +1159,27 @@ describe('mobile shell model', () => {
       await hold.promise
       return finish()
     })
-    const pending = shell.completeRetainedMerge(review, metadata)
+    const view = new AbortController()
+    const pending = shell.completeRetainedMerge(review, metadata, view.signal)
+    view.abort()
+    expect(shell.getState().recoveryRunning).toBe(true)
     expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
     expect(await shell.abortRetainedMerge(inspection)).toBe(false)
     expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
     await shell.syncVault()
     hold.resolve()
     expect(await pending).toBe(true)
+    expect(shell.getState().recoveryRunning).toBe(false)
     expect(completeMerge).toHaveBeenCalledWith('merge-1', 'ack-1', metadata)
     expect(coordinator.sync).not.toHaveBeenCalled()
     expect(shell.getState()).toMatchObject({ retainedMerge: undefined, syncStatus: 'unknown' })
   })
-  it.each(['review', 'refresh', 'sync', 'switch', 'abort', 'dispose', 'settings back'])(
+  it.each(['review', 'refresh', 'sync', 'switch', 'abort', 'dispose', 'settings back', 'dismiss'])(
     'retires completion authority on %s',
     async (action) => {
       const { shell, coordinator, completeMerge, inspection, review } = await completionShell()
       expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+      if (action === 'dismiss') shell.dismissRetainedMerge(inspection)
       if (action === 'settings back') {
         shell.showSettings()
         shell.closeSecondary()
@@ -865,6 +1213,259 @@ describe('mobile shell model', () => {
     expect(await shell.completeRetainedMerge(freshReview, metadata)).toBe(true)
   })
 
+  it('dismisses only the current returned inspection and retires its merge evidence', async () => {
+    const { shell, coordinator } = conflictShell()
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    shell.showSettings()
+    expect(shell.dismissRetainedMerge({ ...inspection })).toBe(false)
+    expect(shell.dismissRetainedMerge(inspection)).toBe(true)
+    expect(shell.getState()).toMatchObject({
+      screen: 'settings',
+      retainedMerge: undefined,
+      pendingMergeSide: undefined,
+      retainedMergeSide: undefined,
+      retainedMergeLoading: false,
+      retainedMergeError: undefined,
+    })
+    expect(await shell.reviewRetainedMerge(inspection)).toBeNull()
+    expect(coordinator.abortMerge).not.toHaveBeenCalled()
+    shell.dispose()
+  })
+
+  it('grants no authority if the view detaches as the inspection is published', async () => {
+    const { shell, publish } = conflictShell()
+    await shell.restore()
+    const cancellation = new AbortController()
+    publish.mockImplementation((state) => {
+      if (state.retainedMerge) cancellation.abort()
+    })
+    expect(await shell.inspectRetainedMerge(cancellation.signal)).toBeNull()
+    expect(shell.getState().retainedMerge).toBeUndefined()
+    shell.dispose()
+  })
+
+  it('cancels a pending inspection without disturbing a replacement request', async () => {
+    const { shell, coordinator, inspection } = conflictShell()
+    const first = deferred<typeof inspection>()
+    const second = deferred<typeof inspection>()
+    coordinator.inspectMerge.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    await shell.restore()
+    const cancellation = new AbortController()
+    const pending = shell.inspectRetainedMerge(cancellation.signal)
+    cancellation.abort()
+    expect(shell.getState().retainedMergeLoading).toBe(false)
+    const replacement = shell.inspectRetainedMerge()
+    second.resolve(inspection)
+    const current = await replacement
+    expect(current).toEqual(inspection)
+    first.reject(new Error('inspection failed after detachment'))
+    expect(await pending).toBeNull()
+    expect(shell.getState()).toMatchObject({
+      retainedMerge: { id: inspection.id },
+      retainedMergeError: undefined,
+    })
+    expect(shell.dismissRetainedMerge(current!)).toBe(true)
+    shell.dispose()
+  })
+
+  it('does not disturb a pending inspection for a pre-cancelled request', async () => {
+    const { shell, coordinator, inspection } = conflictShell()
+    const pendingInspection = deferred<typeof inspection>()
+    coordinator.inspectMerge.mockReturnValueOnce(pendingInspection.promise)
+    await shell.restore()
+    const pending = shell.inspectRetainedMerge()
+    const cancellation = new AbortController()
+    cancellation.abort()
+    expect(await shell.inspectRetainedMerge(cancellation.signal)).toBeNull()
+    expect(shell.getState().retainedMergeLoading).toBe(true)
+    pendingInspection.resolve(inspection)
+    expect(await pending).toEqual(inspection)
+    shell.dispose()
+  })
+
+  it.each([true, false])(
+    'withholds review when dismissed on recoveryRunning=%s',
+    async (running) => {
+      const { shell, coordinator, publish } = conflictShell()
+      const reviewMerge = vi.fn(async () => ({ mergeId: 'merge-1', entries: {}, omissions: [] }))
+      Object.assign(coordinator, { reviewMerge })
+      await shell.restore()
+      const inspection = (await shell.inspectRetainedMerge())!
+      publish.mockImplementation((state) => {
+        if (state.retainedMerge && state.recoveryRunning === running)
+          shell.dismissRetainedMerge(inspection)
+      })
+      expect(await shell.reviewRetainedMerge(inspection)).toBeNull()
+      expect(reviewMerge).toHaveBeenCalledTimes(running ? 0 : 1)
+      expect(shell.getState().recoveryRunning).toBe(false)
+      shell.dispose()
+    },
+  )
+
+  it('only hands out the replacement review started by the idle notification', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    const fresh = { mergeId: 'merge-1', entries: {}, omissions: ['note.md'] }
+    const reviewMerge = vi
+      .fn()
+      .mockResolvedValueOnce({ ...fresh, omissions: [] })
+      .mockResolvedValueOnce(fresh)
+    const acknowledgeReviewedMerge = async () => ({
+      mergeId: 'merge-1',
+      acknowledgmentId: 'ack-1',
+      resultTreeOID: 'f'.repeat(40),
+    })
+    Object.assign(coordinator, { reviewMerge, acknowledgeReviewedMerge })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    let replacement: ReturnType<typeof shell.reviewRetainedMerge> | undefined
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning && !replacement)
+        replacement = shell.reviewRetainedMerge(inspection)
+    })
+    expect(await shell.reviewRetainedMerge(inspection)).toBeNull()
+    expect(await replacement).toBe(fresh)
+    expect(await shell.acknowledgeRetainedMerge(fresh)).toBe(true)
+    shell.dispose()
+  })
+
+  it('does not restore a review when abort starts during the idle notification', async () => {
+    const { shell, coordinator, inspection, publish } = await completionShell()
+    const gate = deferred<never>()
+    Object.assign(coordinator, { abortMerge: () => gate.promise })
+    let abort: Promise<boolean> | undefined
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning && !abort) abort = shell.abortRetainedMerge(inspection)
+    })
+    const result = await shell.reviewRetainedMerge(inspection)
+    gate.reject(new Error('abort refused'))
+    await expect(abort).rejects.toThrow('abort refused')
+    expect(result).toBeNull()
+    shell.dispose()
+  })
+
+  it('preserves current review and acknowledgment for a pre-aborted review', async () => {
+    const { shell, inspection, review, acknowledgeReviewedMerge } = await completionShell()
+    const cancellation = new AbortController()
+    cancellation.abort()
+    expect(await shell.reviewRetainedMerge(inspection, cancellation.signal)).toBeNull()
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    expect(acknowledgeReviewedMerge).toHaveBeenCalledTimes(1)
+    expect(await shell.reviewRetainedMerge(inspection, cancellation.signal)).toBeNull()
+    expect(await shell.completeRetainedMerge(review, metadata)).toBe(true)
+    shell.dispose()
+  })
+
+  it('skips dispatch when the review screen detaches during the busy notification', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    const reviewMerge = vi.fn(async () => ({ mergeId: 'merge-1', entries: {}, omissions: [] }))
+    Object.assign(coordinator, { reviewMerge })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const cancellation = new AbortController()
+    publish.mockImplementation((state) => {
+      if (state.recoveryRunning) cancellation.abort()
+    })
+    expect(await shell.reviewRetainedMerge(inspection, cancellation.signal)).toBeNull()
+    expect(reviewMerge).not.toHaveBeenCalled()
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
+  it('suppresses a detached review failure and idle-notification detachment', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    const failure = deferred<never>()
+    Object.assign(coordinator, { reviewMerge: () => failure.promise })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const cancellation = new AbortController()
+    publish.mockImplementation((state) => {
+      if (!state.recoveryRunning) cancellation.abort()
+    })
+    const pending = shell.reviewRetainedMerge(inspection, cancellation.signal)
+    const error = new Error('review failed')
+    failure.reject(error)
+    await expect(pending).resolves.toBeNull()
+    await expect(shell.reviewRetainedMerge(inspection)).rejects.toBe(error)
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
+  it('cancels a detached retained review without releasing recovery early', async () => {
+    const { shell, coordinator } = conflictShell()
+    const review = deferred<{
+      mergeId: string
+      entries: Record<string, never>
+      omissions: string[]
+    }>()
+    Object.assign(coordinator, { reviewMerge: () => review.promise })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const cancellation = new AbortController()
+    const pending = shell.reviewRetainedMerge(inspection, cancellation.signal)
+    cancellation.abort()
+    expect(shell.getState().recoveryRunning).toBe(true)
+    expect(
+      await shell.acknowledgeRetainedMerge({ mergeId: 'merge-1', entries: {}, omissions: [] }),
+    ).toBe(false)
+    expect(await shell.abortRetainedMerge(inspection)).toBe(false)
+    const result = { mergeId: 'merge-1', entries: {}, omissions: [] }
+    review.resolve(result)
+    expect(await pending).toBeNull()
+    expect(await shell.acknowledgeRetainedMerge(result)).toBe(false)
+    expect(await shell.reviewRetainedMerge(inspection)).toBe(result)
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
+  it('keeps admitted review owned while dismissal blocks its late result', async () => {
+    const { shell, coordinator, publish } = conflictShell()
+    const review = deferred<{
+      mergeId: string
+      entries: Record<string, never>
+      omissions: string[]
+    }>()
+    Object.assign(coordinator, { reviewMerge: () => review.promise })
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const pending = shell.reviewRetainedMerge(inspection)
+    expect(shell.getState().recoveryRunning).toBe(true)
+    expect(shell.dismissRetainedMerge(inspection)).toBe(true)
+    expect(shell.getState().recoveryRunning).toBe(true)
+    expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
+    review.resolve({ mergeId: 'merge-1', entries: {}, omissions: [] })
+    expect(await pending).toBeNull()
+    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ recoveryRunning: false }))
+    shell.dispose()
+  })
+
+  it('does not let a late side read restore a dismissed inspection', async () => {
+    const { shell, coordinator } = conflictShell()
+    await shell.restore()
+    const inspection = (await shell.inspectRetainedMerge())!
+    const side = deferred<typeof absent>()
+    coordinator.readMergeSide.mockReturnValueOnce(side.promise)
+    const reading = shell.readRetainedMergeSide(inspection, 'prior/note.md', 'base')
+    expect(shell.dismissRetainedMerge(inspection)).toBe(true)
+    side.resolve(content(1, 2))
+    expect(await reading).toBeNull()
+    expect(shell.getState().retainedMergeSide).toBeUndefined()
+    const replacement = await shell.inspectRetainedMerge()
+    expect(shell.dismissRetainedMerge(inspection)).toBe(false)
+    expect(shell.dismissRetainedMerge(replacement!)).toBe(true)
+    shell.dispose()
+  })
+
+  it('preserves a review when acknowledgment is pre-cancelled', async () => {
+    const { shell, review, acknowledgeReviewedMerge } = await completionShell()
+    const cancellation = new AbortController()
+    cancellation.abort()
+    expect(await shell.acknowledgeRetainedMerge(review, cancellation.signal)).toBe(false)
+    expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+    expect(acknowledgeReviewedMerge).toHaveBeenCalledOnce()
+    shell.dispose()
+  })
+
   it('returns the exact coordinator review and requires its current object for acknowledgment', async () => {
     const { shell, coordinator } = conflictShell()
     const review = Object.freeze({ mergeId: 'merge-1', entries: {}, omissions: ['note.md'] })
@@ -889,7 +1490,7 @@ describe('mobile shell model', () => {
   })
 
   it('drains recovery before allowing another action and requires fresh review after refusal', async () => {
-    const { shell, coordinator } = conflictShell()
+    const { shell, coordinator, publish } = conflictShell()
     const capture = deferred<void>()
     const consent = deferred<void>()
     const reviewMerge = async () => {
@@ -913,6 +1514,7 @@ describe('mobile shell model', () => {
     inspected.id = 'merge-1'
     const reviewing = shell.reviewRetainedMerge(inspected)
     const checkBusy = async () => {
+      expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ recoveryRunning: true }))
       expect(await shell.abortRetainedMerge(inspected)).toBe(false)
       expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
       await shell.syncVault()
@@ -925,6 +1527,7 @@ describe('mobile shell model', () => {
     await checkBusy()
     consent.reject(new Error('result changed'))
     await expect(acknowledging).rejects.toThrow()
+    expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ recoveryRunning: false }))
     expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
     const retry = await shell.reviewRetainedMerge(inspected)
     expect(await shell.acknowledgeRetainedMerge(retry!)).toBe(true)
@@ -964,7 +1567,7 @@ describe('mobile shell model', () => {
   })
 
   async function resolutionShell() {
-    const { shell, coordinator } = conflictShell()
+    const { shell, coordinator, publish } = conflictShell()
     const state = {
       currentLFBody: 'ours',
       savedSource: 'ours',
@@ -998,7 +1601,16 @@ describe('mobile shell model', () => {
     const inspection = await shell.inspectRetainedMerge()
     const open = (signal?: AbortSignal) =>
       shell.openRetainedMergeResolution(inspection!, 'note.md', signal)
-    return { shell, coordinator, inspection: inspection!, open, flush, resolution, openResolution }
+    return {
+      shell,
+      coordinator,
+      inspection: inspection!,
+      open,
+      flush,
+      resolution,
+      openResolution,
+      publish,
+    }
   }
 
   it('opens a revocable full-source resolution editor only for the current conflict inspection', async () => {
@@ -1013,6 +1625,17 @@ describe('mobile shell model', () => {
     editor?.detach()
     expect(() => editor?.change('detached')).toThrow()
     expect(await shell.openRetainedMergeResolution(inspection!, 'elsewhere.md')).toBeNull()
+    shell.dispose()
+  })
+
+  it('retires resolution editor authority when its inspection is dismissed', async () => {
+    const { shell, inspection, open } = await resolutionShell()
+    const editor = (await open())!
+    expect(shell.dismissRetainedMerge(inspection)).toBe(true)
+    expect(() => editor.getState()).toThrow()
+    const replacement = await shell.inspectRetainedMerge()
+    expect(replacement).not.toBeNull()
+    expect(shell.dismissRetainedMerge(replacement!)).toBe(true)
     shell.dispose()
   })
 
@@ -1035,6 +1658,7 @@ describe('mobile shell model', () => {
     const view = new AbortController()
     const opening = open(view.signal)
     view.abort()
+    expect(shell.getState().recoveryRunning).toBe(true)
     expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
     gate.resolve(resolution)
     expect(await opening).toBeNull()
@@ -1049,6 +1673,89 @@ describe('mobile shell model', () => {
     shell.dispose()
   })
 
+  it('does not dispatch resolution opening after the busy notification revokes it', async () => {
+    const { shell, open, openResolution, publish } = await resolutionShell()
+    const view = new AbortController()
+    publish.mockImplementation((state) => {
+      if (state.recoveryRunning) view.abort()
+    })
+    expect(await open(view.signal)).toBeNull()
+    expect(openResolution).not.toHaveBeenCalled()
+    shell.dispose()
+  })
+
+  it.each(['cancelled', 'dismissed'] as const)(
+    'returns null for a rejected resolution open after it is %s',
+    async (interruption) => {
+      const { shell, open, openResolution, inspection } = await resolutionShell()
+      const gate = deferred<Awaited<ReturnType<typeof openResolution>>>()
+      const failure = new Error('native resolution failure')
+      openResolution.mockReturnValueOnce(gate.promise)
+      const view = new AbortController()
+      const opening = open(view.signal)
+      if (interruption === 'cancelled') view.abort()
+      if (interruption === 'dismissed') shell.dismissRetainedMerge(inspection)
+      expect(shell.getState().recoveryRunning).toBe(true)
+      gate.reject(failure)
+      expect(await opening).toBeNull()
+      expect(shell.getState().recoveryRunning).toBe(false)
+      if (interruption === 'cancelled') expect(await open()).not.toBeNull()
+      shell.dispose()
+    },
+  )
+
+  it('preserves the exact live resolution-open failure', async () => {
+    const { shell, open, openResolution } = await resolutionShell()
+    const failure = new Error('native resolution failure')
+    openResolution.mockRejectedValueOnce(failure)
+    await expect(open()).rejects.toBe(failure)
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
+  it('discards an open failure when the idle notification opens a replacement editor', async () => {
+    const { shell, open, openResolution, publish } = await resolutionShell()
+    const failure = new Error('native resolution failure')
+    openResolution.mockRejectedValueOnce(failure)
+    let replacement: ReturnType<typeof open> | undefined
+    const original = publish.getMockImplementation()
+    publish.mockImplementation((state) => {
+      original?.(state)
+      if (!state.recoveryRunning && !replacement) replacement = open()
+    })
+    expect(await open()).toBeNull()
+    const editor = await replacement
+    editor!.change('replacement draft')
+    expect(editor!.getState().currentLFBody).toBe('replacement draft')
+    shell.dispose()
+  })
+
+  it('does not hand out an editor detached during the idle notification', async () => {
+    const { shell, open, publish } = await resolutionShell()
+    const view = new AbortController()
+    const original = publish.getMockImplementation()
+    publish.mockImplementation((state) => {
+      original?.(state)
+      if (!state.recoveryRunning && !view.signal.aborted) view.abort()
+    })
+    expect(await open(view.signal)).toBeNull()
+    shell.dispose()
+  })
+
+  it('rejects a save detached by the busy notification without flushing', async () => {
+    const { shell, open, flush, publish } = await resolutionShell()
+    const editor = (await open())!
+    const original = publish.getMockImplementation()
+    publish.mockImplementation((state) => {
+      original?.(state)
+      if (state.recoveryRunning) editor.detach()
+    })
+    await expect(editor.save()).rejects.toThrow('Resolution editor is detached')
+    expect(flush).not.toHaveBeenCalled()
+    expect(shell.getState().recoveryRunning).toBe(false)
+    shell.dispose()
+  })
+
   it('retains the save lease after detachment and permits recovery after refusal', async () => {
     const { shell, open, flush, inspection } = await resolutionShell()
     const editor = (await open())!
@@ -1058,10 +1765,12 @@ describe('mobile shell model', () => {
     const saving = editor.save()
     await expect(editor.save()).rejects.toThrow()
     editor.detach()
+    expect(shell.getState().recoveryRunning).toBe(true)
     expect(await shell.abortRetainedMerge(inspection)).toBe(false)
     expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
     gate.reject(new Error('revision changed'))
     await expect(saving).rejects.toThrow('revision changed')
+    expect(shell.getState().recoveryRunning).toBe(false)
     const retry = (await open())!
     expect(retry.getState().currentLFBody).toBe('both')
     await retry.save()
@@ -1093,6 +1802,45 @@ describe('mobile shell model', () => {
     shell.dispose()
   })
 
+  it.each(['vaults', 'repositories', 'same vault'] as const)(
+    'retires recovery consent when navigating to %s',
+    async (destination) => {
+      const { shell, review, completeMerge } = await completionShell()
+      expect(await shell.acknowledgeRetainedMerge(review)).toBe(true)
+      if (destination === 'vaults') shell.showVaults()
+      if (destination === 'repositories') await shell.showRepositories()
+      if (destination === 'same vault')
+        await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+      expect(await shell.completeRetainedMerge(review, metadata)).toBe(false)
+      expect(completeMerge).not.toHaveBeenCalled()
+      expect(shell.getState().retainedMerge).toBeUndefined()
+      const fresh = await shell.inspectRetainedMerge()
+      expect(fresh).not.toBeNull()
+      shell.dispose()
+    },
+  )
+
+  it.each(['vaults', 'repositories', 'same vault'] as const)(
+    'retires editor access and pending reads when navigating to %s',
+    async (destination) => {
+      const { shell, coordinator, inspection, open } = await resolutionShell()
+      const editor = (await open())!
+      const side = deferred<typeof absent>()
+      coordinator.readMergeSide.mockReturnValueOnce(side.promise)
+      const reading = shell.readRetainedMergeSide(inspection, 'note.md', 'ours')
+      if (destination === 'vaults') shell.showVaults()
+      if (destination === 'repositories') await shell.showRepositories()
+      if (destination === 'same vault')
+        await shell.openVault({ remote: 'owner/repo', branch: 'main' })
+      expect(() => editor.change('stale')).toThrow('Resolution editor is detached')
+      side.resolve(absent)
+      expect(await reading).toBeNull()
+      expect(shell.getState().retainedMergeSide).toBeUndefined()
+      expect(await shell.inspectRetainedMerge()).not.toBeNull()
+      shell.dispose()
+    },
+  )
+
   it('revokes the editor and confirmed actions on Back from Settings', async () => {
     const { shell, coordinator, inspection, open } = await resolutionShell()
     shell.showSettings()
@@ -1111,8 +1859,10 @@ describe('mobile shell model', () => {
     coordinator.readMergeSide.mockReturnValueOnce(side.promise)
     Object.assign(coordinator, { reviewMerge: () => capture.promise })
     const read = shell.readRetainedMergeSide(inspection, 'note.md', 'theirs')
+    expect(shell.getState().recoveryRunning).toBe(false)
     const reviewing = shell.reviewRetainedMerge(inspection)
     shell.closePicker()
+    expect(shell.getState().recoveryRunning).toBe(true)
     expect(shell.getState().screen).toBe('notes')
     expect(await shell.openVault({ remote: 'other/repo', branch: 'main' })).toBeNull()
     side.resolve(absent)
@@ -1122,6 +1872,7 @@ describe('mobile shell model', () => {
     expect(shell.getState()).toMatchObject({
       retainedMerge: undefined,
       retainedMergeSide: undefined,
+      pendingMergeSide: undefined,
     })
     expect(await shell.acknowledgeRetainedMerge(review)).toBe(false)
     shell.showSettings()
@@ -1148,8 +1899,16 @@ describe('mobile shell model', () => {
     const { shell, coordinator } = conflictShell()
     await shell.restore()
     const inspected = await shell.inspectRetainedMerge()
+    const side = shell.readRetainedMergeSide(inspected!, 'note.md', 'ours')
+    expect(shell.getState().pendingMergeSide).toEqual({ path: 'note.md', side: 'ours' })
     vi.mocked(coordinator.abortMerge).mockRejectedValueOnce(new Error('safe refusal'))
-    await expect(shell.abortRetainedMerge(inspected!)).rejects.toThrow()
+    const aborting = shell.abortRetainedMerge(inspected!)
+    const running = shell.getState().recoveryRunning
+    await expect(aborting).rejects.toThrow()
+    expect(await side).toBeNull()
+    expect(shell.getState().pendingMergeSide).toBeUndefined()
+    expect(running).toBe(true)
+    expect(shell.getState().recoveryRunning).toBe(false)
     expect(shell.getState().retainedMerge?.id).toBe('merge-1')
   })
 
@@ -1236,22 +1995,147 @@ describe('mobile shell model', () => {
     expect(shell.getState().retainedMergeSide?.value).toEqual(absent)
   })
 
-  it('shows only the latest side, clearing bytes on failure and errors on retry', async () => {
-    const { shell, readMergeSide } = conflictShell()
+  it('skips the side read if the pending notification dismisses the inspection', async () => {
+    const { shell, readMergeSide, publish } = conflictShell()
     await shell.restore()
     const inspected = (await shell.inspectRetainedMerge())!
+    readMergeSide.mockResolvedValue(content())
+    publish.mockImplementation((state) => {
+      if (state.pendingMergeSide) shell.dismissRetainedMerge(inspected)
+    })
+    expect(await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')).toBeNull()
+    expect(readMergeSide).not.toHaveBeenCalled()
+  })
+
+  it('withholds side bytes if the result notification starts a newer read', async () => {
+    const { shell, readMergeSide, publish } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    readMergeSide.mockResolvedValueOnce(content()).mockResolvedValueOnce(absent)
+    let replacement: ReturnType<typeof shell.readRetainedMergeSide> | undefined
+    publish.mockImplementation((state) => {
+      if (state.retainedMergeSide?.side === 'ours') {
+        replacement = shell.readRetainedMergeSide(inspected, 'note.md', 'theirs')
+      }
+    })
+    expect(await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')).toBeNull()
+    expect(await replacement).toEqual(absent)
+    expect(shell.getState().retainedMergeSide).toMatchObject({ side: 'theirs', value: absent })
+  })
+
+  it('cancels a side read without clearing its inspection or a replacement read', async () => {
+    const { shell, coordinator, inspection, readMergeSide } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const pending = deferred<ReturnType<typeof content>>()
+    readMergeSide.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(absent)
+    const view = new AbortController()
+    const first = shell.readRetainedMergeSide(inspected, 'note.md', 'ours', view.signal)
+    expect(shell.getState().pendingMergeSide).toEqual({ path: 'note.md', side: 'ours' })
+    view.abort()
+    expect(shell.getState()).toMatchObject({
+      pendingMergeSide: undefined,
+      retainedMerge: { id: inspection.id },
+    })
+    const replacement = shell.readRetainedMergeSide(inspected, 'note.md', 'theirs')
+    expect(await replacement).toEqual(absent)
+    pending.resolve(content())
+    expect(await first).toBeNull()
+    expect(shell.getState().retainedMergeSide).toMatchObject({ side: 'theirs', value: absent })
+    expect(coordinator.readMergeSide).toHaveBeenCalledTimes(2)
+
+    const failed = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(failed.promise)
+    const failingView = new AbortController()
+    const failure = shell.readRetainedMergeSide(inspected, 'note.md', 'ours', failingView.signal)
+    failingView.abort()
+    failed.reject(new Error('detached read failed'))
+    expect(await failure).toBeNull()
+    expect(shell.getState()).toMatchObject({
+      retainedMerge: { id: inspection.id },
+      retainedMergeError: undefined,
+      pendingMergeSide: undefined,
+    })
+    shell.dispose()
+  })
+
+  it('refuses pre-aborted side reads without superseding active work and skips dispatch on detach', async () => {
+    const { shell, readMergeSide, publish } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const gate = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(gate.promise)
+    const active = shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    const stopped = new AbortController()
+    stopped.abort()
+    expect(
+      await shell.readRetainedMergeSide(inspected, 'note.md', 'theirs', stopped.signal),
+    ).toBeNull()
+    expect(shell.getState().pendingMergeSide).toEqual({ path: 'note.md', side: 'ours' })
+    expect(readMergeSide).toHaveBeenCalledOnce()
+    gate.resolve(absent)
+    expect(await active).toEqual(absent)
+
+    const detached = new AbortController()
+    publish.mockImplementation((state) => {
+      if (state.pendingMergeSide) detached.abort()
+    })
+    expect(
+      await shell.readRetainedMergeSide(inspected, 'note.md', 'ours', detached.signal),
+    ).toBeNull()
+    expect(readMergeSide).toHaveBeenCalledOnce()
+    shell.dispose()
+  })
+
+  it('ignores detachment of a superseded side but retires a result detached during publication', async () => {
+    const { shell, readMergeSide, publish } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const old = new AbortController()
+    const current = new AbortController()
+    const gate = deferred<typeof absent>()
+    readMergeSide.mockReturnValueOnce(gate.promise).mockResolvedValueOnce(content())
+    const first = shell.readRetainedMergeSide(inspected, 'note.md', 'ours', old.signal)
+    publish.mockImplementation((state) => {
+      if (state.retainedMergeSide) current.abort()
+    })
+    const latest = shell.readRetainedMergeSide(inspected, 'note.md', 'theirs', current.signal)
+    old.abort()
+    expect(shell.getState().pendingMergeSide?.side).toBe('theirs')
+    expect(await latest).toBeNull()
+    expect(shell.getState().retainedMergeSide).toBeUndefined()
+    gate.resolve(absent)
+    expect(await first).toBeNull()
+    shell.dispose()
+  })
+
+  it('shows only the latest side, clearing bytes on failure and errors on retry', async () => {
+    const { shell, readMergeSide, publish } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const incoming = deferred<typeof absent>()
     readMergeSide
       .mockResolvedValueOnce(content())
-      .mockResolvedValueOnce(absent)
+      .mockReturnValueOnce(incoming.promise)
       .mockRejectedValueOnce(new Error())
       .mockResolvedValueOnce(content())
     const pending = shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
     const latest = shell.readRetainedMergeSide(inspected, 'note.md', 'theirs')
+    const target = { path: 'note.md', side: 'theirs' }
+    expect(publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pendingMergeSide: target, recoveryRunning: false }),
+    )
+    shell.getState().pendingMergeSide!.path = 'changed'
     expect(await pending).toBeNull()
+    expect(await shell.readRetainedMergeSide({ ...inspected }, 'note.md', 'ours')).toBeNull()
+    expect(shell.getState().pendingMergeSide).toEqual(target)
+    incoming.resolve(absent)
     expect(await latest).toEqual(absent)
+    expect(shell.getState().pendingMergeSide).toBeUndefined()
     await shell.readRetainedMergeSide(inspected, 'prior/note.md', 'base')
     expect(shell.getState()).toMatchObject({
       retainedMergeSide: undefined,
+      pendingMergeSide: undefined,
       retainedMergeError: expect.any(String),
     })
     await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
@@ -1259,6 +2143,60 @@ describe('mobile shell model', () => {
       retainedMergeSide: { value: content() },
       retainedMergeError: undefined,
     })
+  })
+
+  it('preserves multibyte characters across long retained sides', async () => {
+    const { shell, readMergeSide } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const text = 'a' + '🌊'.repeat(10000)
+    readMergeSide.mockResolvedValueOnce({ ...content(), bytes: new TextEncoder().encode(text) })
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide?.content).toEqual({ kind: 'text', text })
+    shell.dispose()
+  })
+
+  it('publishes strict retained-side content classification with exact text and evidence', async () => {
+    const { shell, readMergeSide } = conflictShell()
+    await shell.restore()
+    const inspected = (await shell.inspectRetainedMerge())!
+    const bomText = '\uFEFFcafé\r\nsecond'
+    const textBytes = new TextEncoder().encode(bomText)
+    const invalidBytes = new Uint8Array([0xc3, 0x28])
+    const nulBytes = new Uint8Array([0x61, 0x00, 0x62])
+    readMergeSide
+      .mockResolvedValueOnce(absent)
+      .mockResolvedValueOnce(content())
+      .mockResolvedValueOnce({ ...content(), bytes: textBytes })
+      .mockResolvedValueOnce({ ...content(), bytes: invalidBytes })
+      .mockResolvedValueOnce({ ...content(), bytes: nulBytes })
+
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide).toMatchObject({ content: { kind: 'missing' } })
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide).toMatchObject({
+      value: { present: true, bytes: new Uint8Array() },
+      content: { kind: 'text', text: '' },
+    })
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide).toMatchObject({
+      value: { bytes: textBytes },
+      content: { kind: 'text', text: bomText },
+    })
+    const snapshot = shell.getState().retainedMergeSide!.content
+    if (snapshot.kind === 'text') snapshot.text = 'changed'
+    expect(shell.getState().retainedMergeSide?.content).toEqual({ kind: 'text', text: bomText })
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide).toMatchObject({
+      value: { bytes: invalidBytes },
+      content: { kind: 'binary' },
+    })
+    await shell.readRetainedMergeSide(inspected, 'note.md', 'ours')
+    expect(shell.getState().retainedMergeSide).toMatchObject({
+      value: { bytes: nulBytes },
+      content: { kind: 'binary' },
+    })
+    shell.dispose()
   })
 
   it('discards late inspection failures and side reads after A-B-A activation', async () => {

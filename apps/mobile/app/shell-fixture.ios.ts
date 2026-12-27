@@ -14,7 +14,10 @@ import { createNoteDrafts } from './note-drafts'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createShellView } from './shell'
 import { createNoteAssistance } from './note-assistance'
+import { createNoteAgentController } from './note-agent-controller'
+import type { NoteAgentSession, NoteTool } from './note-agent'
 import {
+  createFoundationModelsNoteSession,
   foundationModelsAvailability,
   startFoundationModelsText,
   type FoundationModelsEvent,
@@ -99,8 +102,11 @@ export function createFixtureMobileShell() {
   const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as string | undefined
   const config = readFixtureConfig(runId)
   const offline = mode === 'offline' || mode?.startsWith('notes-')
+  const agentFixture = mode === 'notes-agent-deterministic'
   const summaryFixture =
-    mode === 'notes-summary-deterministic' || mode === 'notes-summary-deterministic-large'
+    agentFixture ||
+    mode === 'notes-summary-deterministic' ||
+    mode === 'notes-summary-deterministic-large'
   const summaryNative = mode === 'notes-summary-native'
   const summaryTimers = new Set<ReturnType<typeof setTimeout>>()
   const summaryEvidence: Array<{ event: string; detail?: string }> = []
@@ -472,6 +478,12 @@ export function createFixtureMobileShell() {
     ['fixture/shell', fixtureStorage],
   ])
   const fixtureDraftRegistry = new Map<string, ReturnType<typeof createNoteDrafts>>()
+  let releaseSide: (() => void) | undefined
+  const delayedSide = environment.objectForKey('HOLI_RETAINED_DELAY') === '1'
+  let delayNextSide = delayedSide
+  let retainedInspectionCount = 0
+  const retainedChange = environment.objectForKey('HOLI_RETAINED_CHANGE') === '1'
+  const retainedUnrelated = environment.objectForKey('HOLI_RETAINED_UNRELATED') === '1'
   const storageFor = (remote: string) => {
     let storage = fixtureStorages.get(remote)
     if (!storage) {
@@ -550,6 +562,41 @@ export function createFixtureMobileShell() {
           workingCopyFor(selection).publish(metadata, options),
         integrateFetched: (metadata) => workingCopyFor(selection).integrateFetched(metadata),
         workingCopyStatus: () => workingCopyFor(selection).status(),
+        inspectMerge: async () => {
+          const inspection = await workingCopyFor(selection).inspectMerge()
+          releaseSide?.()
+          releaseSide = undefined
+          if (inspection && retainedUnrelated && retainedInspectionCount++ === 0)
+            await storageFor(selection.remote).create(
+              'retained-unrelated.txt',
+              utf8Encode('unrelated work'),
+            )
+          return inspection
+        },
+        readMergeSide: async (mergeId, path, side) => {
+          const result = await workingCopyFor(selection).readMergeSide(mergeId, path, side)
+          if (delayNextSide && side === 'theirs') {
+            delayNextSide = false
+            await new Promise<void>((resolve) => {
+              releaseSide = resolve
+              setTimeout(resolve, 30000)
+            })
+          }
+          return result
+        },
+        captureMergeResult: (mergeId) => workingCopyFor(selection).captureMergeResult(mergeId),
+        acknowledgeMerge: async (mergeId, entries) => {
+          const acknowledgment = await workingCopyFor(selection).acknowledgeMerge(mergeId, entries)
+          if (retainedChange) {
+            const storage = storageFor(selection.remote)
+            const current = await storage.read('main.md')
+            await storage.save('main.md', utf8Encode('Changed result'), current.revision)
+          }
+          return acknowledgment
+        },
+        completeMerge: (mergeId, acknowledgmentId, metadata) =>
+          workingCopyFor(selection).completeMerge(mergeId, acknowledgmentId, metadata),
+        abortMerge: (mergeId) => workingCopyFor(selection).abortMerge(mergeId),
       })
       fixtureDraftRegistry.set(draftKey, drafts)
     }
@@ -566,6 +613,10 @@ export function createFixtureMobileShell() {
     },
     restoreVault: () => acquisition.restore(),
     openVault: async (selection) => {
+      if (selection.remote === 'fixture/vault') {
+        releaseSide?.()
+        releaseSide = undefined
+      }
       if (checkoutUnavailable && selection.remote === 'fixture/vault')
         await new Promise((resolve) => setTimeout(resolve, 8000))
       return acquisition.open(selection)
@@ -849,7 +900,57 @@ export function createFixtureMobileShell() {
               },
         )
       : undefined
-  if (summary) {
+  if (agentFixture) {
+    const probe = createFoundationModelsNoteSession()
+    probe.start(
+      '',
+      async () => {
+        throw new Error('Unexpected tool')
+      },
+      (event) => {
+        if (event.kind === 'error' && NSThread.isMainThread)
+          recordEvidence('agent-bridge', 'refused')
+        probe.dispose()
+      },
+    )
+  }
+  const agent = agentFixture
+    ? createNoteAgentController((): NoteAgentSession => ({
+        start(prompt, tool, onEvent) {
+          let cancelled = false
+          const run = async () => {
+            if (cancelled) return
+            if (/improve/i.test(prompt)) {
+              const source = await tool({ kind: 'read' })
+              if (cancelled) return
+              const replacement = `${source.slice(source.indexOf('\n') + 1).trimEnd()}
+
+Improved fixture passage.`
+              const proposal = await tool({ kind: 'propose', replacement } satisfies NoteTool)
+              if (cancelled) return
+              onEvent({ kind: 'snapshot', text: proposal })
+              onEvent({ kind: 'complete', text: proposal })
+              return
+            }
+            const source = await tool({ kind: 'read' })
+            if (cancelled) return
+            const result = `Selected text: ${source.slice(source.indexOf('\n') + 1)}`
+            onEvent({ kind: 'snapshot', text: result })
+            onEvent({ kind: 'complete', text: result })
+          }
+          void run().catch(() => {
+            if (!cancelled) onEvent({ kind: 'error' })
+          })
+          return {
+            cancel() {
+              cancelled = true
+            },
+          }
+        },
+        dispose() {},
+      }))
+    : undefined
+  if (summary || agent) {
     const foreground = (value: string) => {
       const root = Application.getRootView()?.nativeViewProtected as UIView | undefined
       if (root) root.accessibilityValue = value
@@ -866,9 +967,10 @@ export function createFixtureMobileShell() {
   Application.on(Application.suspendEvent, () => {
     if (summary) summaryRecord('suspend')
     summary?.invalidate()
+    agent?.dismiss()
     void Promise.all(
       [...fixtureDraftRegistry.values()].map((coordinator) => coordinator.flushAll()),
     )
   })
-  return createShellView((publish) => createMobileShell(dependencies, publish), summary)
+  return createShellView((publish) => createMobileShell(dependencies, publish), summary, agent)
 }

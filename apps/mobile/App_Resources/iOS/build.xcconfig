@@ -5,3 +5,4 @@ HEADER_SEARCH_PATHS[sdk=iphoneos*] = $(inherited) $(SRCROOT)/mobile/Resources/li
 LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*] = $(inherited) $(SRCROOT)/mobile/Resources/libgit2;
 LIBRARY_SEARCH_PATHS[sdk=iphoneos*] = $(inherited) $(SRCROOT)/mobile/Resources/libgit2/iphoneos;
 OTHER_LDFLAGS = $(inherited) -lgit2 -liconv -framework Security -framework CoreFoundation
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;

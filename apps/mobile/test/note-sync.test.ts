@@ -7,7 +7,11 @@ import { createVaultStorage } from '../app/vault-storage'
 import { utf8Decode, utf8Encode } from '../app/utf8'
 import { nodeFiles } from './native-files-node'
 import { vaultRelPath } from '@holi/shared/mobile-path-safety'
-import type { AcquisitionOptions, WorkingCopyStatus } from '../app/working-copy'
+import type {
+  AcquisitionOptions,
+  RetainedMergeInspection,
+  WorkingCopyStatus,
+} from '../app/working-copy'
 
 const cleanup: (() => Promise<unknown>)[] = []
 afterEach(async () => {
@@ -35,6 +39,7 @@ async function fixture() {
     changes: [],
     merge: null,
   })
+  let inspection: RetainedMergeInspection | null = null
   const commit = vi.fn(async () => {
     calls.push('commit')
     return {
@@ -65,6 +70,7 @@ async function fixture() {
       integrateFetched: async () => integrate(),
       publishWorkingCopy: (_metadata, options) => publish(options),
       workingCopyStatus: () => status(),
+      inspectMerge: async () => inspection,
     })
   const drafts = create()
   cleanup.push(() => drafts.flushAll())
@@ -87,6 +93,9 @@ async function fixture() {
     setStatus: (fn: typeof status) => {
       status = fn
     },
+    setInspection: (value: typeof inspection) => {
+      inspection = value
+    },
   }
 }
 
@@ -97,6 +106,59 @@ it('syncs a durable local draft through fetch, integration, and publication', as
   const result = await f.drafts.sync(metadata)
   expect(result).toMatchObject({ checkpoint: { pending: false }, pending: false })
   expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('local contribution')
+})
+
+it('keeps typing durable while fencing ordinary publication of retained conflict paths', async () => {
+  const f = await fixture()
+  await f.storage.create('b.md', utf8Encode('other'))
+  const draft = await f.drafts.open('a.md')
+  draft.change('checkpointed body')
+  f.setIntegrate(async () => ({
+    id: 'merge',
+    headOID: 'local',
+    incomingOID: 'peer',
+    baseOID: 'base',
+  }))
+  const stage = (oid: string) => ({
+    path: 'a.md' as const,
+    oid: oid.repeat(40),
+    mode: 0o100644 as const,
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toMatchObject({ syncFailure: 'conflict' })
+  f.setInspection({
+    id: 'merge',
+    headOID: 'local',
+    incomingOID: 'peer',
+    baseOID: 'base',
+    remote: 'holi/notes',
+    branch: 'main',
+    nativeId: 'native',
+    conflicts: [
+      { base: stage('d'), ours: stage('e'), theirs: stage('f') },
+      {
+        base: null,
+        ours: { ...stage('a'), path: 'added.md' },
+        theirs: { ...stage('b'), path: 'added.md' },
+      },
+    ],
+    oursEntries: {},
+    theirsEntries: {},
+    cleanEntries: {},
+    acknowledged: false,
+    acknowledgmentId: null,
+    acknowledgedEntries: null,
+  })
+  const unrelated = await f.drafts.open('b.md')
+  draft.change('preserved typing')
+  await expect(draft.flush()).rejects.toThrow('merge')
+  const restarted = await f.create().open('a.md')
+  expect(restarted.getState().currentLFBody).toBe('preserved typing')
+  await expect(restarted.flush()).rejects.toThrow('merge')
+  expect(draft.getState()).toMatchObject({ currentLFBody: 'preserved typing', dirty: true })
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('checkpointed body')
+  unrelated.change('unrelated saved')
+  await unrelated.flush()
+  expect(utf8Decode((await f.storage.read('b.md')).bytes)).toBe('unrelated saved')
 })
 
 it('retains a conflicting integration and never publishes over it', async () => {

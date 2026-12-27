@@ -7,6 +7,7 @@ export function validateArchiveEvidence({
   architectures,
   buildVersion,
   signed,
+  distribution,
   bundleFiles,
   gitSha,
 }) {
@@ -15,9 +16,21 @@ export function validateArchiveEvidence({
     archiveInfo.ApplicationProperties?.ApplicationPath ?? '',
     /^Applications\/[^/]+\.app$/,
   )
-  for (const field of ['SigningIdentity', 'ProvisioningProfile', 'Team'])
-    assert.ok(!archiveInfo.ApplicationProperties[field], `Unexpected signing metadata: ${field}`)
-  assert.equal(signed, false, 'The archived executable must be unsigned')
+  if (distribution) {
+    assert.equal(signed, true)
+    assert.equal(settings.CODE_SIGNING_ALLOWED, 'YES')
+    assert.equal(archiveInfo.ApplicationProperties.Team, distribution.team)
+    assert.equal(appInfo.CFBundleIdentifier, distribution.bundle)
+    assert.equal(appInfo.CFBundleVersion, distribution.build)
+    assert.equal(appInfo.CFBundleShortVersionString, distribution.version)
+    assert.equal(appInfo.HoliGitHubOAuthClientID, distribution.client)
+    assert.ok(appInfo.CFBundleIcons?.CFBundlePrimaryIcon?.CFBundleIconName)
+  } else {
+    assert.equal(settings.CODE_SIGNING_ALLOWED, 'NO')
+    for (const field of ['SigningIdentity', 'ProvisioningProfile', 'Team'])
+      assert.ok(!archiveInfo.ApplicationProperties[field], `Unexpected signing metadata: ${field}`)
+    assert.equal(signed, false, 'The archived executable must be unsigned')
+  }
   assert.match(appInfo.CFBundleExecutable ?? '', /^[^/.][^/]*$/)
   assert.ok(appInfo.CFBundleIdentifier)
   assert.equal(appInfo.DTPlatformName, 'iphoneos')
@@ -26,13 +39,14 @@ export function validateArchiveEvidence({
   assert.match(buildVersion, /\bplatform\s+IOS\s/)
   assert.doesNotMatch(buildVersion, /IOSSIMULATOR/)
   assert.equal(settings.CONFIGURATION, 'Release')
-  assert.equal(settings.CODE_SIGNING_ALLOWED, 'NO')
+
   assert.match(settings.SDK_NAME ?? '', /^iphoneos\d/)
   assert.equal(settings.PLATFORM_NAME, 'iphoneos')
   assert.equal(settings.PRODUCT_BUNDLE_IDENTIFIER, appInfo.CFBundleIdentifier)
   assert.equal(appInfo.MinimumOSVersion, settings.IPHONEOS_DEPLOYMENT_TARGET)
   assert.equal(appInfo.MinimumOSVersion, '26.0')
   assert.match(buildVersion, /\bminos\s+26\.0\b/)
+  assert.ok(bundleFiles.includes('PrivacyInfo.xcprivacy'), 'Missing app privacy manifest')
   assert.ok(bundleFiles.includes('app/package.json'), 'Missing bundled application metadata')
   assert.ok(
     bundleFiles.some((name) => /^app\/(?:bundle|application)\.m?js$/.test(name)),

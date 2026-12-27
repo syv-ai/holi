@@ -1,4 +1,6 @@
 import Image from '@tiptap/extension-image'
+import CodeBlock from '@tiptap/extension-code-block'
+import { TableKit } from '@tiptap/extension-table'
 import { createElement } from 'react'
 import { mergeAttributes, Node, ReactNodeViewRenderer } from '@tiptap/react'
 import { DocumentImageView } from './rich-text/document-image-view'
@@ -15,7 +17,12 @@ import { MemberMention } from './member-mention'
 import { MermaidCodeBlock } from './rich-text/mermaid-code-block'
 import { MergeConflict } from './rich-text/merge-conflict'
 import { FootnoteDefinition, FootnoteList, FootnoteReference } from './footnotes'
-import { DocumentCaption, DocumentFigure, renderImageMarkdown } from './rich-text/document-figure'
+import {
+  DocumentCaption,
+  DocumentFigure,
+  renderImageMarkdown,
+  safeCodeFence,
+} from './rich-text/document-figure'
 import { HtmlBlockView } from './rich-text/html-block'
 
 const DocumentImage = Image.extend<{ folder: string }>({
@@ -52,7 +59,22 @@ const DocumentImage = Image.extend<{ folder: string }>({
         parseHTML: () => null,
         renderHTML: () => ({}),
       },
+      sourceMarkdownLinkTitle: { default: null, rendered: false },
+      sourceMarkdownLinkHref: {
+        default: null,
+        parseHTML: () => null,
+        renderHTML: () => ({}),
+      },
     }
+  },
+  parseMarkdown(token, helpers) {
+    return helpers.createNode('image', {
+      src: token.href,
+      alt: token.text,
+      title: token.title,
+      sourceMarkdownLinkHref: token.imageLink ?? null,
+      sourceMarkdownLinkTitle: token.imageLinkTitle ?? null,
+    })
   },
   addNodeView() {
     const folder = this.options.folder
@@ -76,9 +98,27 @@ const DocumentImage = Image.extend<{ folder: string }>({
       node.attrs?.alt ?? null,
       node.attrs?.title ?? null,
     ])
-    if (typeof source === 'string' && sourceAttrs === currentAttrs) return source
-    return renderImageMarkdown(node.attrs ?? {})
+    const image =
+      typeof source === 'string' && sourceAttrs === currentAttrs
+        ? source
+        : renderImageMarkdown(node.attrs ?? {})
+    const href = node.attrs?.sourceMarkdownLinkHref
+    const linkTitle = node.attrs?.sourceMarkdownLinkTitle
+    if (typeof href !== 'string') return image
+    const safeHref = href.replaceAll('\\', '\\\\').replaceAll(')', '\\)')
+    const title =
+      typeof linkTitle === 'string' && linkTitle ? ` "${linkTitle.replaceAll('"', '\\"')}"` : ''
+    return `[${image}](${safeHref}${title})`
   },
+})
+
+const InlineDocumentImage = DocumentImage.extend({
+  name: 'inlineDocumentImage',
+  inline: true,
+  group: 'inline',
+  addCommands: () => ({}),
+  addInputRules: () => [],
+  parseHTML: () => [],
 })
 
 const HtmlBlock = Node.create({
@@ -203,6 +243,13 @@ export function createNoteFieldExtensions({
 }) {
   return [
     ...noteTextExtensions(placeholder),
+    CodeBlock.extend({
+      renderMarkdown(node) {
+        const code = node.content?.map((part: { text?: string }) => part.text ?? '').join('') ?? ''
+        return safeCodeFence(String(node.attrs?.language ?? ''), code)
+      },
+    }),
+    TableKit,
     WikiLink,
     MemberMention.configure({ members }),
     DocumentMarkdown,
@@ -237,6 +284,7 @@ export function createDocumentExtensions({
     DocumentFigure,
     WikiLink.configure({ onOpen: onOpenLink }),
     DocumentImage.configure({ folder }),
+    InlineDocumentImage.configure({ folder }),
     HtmlBlock,
     AgentTrigger.configure({
       onTrigger: onAgentTrigger ?? (() => undefined),

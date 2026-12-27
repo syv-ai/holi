@@ -1,5 +1,12 @@
 import { posix } from 'node:path'
+import {
+  fixtureSessionId,
+  validFixtureTerminalId,
+  validNative,
+} from './native-process-identity.mjs'
 
+const fixtureTerminalId = 'native-pi-hint-terminal'
+const fixtureUrl = 'https://example.invalid/fixture'
 const paths = ['surface', 'agents']
 const themes = ['light', 'dark']
 const stages = ['initial-a', 'rejected-b', 'rejected-restored-a', 'fresh-activation']
@@ -19,11 +26,14 @@ const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right)
 export function validateActiveResponseInterruptionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Interruption receipts must be an array')
   const recoveryReply = 'Native fixture says hello.'
+  const maxArrayLength = 2 ** 32 - 1
   const probeAndPi = 2
-  const launchCounts = new Map()
+  const contexts = new Map()
   const policies = new Set()
   const processes = new Set()
   const conversations = new Set()
+  const sessions = new Set()
+  const terminals = new Set()
   const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
   const seen = new Set()
   for (const receipt of receipts) {
@@ -33,27 +43,16 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
     const native = stagesForReceipt[0]?.native
     const launch = stagesForReceipt[0]?.launch
     const argv = launch?.argv
-    const validNative = (identity) =>
-      Number.isSafeInteger(identity?.pid) &&
-      identity.pid > 1 &&
-      identity.pid <= 0x7fffffff &&
-      identity.pid !== identity.ppid &&
-      Number.isSafeInteger(identity?.ppid) &&
-      identity.ppid > 0 &&
-      identity.ppid <= 0x7fffffff &&
-      Number.isSafeInteger(identity?.pgid) &&
-      identity.pgid > 0 &&
-      identity.pgid <= 0x7fffffff &&
-      isNonemptyString(identity?.start) &&
-      isNonemptyString(identity?.command) &&
-      identity.alive === true
     const validWrites = (writes) =>
       Array.isArray(writes) &&
       writes.every(
         (write) =>
-          typeof write?.id === 'string' &&
-          isNonemptyString(write.id) &&
-          typeof write.data === 'string',
+          validFixtureTerminalId(write?.id) &&
+          Object.keys(write).length === 2 &&
+          Object.hasOwn(write, 'id') &&
+          Object.hasOwn(write, 'data') &&
+          typeof write.data === 'string' &&
+          write.data.length <= 65536,
       )
     const validStage = (stage, ordinal, requestCount, closed, completed) =>
       stage?.stream?.ordinal === ordinal &&
@@ -62,12 +61,12 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       stage.stream.completed === completed &&
       stage.requestCount === requestCount &&
       Array.isArray(stage.opened) &&
-      stage.opened.every(isNonemptyString) &&
+      stage.opened.every((url) => url === fixtureUrl) &&
       sameJson(stage.opened, stagesForReceipt[0]?.opened) &&
       validWrites(stage.writes) &&
       Array.isArray(stage.recognized) &&
       stage.recognized.length > 0 &&
-      stage.recognized.every(isNonemptyString) &&
+      stage.recognized.every((line) => isNonemptyString(line) && line.isWellFormed()) &&
       stage.owner?.account === 'isolated-native-fixture' &&
       stage.owner?.remote === 'native-fixture/pi-links' &&
       stage.owner?.provider === 'pi' &&
@@ -77,9 +76,14 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       stage.native.pid === stage.launch?.pid &&
       Number.isSafeInteger(stage.launch?.contextIndex) &&
       stage.launch.contextIndex >= 0 &&
+      stage.launch.contextIndex < maxArrayLength &&
       Array.isArray(stage.launch?.argv) &&
       stage.launch.argv.every(
-        (arg) => typeof arg === 'string' && !arg.includes('\0') && !arg.startsWith('--model='),
+        (arg) =>
+          typeof arg === 'string' &&
+          arg.isWellFormed() &&
+          !arg.includes('\0') &&
+          !arg.startsWith('--model='),
       ) &&
       stage.launchCount === stagesForReceipt[0]?.launchCount
     const sameIdentity = (stage) =>
@@ -113,8 +117,9 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !paths.includes(receipt?.path) ||
       !themes.includes(receipt?.theme) ||
       !owner ||
-      !isNonemptyString(owner.sessionId) ||
-      !isNonemptyString(owner.terminalId) ||
+      typeof owner.sessionId !== 'string' ||
+      !fixtureSessionId.test(owner.sessionId) ||
+      !validFixtureTerminalId(owner.terminalId) ||
       !Number.isSafeInteger(native?.pid) ||
       !validNative(native) ||
       !Number.isSafeInteger(launch?.pid) ||
@@ -123,9 +128,12 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       typeof argv[1] !== 'string' ||
       !argv[1].startsWith('/') ||
       !argv[1].endsWith('/policy.sb') ||
+      argv[1] === '/policy.sb' ||
+      posix.normalize(argv[1]) !== argv[1] ||
       typeof argv[2] !== 'string' ||
       !argv[2].startsWith('/') ||
       !argv[2].endsWith('/dist/bundle/cli.js') ||
+      posix.normalize(argv[2]) !== argv[2] ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(argv[16]) ||
       !isNonemptyString(argv[18]) ||
       argv[18].startsWith('-') ||
@@ -155,6 +163,7 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !Number.isSafeInteger(launch?.contextIndex) ||
       !Number.isSafeInteger(stagesForReceipt[0]?.launchCount) ||
       stagesForReceipt[0].launchCount < probeAndPi ||
+      stagesForReceipt[0].launchCount > maxArrayLength ||
       !validStage(stagesForReceipt[0], 1, 1, false, false) ||
       !validStage(stagesForReceipt[1], 1, 1, true, false) ||
       !validStage(stagesForReceipt[2], 2, 2, true, true) ||
@@ -184,37 +193,60 @@ export function validateActiveResponseInterruptionReceipts(receipts) {
       !recognizedText(stagesForReceipt[2].recognized, recoveryReply)
     )
       throw new Error(`Incomplete active-response interruption evidence for ${key}`)
+    if (argv[2] !== receipts[0].held.launch.argv[2])
+      throw new Error('Inconsistent Pi interruption bundle path')
+    if (argv[18] !== receipts[0].held.launch.argv[18])
+      throw new Error('Inconsistent Pi interruption system prompt')
     const processKey = `${native.pid}:${native.start.trim()}`
     if (processes.has(processKey)) throw new Error('Reused Pi interruption process')
     processes.add(processKey)
     const conversation = argv[16].toLowerCase()
     if (conversations.has(conversation)) throw new Error('Reused Pi interruption conversation')
     conversations.add(conversation)
-    const policy = posix.normalize(argv[1])
-    if (launchCounts.has(launch.contextIndex) || policies.has(policy))
+    const session = owner.sessionId
+    const terminal = owner.terminalId
+    if (sessions.has(session) || terminals.has(terminal))
+      throw new Error('Reused Pi interruption owner')
+    sessions.add(session)
+    terminals.add(terminal)
+    const policy = argv[1]
+    if (contexts.has(launch.contextIndex) || policies.has(policy))
       throw new Error('Reused Pi interruption context')
-    launchCounts.set(launch.contextIndex, receipt.held.launchCount)
+    contexts.set(launch.contextIndex, receipt)
     policies.add(policy)
     seen.add(key)
   }
   if (seen.size !== expected.size) throw new Error('Missing active-response interruption receipt')
-  const ordered = [...launchCounts].sort(([a], [b]) => a - b)
+  const ordered = [...contexts.values()].sort(
+    (a, b) => a.held.launch.contextIndex - b.held.launch.contextIndex,
+  )
   for (let i = 1; i < ordered.length; i++) {
-    if (ordered[i][1] - ordered[i - 1][1] < 2 * probeAndPi)
+    const previous = ordered[i - 1].recovery
+    const current = ordered[i].held
+    if (current.launchCount - previous.launchCount < 2 * probeAndPi)
       throw new Error('Inconsistent Pi interruption launch count')
+    if (current.opened.length - previous.opened.length < 4)
+      throw new Error('Inconsistent Pi interruption opening count')
+    for (const field of ['writes', 'opened']) {
+      if (!sameJson(previous[field], current[field].slice(0, previous[field].length)))
+        throw new Error('Inconsistent Pi interruption history: ' + field)
+    }
   }
   return receipts
 }
 
+const validBridgeWrite = (data) =>
+  typeof data === 'string' && data.length <= 65536 && JSON.stringify({ data }).length <= 65536
+
 export function validateAccountTransitionReceipts(receipts) {
   if (!Array.isArray(receipts)) throw new TypeError('Transition receipts must be an array')
-  const expected = new Set(paths.flatMap((path) => themes.map((theme) => `${path}:${theme}`)))
-  const seen = new Set()
+  const first = receipts[0]?.stages?.[0]
+  const stagesByCase = new Map()
   for (const receipt of receipts) {
-    const key = `${receipt?.path}:${receipt?.theme}`
-    if (!expected.has(key) || seen.has(key))
-      throw new Error('Unexpected or duplicate transition receipt')
-    const first = receipt.stages?.[0]
+    if (!paths.includes(receipt?.path) || !themes.includes(receipt?.theme))
+      throw new Error('Unexpected transition caller or theme')
+    const key = `${receipt.path}:${receipt.theme}`
+    if (stagesByCase.has(key)) throw new Error('Duplicate transition receipt')
     if (
       receipt.action !== 'account-a-b-a-fresh-activation' ||
       receipt.status !== 'pass' ||
@@ -226,51 +258,57 @@ export function validateAccountTransitionReceipts(receipts) {
           stage.stage !== stages[index] ||
           stage.account !== accounts[index] ||
           stage.sessionId !== 'native-pi-hint-session' ||
-          stage.terminalId !== 'native-pi-hint-terminal' ||
-          !Number.isSafeInteger(native?.pid) ||
-          native.pid <= 1 ||
-          !Number.isSafeInteger(native?.ppid) ||
-          native.ppid < 1 ||
-          !Number.isSafeInteger(native?.pgid) ||
-          native.pgid < 1 ||
-          typeof native?.start !== 'string' ||
-          !native.start.trim() ||
-          typeof native?.command !== 'string' ||
-          !native.command.trim() ||
-          native?.alive !== true ||
+          stage.terminalId !== fixtureTerminalId ||
+          !validNative(native) ||
           native.pid !== first.native?.pid ||
           native.ppid !== first.native?.ppid ||
           native?.pgid !== first.native?.pgid ||
           native?.start !== first.native?.start ||
           native?.command !== first.native?.command ||
-          native?.alive !== true ||
           !Array.isArray(stage.opened) ||
           !Array.isArray(stage.writes) ||
           (index < 3 && stage.opened.length !== 0) ||
-          (index === 3 &&
-            (stage.opened.length !== 1 || stage.opened[0] !== 'https://example.invalid/fixture')) ||
+          (index === 3 && (stage.opened.length !== 1 || stage.opened[0] !== fixtureUrl)) ||
           !Array.isArray(stage.writesBefore) ||
-          stage.writesBefore.some((write) => typeof write !== 'string') ||
+          !stage.writesBefore.every(validBridgeWrite) ||
           stage.writes.length !== stage.writesBefore.length ||
           stage.writes.some((write, writeIndex) => write !== stage.writesBefore[writeIndex])
         )
       })
     )
       throw new Error(`Incomplete account transition evidence for ${key}`)
-    seen.add(key)
+    stagesByCase.set(key, receipt.stages)
   }
-  if (seen.size !== expected.size) throw new Error('Missing account transition receipt')
+  let previous = []
+  for (const path of paths) {
+    for (const theme of themes) {
+      const observations = stagesByCase.get(`${path}:${theme}`)
+      if (!observations) throw new Error('Missing account transition receipt')
+      for (const stage of observations) {
+        if (previous.some((write, index) => stage.writesBefore[index] !== write))
+          throw new Error('Inconsistent Pi account input history')
+        previous = stage.writes
+      }
+    }
+  }
   return receipts
 }
 
+function pointerWrite(data) {
+  if (!validBridgeWrite(data)) throw new Error('Invalid Pi pointer input')
+  return { id: fixtureTerminalId, data }
+}
+
 export function validatePointerActivationReceipts(receipts) {
+  if (receipts.some((receipt) => receipt.terminalId !== fixtureTerminalId))
+    throw new Error('Unexpected Pi pointer terminal')
   return validateTerminalPointerActivationReceipts(
     receipts.map((receipt) => ({
       ...receipt,
       activations: receipt.activations.map((activation) => ({
         ...activation,
-        writesBefore: activation.writesBefore.map((data) => ({ id: receipt.terminalId, data })),
-        writes: activation.writes.map((data) => ({ id: receipt.terminalId, data })),
+        writesBefore: activation.writesBefore.map(pointerWrite),
+        writes: activation.writes.map(pointerWrite),
       })),
     })),
     {

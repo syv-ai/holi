@@ -183,6 +183,22 @@ final class HoliShellAcceptance: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [pending], timeout: 30), .completed)
         capture("mobile-sync-pending-after-restart")
+        app.terminate()
+    }
+
+    func testUpgradedOfflineNote() throws {
+        app.launch()
+        notesHome("fixture/vault")
+        try notesRow("note-selected.md").tap()
+        expectSource("selected.md", "selected branch bytes\n123")
+        capture("mobile-upgrade-offline-edit")
+        app.buttons["BackButton"].tap()
+        showSettings()
+        let pending = app.staticTexts["vault-sync-status"]
+        XCTAssertTrue(pending.waitForExistence(timeout: 30))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Pending"), object: pending)], timeout: 30), .completed)
+        capture("mobile-upgrade-pending")
+        app.terminate()
     }
 
     func testReconnectRequiresExplicitSyncAndPublishesSelectedNote() throws {
@@ -548,7 +564,14 @@ final class HoliShellAcceptance: XCTestCase {
                 return cell.buttons[identifier]
             }
             guard attempt < 40, let swipingUp else { break }
-            if swipingUp { app.tables[table].swipeUp() } else { app.tables[table].swipeDown() }
+            let list = app.tables[table]
+            if !app.launchArguments.contains("UICTContentSizeCategoryAccessibilityXXXL") {
+                if swipingUp { list.swipeUp() } else { list.swipeDown() }
+                continue
+            }
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: swipingUp ? 0.8 : 0.2))
+            let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: swipingUp ? 0.2 : 0.8))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         return try XCTUnwrap(nil as XCUIElement?, "No visible notes row: \(identifier)")
     }
@@ -669,6 +692,60 @@ final class HoliShellAcceptance: XCTestCase {
         cancel.tap()
         XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
         XCTAssertTrue(source.isHittable, app.debugDescription)
+    }
+
+    func testNativeNoteAgentProposalRequiresApprovalAndSavesDraft() throws {
+        launchOffline("notes-agent-deterministic")
+        openShellBrowser()
+        notesHome("fixture/shell")
+        try notesRow("note-Note 02.md").tap()
+        let source = app.textViews["note-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        let passage = source.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 25, dy: 18))
+        passage.doubleTap()
+        app.buttons["note-agent-selection"].tap()
+        app.buttons["note-agent-explain"].tap()
+        let answer = app.staticTexts["note-agent-response"]
+        XCTAssertTrue(answer.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(answer.label, "Selected text: Public")
+        capture("native-note-agent-selection")
+        app.buttons["note-agent-dismiss"].tap()
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.8)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        let launcher = app.buttons["note-agent-open"]
+        XCTAssertTrue(launcher.isHittable, app.debugDescription)
+        XCTAssertLessThan(launcher.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        launcher.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+        let improve = app.buttons["note-agent-improve"]
+        XCTAssertTrue(improve.waitForExistence(timeout: 10), app.debugDescription)
+        improve.tap()
+        let approve = app.buttons["note-agent-approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        app.buttons["note-agent-dismiss"].tap()
+        XCTAssertEqual(source.value as? String, "Public note 02.\n")
+        app.buttons["note-agent-open"].tap()
+        improve.tap()
+        XCTAssertTrue(approve.waitForExistence(timeout: 10), app.debugDescription)
+        capture("native-note-agent-edit-awaits-approval")
+        approve.tap()
+        let edited = XCTNSPredicateExpectation(
+            predicate: NSPredicate(
+                format: "value == %@",
+                "Public note 02.\n\nImproved fixture passage."
+            ),
+            object: source,
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [edited], timeout: 20), .completed, app.debugDescription)
+        let saved = app.staticTexts["note-save-status"]
+        let savedExpectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Saved on this device"),
+            object: saved,
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [savedExpectation], timeout: 20), .completed)
+        capture("native-note-agent-approved-edit")
     }
 
     func testNativeNoteSummaryExplicitDeterministicLifecycleAndInvalidation() throws {
@@ -1945,6 +2022,217 @@ final class HoliShellAcceptance: XCTestCase {
         capture("native-relocation-largest-type-landscape-error-and-actions")
         cancel.tap()
         XCUIDevice.shared.orientation = .portrait
+    }
+
+    private func openRetainedConflict(_ change: String? = nil) {
+        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "picker"
+        if let change { app.launchEnvironment[change] = "1" }
+        app.launch()
+        XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
+        notesHome("fixture/vault")
+        showSettings()
+        if change != nil {
+            let sync = app.buttons["vault-sync-start"]
+            swipeUntilHittable(sync)
+            sync.tap()
+            let status = app.staticTexts["vault-sync-status"]
+            let held = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS[c] %@", "conflict"), object: status)
+            XCTAssertEqual(XCTWaiter.wait(for: [held], timeout: 60), .completed, status.label)
+        }
+        enterInspection()
+    }
+
+    private func enterInspection() {
+        let conflict = app.buttons["vault-conflict-open"]
+        XCTAssertTrue(conflict.waitForExistence(timeout: 60))
+        swipeUntilHittable(conflict, swipingUp: false)
+        conflict.tap()
+        XCTAssertTrue(app.buttons["merge-path-0"].waitForExistence(timeout: 30))
+    }
+
+    private func inspectRetainedSides(base: String = "Base text") {
+        for (identifier, text) in [
+            ("merge-side-base", base),
+            ("merge-side-ours", "Local text"),
+            ("merge-side-theirs", "Incoming text"),
+            ("merge-side-result", "Local text"),
+        ] {
+            let side = app.buttons[identifier]
+            XCTAssertTrue(side.waitForExistence(timeout: 20))
+            swipeUntilHittable(side)
+            side.tap()
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: 20))
+            XCTAssertFalse(app.keyboards.firstMatch.exists)
+        }
+        XCTAssertTrue(app.staticTexts["merge-selected-path"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["merge-selected-path"].label.contains("selected.md"))
+    }
+
+    func testRetainedAbort() throws {
+        openRetainedConflict("HOLI_RETAINED_UNRELATED")
+        overlayBack()
+        XCTAssertTrue(app.staticTexts["github-status"].waitForExistence(timeout: 20))
+        overlayBack()
+        notesHome("fixture/vault")
+        try notesRow("note-sibling.md").tap()
+        let source = expectSource("sibling.md", "Local sibling")
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.96)).tap()
+        typeNativeKeyboardText("1")
+        let kept = app.staticTexts["note-save-status"]
+        let protected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Review the merge"), object: kept)
+        XCTAssertEqual(XCTWaiter.wait(for: [protected], timeout: 20), .completed)
+        XCTAssertEqual(source.value as? String, "Local sibling1")
+        capture("retained-ordinary-draft-protects-abort")
+        app.keyboards.firstMatch.keys["delete"].tap()
+        XCTAssertEqual(source.value as? String, "Local sibling")
+        app.buttons["BackButton"].tap()
+        notesHome("fixture/vault")
+        showSettings()
+        enterInspection()
+        let added = app.buttons.matching(NSPredicate(format: "label == %@", "selected.md")).firstMatch
+        let sibling = app.buttons.matching(NSPredicate(format: "label == %@", "sibling.md")).firstMatch
+        XCTAssertTrue(added.waitForExistence(timeout: 20))
+        added.tap()
+        inspectRetainedSides(base: "This source is absent.")
+        XCTAssertTrue(sibling.waitForExistence(timeout: 20))
+        sibling.tap()
+        XCTAssertTrue(app.staticTexts["merge-selected-path"].label.contains("sibling.md"))
+        app.buttons["merge-edit"].tap()
+        let refusal = app.staticTexts["merge-error"]
+        XCTAssertTrue(refusal.waitForExistence(timeout: 20))
+        XCTAssertTrue(refusal.label.contains("selected.md"))
+        XCTAssertFalse(app.textViews["merge-source"].exists)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        capture("retained-mixed-conflict-protects-abort")
+        let abort = app.buttons["merge-abort"]
+        XCTAssertTrue(abort.waitForExistence(timeout: 20))
+        swipeUntilHittable(abort)
+        abort.tap()
+        let confirm = app.buttons["merge-abort-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 20))
+        swipeUntilHittable(confirm)
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["merge-outcome"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.staticTexts["merge-error"].exists)
+        capture("retained-merge-abort-preserves-unrelated-work")
+    }
+
+    private func verifyInventory() {
+        let inventory = app.staticTexts["merge-exact-review"]
+        XCTAssertTrue(inventory.waitForExistence(timeout: 20))
+        for path in ["selected.md", "main.md", "run.sh", "assets/binary.bin", "100755", "100644", "Omitted contributions: none"] {
+            XCTAssertTrue(inventory.label.contains(path), inventory.label)
+        }
+    }
+
+    func testRetainedSave() {
+        openRetainedConflict("HOLI_RETAINED_CHANGE")
+        inspectRetainedSides()
+        let edit = app.buttons["merge-edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 20))
+        swipeUntilHittable(edit)
+        edit.tap()
+        let source = app.textViews["merge-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        XCTAssertTrue((source.value as? String)?.contains("Local text") == true)
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.9)).tap()
+        typeNativeKeyboardText("123")
+        let save = app.buttons["merge-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        swipeUntilHittable(save)
+        save.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        XCTAssertTrue((source.value as? String)?.contains("Local text123") == true)
+        app.terminate()
+        app.launch()
+        notesHome("fixture/vault")
+        showSettings()
+        enterInspection()
+        app.buttons["merge-edit"].tap()
+        XCTAssertTrue(app.textViews["merge-source"].waitForExistence(timeout: 20))
+        XCTAssertTrue((app.textViews["merge-source"].value as? String)?.contains("Local text123") == true)
+        XCTAssertFalse(app.buttons["merge-acknowledge"].exists)
+        let abort = app.buttons["merge-abort"]
+        XCTAssertTrue(abort.waitForExistence(timeout: 20))
+        swipeUntilHittable(abort)
+        abort.tap()
+        let confirm = app.buttons["merge-abort-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 20))
+        swipeUntilHittable(confirm)
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["merge-error"].waitForExistence(timeout: 20))
+        let review = app.buttons["merge-review"]
+        swipeUntilHittable(review)
+        review.tap()
+        verifyInventory()
+        let acknowledge = app.buttons["merge-acknowledge"]
+        XCTAssertTrue(acknowledge.waitForExistence(timeout: 20))
+        swipeUntilHittable(acknowledge)
+        acknowledge.tap()
+        let complete = app.buttons["merge-complete"]
+        XCTAssertTrue(complete.waitForExistence(timeout: 20))
+        swipeUntilHittable(complete)
+        complete.tap()
+        XCTAssertTrue(app.staticTexts["merge-error"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.staticTexts["merge-outcome"].exists)
+        XCTAssertFalse(app.buttons["merge-complete"].exists)
+        capture("retained-merge-changed-result-refusal")
+    }
+
+    func testRetainedComplete() {
+        app.launchEnvironment["HOLI_RETAINED_DELAY"] = "1"
+        openRetainedConflict()
+        app.launchEnvironment.removeValue(forKey: "HOLI_RETAINED_DELAY")
+        app.buttons["merge-side-theirs"].tap()
+        overlayBack()
+        overlayBack()
+        openRememberedVault("fixture/shell")
+        notesHome("fixture/shell")
+        openRememberedVault("fixture/vault")
+        notesHome("fixture/vault")
+        showSettings()
+        enterInspection()
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", "Incoming text")).firstMatch.exists)
+        app.buttons["merge-side-result"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", "Local text123")).firstMatch.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["merge-complete"].exists)
+        overlayBack()
+        enterInspection()
+        let review = app.buttons["merge-review"]
+        XCTAssertTrue(review.waitForExistence(timeout: 20))
+        swipeUntilHittable(review)
+        review.tap()
+        XCTAssertTrue(app.staticTexts["merge-source-display"].waitForExistence(timeout: 20))
+        verifyInventory()
+        let acknowledge = app.buttons["merge-acknowledge"]
+        XCTAssertTrue(acknowledge.waitForExistence(timeout: 20))
+        swipeUntilHittable(acknowledge)
+        acknowledge.tap()
+        let complete = app.buttons["merge-complete"]
+        XCTAssertTrue(complete.waitForExistence(timeout: 20))
+        app.terminate()
+        app.launch()
+        notesHome("fixture/vault")
+        showSettings()
+        enterInspection()
+        XCTAssertFalse(complete.exists)
+        XCTAssertFalse(acknowledge.exists)
+        swipeUntilHittable(review)
+        review.tap()
+        verifyInventory()
+        swipeUntilHittable(acknowledge)
+        acknowledge.tap()
+        XCTAssertTrue(complete.waitForExistence(timeout: 20))
+        swipeUntilHittable(complete)
+        complete.tap()
+        XCTAssertTrue(app.staticTexts["merge-outcome"].waitForExistence(timeout: 30))
+        capture("retained-merge-explicit-completion")
+        app.terminate()
+        app.launch()
+        notesHome("fixture/vault")
+        showSettings()
+        XCTAssertFalse(app.buttons["vault-conflict-open"].exists)
     }
 
     func testOfflineVaultStatusRemainsVisible() {

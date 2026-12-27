@@ -25,6 +25,27 @@ import { createManagedGitFixture } from './managed-git-fixture.mjs'
 import { publishShellEvidence, validateRequestedTests } from './shell-evidence.mjs'
 export { validateRequestedTests } from './shell-evidence.mjs'
 
+export function selectShellPhases(phases, selectors) {
+  const names = phases.map(({ name }) => name)
+  const selected = new Set()
+  for (const selector of selectors) {
+    if (
+      typeof selector !== 'string' ||
+      !selector ||
+      (selector.includes('*') && !selector.endsWith('*'))
+    )
+      throw new Error('Invalid shell phase selector')
+    const prefix = selector.endsWith('*') ? selector.slice(0, -1) : undefined
+    const matches = names.filter((name) => (prefix ? name.startsWith(prefix) : name === selector))
+    if (!matches.length) throw new Error(`Unknown shell phase selector: ${selector}`)
+    for (const name of matches) {
+      if (selected.has(name)) throw new Error(`Duplicate shell phase selection: ${name}`)
+      selected.add(name)
+    }
+  }
+  return phases.filter(({ name }) => selected.has(name))
+}
+
 const cwd = fileURLToPath(new URL('..', import.meta.url))
 const bundleId = 'ai.syv.holi.compatibility'
 
@@ -163,6 +184,7 @@ async function runShellSimulator() {
   let provenance
   let primaryError
   const selectedPhaseNames = process.env.HOLI_IOS_PHASE?.split(',').filter(Boolean) ?? []
+  const upgradeEnabled = process.env.HOLI_IOS_UPGRADE === '1'
   const expectedTests = []
   let cleanupResult
   let finalizationCommand
@@ -227,6 +249,8 @@ async function runShellSimulator() {
           command,
           receipts,
           signal,
+          release: upgradeEnabled,
+          buildNumber: 1,
         })
         const info = JSON.parse(
           await command(
@@ -236,6 +260,7 @@ async function runShellSimulator() {
           ),
         )
         const build = validateCredentialBuildIdentity(info, bundleId)
+        if (upgradeEnabled) assert.equal(build.build, '1')
         const hash = async (path) =>
           createHash('sha256')
             .update(await readFile(join(app, path)))
@@ -561,6 +586,7 @@ async function runShellSimulator() {
           return bytes
         }
         let relocationBefore
+        let retainedExpectedParents
         let summaryBefore
         let offlineSnapshot
         let offlineRequestCount
@@ -1125,6 +1151,7 @@ async function runShellSimulator() {
           {
             name: 'phase-16-native-note-explanation',
             tests: [
+              'testNativeNoteAgentProposalRequiresApprovalAndSavesDraft',
               'testNativeNoteExplanationUsesExplicitSelectionOnly',
               'testNativeNoteExplanationLargestTypeLandscapeKeepsActionReachable',
               'testNativeNoteExplanationSimulatorUnavailableRefusal',
@@ -1138,22 +1165,32 @@ async function runShellSimulator() {
             after: async () => {
               const actual = await vaultByteSnapshot()
               const expectedBytes = Buffer.from('Public root fixture.X\n')
+              assert.equal(
+                await readFile(join(appData, `shell-agent-bridge-${runId}.txt`), 'utf8'),
+                'refused',
+              )
+              const agentBytes = Buffer.from('Public note 02.\n\nImproved fixture passage.')
               const mutationPaths = validateNoteMutations(summaryBefore, actual, {
                 'Note 01.md': expectedBytes,
+                'Note 02.md': agentBytes,
               })
               const expectedHashes = { ...offlineSnapshot.shell.notes }
               expectedHashes['Note 01.md'] = createHash('sha256')
                 .update(expectedBytes)
                 .digest('hex')
+              expectedHashes['Note 02.md'] = createHash('sha256').update(agentBytes).digest('hex')
               offlineSnapshot.shell.notes = expectedHashes
               await offlineAssertion()
               assert.deepEqual(await readFile(join(shellFixture, 'Note 01.md')), expectedBytes)
+              assert.deepEqual(await readFile(join(shellFixture, 'Note 02.md')), agentBytes)
               assert.deepEqual(await ownedNoteHashes(), expectedHashes)
               await receipt('native-note-explanation.json', {
                 sourceHead: provenance.sourceHead,
                 binaryHash: provenance.binaryHash,
                 bundleHash: provenance.bundleHash,
-                deterministicFixture: 'Simulated explanation output exposes the complete prompt',
+                deterministicFixture: 'Injected explanation and proposed edit; no model inference',
+                approvedEdit: { path: 'Note 02.md', savedBytes: agentBytes.toString('utf8') },
+                bridge: 'Native blank prompt refused on the main thread',
                 noteHashesChangedOnlyForExpectedEditorMutation: true,
                 expectedMutation: {
                   path: 'Note 01.md',
@@ -1293,8 +1330,83 @@ async function runShellSimulator() {
                 remoteUnchanged: true,
                 sourceHead: provenance.sourceHead,
               })
+              if (upgradeEnabled) {
+                const checkout = join(appData, 'vaults', 'fixture', 'vault')
+                const offlineData = {
+                  selected: await readFile(join(checkout, 'selected.md')),
+                  managedIdentity: await readFile(join(checkout, '.git', 'holi-managed.json')),
+                }
+                await mkdir(join(buildRoot, 'upgrade-build'), { mode: 0o700 })
+                const secondApp = await buildCredentialApp({
+                  root: join(buildRoot, 'upgrade-build'),
+                  sourceHead: provenance.sourceHead,
+                  command,
+                  receipts,
+                  signal,
+                  release: true,
+                  buildNumber: 2,
+                })
+                const secondInfo = JSON.parse(
+                  await command(
+                    '/usr/bin/plutil',
+                    ['-convert', 'json', '-o', '-', join(secondApp, 'Info.plist')],
+                    { drainProcessGroup: true },
+                  ),
+                )
+                const secondBuild = validateCredentialBuildIdentity(secondInfo, bundleId)
+                assert.equal(Number(secondBuild.build), 2)
+                await command('xcrun', ['simctl', 'install', simulator, secondApp], {
+                  drainProcessGroup: true,
+                })
+                const installed = await command(
+                  'xcrun',
+                  ['simctl', 'get_app_container', simulator, bundleId, 'app'],
+                  { drainProcessGroup: true },
+                )
+                const installedInfo = JSON.parse(
+                  await command(
+                    '/usr/bin/plutil',
+                    ['-convert', 'json', '-o', '-', join(installed, 'Info.plist')],
+                    { drainProcessGroup: true },
+                  ),
+                )
+                assert.deepEqual(
+                  validateCredentialBuildIdentity(installedInfo, bundleId),
+                  secondBuild,
+                )
+                appData = join(
+                  await command(
+                    'xcrun',
+                    ['simctl', 'get_app_container', simulator, bundleId, 'data'],
+                    { drainProcessGroup: true },
+                  ),
+                  'Documents',
+                )
+                const upgraded = join(appData, 'vaults', 'fixture', 'vault')
+                assert.deepEqual(
+                  await readFile(join(upgraded, 'selected.md')),
+                  offlineData.selected,
+                )
+                assert.deepEqual(
+                  await readFile(join(upgraded, '.git', 'holi-managed.json')),
+                  offlineData.managedIdentity,
+                )
+                await receipt('release-upgrade-offline.json', {
+                  bundleId,
+                  firstBuild: provenance.builtApp.build,
+                  secondBuild: secondBuild.build,
+                  installedWithoutUninstall: true,
+                  reseeded: false,
+                  selectedBytesPreserved: true,
+                  managedIdentityPreserved: true,
+                  sourceHead,
+                })
+              }
             },
           },
+          ...(upgradeEnabled
+            ? [{ name: 'phase-17-upgraded-offline', tests: ['testUpgradedOfflineNote'] }]
+            : []),
           {
             name: 'phase-17b-mobile-sync-reconnect-explicit',
             tests: ['testReconnectRequiresExplicitSyncAndPublishesSelectedNote'],
@@ -1321,20 +1433,169 @@ async function runShellSimulator() {
               })
             },
           },
+          {
+            name: 'phase-18a-abort',
+            tests: ['testRetainedAbort'],
+            before: async () => {
+              await prepareRetainedConflict('abort')
+            },
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Local text')
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'),
+                'Incoming text',
+              )
+              assert.equal(
+                await readFile(join(checkout, 'retained-unrelated.txt'), 'utf8'),
+                'unrelated work',
+              )
+              assert.equal(await readFile(join(checkout, 'sibling.md'), 'utf8'), 'Local sibling')
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:sibling.md'),
+                'Incoming sibling',
+              )
+              await rm(join(checkout, 'retained-unrelated.txt'))
+              await receipt('retained-abort.json', {
+                localBytes: 'Local text',
+                incomingBytes: 'Incoming text',
+                unrelatedWorkPreserved: true,
+              })
+            },
+          },
+          {
+            name: 'phase-18b-save',
+            tests: ['testRetainedSave'],
+            before: async () => {
+              await prepareRetainedConflict('save')
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              retainedExpectedParents = [
+                await fixture.git(checkout, 'rev-parse', 'HEAD'),
+                await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'),
+              ]
+            },
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Local text123')
+              assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'Changed result')
+              assert.equal(
+                await fixture.git(checkout, 'rev-parse', 'HEAD'),
+                retainedExpectedParents[0],
+              )
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'),
+                'Incoming text',
+              )
+              await receipt('retained-save.json', {
+                refusedBytes: 'Changed result',
+                mergeRetained: true,
+                remoteUnchanged: true,
+              })
+            },
+          },
+          {
+            name: 'phase-18c-complete',
+            tests: ['testRetainedComplete'],
+            before: async () => {
+              await fixture.online()
+            },
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await readFile(join(checkout, 'selected.md'), 'utf8'), 'Local text123')
+              assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'Changed result')
+              assert.equal(
+                await fixture.git(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'),
+                'Incoming text',
+              )
+              assert.deepEqual(
+                await fixture.gitBytes(checkout, 'show', 'HEAD:selected.md'),
+                Buffer.from('Local text123'),
+              )
+              assert.deepEqual(
+                await fixture.gitBytes(checkout, 'show', 'HEAD:main.md'),
+                Buffer.from('Changed result'),
+              )
+              assert.deepEqual(
+                (await fixture.git(checkout, 'show', '-s', '--format=%P', 'HEAD')).split(' '),
+                retainedExpectedParents,
+              )
+              await receipt('retained-complete.json', {
+                exactCommittedBytes: 'Local text123',
+                orderedParentsVerified: true,
+                refusalAfterChangedResult: true,
+                remoteUnchanged: true,
+              })
+            },
+          },
         ]
+        const prepareRetainedConflict = async (label) => {
+          const checkout = join(appData, 'vaults', 'fixture', 'vault')
+          await fixture.git(checkout, 'checkout', '--', 'selected.md')
+          const addSibling = async (root, content) => {
+            if (label !== 'abort') return
+            await writeFile(join(root, 'sibling.md'), content)
+            await fixture.git(root, 'add', 'sibling.md')
+          }
+          await addSibling(checkout, 'Base sibling')
+          if (label === 'abort') await fixture.git(checkout, 'rm', 'selected.md')
+          else {
+            await writeFile(join(checkout, 'selected.md'), 'Base text')
+            await fixture.git(checkout, 'add', 'selected.md')
+          }
+          await fixture.git(
+            checkout,
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=fixture@example.invalid',
+            'commit',
+            '-m',
+            `retained ${label} base`,
+          )
+          const base = await fixture.git(checkout, 'rev-parse', 'HEAD')
+          await fixture.git(checkout, 'push', fixture.bare, '+HEAD:refs/heads/review/mobile')
+          const peer = join(buildRoot, `retained-${label}-peer`)
+          await fixture.git(buildRoot, 'clone', '--no-hardlinks', fixture.bare, peer)
+          await fixture.git(peer, 'checkout', '-B', 'review/mobile', base)
+          await addSibling(peer, 'Incoming sibling')
+          await writeFile(join(peer, 'selected.md'), 'Incoming text')
+          await fixture.git(peer, 'add', 'selected.md')
+          await fixture.git(
+            peer,
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=fixture@example.invalid',
+            'commit',
+            '-m',
+            `retained ${label} incoming`,
+          )
+          await fixture.git(peer, 'push', fixture.bare, 'HEAD:refs/heads/review/mobile')
+          await addSibling(checkout, 'Local sibling')
+          await writeFile(join(checkout, 'selected.md'), 'Local text')
+          await fixture.git(checkout, 'add', 'selected.md')
+          await fixture.git(
+            checkout,
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=fixture@example.invalid',
+            'commit',
+            '-m',
+            `retained ${label} local`,
+          )
+        }
         const selectedPhases = selectedPhaseNames.length
-          ? phases.filter(({ name }) => selectedPhaseNames.includes(name))
+          ? selectShellPhases(phases, selectedPhaseNames)
           : phases
-        assert.ok(
-          selectedPhases.length === (selectedPhaseNames.length || phases.length),
-          'HOLI_IOS_PHASE contains an unknown phase name',
-        )
-        assert.equal(
-          new Set(selectedPhaseNames).size,
-          selectedPhaseNames.length,
-          'Duplicate phase selection',
-        )
         const selectedNames = new Set(selectedPhases.map(({ name }) => name))
+        if (upgradeEnabled)
+          assert.ok(
+            selectedNames.has('phase-17-upgraded-offline') &&
+              selectedNames.has('phase-17a-mobile-sync-offline-restart') &&
+              selectedNames.has('phase-17b-mobile-sync-reconnect-explicit'),
+            'Release upgrade verification requires phases 17a and 17b',
+          )
         if (selectedNames.has('phase-3b-partial-pack-retry'))
           assert.ok(
             selectedNames.has('phase-3-partial-pack-recovery'),
@@ -1345,6 +1606,13 @@ async function runShellSimulator() {
             selectedNames.has('phase-4-native-acquisition-cancellation'),
             'Cancellation retry requires phase 4',
           )
+        if ([...selectedNames].some((name) => name.startsWith('phase-18')))
+          assert.ok(
+            selectedNames.has('phase-2-picker-acquisition'),
+            'Retained merge phases require phase 2',
+          )
+        if (selectedNames.has('phase-18c-complete'))
+          assert.ok(selectedNames.has('phase-18b-save'), 'Completion requires retained save')
         if (selectedNames.has('phase-17b-mobile-sync-reconnect-explicit'))
           assert.ok(
             selectedNames.has('phase-17a-mobile-sync-offline-restart'),
@@ -1377,9 +1645,13 @@ async function runShellSimulator() {
           const resultBundle = join(privateArtifacts, `${phase.name}.xcresult`)
           let phaseError
           const videoDir = join(privateArtifacts, `${phase.name}-video-captures`)
-          if (phase.name.startsWith('phase-17')) await mkdir(videoDir, { mode: 0o700 })
+          const recordVideo =
+            phase.name.startsWith('phase-16') ||
+            phase.name.startsWith('phase-17') ||
+            phase.name.startsWith('phase-18')
+          if (recordVideo) await mkdir(videoDir, { mode: 0o700 })
           const video = join(videoDir, `${phase.name}.mp4`)
-          const stopVideo = phase.name.startsWith('phase-17')
+          const stopVideo = recordVideo
             ? await recordSimulatorVideo({ simulator, video, signal })
             : undefined
           try {
@@ -1488,7 +1760,7 @@ async function runShellSimulator() {
             status: 'passed',
             requestedTests,
             captures,
-            ...(phase.name.startsWith('phase-17') ? { video } : {}),
+            ...(recordVideo ? { video } : {}),
           })
         }
       },
@@ -1541,7 +1813,7 @@ async function runShellSimulator() {
   return artifacts
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runShellSimulator().catch((error) => {
     console.error(error)
     process.exitCode = 1

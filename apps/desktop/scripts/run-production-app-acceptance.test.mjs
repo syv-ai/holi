@@ -1,15 +1,47 @@
 import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { Readable } from 'node:stream'
 import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { constants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, test } from 'node:test'
 import { runProductionAppAcceptance } from './run-production-app-acceptance.mjs'
+import { pausedClaudeSetupExpression } from './production-claude-setup-expression.mjs'
+import { readBoundedJson } from './read-bounded-json.mjs'
 import {
-  assertProductionClaudeWorkspaces,
+  assertProductionClaudeSetupRequest,
   validateProductionClaudeSetupReceipt,
 } from './production-claude-setup-receipt.mjs'
 
 const roots = []
+
+test('reads bounded JSON without replacing invalid UTF-8 or valid U+FFFD', async () => {
+  const literalReplacement = JSON.stringify({ value: '\uFFFD' })
+  assert.deepEqual(await readBoundedJson(Readable.from([Buffer.from(literalReplacement)])), {
+    value: '\uFFFD',
+  })
+  await assert.rejects(
+    readBoundedJson(
+      Readable.from([Buffer.from([0x7b, 0x22, 0x78, 0x22, 0x3a, 0x22, 0xc3, 0x28, 0x22, 0x7d])]),
+    ),
+  )
+})
+
+test('reads split UTF-8 and accepts exactly the byte limit', async () => {
+  const prefix = '{"value":"'
+  const suffix = '"}'
+  const content = '😀'
+  const padding = ' '.repeat(32768 - Buffer.byteLength(prefix + content + suffix))
+  const bytes = Buffer.from(prefix + content + suffix + padding)
+  const split = bytes.indexOf(Buffer.from(content)) + 2
+  assert.deepEqual(
+    await readBoundedJson(Readable.from([bytes.subarray(0, split), bytes.subarray(split)])),
+    {
+      value: content,
+    },
+  )
+  await assert.rejects(readBoundedJson(Readable.from([Buffer.concat([bytes, Buffer.from(' ')])])))
+})
 
 const runtime = resolve('/owned')
 const fixture = join(runtime, process.platform === 'linux' ? 'f' : 'fixture')
@@ -131,6 +163,20 @@ test('validates exactly the requested Claude consent receipts', () => {
 })
 
 for (const vault of ['alpha', 'beta']) {
+  test(`rejects Claude consent with a recorded error for ${vault}`, () => {
+    const setup = setupReceipt()
+    const receipt = JSON.parse(setup.stdout)
+    const item = receipt.receipts.find(({ label }) => label === vault)
+    for (const error of ['consent failed', '', null]) {
+      item.error = error
+      setup.stdout = JSON.stringify(receipt)
+      assert.throws(
+        () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+        /receipt was not valid/,
+      )
+    }
+  })
+
   test(`checks each readiness query byte boundary for ${vault}`, () => {
     const setup = setupReceipt()
     const receipt = JSON.parse(setup.stdout)
@@ -159,6 +205,269 @@ for (const vault of ['alpha', 'beta']) {
   })
 }
 
+test('requires a reserved Claude consent port matching the receipt endpoint', () => {
+  for (const port of [undefined, null, '42143', -1, 0, 1.5, 65536]) {
+    const request = { ...consentRequest, port }
+    assert.throws(() => assertProductionClaudeSetupRequest(request), /port/)
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setupReceipt(), request, pausedPid),
+      /port/,
+    )
+  }
+  for (const port of [1, 65535]) {
+    const request = { ...consentRequest, port }
+    const setup = setupReceipt({ endpoint: 'http://127.0.0.1:' + port })
+    assert.doesNotThrow(() => validateProductionClaudeSetupReceipt(setup, request, pausedPid))
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setupReceipt(), request, pausedPid),
+      /not valid/,
+    )
+  }
+})
+
+async function loadClaudeSetup(t) {
+  const { createServer } = await import('vite')
+  const loader = await createServer({
+    root: import.meta.dirname,
+    logLevel: 'error',
+    configFile: false,
+    server: { middlewareMode: true, watch: null, ws: false },
+    optimizeDeps: { noDiscovery: true },
+  })
+  t.after(() => loader.close())
+  const { runProductionClaudePrintSetup } = await loader.ssrLoadModule(
+    '/production-claude-print-setup.ts',
+  )
+  return runProductionClaudePrintSetup
+}
+
+test('stops setup after a drained PTY failure without writing consent evidence', async (t) => {
+  const failed = await checkConsentFailure(t, 'failure', /Claude setup PTY failed/)
+  assert.equal(failed.ownership.failure, '')
+})
+
+test('stops setup when model traffic occurs during PTY drainage', async (t) => {
+  await checkConsentFailure(t, 'traffic', /Model traffic occurred during consent/)
+})
+
+test('preserves an undefined consent rejection even when transport cleanup fails', async (t) => {
+  const failed = await checkConsentFailure(t, 'consent', (reason) => reason === undefined)
+  assert.equal(failed.error, 'undefined')
+})
+
+test('rejects setup when transport cleanup rejects with false after both vaults', async (t) => {
+  await checkConsentFailure(t, 'cleanup', (reason) => reason === false)
+})
+
+test('standalone setup emits completion only after both vaults and cleanup succeed', async () => {
+  for (const scenario of ['consent', 'cleanup', 'success']) {
+    const request = await consentFixture(scenario)
+    const child = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, 'production-claude-print-setup.ts')],
+      {
+        input: JSON.stringify(request),
+        encoding: 'utf8',
+        timeout: 15000,
+      },
+    )
+    assert.ifError(child.error)
+    if (scenario !== 'success') {
+      assert.equal(child.status, 1, child.stderr)
+      assert.equal(child.stdout, '')
+      continue
+    }
+    assert.equal(child.status, 0, child.stderr)
+    const receipt = JSON.parse(child.stdout)
+    assert.equal(receipt.outcome, 'complete')
+    assert.deepEqual(
+      receipt.receipts.map(({ label }) => label),
+      ['alpha', 'beta'],
+    )
+  }
+})
+
+for (const label of ['alpha', 'beta']) {
+  test(`does not publish ${label} consent when its transcript cannot be written`, async (t) => {
+    const request = await consentFixture('success')
+    const { evidence } = request
+    const path = join(evidence, label + '-transcript.base64')
+    await mkdir(path, { recursive: true })
+    const runSetup = await loadClaudeSetup(t)
+    await assert.rejects(runSetup(request), { code: 'EISDIR', path })
+    const failed = JSON.parse(await readFile(join(evidence, label + '-failed.json'), 'utf8'))
+    assert.match(failed.error, /EISDIR/)
+    assert.equal(failed.ownership.drained, true)
+    await assert.rejects(access(join(evidence, label + '-consent.json')), { code: 'ENOENT' })
+    if (label === 'alpha') {
+      await assert.rejects(access(request.beta.clone), { code: 'ENOENT' })
+    } else {
+      await access(join(evidence, 'alpha-consent.json'))
+      await access(join(evidence, 'alpha-transcript.base64'))
+    }
+  })
+}
+
+for (const blocked of ['alpha-transcript.base64', 'alpha-failed.json']) {
+  test(`preserves consent rejection when ${blocked} cannot be written`, async (t) => {
+    const request = await consentFixture('consent')
+    const { evidence } = request
+    await mkdir(join(evidence, blocked), { recursive: true })
+    const runSetup = await loadClaudeSetup(t)
+    await assert.rejects(runSetup(request), (error) => error === undefined)
+    if (blocked === 'alpha-transcript.base64') {
+      const failed = JSON.parse(await readFile(join(evidence, 'alpha-failed.json'), 'utf8'))
+      assert.equal(failed.error, 'undefined')
+      assert.equal(failed.ownership.drained, true)
+    } else {
+      assert.equal(
+        await readFile(join(evidence, 'alpha-transcript.base64'), 'utf8'),
+        Buffer.alloc(10).toString('base64'),
+      )
+    }
+    await assert.rejects(access(request.beta.clone), { code: 'ENOENT' })
+  })
+}
+
+async function consentFixture(scenario) {
+  const parent = await temporaryRoot()
+  for (const [file, code] of Object.entries({
+    'apps/desktop/scripts/production-model-transport.mjs': `export const requests=[];export const prepareProductionModelTransport=async()=>({requests,endpoint:"http://127.0.0.1:42143",close:async()=>{
+        ${scenario === 'cleanup' || scenario === 'consent' ? 'throw false' : ''}
+      }})`,
+    'apps/desktop/src/plugins/agent/main/claude/config-dir.ts':
+      'import {mkdir} from "node:fs/promises";export async function ensureAgentConfigDir(base,remote){const dir=base+"/"+remote;await mkdir(dir,{recursive:true});return dir}',
+    'scripts/pi-native-tui-process.mjs': `import { requests } from '../apps/desktop/scripts/production-model-transport.mjs'
+      export async function startOwnedPty() {
+        let closing
+        async function drain() {
+          ${scenario === 'traffic' ? 'requests.push({ admitted: false })' : ''}
+          return { drained: true, supervisorPid: 11, anchorPid: 12, nativePid: 13,
+            nativeExit: { code: 0, signal: null }, ${scenario === 'failure' ? 'failure: ""' : ''} }
+        }
+        return { output: Buffer.alloc(10), close: () => closing ??= drain(), write: async () => {} }
+      }`,
+    'scripts/claude-native-tui-fixture.mjs':
+      scenario === 'consent'
+        ? 'export const consentToSyntheticWorkspace=async()=>{throw undefined}'
+        : 'export const consentToSyntheticWorkspace=async()=>({confirmed:true,apiKeyApproved:true})',
+  })) {
+    const path = join(parent, file)
+    await mkdir(resolve(path, '..'), { recursive: true })
+    await writeFile(path, code)
+  }
+  const root = join(parent, 'runtime')
+  const evidence = join(parent, 'evidence')
+  const request = JSON.parse(JSON.stringify(consentRequest), (_, field) =>
+    typeof field === 'string' ? field.replace(runtime, root) : field,
+  )
+  return { ...request, repository: parent, executable: join(parent, 'unused'), evidence }
+}
+
+async function checkConsentFailure(t, scenario, expectedError) {
+  const request = await consentFixture(scenario)
+  const { evidence } = request
+  const runSetup = await loadClaudeSetup(t)
+  await assert.rejects(runSetup(request), expectedError)
+  if (scenario === 'cleanup') {
+    await access(join(evidence, 'beta-consent.json'))
+    return
+  }
+  assert.deepEqual((await readdir(evidence)).sort(), [
+    'alpha-failed.json',
+    'alpha-transcript.base64',
+  ])
+  const failed = JSON.parse(await readFile(join(evidence, 'alpha-failed.json'), 'utf8'))
+  assert.equal(
+    await readFile(join(evidence, 'alpha-transcript.base64'), 'utf8'),
+    Buffer.alloc(10).toString('base64'),
+  )
+  await assert.rejects(access(request.beta.clone), { code: 'ENOENT' })
+  return failed
+}
+
+test('validates Claude consent paths and port before setup creates directories', async (t) => {
+  const parent = await temporaryRoot()
+  const runProductionClaudePrintSetup = await loadClaudeSetup(t)
+  for (const suffix of ['\0other', '\ud800', '\udc00', '�', '🌍']) {
+    const root = join(parent, 'runtime' + suffix)
+    const relocate = (value) =>
+      JSON.parse(JSON.stringify(value), (_, field) =>
+        typeof field === 'string' ? field.replace(runtime, root) : field,
+      )
+    const request = relocate(consentRequest)
+    const setup = setupReceipt()
+    setup.stdout = JSON.stringify(relocate(JSON.parse(setup.stdout)))
+    const validate = () => validateProductionClaudeSetupReceipt(setup, request, pausedPid)
+    const validRoot = suffix === '�' || suffix === '🌍'
+    if (validRoot) {
+      assert.doesNotThrow(validate)
+      const paths = {
+        repository: join(parent, 'missing' + suffix),
+        evidence: root + '-evidence',
+        executable: join(parent, 'unused' + suffix),
+      }
+      await assert.rejects(runProductionClaudePrintSetup({ ...request, ...paths }), {
+        code: 'ENOENT',
+      })
+      for (const executable of ['claude', './bin/claude', '../claude']) {
+        await assert.rejects(
+          runProductionClaudePrintSetup({ ...request, ...paths, executable }),
+          /Executable path must be absolute/,
+        )
+        assert.deepEqual(await readdir(parent), [])
+      }
+      for (const evidence of ['evidence', './logs/consent', 'child/../transcripts']) {
+        await assert.rejects(
+          runProductionClaudePrintSetup({ ...request, ...paths, evidence }),
+          /Evidence path must be absolute/,
+        )
+        assert.deepEqual(await readdir(parent), [])
+      }
+      for (const evidence of [
+        root,
+        request.alpha.clone,
+        root + '-logs/../runtime' + suffix + '/transcripts',
+        root + '/..hidden',
+      ]) {
+        await assert.rejects(
+          runProductionClaudePrintSetup({ ...request, ...paths, evidence }),
+          /Evidence must be outside the disposable runtime/,
+        )
+        assert.deepEqual(await readdir(parent), [])
+      }
+      for (const key of Object.keys(paths)) {
+        for (const invalid of ['\0', '\ud800', '\udc00']) {
+          await assert.rejects(
+            runProductionClaudePrintSetup({
+              ...request,
+              ...paths,
+              repository: parent,
+              [key]: paths[key] + invalid,
+            }),
+            /Invalid setup path/,
+          )
+          assert.deepEqual(await readdir(parent), [])
+        }
+      }
+    } else {
+      assert.throws(() => assertProductionClaudeSetupRequest(request), /workspace/)
+      assert.throws(validate, /workspace/)
+    }
+    await assert.rejects(
+      runProductionClaudePrintSetup({
+        ...request,
+        port: validRoot ? 0 : request.port,
+        repository: parent,
+        executable: join(parent, 'unused'),
+        evidence: join(parent, 'evidence'),
+      }),
+      validRoot ? /port/ : /workspace/,
+    )
+    assert.deepEqual(await readdir(parent), [])
+  }
+})
+
 test('binds Claude consent home and production profile to one synthetic runtime', () => {
   for (const change of [
     { profile: resolve('/foreign/home') },
@@ -171,7 +480,7 @@ test('binds Claude consent home and production profile to one synthetic runtime'
     { runtime: resolve('/foreign'), profile: resolve('/foreign/claude-consent-home') },
   ]) {
     const request = { ...consentRequest, ...change }
-    assert.throws(() => assertProductionClaudeWorkspaces(request), /workspace/)
+    assert.throws(() => assertProductionClaudeSetupRequest(request), /workspace/)
     assert.throws(
       () => validateProductionClaudeSetupReceipt(setupReceipt(), request, pausedPid),
       /workspace/,
@@ -190,7 +499,7 @@ test('rejects matching consent evidence for misdirected Claude workspaces', () =
     ]) {
       const request = structuredClone(consentRequest)
       request[label].clone = clone
-      assert.throws(() => assertProductionClaudeWorkspaces(request), /workspace/)
+      assert.throws(() => assertProductionClaudeSetupRequest(request), /workspace/)
       const setup = setupReceipt()
       const parsed = JSON.parse(setup.stdout)
       parsed.receipts.find((item) => item.label === label).clone = clone
@@ -269,6 +578,9 @@ test('rejects Claude consent without complete owned-PTY drainage evidence', () =
     (ownership) => (ownership.started = 'false'),
     (ownership) => (ownership.started = null),
     (ownership) => (ownership.failure = 'not launched'),
+    (ownership) => (ownership.cleanupError = 'close failed'),
+    (ownership) => (ownership.cleanupError = ''),
+    (ownership) => (ownership.cleanupError = null),
     (ownership) => delete ownership.supervisorPid,
     (ownership) => (ownership.supervisorPid = pausedPid),
     (ownership) => (ownership.anchorPid = ownership.supervisorPid),
@@ -279,6 +591,13 @@ test('rejects Claude consent without complete owned-PTY drainage evidence', () =
     (ownership) => (ownership.nativeExit = { code: null, signal: null }),
     (ownership) => (ownership.nativeExit = { code: 0, signal: 9 }),
     (ownership) => (ownership.nativeExit = { code: null, signal: 65 }),
+    ...(process.platform === 'darwin'
+      ? [32, 64].map((signal) => (ownership) => (ownership.nativeExit = { code: null, signal }))
+      : []),
+    ...['SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU', 'SIGCONT'].map(
+      (name) => (ownership) =>
+        (ownership.nativeExit = { code: null, signal: constants.signals[name] }),
+    ),
     (ownership) => (ownership.nativeExit = { code: -1, signal: null }),
     (ownership) => (ownership.nativeExit = { code: 256, signal: null }),
     (ownership) => (ownership.drained = false),
@@ -304,12 +623,14 @@ test('accepts coherent exit-code and signal owned-PTY consent exits', () => {
   receipt.receipts[0].ownership.started = true
   receipt.receipts[1].ownership.nativePid = receipt.receipts[0].ownership.nativePid
   receipt.receipts[0].ownership.nativeExit = { code: 7, signal: null }
-  receipt.receipts[1].ownership.nativeExit = { code: null, signal: 15 }
-  setup.stdout = JSON.stringify(receipt)
-  assert.equal(
-    validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid).outcome,
-    'complete',
-  )
+  for (const signal of [15, process.platform === 'darwin' ? constants.signals.SIGUSR2 : 64]) {
+    receipt.receipts[1].ownership.nativeExit = { code: null, signal }
+    setup.stdout = JSON.stringify(receipt)
+    assert.equal(
+      validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid).outcome,
+      'complete',
+    )
+  }
 })
 
 test('rejects stale, mislabelled and non-boolean Claude consent evidence', () => {
@@ -389,6 +710,56 @@ test('accepts one Claude setup record with at most one LF or CRLF terminator', (
       /invalid receipt/,
     )
   }
+})
+
+function captureClaudeSetup(bytes) {
+  const script =
+    "process.stdout.write(Buffer.from(require('node:fs').readFileSync(0, 'utf8'), 'base64'))"
+  const expression = pausedClaudeSetupExpression({ script, input: bytes.toString('base64') })
+  const result = execFileSync(
+    process.execPath,
+    ['-e', `process.stdout.write(JSON.stringify(${expression}))`],
+    { encoding: 'utf8' },
+  )
+  return { ...JSON.parse(result), policy: pausedPid }
+}
+
+test('rejects malformed UTF-8 from the paused Claude setup child and preserves valid Unicode', () => {
+  const { stdout } = setupReceipt({ note: '界 �' })
+  const bytes = Buffer.from(stdout)
+  const valid = captureClaudeSetup(bytes)
+  assert.equal(valid.stdout, stdout)
+  assert.doesNotThrow(() => validateProductionClaudeSetupReceipt(valid, consentRequest, pausedPid))
+  bytes[bytes.indexOf('界')] = 0xff
+  for (const invalid of [bytes, Buffer.concat([Buffer.from(stdout), Buffer.from([0xc3])])]) {
+    const setup = captureClaudeSetup(invalid)
+    assert.equal(setup.status, 0)
+    assert.equal(setup.error, 'ERR_INVALID_UTF8')
+    assert.throws(() => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid))
+  }
+})
+
+test('rejects Claude setup completion records carrying an error field', () => {
+  for (const error of ['Consent refused', null, false, 0, '']) {
+    const setup = captureClaudeSetup(Buffer.from(setupReceipt({ error }).stdout))
+    assert.equal(setup.error, null)
+    assert.throws(
+      () => validateProductionClaudeSetupReceipt(setup, consentRequest, pausedPid),
+      /setup receipt was not valid/,
+    )
+  }
+})
+
+test('rejects Claude setup process errors even with successful consent output', () => {
+  const setup = setupReceipt()
+  const validate = (result) =>
+    validateProductionClaudeSetupReceipt(result, consentRequest, pausedPid)
+  assert.equal(validate(setup).outcome, 'complete')
+  assert.equal(validate({ ...setup, error: null }).outcome, 'complete')
+  for (const error of [false, 0, '']) {
+    assert.throws(() => validate({ ...setup, error }), /setup failed/)
+  }
+  assert.throws(() => validate({ ...setup, error: 'ENOBUFS' }), /ENOBUFS/)
 })
 
 test('preserves Claude setup process, size and single-line checks', () => {

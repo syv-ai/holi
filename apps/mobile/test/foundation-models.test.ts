@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import {
+  createFoundationModelsNoteSession,
   createFoundationModelsTextSession,
   foundationModelsAvailability,
   startFoundationModelsText,
@@ -268,6 +269,50 @@ function sessionHost() {
   }
   return { requests }
 }
+
+it('routes serialized native note-tool requests to the authorized callback and fences late results', async () => {
+  let callback: ((raw: string) => void) | undefined
+  const responses: string[] = []
+  vi.stubGlobal('HoliFoundationModels', {
+    createNoteSession: () => ({
+      startNotePromptCallback(_prompt: string, receive: (raw: string) => void) {
+        callback = receive
+        return {
+          requestId: 'native-note-request',
+          cancel() {},
+          respondToolResult(_toolId: string, result: string) {
+            responses.push(result)
+          },
+        }
+      },
+      dispose() {},
+    }),
+  })
+  const session = createFoundationModelsNoteSession()
+  const events: unknown[] = []
+  let resolveTool: ((value: string) => void) | undefined
+  const request = session.start(
+    'summarise',
+    () =>
+      new Promise((resolve) => {
+        resolveTool = resolve
+      }),
+    (event) => events.push(event),
+  )
+  callback?.(
+    JSON.stringify({
+      requestId: 'native-note-request',
+      kind: 'tool',
+      toolId: 'tool-1',
+      input: JSON.stringify({ kind: 'search', query: 'heading' }),
+    }),
+  )
+  request.cancel()
+  resolveTool?.('late result')
+  await drain()
+  expect(responses).toEqual([])
+  expect(events).toEqual([])
+})
 
 it('supports sequential starts from the completion callback and isolates session and one-shot handles', async () => {
   const { requests } = sessionHost()

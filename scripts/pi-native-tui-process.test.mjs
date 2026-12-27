@@ -96,6 +96,7 @@ test('transient permission denial still verifies group drainage', posix, async (
   await handle.waitForExit()
   const receipt = await handle.close()
   assert.equal(receipt.drained, true)
+  assert.equal(Object.hasOwn(receipt, 'failure'), false)
   assertGone(receipt)
   assert.throws(() => process.kill(-receipt.anchorPid, 0), { code: 'ESRCH' })
 })
@@ -165,7 +166,9 @@ test('output overflow remains failure after verified cleanup', posix, async (t) 
     maxOutputBytes: 64,
   })
   await assert.rejects(handle.waitForExit(), /output exceeded/)
-  assertGone(await handle.close())
+  const receipt = await handle.close()
+  assertGone(receipt)
+  assert.match(receipt.failure, /output exceeded/)
   await assert.rejects(handle.waitForExit(), /output exceeded/)
 })
 

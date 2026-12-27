@@ -1,4 +1,5 @@
 import { createCancellation, type DeviceAuthOptions } from './device-auth'
+import { utf8Decode } from './utf8'
 type ShellSignal = ReturnType<typeof createCancellation>['signal']
 import type { createGitHubCredentials } from './github-credentials'
 import type { VaultSelection } from './vault-selection-registry'
@@ -21,9 +22,14 @@ type RetainedMergeReview = {
 export type RetainedResolutionEditor = {
   getState(): import('./note-drafts').NoteDraftState
   change(source: string): void
+  subscribe(listener: (state: import('./note-drafts').NoteDraftState) => void): () => void
   save(): Promise<void>
   detach(): void
 }
+
+type RetainedMergeSideContent =
+  { kind: 'missing' } | { kind: 'text'; text: string } | { kind: 'binary' }
+
 export type ShellState = {
   credentialAvailable: boolean
   credentialError?: string
@@ -56,10 +62,18 @@ export type ShellState = {
     | 'permission'
     | 'complete'
   syncRunning: boolean
+  recoveryRunning: boolean
   retainedMerge?: RetainedMergeInspection
   retainedMergeLoading: boolean
+  mergeOutcome?: 'merged' | 'aborted'
   retainedMergeError?: string
-  retainedMergeSide?: { path: string; side: RetainedMergeSide; value: RetainedMergeSideRead }
+  pendingMergeSide?: { path: string; side: RetainedMergeSide }
+  retainedMergeSide?: {
+    path: string
+    side: RetainedMergeSide
+    value: RetainedMergeSideRead
+    content: RetainedMergeSideContent
+  }
 }
 export type ShellDependencies = {
   credentials: () => Credentials
@@ -91,6 +105,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     acquisitionCancelling: false,
     syncStatus: 'unknown',
     syncRunning: false,
+    recoveryRunning: false,
     retainedMergeLoading: false,
   }
   let generation = 0
@@ -105,24 +120,51 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   let syncPromise: Promise<void> | undefined
   let syncGeneration = 0
   let mergeGeneration = 0
-  let recoveryRunning = false
   let disposed = false
   let currentInspection: RetainedMergeInspection | undefined
   let resolutionGeneration = 0
   let currentReview: RetainedMergeReview | undefined
+  let reviewGeneration = 0
   let acknowledgedReview: { review: RetainedMergeReview; acknowledgmentId: string } | undefined
+  const invalidateReview = () => {
+    ++reviewGeneration
+    currentReview = undefined
+    acknowledgedReview = undefined
+  }
   const switchBusy = () =>
-    openingVault || state.acquisitionLoading || state.syncRunning || recoveryRunning
+    openingVault || state.acquisitionLoading || state.syncRunning || state.recoveryRunning
   const copyMerge = (merge: RetainedMergeInspection): RetainedMergeInspection =>
     JSON.parse(JSON.stringify(merge))
   const copySide = (value: RetainedMergeSideRead): RetainedMergeSideRead =>
     value.present ? { ...value, bytes: new Uint8Array(value.bytes) } : { ...value }
+  const classifySide = (value: RetainedMergeSideRead): RetainedMergeSideContent => {
+    if (!value.present) return { kind: 'missing' }
+    if (value.bytes.includes(0)) return { kind: 'binary' }
+    try {
+      const bytes = value.bytes
+      let text = ''
+      for (let start = 0; start < bytes.length;) {
+        let end = Math.min(start + 16384, bytes.length)
+        while (end < bytes.length && (bytes[end]! & 0xc0) === 0x80) {
+          if (--end === start) return { kind: 'binary' }
+        }
+        text += utf8Decode(bytes.subarray(start, end))
+        start = end
+      }
+      return { kind: 'text', text }
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error
+      return { kind: 'binary' }
+    }
+  }
   const getState = (): ShellState => ({
     ...state,
     retainedMerge: state.retainedMerge && copyMerge(state.retainedMerge),
+    pendingMergeSide: state.pendingMergeSide && { ...state.pendingMergeSide },
     retainedMergeSide: state.retainedMergeSide && {
       ...state.retainedMergeSide,
       value: copySide(state.retainedMergeSide.value),
+      content: { ...state.retainedMergeSide.content },
     },
     remembered: state.remembered.map((selection) => ({ ...selection })),
     repositories: state.repositories.map((repository) => ({
@@ -137,6 +179,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   })
   const emit = () => {
     if (!disposed) publish(getState())
+  }
+  const setRecoveryRunning = (recoveryRunning: boolean) => {
+    state = { ...state, recoveryRunning }
+    emit()
   }
   const invalidate = () => {
     generation++
@@ -190,19 +236,20 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   const invalidateMergeInspection = () => {
     revokeResolutionEditor()
     currentInspection = undefined
-    currentReview = undefined
-    acknowledgedReview = undefined
+    invalidateReview()
     mergeGeneration++
     state = {
       ...state,
       retainedMerge: undefined,
       retainedMergeLoading: false,
       retainedMergeError: undefined,
+      pendingMergeSide: undefined,
       retainedMergeSide: undefined,
     }
   }
   const activateVault = (vault: VaultSelection) => {
     invalidateMergeInspection()
+    state = { ...state, mergeOutcome: undefined }
     const sameVault = state.vault?.remote === vault.remote && state.vault.branch === vault.branch
     const browser = sameVault && state.browser ? state.browser : deps.notesFor(vault)
     const previous = state.browser
@@ -225,7 +272,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     const controller = (syncController = createCancellation())
     const request = ++syncGeneration
     invalidateMergeInspection()
-    state = { ...state, syncRunning: true, syncStatus: 'syncing' }
+    state = { ...state, syncRunning: true, syncStatus: 'syncing', mergeOutcome: undefined }
     emit()
     const promise = coordinator
       .sync(
@@ -289,14 +336,29 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     if (!syncController) return
     syncController.abort()
   }
-  const inspectRetainedMerge = async () => {
+  const inspectRetainedMerge = async (signal?: ShellSignal) => {
     const selection = state.vault
-    if (!selection || disposed || state.vaultLoading || switchBusy() || !deps.syncFor) return null
+    if (
+      !selection ||
+      disposed ||
+      state.vaultLoading ||
+      switchBusy() ||
+      !deps.syncFor ||
+      signal?.aborted
+    )
+      return null
     invalidateMergeInspection()
     const request = mergeGeneration
-    state = { ...state, retainedMergeLoading: true }
-    emit()
+    state = { ...state, retainedMergeLoading: true, mergeOutcome: undefined }
+    const detach = () => {
+      if (request !== mergeGeneration) return
+      invalidateMergeInspection()
+      emit()
+    }
+    signal?.addEventListener('abort', detach)
     try {
+      emit()
+      if (disposed || request !== mergeGeneration) return null
       const merge = await deps.syncFor(selection).inspectMerge()
       if (disposed || request !== mergeGeneration) return null
       if (merge && selectionKey(merge) !== selectionKey(selection))
@@ -309,7 +371,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       const inspected = merge ? copyMerge(merge) : null
       currentInspection = inspected ?? undefined
       emit()
-      return inspected
+      return request === mergeGeneration ? inspected : null
     } catch {
       if (!disposed && request === mergeGeneration) {
         state = {
@@ -320,6 +382,8 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         emit()
       }
       return null
+    } finally {
+      signal?.removeEventListener('abort', detach)
     }
   }
   const recoveryFor = (inspection: RetainedMergeInspection | undefined) => {
@@ -337,74 +401,135 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       return null
     return deps.syncFor?.(selection)
   }
-  const reviewRetainedMerge = async (inspection: RetainedMergeInspection) => {
+  const beginReviewRequest = (
+    inspection: RetainedMergeInspection,
+    mergeId: string,
+    selection: string,
+    signal?: ShellSignal,
+  ) => {
+    invalidateReview()
+    const request = reviewGeneration
+    return () =>
+      !disposed &&
+      !signal?.aborted &&
+      request === reviewGeneration &&
+      inspection === currentInspection &&
+      inspection.id === mergeId &&
+      selectionKey(inspection) === selection &&
+      !!state.vault &&
+      selectionKey(state.vault) === selection
+  }
+  const reviewRetainedMerge = async (inspection: RetainedMergeInspection, signal?: ShellSignal) => {
     const coordinator = recoveryFor(inspection)
-    if (!coordinator) return null
-    const mergeId = inspection.id
-    currentReview = undefined
-    acknowledgedReview = undefined
-    recoveryRunning = true
+    const retained = state.retainedMerge
+    if (!coordinator || !retained || signal?.aborted) return null
+    const mergeId = retained.id
+    const selection = selectionKey(retained)
+    const attached = beginReviewRequest(inspection, mergeId, selection, signal)
+    let review: RetainedMergeReview | undefined
+    let failure: { error: unknown } | undefined
     try {
-      const review = await coordinator.reviewMerge(mergeId)
-      if (disposed || inspection !== currentInspection || review.mergeId !== mergeId) return null
-      currentReview = review
-      return review
+      setRecoveryRunning(true)
+      if (!attached()) return null
+      review = await coordinator.reviewMerge(mergeId)
+    } catch (error) {
+      failure = { error }
     } finally {
-      recoveryRunning = false
-      emit()
+      setRecoveryRunning(false)
     }
+    if (!attached()) return null
+    if (failure) throw failure.error
+    if (review?.mergeId !== mergeId) return null
+    currentReview = review
+    return review
   }
-  const acknowledgeRetainedMerge = async (review: RetainedMergeReview) => {
-    if (!currentReview || review !== currentReview || review.mergeId !== currentInspection?.id)
+  const acknowledgeRetainedMerge = async (review: RetainedMergeReview, signal?: ShellSignal) => {
+    const inspection = currentInspection
+    const retained = state.retainedMerge
+    if (
+      signal?.aborted ||
+      !inspection ||
+      !retained ||
+      !currentReview ||
+      review !== currentReview ||
+      review.mergeId !== retained.id
+    )
       return false
-    const coordinator = recoveryFor(currentInspection)
+    const mergeId = retained.id
+    const selection = selectionKey(retained)
+    const coordinator = recoveryFor(inspection)
     if (!coordinator) return false
-    currentReview = undefined
-    recoveryRunning = true
+    const attached = beginReviewRequest(inspection, mergeId, selection, signal)
+    let receipt: Awaited<ReturnType<typeof coordinator.acknowledgeReviewedMerge>> | undefined
+    let failure: { error: unknown } | undefined
     try {
-      const receipt = await coordinator.acknowledgeReviewedMerge(review)
-      if (
-        disposed ||
-        receipt.mergeId !== review.mergeId ||
-        currentInspection?.id !== review.mergeId
-      )
-        return false
-      acknowledgedReview = { review, acknowledgmentId: receipt.acknowledgmentId }
-      return true
+      setRecoveryRunning(true)
+      if (!attached() || review.mergeId !== mergeId) return false
+      receipt = await coordinator.acknowledgeReviewedMerge(review)
+    } catch (error) {
+      failure = { error }
     } finally {
-      recoveryRunning = false
-      emit()
+      setRecoveryRunning(false)
     }
+    if (!attached() || review.mergeId !== mergeId) return false
+    if (failure) throw failure.error
+    if (!receipt || receipt.mergeId !== mergeId) return false
+    acknowledgedReview = { review, acknowledgmentId: receipt.acknowledgmentId }
+    return true
   }
-  const settleRetainedMerge = async (operation: () => Promise<unknown>) => {
-    currentReview = undefined
-    acknowledgedReview = undefined
-    recoveryRunning = true
+  const settleRetainedMerge = async (
+    operation: (mergeId: string) => Promise<unknown>,
+    signal?: ShellSignal,
+    review?: RetainedMergeReview,
+    outcome?: 'merged' | 'aborted',
+  ) => {
+    const inspection = currentInspection
+    const retained = state.retainedMerge
+    if (!inspection || !retained || signal?.aborted) return false
+    const mergeId = retained.id
+    const selection = selectionKey(retained)
+    invalidateReview()
     ++mergeGeneration
+    state = { ...state, pendingMergeSide: undefined }
     revokeResolutionEditor()
     try {
-      await operation()
+      setRecoveryRunning(true)
+      if (
+        disposed ||
+        currentInspection !== inspection ||
+        inspection.id !== mergeId ||
+        !state.vault ||
+        selectionKey(inspection) !== selection ||
+        selectionKey(state.vault) !== selection ||
+        (review && review.mergeId !== mergeId) ||
+        signal?.aborted
+      )
+        return false
+      await operation(mergeId)
       if (disposed) return false
       invalidateMergeInspection()
       ++syncGeneration
-      state = { ...state, syncStatus: 'unknown' }
+      state = { ...state, syncStatus: 'unknown', mergeOutcome: outcome }
       return true
     } finally {
-      recoveryRunning = false
-      emit()
+      setRecoveryRunning(false)
     }
   }
   const completeRetainedMerge = async (
     review: RetainedMergeReview,
     metadata: WorkingCopyCommitMetadata,
+    signal?: ShellSignal,
   ) => {
     const consent = acknowledgedReview
     if (!consent || consent.review !== review || review.mergeId !== currentInspection?.id)
       return false
     const coordinator = recoveryFor(currentInspection)
     if (!coordinator) return false
-    return settleRetainedMerge(() =>
-      coordinator.completeMerge(review.mergeId, consent.acknowledgmentId, metadata),
+    return settleRetainedMerge(
+      (mergeId) => coordinator.completeMerge(mergeId, consent.acknowledgmentId, metadata),
+      signal,
+      review,
+      'merged',
     )
   }
   const openRetainedMergeResolution = async (
@@ -425,11 +550,14 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     const assertAttached = () => {
       if (!attached()) throw new Error('Resolution editor is detached')
     }
-    recoveryRunning = true
+    let editor: RetainedResolutionEditor | null = null
+    let failure: { error: unknown } | undefined
     try {
+      setRecoveryRunning(true)
+      if (!attached() || mergeId !== currentInspection?.id) return null
       const handle = await coordinator.openResolution(mergeId, path)
       if (!attached() || mergeId !== currentInspection?.id) return null
-      return {
+      editor = {
         getState() {
           assertAttached()
           return handle.getState()
@@ -437,43 +565,111 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         change(source) {
           assertAttached()
           if (switchBusy()) throw new Error('Recovery operation in progress')
-          currentReview = undefined
-          acknowledgedReview = undefined
+          invalidateReview()
           handle.change(source)
         },
         async save() {
           assertAttached()
           if (switchBusy()) throw new Error('Recovery operation in progress')
-          recoveryRunning = true
           try {
+            setRecoveryRunning(true)
+            assertAttached()
             await handle.flush()
           } finally {
-            recoveryRunning = false
-            emit()
+            setRecoveryRunning(false)
           }
+        },
+        subscribe(listener) {
+          assertAttached()
+          return handle.subscribe((draftState) => {
+            if (attached()) listener({ ...draftState })
+          })
         },
         detach() {
           if (attached()) revokeResolutionEditor()
         },
       }
+    } catch (error) {
+      failure = { error }
     } finally {
-      recoveryRunning = false
-      emit()
+      setRecoveryRunning(false)
     }
+    if (!attached() || mergeId !== currentInspection?.id) return null
+    if (failure) throw failure.error
+    return editor
   }
-  const abortRetainedMerge = async (inspection: RetainedMergeInspection) => {
+  const dismissRetainedMerge = (inspection: RetainedMergeInspection) => {
+    if (!inspection || inspection !== currentInspection) return false
+    invalidateMergeInspection()
+    emit()
+    return true
+  }
+  const abortRetainedMerge = async (inspection: RetainedMergeInspection, signal?: ShellSignal) => {
     const coordinator = recoveryFor(inspection)
     if (!coordinator) return false
-    return settleRetainedMerge(() => coordinator.abortMerge(inspection.id))
+    return settleRetainedMerge(
+      (mergeId) => coordinator.abortMerge(mergeId),
+      signal,
+      undefined,
+      'aborted',
+    )
+  }
+  const readRetainedMergeResult = async (
+    inspection: RetainedMergeInspection,
+    path: string,
+    signal?: ShellSignal,
+  ): Promise<{ kind: 'missing' } | { kind: 'text'; text: string } | { kind: 'binary' } | null> => {
+    const coordinator = recoveryFor(inspection)
+    const merge = state.retainedMerge
+    if (!coordinator || !merge || signal?.aborted) return null
+    if (
+      !merge.conflicts.some((item) =>
+        [item.base, item.ours, item.theirs].some((stage) => stage?.path === path),
+      )
+    )
+      return null
+    const request = ++mergeGeneration
+    state = {
+      ...state,
+      pendingMergeSide: undefined,
+      retainedMergeSide: undefined,
+      retainedMergeError: undefined,
+    }
+    emit()
+    if (disposed || signal?.aborted || request !== mergeGeneration) return null
+    const selected = selectionKey(merge)
+    try {
+      const result = await coordinator.readMergeResult(merge.id, path)
+      if (
+        disposed ||
+        signal?.aborted ||
+        request !== mergeGeneration ||
+        currentInspection !== inspection ||
+        !state.vault ||
+        selectionKey(state.vault) !== selected
+      )
+        return null
+      return result
+    } catch (error) {
+      if (
+        disposed ||
+        signal?.aborted ||
+        request !== mergeGeneration ||
+        currentInspection !== inspection
+      )
+        return null
+      throw error
+    }
   }
   const readRetainedMergeSide = async (
     inspection: RetainedMergeInspection,
     path: string,
     side: RetainedMergeSide,
+    signal?: ShellSignal,
   ) => {
     const coordinator = recoveryFor(inspection)
     const merge = state.retainedMerge
-    if (!coordinator || !merge) return null
+    if (!coordinator || !merge || signal?.aborted) return null
     if (
       !merge.conflicts.some(
         (item) =>
@@ -482,20 +678,48 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     )
       return null
     const request = ++mergeGeneration
-    state = { ...state, retainedMergeSide: undefined, retainedMergeError: undefined }
-    emit()
+    const detach = () => {
+      if (request !== mergeGeneration) return
+      ++mergeGeneration
+      state = {
+        ...state,
+        pendingMergeSide: undefined,
+        retainedMergeSide: undefined,
+        retainedMergeError: undefined,
+      }
+      emit()
+    }
+    signal?.addEventListener('abort', detach)
+    state = {
+      ...state,
+      pendingMergeSide: { path, side },
+      retainedMergeSide: undefined,
+      retainedMergeError: undefined,
+    }
     try {
+      emit()
+      if (disposed || request !== mergeGeneration) return null
       const value = await coordinator.readMergeSide(merge.id, path, side)
       if (disposed || request !== mergeGeneration) return null
-      state = { ...state, retainedMergeSide: { path, side, value: copySide(value) } }
+      state = {
+        ...state,
+        pendingMergeSide: undefined,
+        retainedMergeSide: { path, side, value: copySide(value), content: classifySide(value) },
+      }
       emit()
-      return value
+      return request === mergeGeneration ? value : null
     } catch {
       if (!disposed && request === mergeGeneration) {
-        state = { ...state, retainedMergeError: 'Retained merge side could not be read.' }
+        state = {
+          ...state,
+          pendingMergeSide: undefined,
+          retainedMergeError: 'Retained merge side could not be read.',
+        }
         emit()
       }
       return null
+    } finally {
+      signal?.removeEventListener('abort', detach)
     }
   }
   const restore = async () => {
@@ -623,6 +847,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const showRepositories = async () => {
     if (switchBusy()) return
+    invalidateMergeInspection()
     invalidateDiscovery()
     const request = discoveryGeneration
     const controller = (discoveryController = createCancellation())
@@ -827,6 +1052,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const openVault = async (selection: VaultSelection): Promise<VaultSelection | null> => {
     if (switchBusy() || disposed) return null
+    invalidateMergeInspection()
     invalidateDiscovery()
     const snapshot = { remote: selection.remote, branch: selection.branch }
     if (
@@ -839,7 +1065,6 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       return { ...snapshot }
     }
     ++restoreGeneration
-    invalidateMergeInspection()
     openingVault = true
     state = { ...state, screen: 'vaults', vaultLoading: true, vaultError: undefined }
     emit()
@@ -864,6 +1089,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const showVaults = () => {
     if (switchBusy()) return
+    invalidateMergeInspection()
     invalidateDiscovery()
     state = { ...state, screen: 'vaults', repository: undefined, branches: [], branch: undefined }
     emit()
@@ -892,7 +1118,9 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     cancelSync,
     inspectRetainedMerge,
     readRetainedMergeSide,
+    readRetainedMergeResult,
     openRetainedMergeResolution,
+    dismissRetainedMerge,
     abortRetainedMerge,
     reviewRetainedMerge,
     acknowledgeRetainedMerge,
