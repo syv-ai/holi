@@ -121,6 +121,19 @@ test('requires cleanup to retain Claude hook observations in order', () => {
   }
 })
 
+for (const stage of ['initial', 'cleanup']) {
+  test(`accepts 100 Claude hooks but rejects a 101st at ${stage} capture`, () => {
+    const evidence = report()
+    const hooks = [...evidence.context.identities]
+    evidence.owners[0].diagnostics.identities = hooks
+    if (stage === 'initial') evidence.context.identities = hooks
+    while (hooks.length < 100) hooks.push({ ...hooks[0] })
+    assert.doesNotThrow(() => assertClaudeBackgroundIdentity(evidence))
+    hooks.push({ ...hooks[0] })
+    assert.throws(() => assertClaudeBackgroundIdentity(evidence))
+  })
+}
+
 test('binds Claude hooks to a canonical context directory owned through cleanup', () => {
   const evidence = report()
   evidence.owners[0].directory = '/other'
