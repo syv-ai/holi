@@ -691,6 +691,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
   const takenAwayFile = () => gitFile('holi-taken-away.json')
   let takenAway: Promise<string[]> | null = null
+  let recoveryRecorded = false
 
   async function identityArgs(): Promise<string[]> {
     const configured = await runGit(root, ['config', '--get', 'user.email'], opts).catch(() => '')
@@ -1161,6 +1162,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     }
+    recoveryRecorded = true
     const paths = (value: unknown): value is string[] =>
       Array.isArray(value) && value.every((name) => typeof name === 'string')
     if (paths(names)) return names
@@ -1173,20 +1175,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       paths(names.paths)
     ) {
       const head = await runGit(root, ['rev-parse', 'HEAD'], opts)
-      if (head !== names.target) {
-        const candidates = new Set(names.paths)
-        const missing = (await missingFromHead()).filter((path) => candidates.has(path))
-        if (missing.length) return missing
-      }
-      await keepTakenAway([])
-      return []
+      if (head === names.target) return []
+      const candidates = new Set(names.paths)
+      return (await missingFromHead()).filter((path) => candidates.has(path))
     }
     console.error(
       '[git] the list of files to put back is unreadable; every missing file is put back',
     )
-    const missing = await missingFromHead()
-    if (missing.length === 0) await keepTakenAway(missing)
-    return missing
+    return missingFromHead()
   }
 
   async function keepTakenAway(names: string[], target?: string): Promise<void> {
@@ -1206,6 +1202,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     } catch (error) {
       throw new PullRefusedError(`Cannot save pull recovery information: ${String(error)}`)
     }
+    recoveryRecorded = names.length > 0
     takenAway = Promise.resolve(names)
   }
 
@@ -1215,7 +1212,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function putBackTaken(): Promise<void> {
     const taken = new Set(await filesTakenAway())
-    if (taken.size === 0) return
+    if (taken.size === 0) {
+      if (recoveryRecorded) await keepTakenAway([])
+      return
+    }
     const stillMissing = async () => (await missingFromHead()).filter((path) => taken.has(path))
     const missing = await stillMissing()
     if (missing.length > 0 && !(await operationBlocked())) {

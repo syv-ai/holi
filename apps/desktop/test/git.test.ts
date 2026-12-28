@@ -679,7 +679,7 @@ describe('pull', () => {
     })
 
     it.each([
-      ['before the index changes', 'rm a.md'],
+      ['before the index changes', ''],
       ['after the index changes', 'for target do :; done; git read-tree -m -u HEAD "$target"'],
     ])('protects an unpushed edit on restart during a rename %s', async (_, interrupt) => {
       const { ours, theirs, merged } = await moveIntoReadOnlyFolder()
@@ -687,9 +687,13 @@ describe('pull', () => {
       await rm(join(ours, 'gone.md'))
       const snapshot = await tmp('holi-interrupted-')
       const gitPath = await gitThat(
-        `case " $* " in *" merge --ff-only "*) ${interrupt} && cp -R . "${snapshot}/"; exit 1;; esac`,
+        `case " $* " in *" merge --ff-only "*) ${interrupt || ':'} && cp -R . "${snapshot}/"; exit 1;; esac`,
       )
       await openRepo(ours, { gitPath }).pull()
+      if (!interrupt) {
+        await openRepo(snapshot).status()
+        await rm(join(snapshot, 'a.md'))
+      }
       const reopened = openRepo(snapshot)
       expect((await reopened.status()).commitBlockedReason).toContain('a.md')
       await expect(autosave(reopened)).rejects.toThrow()
