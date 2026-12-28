@@ -106,12 +106,7 @@ describe('TokenStore', () => {
     await mkdir(file)
     await writeFile(join(file, 'keep'), 'unrelated')
     const store = new TokenStore(file, fakeStorage())
-    const prepared = await store.prepare(auth())
-    const entries = await readdir(join(file, '..'))
-    const stagedName = entries.find((entry) => entry !== 'github-auth.enc')
-    expect(stagedName).toMatch(/^github-auth\.enc\.[0-9a-f-]+\.tmp$/)
-    expect(() => prepared.publish()).toThrow()
-    await prepared.discard()
+    await expect(store.prepare(auth())).rejects.toMatchObject({ phase: 'unreadable' })
     expect(await readFile(join(file, 'keep'), 'utf8')).toBe('unrelated')
     expect(await readdir(join(file, '..'))).toEqual(['github-auth.enc'])
   })
@@ -146,6 +141,21 @@ describe('TokenStore', () => {
     const file = await scratch()
     await writeFile(file, 'not json at all', 'utf8')
     expect(await new TokenStore(file, fakeStorage()).read()).toBeNull()
+  })
+
+  it('refuses to replace a damaged credential file, including after staging', async () => {
+    const file = await scratch()
+    const store = new TokenStore(file, fakeStorage())
+    await writeFile(file, 'damaged credential data')
+    await expect(store.write(auth())).rejects.toMatchObject({ name: 'TokenStorageError' })
+    expect(await readFile(file, 'utf8')).toBe('damaged credential data')
+
+    await rm(file)
+    const prepared = await store.prepare(auth())
+    await writeFile(file, 'changed to damaged data')
+    await expect(() => prepared.publish()).toThrow()
+    await prepared.discard()
+    expect(await readFile(file, 'utf8')).toBe('changed to damaged data')
   })
 
   it('reads null when the envelope version is unknown', async () => {
