@@ -357,6 +357,18 @@ describe('sync.status', () => {
     expect(text).toBe('not open')
   })
 
+  it('shows held paths to the CLI but only readable ones to a vault app', async () => {
+    const syncState = () => ({
+      kind: 'markers' as const,
+      oid: 'a'.repeat(40),
+      paths: ['visible.md', '.holi/memory/index.md'],
+    })
+    const app = await runCapability('sync.status', 'app', ctx({ syncState }), {})
+    const cli = await runCapability('sync.status', 'cli', ctx({ syncState }, null), {})
+    expect(app.value).toMatchObject({ paths: ['visible.md'] })
+    expect(cli.text).toContain('.holi/memory/index.md')
+  })
+
   it('keeps what git said about a failing commit from a vault app', async () => {
     const said = 'cannot commit: /Users/ada/vault/.git/index.lock exists'
     const syncState = () => ({ kind: 'paused' as const, reason: said, commitFailing: true })
