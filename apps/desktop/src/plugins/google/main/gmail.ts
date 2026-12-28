@@ -1,4 +1,4 @@
-import { decodeHTML } from 'entities'
+import { decodeHTMLStrict } from 'entities'
 import { Parser } from 'htmlparser2'
 import {
   GoogleApiError,
@@ -192,19 +192,15 @@ const replaceClosed =
 
 /** @public */
 export function htmlToText(html: string): string {
-  return withoutHiddenBlocks(html)
+  const text = withoutHiddenBlocks(html)
     .replace(/<!--[\s\S]*?(-->|$)/g, replaceClosed(''))
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|h[1-6]|blockquote)>/gi, '\n\n')
     .replace(/<\/(tr|li)>/gi, '\n')
     .replace(/<li[^>]*(>|$)/gi, replaceClosed('• '))
     .replace(/<[^>]+(>|$)/g, replaceClosed(''))
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#\d+;/g, (code) => decodeHTML(code))
+  return decodeHTMLStrict(text)
+    .replace(/\u00a0/g, ' ')
     .replace(/(?<![ \t])[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
