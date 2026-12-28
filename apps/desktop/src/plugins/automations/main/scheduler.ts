@@ -1022,7 +1022,18 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         floored,
         launchedAt: trigger === 'event' ? launchedAt.get(entry.path) : undefined,
       })
-    const refreshPrior = () => (previous?.jobId === undefined ? null : observeRun(previous.jobId))
+    const refreshPrior = async () => {
+      if (previous?.jobId === undefined) return null
+      const status = await observeRun(previous.jobId)
+      if (
+        admittedNow() &&
+        previous.finishedAt === undefined &&
+        status.kind === 'gone' &&
+        status.outcome === 'failed'
+      )
+        await closeGone(vault, entry.path, previous.jobId, status)
+      return status
+    }
     const check = (status: AgentRunStatus | null) =>
       status?.kind === 'unknown' || (status?.kind === 'live' && paused.has(status.session.id))
         ? 'The previous run status is unknown.'
@@ -1054,11 +1065,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           }
         if (!stopped.ok) throw new Error(stopped.message)
       }
-      if (previous?.finishedAt === undefined && prior.session.state === 'idle' && admittedNow()) {
-        if (checked?.kind === 'gone' && checked.outcome === 'failed')
-          await closeGone(vault, entry.path, prior.session.id, checked)
-        else await finish(vault, entry.path, prior.session.id, watched ? { kept: true } : null)
-      }
+      if (previous?.finishedAt === undefined && prior.session.state === 'idle' && admittedNow())
+        await finish(vault, entry.path, prior.session.id, watched ? { kept: true } : null)
     }
     const holi = entry.holi !== undefined && 'approval' in entry.holi ? entry.holi : undefined
     const { provider } = entry
@@ -1273,14 +1281,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   ): Promise<void> {
     await recordLate(vault, path)
     const at = now().toISOString()
+    let open = false
     const file = await changeState(vault.remote, path, (s) => ({
       ...s,
-      runs: s.runs.map((r) =>
-        r.jobId === jobId && r.finishedAt === undefined
-          ? { ...r, outcome: 'failed' as const, message: error, finishedAt: at }
-          : r,
-      ),
+      runs: s.runs.map((r) => {
+        if (r.jobId !== jobId || r.finishedAt !== undefined) return r
+        open = true
+        return { ...r, outcome: 'failed' as const, message: error, finishedAt: at }
+      }),
     }))
+    if (!open) return
     const active = latestStarted(file[vault.remote]?.[path]?.runs ?? [])
     if (active === undefined || active.finishedAt !== undefined) {
       router.running(path, false)
