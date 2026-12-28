@@ -238,6 +238,12 @@ describe('htmlToText', () => {
     expect(htmlToText(`<p>a${code}b</p>`)).toBe(`a${character}b`)
   })
 
+  it('decodes hexadecimal and named references once without consuming incomplete names', () => {
+    expect(htmlToText('<p>It&#x27;s caf&eacute; time &mdash; &amp;lt; &copycat</p>')).toBe(
+      "It's café time — &lt; &copycat",
+    )
+  })
+
   it('strips tags without executing anything — it is a formatter, not a sanitizer', () => {
     expect(htmlToText('<img src=x onerror=alert(1)><b>bold</b>')).toBe('bold')
   })
