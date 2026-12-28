@@ -252,6 +252,17 @@ describe('opening a merge in the tree', () => {
     },
   )
 
+  it('holds publication when a committed resolution still has conflict markers', async () => {
+    const ours = await conflicted()
+    const repo = openRepo(ours)
+    expect(await repo.remerge()).toEqual(OPEN)
+    await plainGit(ours, ['commit', '-am', 'keep markers'])
+    const oid = await plainGit(ours, ['rev-parse', 'HEAD'])
+    await write(ours, 'README.md', 'fixed on disk only')
+    expect(await openRepo(ours).push()).toEqual({ kind: 'markers', oid, paths: ['README.md'] })
+    expect(await repo.push(oid)).toMatchObject({ kind: 'pushed' })
+  })
+
   it('leaves a merge that a plain git commit finishes with both parents', async () => {
     const ours = await conflicted()
     const repo = openRepo(ours)

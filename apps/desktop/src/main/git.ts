@@ -218,6 +218,7 @@ export type PullResult =
 type PushResult =
   | { kind: 'pushed'; commits: number; branch: string }
   | { kind: 'nothing-to-push' }
+  | { kind: 'markers'; oid: string; paths: string[] }
   | { kind: 'rejected'; reason: 'permission' | 'non-fast-forward' }
 
 type AbortResult =
@@ -287,7 +288,7 @@ export interface GitRepo {
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
   pull(options?: { signal?: AbortSignal }): Promise<PullResult>
   remerge(options?: { signal?: AbortSignal }): Promise<PullResult>
-  push(): Promise<PushResult>
+  push(approvedOid?: string): Promise<PushResult>
   forgetDroppedMerge(): Promise<void>
   lostByAbort(): Promise<string[]>
   abortMerge(agreed: readonly string[]): Promise<AbortResult>
@@ -2404,7 +2405,54 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return out
   }
 
-  async function push(): Promise<PushResult> {
+  async function markedFiles(oid: string, remoteOid: string): Promise<string[]> {
+    const candidates =
+      remoteOid === ''
+        ? null
+        : await tryGit(
+            root,
+            [
+              'diff',
+              '--name-only',
+              '--no-renames',
+              '--diff-filter=AMT',
+              '-z',
+              remoteOid,
+              oid,
+              '--',
+            ],
+            opts,
+          )
+    if (candidates && !candidates.ok) throw commandFailed('diff', candidates)
+    const paths = candidates?.stdout.split('\0').filter(Boolean) ?? []
+    const marked: string[] = []
+    for (let i = 0; i < paths.length || (i === 0 && !candidates); i += 64) {
+      const result = await tryGit(
+        root,
+        [
+          '--literal-pathspecs',
+          'grep',
+          '--no-color',
+          '-I',
+          '-l',
+          '-z',
+          '-e',
+          '^<<<<<<<',
+          oid,
+          '--',
+          ...paths.slice(i, i + 64),
+        ],
+        opts,
+      )
+      if (!result.ok && result.code !== 1) throw commandFailed('grep', result)
+      for (const entry of result.stdout.split('\0')) {
+        if (entry) marked.push(entry.slice(oid.length + 1))
+      }
+    }
+    return marked
+  }
+
+  async function push(approvedOid?: string): Promise<PushResult> {
     const verified = await requireDefaultBranch()
     const { branch, oid, remoteOid } = verified
     if (oid === '') return { kind: 'nothing-to-push' }
@@ -2413,6 +2461,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         ? Number(await runGit(root, ['rev-list', '--count', oid], opts))
         : Number(await runGit(root, ['rev-list', '--count', `${remoteOid}..${oid}`], opts))
     if (waiting === 0) return { kind: 'nothing-to-push' }
+    if (approvedOid !== oid) {
+      const paths = await markedFiles(oid, remoteOid)
+      if (paths.length > 0) return { kind: 'markers', oid, paths }
+    }
     const upstream = await runGit(
       root,
       ['for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`],
