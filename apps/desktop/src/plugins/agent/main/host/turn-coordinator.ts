@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { PluginCtx } from '../../../../main/plugin-api'
 import type { TurnLog, TurnRecord } from './turn-log'
 
@@ -89,6 +90,7 @@ export interface TurnCoordinator {
 
 interface Turn {
   sessionId: string
+  logicalTurnId: string
   vault: TurnVault | null
   base: string | null
   finalize: ReturnType<PluginCtx['captureFinalization']>
@@ -231,6 +233,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       end,
       at,
       sessionId: turn.sessionId,
+      logicalTurnId: turn.logicalTurnId,
       overlapped: turn.overlapped,
       ...(turn.incoming === undefined ? {} : { incoming: turn.incoming }),
     }
@@ -511,6 +514,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
       const turn: Turn = {
         sessionId,
+        logicalTurnId: randomUUID(),
         vault,
         base: null,
         finalize:
@@ -536,6 +540,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
           continues.continued = true
           continues.recording?.abort()
           turn.tookOver = true
+          turn.logicalTurnId = continues.logicalTurnId
           turn.overlapped ||= continues.overlapped
           turn.peer = continues.peer
         }

@@ -74,36 +74,47 @@ export function TurnReview(): React.JSX.Element | null {
 
   const onKeep = guard(async () => {
     if (selected === null || resolved === null || diff === null) return
-    await revert({ path: selected, text: resolved, base: diff.after })
+    await revert({ path: selected.split('\u0000')[0]!, text: resolved, base: diff.after })
     setResolved(null)
   })
 
-  const row = (file: TurnFile) => (
-    <Button
-      variant="ghost"
-      aria-label={`${file.path}, +${file.added} −${file.removed}`}
-      onClick={() => void loadDiff(file.path)}
-      className={cn(
-        'h-auto w-full min-w-0 justify-between text-left text-xs font-normal',
-        selected === file.path ? 'bg-accent text-foreground' : 'text-muted-foreground',
-      )}
-    >
-      <span className="flex w-full min-w-0 items-baseline justify-between gap-2 py-1">
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="shrink-0 truncate text-foreground">{basename(file.path)}</span>
-          {folder(file.path) !== '' && (
-            <span className="min-w-0 truncate text-muted-foreground">{folder(file.path)}</span>
-          )}
+  const row = (file: TurnFile) => {
+    const selection =
+      turn?.parts === undefined
+        ? file.path
+        : `${file.path}\u0000${file.base ?? turn.base}\u0000${file.end ?? turn.end}`
+    return (
+      <Button
+        variant="ghost"
+        aria-label={`${file.path}${file.part === undefined ? '' : `, part ${file.part}`}, +${file.added} −${file.removed}`}
+        onClick={() => void loadDiff(turn?.parts === undefined ? file.path : file)}
+        className={cn(
+          'h-auto w-full min-w-0 justify-between text-left text-xs font-normal',
+          selected === selection ? 'bg-accent text-foreground' : 'text-muted-foreground',
+        )}
+      >
+        <span className="flex w-full min-w-0 items-baseline justify-between gap-2 py-1">
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span className="shrink-0 truncate text-foreground">
+              {basename(file.path)}
+              {file.part === undefined ? '' : ` · Part ${file.part}`}
+            </span>
+            {folder(file.path) !== '' && (
+              <span className="min-w-0 truncate text-muted-foreground">{folder(file.path)}</span>
+            )}
+          </span>
+          <span className="shrink-0 font-mono text-xs tabular-nums">
+            <span className="text-diff-added-foreground">+{file.added}</span>{' '}
+            <span className="text-diff-removed-foreground">−{file.removed}</span>
+          </span>
         </span>
-        <span className="shrink-0 font-mono text-xs tabular-nums">
-          <span className="text-diff-added-foreground">+{file.added}</span>{' '}
-          <span className="text-diff-removed-foreground">−{file.removed}</span>
-        </span>
-      </span>
-    </Button>
-  )
+      </Button>
+    )
+  }
   const tipped = (file: TurnFile) => (
-    <Tooltip key={file.path}>
+    <Tooltip
+      key={`${file.path}:${file.base ?? turn?.base}:${file.end ?? turn?.end}:${file.part ?? 0}`}
+    >
       <TooltipTrigger asChild>{row(file)}</TooltipTrigger>
       <TooltipContent side="bottom">{file.path}</TooltipContent>
     </Tooltip>
