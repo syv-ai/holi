@@ -103,9 +103,15 @@ describe('TokenStore', () => {
 
   it('preserves an existing destination and removes only its staged file after replace failure', async () => {
     const file = await scratch()
+    const store = new TokenStore(file, fakeStorage())
+    const prepared = await store.prepare(auth())
     await mkdir(file)
     await writeFile(join(file, 'keep'), 'unrelated')
-    const store = new TokenStore(file, fakeStorage())
+    const entries = await readdir(join(file, '..'))
+    const stagedName = entries.find((entry) => entry !== 'github-auth.enc')
+    expect(stagedName).toMatch(/^github-auth.enc.[0-9a-f-]+.tmp$/)
+    expect(() => prepared.publish()).toThrow()
+    await prepared.discard()
     await expect(store.prepare(auth())).rejects.toMatchObject({ phase: 'unreadable' })
     expect(await readFile(join(file, 'keep'), 'utf8')).toBe('unrelated')
     expect(await readdir(join(file, '..'))).toEqual(['github-auth.enc'])
@@ -169,8 +175,14 @@ describe('TokenStore', () => {
     const storage = fakeStorage()
     await new TokenStore(file, storage).write(auth())
 
+    const original = await readFile(file)
     storage.decryptThrows = true
-    expect(await new TokenStore(file, storage).read()).toBeNull()
+    const store = new TokenStore(file, storage)
+    expect(await store.read()).toBeNull()
+    await expect(store.write(auth())).rejects.toMatchObject({ phase: 'unreadable' })
+    expect(await readFile(file)).toEqual(original)
+    storage.decryptThrows = false
+    expect(await store.read()).toEqual(auth())
   })
 
   it('throws EncryptionUnavailableError rather than writing plaintext', async () => {

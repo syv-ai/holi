@@ -1,5 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { jsonFileStore, JsonFileUnreadableError } from '../../../main/plugin-api'
 
 export interface SignatureStore {
   read(): Promise<string>
@@ -10,29 +9,29 @@ const isEntry = (value: unknown): boolean =>
   value !== null && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string'
 
 export function createSignatureStore(path: string): SignatureStore {
+  const options = { guard: { holds: 'list' as const }, mode: 0o600 }
+  const reader = jsonFileStore(
+    path,
+    (raw) => (Array.isArray(raw) ? raw.filter(isEntry) : []),
+    options,
+  )
+  const writer = jsonFileStore<unknown[]>(
+    path,
+    (raw) => {
+      if (!Array.isArray(raw)) return []
+      if (!raw.every(isEntry)) throw new JsonFileUnreadableError()
+      return raw
+    },
+    options,
+  )
   return {
     async read() {
-      let raw: string
-      try {
-        raw = await readFile(path, 'utf8')
-      } catch {
-        return '[]'
-      }
-      try {
-        const parsed: unknown = JSON.parse(raw)
-        return JSON.stringify(Array.isArray(parsed) ? parsed.filter(isEntry) : [])
-      } catch {
-        return '[]'
-      }
+      return JSON.stringify(await reader.read())
     },
-
     async write(json) {
       const parsed: unknown = JSON.parse(json)
       if (!Array.isArray(parsed)) throw new Error('signatures must be a list')
-      await mkdir(dirname(path), { recursive: true })
-      const temporary = `${path}.tmp`
-      await writeFile(temporary, `${JSON.stringify(parsed.filter(isEntry))}\n`, 'utf8')
-      await rename(temporary, path)
+      await writer.update(() => parsed.filter(isEntry))
     },
   }
 }

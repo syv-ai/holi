@@ -999,8 +999,9 @@ never asks for the person. See
   A JSON file there that goes through the shared store (`main/json-file-store.ts`) and cannot be
   parsed is renamed and kept, not written over, and one from a newer Holi is left alone, unless its
   caller opts out of the store's guard
-  ([decision 0053](adr/0053-unreadable-machine-files-are-set-aside.md)). Saved PDF signatures, the
-  speech key and the GitHub sign-in do not go through it and are replaced at the next save.
+  ([decision 0053](adr/0053-unreadable-machine-files-are-set-aside.md)). Saved PDF
+  signatures use the guard. The speech key and GitHub sign-in stay in place if
+  Holi cannot read or decrypt them. A save then fails rather than replacing them.
   Scheduled mail queues reads behind saves to the same file. If startup recovery fails,
   Google still starts, but the clock retries recovery before sending anything.
 - Demo mode (`main/demo-mode.ts`, for `pnpm demo`'s recordings) is the one other

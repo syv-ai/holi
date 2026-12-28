@@ -67,6 +67,10 @@ describe('the store', () => {
       },
     })
     expect(await rekeyed.read()).toBeNull()
+    await expect(rekeyed.write({ key: KEY, service: LOCAL.url })).rejects.toBeInstanceOf(
+      CapabilityError,
+    )
+    expect(await createSpeechKeyStore(file, storage).read()).toEqual({ key: KEY, service: null })
   })
 
   it('reads and replaces a key saved before services had addresses as syv.ai’s', async () => {

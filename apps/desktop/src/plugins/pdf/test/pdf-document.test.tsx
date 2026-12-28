@@ -596,6 +596,15 @@ test('asks for a signature alone, never initials as well', async () => {
   expect(seam.config?.signature?.mode).toBe('signature-only')
 })
 
+test('does not replace signatures from a viewer that could not load them', async () => {
+  seam.savedSignatures.mockRejectedValue(new Error('unreadable'))
+  mount()
+  await screen.findByTestId('pdf')
+  await waitFor(() => expect(seam.savedSignatures).toHaveBeenCalled())
+  act(() => seam.entriesCb?.([{ id: 's2' }]))
+  expect(seam.saveSignatures).not.toHaveBeenCalled()
+})
+
 test('loads the saved signatures, then saves every change to them', async () => {
   seam.savedSignatures.mockResolvedValue(JSON.stringify([{ id: 's1' }]))
   mount()
