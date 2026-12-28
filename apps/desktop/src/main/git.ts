@@ -644,7 +644,7 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
           if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
             return reject(new GitResourceError('output'))
         }
-        const code = err ? ((err as { code?: number }).code ?? 1) : 0
+        const code = err ? (typeof err.code === 'number' ? err.code : -1) : 0
         resolve({ ok: !err, code, stdout: String(stdout), stderr: String(stderr) })
       },
     )
@@ -1775,7 +1775,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       ...opts,
       input: paths.map((path) => './' + path + '\0').join(''),
     })
-    if (!result.ok && result.code !== 1) throw commandFailed('check-ignore', result)
+    if (!result.ok && result.code !== 1)
+      throw new PullRefusedError(
+        'cannot pull: git could not check which files are ignored: ' + paths.join(', '),
+        result.stderr,
+      )
     return new Set(result.stdout.split('\0').map((path) => path.slice(2)))
   }
 

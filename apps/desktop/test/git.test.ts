@@ -646,6 +646,20 @@ describe('pull', () => {
     },
   )
 
+  it.skipIf(process.platform === 'win32')(
+    'keeps the draft when the ignore check is interrupted',
+    async () => {
+      const { ours, theirs } = await pair()
+      await writeFile(join(ours, '.git', 'info', 'exclude'), 'draft.txt\n')
+      await writeFile(join(ours, 'draft.txt'), 'mine\n')
+      await publish(theirs, 'draft.txt', 'theirs\n')
+      const gitPath = await gitThat('[ "$1" = check-ignore ] && kill -TERM $$')
+
+      await expect(openRepo(ours, { gitPath }).pull()).rejects.toThrow(PullRefusedError)
+      expect(await readFile(join(ours, 'draft.txt'), 'utf8')).toBe('mine\n')
+    },
+  )
+
   it('does not overwrite an ignored file while .gitignore is unusable', async () => {
     const { ours, theirs } = await pair()
     await writeFile(join(ours, '.git', 'info', 'exclude'), 'own.txt\n')
