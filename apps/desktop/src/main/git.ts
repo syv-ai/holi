@@ -194,7 +194,7 @@ export interface RepoStatus {
   dirty: boolean
   dirtyPaths: string[]
   merging: boolean
-  ownMerge?: { id: string; from: string; paths: string[]; inPlace: boolean }
+  ownMerge?: { id: string; from: string; tree: string; paths: string[]; inPlace: boolean }
   detached: boolean
   unborn: boolean
   syncBlockedReason?: string
@@ -287,7 +287,10 @@ export interface GitRepo {
   changedFiles(sha: string): Promise<string[]>
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
   pull(options?: { signal?: AbortSignal }): Promise<PullResult>
-  remerge(options?: { signal?: AbortSignal }): Promise<PullResult>
+  remerge(options?: {
+    signal?: AbortSignal
+    mayOpen?: (paths: string[]) => Promise<boolean>
+  }): Promise<PullResult>
   push(approvedOid?: string): Promise<PushResult>
   forgetDroppedMerge(): Promise<void>
   lostByAbort(): Promise<string[]>
@@ -717,8 +720,18 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     )
   }
 
-  async function remerge({ signal }: { signal?: AbortSignal } = {}): Promise<PullResult> {
-    return mergeRemote(mergeThenMove(openInTree), signal)
+  async function remerge({
+    signal,
+    mayOpen,
+  }: Parameters<GitRepo['remerge']>[0] = {}): Promise<PullResult> {
+    return mergeRemote(
+      mergeThenMove(async (merge) => {
+        if (mayOpen && !(await mayOpen(merge.conflicts)))
+          return { kind: 'conflict', paths: merge.conflicts }
+        return openInTree(merge)
+      }),
+      signal,
+    )
   }
 
   async function operationBlocked(): Promise<boolean> {
@@ -2784,7 +2797,15 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       merging: await isMerging(),
       ...(own === null
         ? {}
-        : { ownMerge: { id: own.id, from: own.ours, paths: own.conflicts, inPlace: own.inPlace } }),
+        : {
+            ownMerge: {
+              id: own.id,
+              from: own.ours,
+              tree: own.tree,
+              paths: own.conflicts,
+              inPlace: own.inPlace,
+            },
+          }),
       detached,
       unborn,
       ...(cachedDefault === null

@@ -782,8 +782,11 @@ session for that merge while it still runs, and starts another only once that on
 vault. A Claude Code session that outlives Holi is therefore found again after a restart; Codex and Pi
 sessions end with Holi, so a new one starts. While Claude Code's list cannot be read, nothing starts for
 a merge that a Claude Code session was already started for. A first ask does start, and cannot see a
-Claude Code session that works beside it. While Holi sees another session in the vault that works or
-waits for an answer, nothing starts, and the message names it. The sync side is in [vaults-sync.md](vaults-sync.md).
+Claude Code session that works beside it. An unrelated session can keep working or
+waiting for an answer. If a running turn has edited a conflicting file, the panel
+names the file and session. **Open session** shows that session. Ending or stopping
+the turn lets the request continue without asking again. See
+[vault sync](vaults-sync.md) and [ADR 0109](../adr/0109-concurrent-reconciliation.md).
 
 **Display changes keep sessions running.** Switching the displayed vault or adding another
 vault does not stop existing sessions. Stop ends a session explicitly. Removing its vault

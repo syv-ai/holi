@@ -73,13 +73,19 @@ vi.mock('@/lib/trpc', () => {
 })
 
 vi.mock('@/state/agent-service', () => ({
-  useAgentService: () => ({
-    startOnce: async () => ({ ok: true }),
-    show: async (args: { session: string; live: boolean }) => {
-      openedSessions.push(args)
-      return { ok: true }
-    },
-  }),
+  useAgentService: () =>
+    !answers.agent
+      ? null
+      : {
+          startOnce: async (input: unknown) => {
+            calls.push({ name: 'agent.startOnce', input })
+            return { ok: true }
+          },
+          show: async (args: { session: string; live: boolean }) => {
+            openedSessions.push(args)
+            return { ok: true }
+          },
+        },
 }))
 vi.mock('@/state/document-runs', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/state/document-runs')>()),
@@ -334,7 +340,11 @@ describe('status bar', () => {
       name: 'Research notes',
       turn: 'turn-1',
     }
-    answers['sync.waitForTurn'] = new Promise(() => {})
+    answers.agent = true
+    let end!: () => void
+    answers['sync.waitForTurn'] = new Promise<void>((resolve) => {
+      end = resolve
+    })
     const store = createStore()
     store.set(activeRemoteAtom, 'o/r')
     store.set(syncStateAtom, { kind: 'conflict', paths: ['a.md'] })
@@ -347,6 +357,15 @@ describe('status bar', () => {
     expect(await screen.findByText(/Research notes/)).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: 'Open session' }))
     expect(openedSessions).toEqual([{ session: 'session-1', live: true }])
+    expect(calls.some((call) => call.name === 'agent.startOnce')).toBe(false)
+    answers['sync.reconcile'] = { kind: 'open', merge: 'new-merge', paths: ['a.md'] }
+    end()
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        name: 'agent.startOnce',
+        input: expect.objectContaining({ work: 'new-merge' }),
+      }),
+    )
   })
 
   test('a conflict offers its ways on, and no agent to ask is said', async () => {

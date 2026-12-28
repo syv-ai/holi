@@ -1780,6 +1780,41 @@ describe('ActiveVault — sync', () => {
     expect(active.syncState().kind).toBe('conflict')
   })
 
+  it('keeps a conflict visible and waits only for a turn using the same file', async () => {
+    const { active, dir, teammate } = await withTeammate()
+    await theyPublish(teammate, 'README.md', '# Theirs')
+    await writeFile(join(dir, 'README.md'), '# Ours')
+    await active.syncNow()
+    const busy = { path: 'README.md', session: 'other', name: 'Draft release', turn: 'first' }
+    let shared = true
+    const moves: { from: string; to: string }[] = []
+    active.pause('the assistant is working', {
+      blocker: async (paths) => (shared && paths.includes(busy.path) ? busy : null),
+      wait: async () => {},
+      move: async (work) => {
+        const range = await work()
+        if (range) moves.push(range)
+      },
+    })
+    expect(active.syncState()).toMatchObject({ kind: 'conflict' })
+    await active.retry()
+    expect(active.syncState().kind).toBe('conflict')
+    expect(await active.reconcile()).toEqual({ kind: 'waiting', ...busy })
+    expect((await active.repo.status()).merging).toBe(false)
+    shared = false
+    expect(await active.reconcile()).toMatchObject({ kind: 'open' })
+    expect(await plainGit(dir, ['show', moves[0]!.to + ':README.md'])).toContain('<<<<<<<')
+    shared = true
+    expect(await active.reconcile()).toEqual({ kind: 'waiting', ...busy })
+    expect(await active.abandon([])).toMatchObject({
+      kind: 'refused',
+      reason: expect.stringContaining(busy.name),
+    })
+    shared = false
+    expect(await active.abandon([])).toMatchObject({ kind: 'abandoned' })
+    expect(moves[1]).toEqual({ from: moves[0]!.to, to: moves[0]!.from })
+  })
+
   it('reconcile() re-materialises the conflict in the tree for the agent', async () => {
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
@@ -2071,6 +2106,27 @@ describe('ActiveVault — sync', () => {
     },
     60_000,
   )
+
+  it('gives a turn joining during fetch the incoming tree rather than its own edits', async () => {
+    const { active, dir, teammate } = await withTeammate()
+    await theyPublish(teammate, 'README.md', '# Theirs')
+    await commitFile(dir, 'README.md', '# Ours')
+    const remerge = active.repo.remerge
+    const incoming: string[] = []
+    active.repo.remerge = async (options) => {
+      active.pause('the assistant is working', {
+        blocker: async () => null,
+        wait: async () => {},
+        move: async (work) => {
+          const range = await work()
+          if (range) incoming.push(range.to)
+        },
+      })
+      return remerge(options)
+    }
+    expect(await active.reconcile()).toMatchObject({ kind: 'open' })
+    expect(await plainGit(dir, ['show', incoming[0]! + ':README.md'])).toContain('<<<<<<<')
+  })
 
   it('holds sync drain until an admitted reconcile settles and blocks new reconciliation', async () => {
     const { active, dir, teammate } = await withTeammate({

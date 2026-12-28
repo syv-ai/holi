@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +9,75 @@ import {
   type TurnVault,
 } from '../main/host/turn-coordinator'
 import { openTurnLog, type TurnLog, type TurnRecord } from '../main/host/turn-log'
+
+import { runGit, type MergeTurns } from '../../../main/plugin-api'
+import { worktreeEnd } from '../main/host/worktree-end'
+
+it('waits for the editing turn and excludes incoming files from its peer', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'holi-overlap-'))
+  try {
+    const git = (...args: string[]) => runGit(root, args)
+    await git('init', '-q')
+    await git('config', 'user.name', 'Ada')
+    await git('config', 'user.email', 'ada@example.org')
+    await writeFile(join(root, 'plan.md'), 'original')
+    await git('add', '.')
+    await git('commit', '-qm', 'base')
+    let gate!: MergeTurns
+    const log = openTurnLog(root)
+    const coordinator = createTurnCoordinator({
+      vault: () => ({
+        root,
+        head: () => git('rev-parse', 'HEAD'),
+        pauseSync: (_, options) => {
+          gate = options!.mergeTurns!
+          return () => {}
+        },
+        commitNow: async () => null,
+      }),
+      turnLogFor: () => log,
+      snapshot: worktreeEnd,
+      mergeIdentity: async () => ({
+        resolver: 'solver',
+        name: (session: string) => session.toUpperCase(),
+      }),
+    })
+    coordinator.begin('other')
+    expect(await gate.blocker(['plan.md'])).toBeNull()
+    coordinator.begin('writer')
+    expect(await gate.blocker(['plan.md'])).toBeNull()
+    await writeFile(join(root, 'plan.md'), 'new plan')
+    const busy = await gate.blocker(['plan.md'])
+    expect(busy).toMatchObject({ name: 'WRITER', path: 'plan.md', session: 'writer' })
+    const ready = gate.wait(busy!.turn)
+    await coordinator.end('writer')
+    await ready
+    expect(await gate.blocker(['plan.md'])).toBeNull()
+    coordinator.begin('peer')
+    await coordinator.end('other')
+    expect(await gate.blocker(['plan.md'])).toBeNull()
+    await writeFile(join(root, 'peer.md'), 'local')
+    await git('add', '.')
+    await git('commit', '-qm', 'local')
+    const from = await git('rev-parse', 'HEAD')
+    await gate.move(async () => {
+      await writeFile(join(root, 'plan.md'), '<<<<<<< HEAD')
+      return { from, to: (await worktreeEnd(root))! }
+    })
+    expect(await gate.blocker(['plan.md'], 'merge')).toBeNull()
+    coordinator.begin('solver')
+    expect(await gate.blocker(['plan.md'], 'merge', true)).toMatchObject({ session: 'solver' })
+    await coordinator.end('solver')
+    await coordinator.end('peer')
+    await coordinator.drain()
+    const parts = (await log.list()).filter((p) => p.sessionId === 'peer')
+    expect(parts.some((p) => p.incoming?.base === from)).toBe(true)
+    for (const part of parts)
+      expect(await git('diff', '--name-only', part.base, part.end, '--', 'plan.md')).toBe('')
+  } finally {
+    await rm(root, { force: true, recursive: true })
+  }
+})
 
 const VAULT = 'owner/repo'
 

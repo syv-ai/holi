@@ -26,7 +26,12 @@ import { ContextSnapshot, type FocusInput } from './context-snapshot'
 import { createLateSessionCleanup } from './late-session-cleanup'
 import { admitAgentSessions, createOwnedOperationTracker } from './session-admission'
 import type { AgentTerminals, PresentationLease } from './terminals'
-import { createTurnCoordinator, type TurnCoordinator, type TurnVault } from './turn-coordinator'
+import {
+  createTurnCoordinator,
+  type TurnCoordinator,
+  type TurnCoordinatorDeps,
+  type TurnVault,
+} from './turn-coordinator'
 import type { TurnLog } from './turn-log'
 
 const IDLE_RECHECK_MS = 1_100
@@ -59,6 +64,7 @@ export interface AgentSessionsDeps {
   binDir(): string | null
   turnLogFor?: (vaultRoot: string) => TurnLog
   snapshot?: (vaultRoot: string) => Promise<string | null>
+  mergeIdentity?: TurnCoordinatorDeps['mergeIdentity']
   turnSafetyMs?: number
   waitGraceMs?: number
   syncEveryMs?: number
@@ -233,6 +239,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     vault: () => current?.vault ?? attached,
     ...(deps.turnLogFor === undefined ? {} : { turnLogFor: deps.turnLogFor }),
     ...(deps.snapshot === undefined ? {} : { snapshot: deps.snapshot }),
+    ...(deps.mergeIdentity ? { mergeIdentity: deps.mergeIdentity } : {}),
     ...(deps.turnSafetyMs === undefined ? {} : { turnSafetyMs: deps.turnSafetyMs }),
     ...(deps.waitGraceMs === undefined ? {} : { waitGraceMs: deps.waitGraceMs }),
     ...(deps.syncEveryMs === undefined ? {} : { syncEveryMs: deps.syncEveryMs }),

@@ -282,6 +282,15 @@ export const agentMain: MainPlugin = {
         binDir: ctx.binDir,
         turnLogFor: openTurnLog,
         snapshot: worktreeEnd,
+        mergeIdentity: async (merge) => {
+          const last = (await startedFor.read())[ctx.remote]
+          return {
+            resolver: last && last.work === merge ? last.session : undefined,
+            name: (session) =>
+              [...background, ...piSessions, ...own, ...jobRows].find((row) => row.id === session)
+                ?.name || session,
+          }
+        },
       })
       started = sessions
       activationOwners.push(() => sessions.leave({ stopSessions: false }))

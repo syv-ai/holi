@@ -1745,6 +1745,10 @@ export function createRouter(deps: RouterDeps) {
       .input(fields({ remote: 'string' }))
       .mutation(({ input }) => openVaultOrThrow(input.remote).reconcile()),
 
+    waitForTurn: t.procedure
+      .input(fields({ remote: 'string', turn: 'string' }))
+      .query(({ input }) => openVaultOrThrow(input.remote).waitForTurn(input.turn)),
+
     retry: t.procedure
       .input(fields({ remote: 'string' }))
       .mutation(async ({ input }): Promise<SyncState> => {

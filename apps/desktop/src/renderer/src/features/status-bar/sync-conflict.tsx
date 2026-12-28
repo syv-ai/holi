@@ -120,8 +120,8 @@ function ConflictPanel({
       <FileList paths={shown.paths} />
       {waiting === null ? null : (
         <div className="type-body flex flex-wrap items-center justify-between gap-2">
-          <span className="min-w-0">
-            {waiting.path} · {waiting.name}
+          <span className="min-w-0 break-all">
+            Waiting for “{waiting.name}” to finish editing {waiting.path}.
           </span>
           <Button size="sm" variant="quiet" onClick={() => onOpenSession(waiting.session)}>
             Open session
@@ -198,6 +198,7 @@ export function SyncConflict({
     } catch (error) {
       toast.error(messageOf(error))
     } finally {
+      setWaiting(null)
       setBusy(null)
     }
   }
@@ -338,7 +339,14 @@ export function SyncConflict({
               onAbandon={() => void askToAbandon()}
               waiting={waiting}
               onOpenSession={(session) => {
-                if (agent !== null) void agent.show({ session, live: true })
+                if (agent !== null)
+                  void agent
+                    .show({ session, live: true })
+                    .then((result) => {
+                      if (result.ok) setOpen(false)
+                      else toast.error(result.message)
+                    })
+                    .catch((error: unknown) => toast.error(messageOf(error)))
               }}
             />
           )}

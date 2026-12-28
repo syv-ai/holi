@@ -889,8 +889,10 @@ vault's committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's
 configuration. Codex, Pi and custom harnesses use their ordinary provider configuration.
 Each agent retains its native permission prompts. The agent uses its native tools plus one
 small Holi CLI (`holi`) that talks to main. Holi pauses sync while a turn runs and reviews
-a turn as the commit ranges it produced. A sync round that pulls in work splits the
-range. The records share a turn ID so the review can group them without comparing
+a turn as the commit ranges it produced. A sync round that pulls in work, opening a
+merge and abandoning one all split the range of an active turn
+([ADR 0109](adr/0109-concurrent-reconciliation.md)). The records share a turn ID
+so the review can group them without comparing
 across the pull. The production Codex fixture transport treats
 bounded tool declarations as metadata and returns only fixed synthetic text; it does not
 execute declarations. Its process/profile containment remains the execution security
