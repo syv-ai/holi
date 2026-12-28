@@ -21,11 +21,16 @@ import {
 } from '../renderer/state/send'
 import { receivePtyData, registerSessionTerminal } from '../renderer/lib/session-terminals'
 import { agentsViewAtom, viewTerminalsAtom } from '../renderer/state/agents-view'
-import { showSessionAtom } from '../renderer/state/session-view'
+import {
+  showSessionAtom,
+  startConversationViewAtom,
+  startViewSessionAtom,
+} from '../renderer/state/session-view'
 import { pickedProviderAtom } from '../renderer/state/providers'
 import {
   activeRemoteAtom,
   activeSurfaceIdAtom,
+  toast,
   agentsSelectionAtom,
   appModeAtom,
   closeSurfaceTabAtom,
@@ -373,6 +378,38 @@ test('a refused ask says why and opens nothing, so the sender keeps the text', a
 
   expect(res).toEqual({ ok: false, message: 'That session has ended. Pick another one.' })
   expect(shown(store)).toBeNull()
+})
+
+test.each([
+  { text: 'Help' },
+  { text: '', context: [{ kind: 'app' as const, name: 'Board', path: 'apps/board' }] },
+])('starting a conversation returns start failures silently: $text', async (conversation) => {
+  const failure = { ok: false as const, message: 'Unavailable.' }
+  start.mockResolvedValueOnce(failure)
+  const errorToast = vi.spyOn(toast, 'error')
+  const store = storeWith()
+
+  await expect(
+    store.set(startConversationViewAtom, { text: '', ...conversation }),
+  ).resolves.toEqual(failure)
+
+  expect(errorToast).not.toHaveBeenCalled()
+  errorToast.mockRestore()
+})
+
+test('direct session starts still notify when the provider refuses', async () => {
+  start.mockResolvedValueOnce({ ok: false, message: 'Unavailable.' })
+  const errorToast = vi.spyOn(toast, 'error')
+  errorToast.mockClear()
+  const store = storeWith()
+
+  await expect(store.set(startViewSessionAtom, {})).resolves.toEqual({
+    ok: false,
+    message: 'Unavailable.',
+  })
+
+  expect(errorToast).toHaveBeenCalledTimes(1)
+  errorToast.mockRestore()
 })
 
 test('starting a session opens its window', async () => {
