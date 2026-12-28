@@ -794,6 +794,33 @@ describe('folder creation', () => {
     expect(await readFile(join(vault, 'decks/2026/Untitled.deck/keep.txt'), 'utf8')).toBe('keep')
   })
 
+  test('only the plugin that would serve the new folder offers and accepts creation', async () => {
+    const call = await installFolderCreator()
+    const other = join(dir, 'alternate')
+    await mkdir(other)
+    const manifest = JSON.parse(await readFile(join(repoDir, 'holi-plugin.json'), 'utf8'))
+    await writeFile(
+      join(other, 'holi-plugin.json'),
+      JSON.stringify({
+        ...manifest,
+        id: 'alternate',
+        folder: { suffix: '.deck', entry: 'other.md' },
+      }),
+    )
+    await call('community.installFolder', { folder: other })
+    await writeFile(
+      join(vault, '.holi/settings/plugins.yaml'),
+      'plugins:\n  community: true\n  creator: true\n  alternate: true\n',
+    )
+    expect(
+      (await call('community.list')).find((row) => row.id === 'creator')?.folder?.create,
+    ).toBeUndefined()
+    await expect(call('community.createFolder', { id: 'creator', parent: '' })).rejects.toThrow()
+    await expect(readFile(join(vault, 'Untitled.deck/slides.md'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+
   test('refuses disabled plugins, protected locations and linked template ancestors', async () => {
     const call = await installFolderCreator()
     await writeFile(

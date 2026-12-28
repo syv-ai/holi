@@ -56,6 +56,23 @@ describe('parsePluginManifest', () => {
     expect(problems({ ...prezzi, folder: { suffix: 'deck', entry: 'a/b.md' } })).toHaveLength(2)
   })
 
+  it('keeps a folder action only with a label and a plugin-relative template', () => {
+    const create = { label: 'New presentation', template: 'templates/default.md' }
+    const folder = { suffix: '.deck', entry: 'slides.md', create }
+    const manifest = { ...prezzi, folder }
+    expect(parsePluginManifest(manifest)).toEqual({ ok: true, value: manifest })
+    for (const entry of ['.gitkeep', '.slides.md'])
+      expect(problems({ ...manifest, folder: { ...folder, entry } })).not.toEqual([])
+    for (const invalid of [
+      { label: '', template: 'a' },
+      { ...create, template: '../other' },
+      { ...create, template: 'C:/other' },
+      null,
+    ]) {
+      expect(problems({ ...manifest, folder: { ...folder, create: invalid } })).not.toEqual([])
+    }
+  })
+
   it('takes skills as folders inside the plugin', () => {
     expect(
       problems({ ...prezzi, skills: ['holi/skills/prezzi', '.agents/skills/slidev'] }),

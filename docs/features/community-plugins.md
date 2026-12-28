@@ -35,6 +35,28 @@ file's absolute path), `{vault}` and `{port}`. `serve` must pass `{port}` and li
 loopback there. `ignore` lines join the vault's `.gitignore` when the plugin is pinned: what the
 server writes beside a file and must not sync. The grammar is `packages/shared/src/community-plugin.ts`.
 
+**Creating a folder document.** Add `create` to `folder` to offer an action in the
+Files sidebar’s New menu while the plugin is running:
+
+```json
+{
+  "folder": {
+    "suffix": ".deck",
+    "entry": "slides.md",
+    "create": { "label": "New presentation", "template": "templates/default.md" }
+  }
+}
+```
+
+Choose a visible entry name (no leading dot) and a one-line label (up to 80
+characters). Only the plugin that would open the new item offers the action.
+Ship the template inside the plugin or
+have setup write it there. It must be a regular UTF-8 file of at most 1 MiB, not a
+link. Holi copies its text into the new entry, without substituting values or
+running another command. The first free name wins: `Untitled.deck`, then
+`Untitled (2).deck` and so on. The document opens with its name selected in the
+[tree](file-tree.md). See [ADR 0110](../adr/0110-community-folder-creation.md).
+
 **Several plugins in one repository.** A repository without a root manifest can hold several, each in
 a top-level folder named after its id (`notes/holi-plugin.json` says `"id": "notes"`; a folder whose
 manifest names another id is refused), so a contributor keeps their plugins together. The folder is the plugin: its `apps`, `skills`, `bin`, `setup` and `serve` are

@@ -38,6 +38,10 @@ export function serverKeyMatchesInstall(key: string, id: string): boolean {
   return key.split('\0')[1] === id
 }
 
+export function fileOwner(entries: Awaited<ReturnType<ReadPluginEntries>>, path: string) {
+  return entries.find(({ row, enabled }) => enabled && servedFile(row, path) !== null)
+}
+
 export function serverAuthorization(
   deps: ServerDeps,
   { admit, ensureContext, signal }: AttachmentAdmission,
@@ -66,11 +70,12 @@ export function serverAuthorization(
   ) => {
     ensureContext(ctx)
     const entries = await catalog.pluginEntries(ctx.root, deps)
-    const entry = entries.find(({ row, enabled }) =>
+    const entry =
       kind === 'sidebar'
-        ? row.id === id && enabled && row.sidebar !== undefined
-        : enabled && path !== undefined && servedFile(row, path) !== null,
-    )
+        ? entries.find(({ row, enabled }) => row.id === id && enabled && row.sidebar !== undefined)
+        : path === undefined
+          ? undefined
+          : fileOwner(entries, path)
     if (entry === undefined)
       throw new CapabilityError(
         'NOT_FOUND',

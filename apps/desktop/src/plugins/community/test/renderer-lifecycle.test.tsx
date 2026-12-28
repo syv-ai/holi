@@ -27,6 +27,7 @@ import {
 vi.mock('../renderer/community-cap', () => ({
   communityCap: {
     list: vi.fn(),
+    createFolder: vi.fn(),
     updates: vi.fn(),
     acquire: vi.fn(),
     release: vi.fn(),
@@ -78,6 +79,28 @@ const originalElementFromPointDescriptor = Object.getOwnPropertyDescriptor(
   'elementFromPoint',
 )
 const originalVisualViewportDescriptor = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+
+test('only a running folder creator offers creation in the selected folder', async () => {
+  const store = createStore()
+  const remote = 'ada/notes'
+  store.set(activeRemoteAtom, remote)
+  const creator = {
+    ...row,
+    folder: { suffix: '.deck', entry: 'slides.md', create: { label: 'New presentation' } },
+  }
+  const claims = communityRenderer.claims
+  if (!claims || !('read' in claims)) throw new Error('claims atom missing')
+  store.set(rowsAtom, { remote, rows: [creator] })
+  const action = store.get(claims).find((claim) => claim.create)?.create
+  expect(action?.label).toBe('New presentation')
+  capability.createFolder.mockResolvedValue('Work/Untitled.deck/slides.md')
+  expect(await action?.run({ remote, parent: 'Work', name: 'Untitled' })).toBe(
+    'Work/Untitled.deck/slides.md',
+  )
+  expect(capability.createFolder).toHaveBeenCalledWith(remote, { id: row.id, parent: 'Work' })
+  store.set(rowsAtom, { remote, rows: [{ ...creator, running: false }] })
+  expect(store.get(claims).some((claim) => claim.create)).toBe(false)
+})
 
 test('community sidebar contribution preserves its manifest shortcut', () => {
   const store = createStore()

@@ -6,7 +6,6 @@ import {
   isAgentSurfacePath,
   isCommunityPluginId,
   isInIgnoredDir,
-  isLocalOnlyPath,
   isMachineStatePath,
   isPluginId,
   isPluginPath,
@@ -66,7 +65,7 @@ import { COMMUNITY_INFO } from '../info'
 import { linkCommands, linkedIn, unlinkCommands, type LinkedCommands } from './commands'
 import { installCommit, installOf, installTransactions } from './install-transactions'
 import type { createBackgroundServers } from './background-servers'
-import { serverAuthorization } from './server-authorization'
+import { fileOwner, serverAuthorization } from './server-authorization'
 import {
   assertInstallLaunchable,
   assertInstallProgramDrained,
@@ -205,10 +204,7 @@ function rowOf(
   folderAdoptionToken?: string,
 ): PluginRow {
   const manifest: PluginManifest = (install?.manifest ?? pin)!
-  const create = (
-    manifest.folder as
-      (PluginManifest['folder'] & { create?: { label: string; template: string } }) | undefined
-  )?.create
+  const create = manifest.folder?.create
   return {
     ...(syncErrors.get(`${root}\0${id}`) === undefined
       ? {}
@@ -338,7 +334,14 @@ export async function listPlugins(
   root: string,
   deps: Pick<CommunityDeps, 'store' | 'consent'> & { checks?: Checks },
 ) {
-  return (await pluginEntries(root, deps)).map(({ row }) => row)
+  const entries = await pluginEntries(root, deps)
+  return entries.map(({ row }): PluginRow => {
+    const folder = row.folder
+    if (folder?.create && fileOwner(entries, 'Untitled' + folder.suffix)?.row !== row) {
+      return { ...row, folder: { suffix: folder.suffix, entry: folder.entry } }
+    }
+    return row
+  })
 }
 
 const idParams = (raw: unknown) => ({ id: stringParam(paramsObject(raw), 'id') })
@@ -362,47 +365,8 @@ function safeFolderCreatePath(path: string): boolean {
     !isMachineStatePath(folded) &&
     !isInIgnoredDir(path) &&
     !isInIgnoredDir(folded) &&
-    !isLocalOnlyPath(path) &&
     !isSecretPath(path)
   )
-}
-
-async function assertExistingDirectory(root: string, path: string): Promise<void> {
-  const canonicalRoot = await realpath(root)
-  if (canonicalRoot !== resolve(root) || !insidePath(canonicalRoot, path))
-    throw new CapabilityError('FORBIDDEN', 'folder location is outside the vault')
-  let current = canonicalRoot
-  const rel = relative(canonicalRoot, path)
-  for (const part of rel === '' ? [] : rel.split(sep)) {
-    current = join(current, part)
-    const info = await lstat(current).catch(() => null)
-    if (!info?.isDirectory() || info.isSymbolicLink() || (await realpath(current)) !== current)
-      throw new CapabilityError('FORBIDDEN', 'folder location is not a safe directory')
-  }
-}
-
-async function readFolderCreateTemplate(codeDir: string, template: string): Promise<string> {
-  if (
-    template === '' ||
-    template.startsWith('/') ||
-    template.includes('\\') ||
-    template.split('/').some((part) => part === '' || part === '.' || part === '..')
-  )
-    throw new CapabilityError('FORBIDDEN', 'folder entry template path is unsafe')
-  const root = resolve(codeDir)
-  if ((await realpath(root)) !== root)
-    throw new CapabilityError('FORBIDDEN', 'plugin folder is not canonical')
-  const path = resolve(root, ...template.split('/'))
-  if (!insidePath(root, path) || relative(root, path) === '')
-    throw new CapabilityError('FORBIDDEN', 'folder entry template path is unsafe')
-  let current = root
-  for (const part of relative(root, dirname(path)).split(sep).filter(Boolean)) {
-    current = join(current, part)
-    const info = await lstat(current).catch(() => null)
-    if (!info?.isDirectory() || info.isSymbolicLink() || (await realpath(current)) !== current)
-      throw new CapabilityError('FORBIDDEN', 'folder entry template has an unsafe ancestor')
-  }
-  return readBoundedRegularText(path, 'folder entry template', 1024 * 1024)
 }
 
 async function createFolderEntry(
@@ -412,24 +376,19 @@ async function createFolderEntry(
   suffix: string,
   entry: string,
   template: string,
-  guard: () => Promise<void>,
+  guard: (path: string) => Promise<void>,
 ): Promise<string> {
-  const parentPath = parent === '' ? resolve(root) : resolve(root, ...parent.split('/'))
-  if (parent !== '' && !safeFolderCreatePath(parent))
-    throw new CapabilityError('FORBIDDEN', 'folder location is protected')
-  await assertExistingDirectory(root, parentPath)
-  const text = await readFolderCreateTemplate(codeDir, template)
-  await guard()
-  await assertExistingDirectory(root, parentPath)
+  const source = resolve(codeDir, template)
+  await assertSafePublicationPath(codeDir, source)
+  const text = await readBoundedRegularText(source, 'folder entry template', 1024 * 1024)
   for (let index = 1; ; index += 1) {
     const name = index === 1 ? `Untitled${suffix}` : `Untitled (${index})${suffix}`
-    const folderPath = join(parentPath, name)
-    const folderRel = relative(root, folderPath).split(sep).join('/')
-    const targetRel = `${folderRel}/${entry}`
-    if (!safeFolderCreatePath(folderRel) || !safeFolderCreatePath(targetRel))
+    const folderRel = parent ? parent + '/' + name : name
+    const targetRel = vaultRelPath(folderRel + '/' + entry)
+    if (!safeFolderCreatePath(targetRel))
       throw new CapabilityError('FORBIDDEN', 'folder entry path is protected')
-    await guard()
-    await assertExistingDirectory(root, parentPath)
+    const folderPath = join(root, folderRel)
+    await assertSafePublicationPath(root, folderPath)
     try {
       await mkdir(folderPath)
     } catch (error) {
@@ -437,8 +396,10 @@ async function createFolderEntry(
       throw error
     }
     try {
-      await guard()
-      await writeFile(join(folderPath, entry), text, { flag: 'wx' })
+      await guard(folderRel)
+      const target = join(root, targetRel)
+      await assertSafePublicationPath(root, target)
+      await writeFile(target, text, { flag: 'wx' })
       return targetRel
     } catch (error) {
       await rmdir(folderPath).catch(() => {})
@@ -708,66 +669,44 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
 
     'community.createFolder': cap({
       doors: ['ui'],
+      writes: true,
       params: (raw: unknown) => {
         const p = paramsObject(raw)
-        const parent = stringParam(p, 'parent')
-        return { id: stringParam(p, 'id'), parent: parent === '' ? '' : vaultRelPath(parent) }
+        return {
+          id: stringParam(p, 'id'),
+          parent: p.parent === '' ? '' : vaultRelPath(stringParam(p, 'parent')),
+        }
       },
       run: async (ctx, { id, parent }) =>
         admit(async () => {
-          ensureContext(ctx)
-          assertInstallLaunchable(deps.store, id)
-          const entry = (await pluginEntries(ctx.root, deps, id))[0]
-          if (
-            !entry?.row.running ||
-            entry.install === null ||
-            (
-              entry.install.manifest.folder as
-                | (PluginManifest['folder'] & { create?: { label: string; template: string } })
-                | undefined
-            )?.create === undefined
-          )
-            throw new CapabilityError('FORBIDDEN', `${id} cannot create folders here`)
-          const install = entry.install
+          const running = async (path?: string) => {
+            const entries = await pluginEntries(ctx.root, deps)
+            const entry =
+              path === undefined
+                ? entries.find(({ row }) => row.id === id)
+                : fileOwner(entries, path)
+            ensureContext(ctx)
+            assertInstallLaunchable(deps.store, id)
+            if (!entry?.row.running || entry.row.id !== id || !entry.install)
+              throw new CapabilityError('FORBIDDEN', id + ' cannot create folders here')
+            return entry.install
+          }
+          const install = await running()
           const folder = install.manifest.folder
-          if (folder === undefined)
-            throw new CapabilityError('FORBIDDEN', `${id} cannot create folders here`)
-          const create = (
-            folder as typeof folder & {
-              create?: { label: string; template: string }
-            }
-          ).create
-          if (!create) throw new CapabilityError('FORBIDDEN', `${id} cannot create folders here`)
-          const current = await deps.store.get(id)
-          if (
-            current === null ||
-            JSON.stringify(current.source) !== JSON.stringify(install.source) ||
-            canonicalJson(current.manifest) !== canonicalJson(install.manifest)
-          )
-            throw new CapabilityError('CONFLICT', `${id} installation changed`)
-          const result = await createFolderEntry(
+          if (!folder?.create)
+            throw new CapabilityError('FORBIDDEN', id + ' cannot create folders here')
+          return createFolderEntry(
             ctx.root,
-            deps.store.codeDir(current),
+            deps.store.codeDir(install),
             parent,
             folder.suffix,
             folder.entry,
-            create.template,
-            async () => {
-              ensureContext(ctx)
-              assertInstallLaunchable(deps.store, id)
-              const currentEntry = (await pluginEntries(ctx.root, deps, id))[0]
-              const current = await deps.store.get(id)
-              if (
-                !currentEntry?.row.running ||
-                current === null ||
-                JSON.stringify(current.source) !== JSON.stringify(install.source) ||
-                canonicalJson(current.manifest) !== canonicalJson(install.manifest)
-              )
-                throw new CapabilityError('FORBIDDEN', `${id} cannot create folders here`)
+            folder.create.template,
+            async (path) => {
+              if (canonicalJson(await running(path)) !== canonicalJson(install))
+                throw new CapabilityError('CONFLICT', id + ' installation changed')
             },
           )
-          ensureContext(ctx)
-          return result
         }),
     }),
 

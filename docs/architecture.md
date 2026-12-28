@@ -729,6 +729,9 @@ community plugins ([community plugins](features/community-plugins.md)), which ho
 plugins from other repositories as processes it runs, never as code it loads. A renderer
 plugin may give its claims and sidebar apps as atoms, for contributions that follow what main
 tells it, and may register a frame origin with the window guard (`ctx.frameOrigin`).
+Running community folder claims can offer a New action. Main copies an installed
+entry template through a UI-only capability; the sidebar owns placement, opening
+and rename ([ADR 0110](adr/0110-community-folder-creation.md)).
 In-place HTTP(S) exits from a registered community origin use the UI capability door
 to open an enabled native Browser tab, with system-browser fallback when unavailable.
 The source document, origin lease, window and displayed vault are rechecked before

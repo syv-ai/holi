@@ -52,7 +52,7 @@ export interface PluginManifest {
   description?: string
   minHoliVersion?: string
   opens: string[]
-  folder?: { suffix: string; entry: string }
+  folder?: { suffix: string; entry: string; create?: { label: string; template: string } }
   setup?: string[]
   serve?: string[]
   apps?: string[]
@@ -206,6 +206,22 @@ export function parsePluginManifest(json: unknown, path = ''): Parsed<PluginMani
       problems.push('folder.suffix must be a name ending such as .deck')
     if (typeof f.entry !== 'string' || !BASENAME.test(f.entry))
       problems.push('folder.entry must be a file name, such as slides.md')
+    if (f.create !== undefined) {
+      const action = isRecord(f.create) ? f.create : {}
+      if (!isOneLine(action.label, 80))
+        problems.push('folder.create.label must be a non-empty one-line label')
+      if (
+        typeof action.template !== 'string' ||
+        !isPluginRelativePath(action.template) ||
+        /[:\0]/.test(action.template)
+      )
+        problems.push('folder.create.template must name a file inside the plugin')
+      if (
+        typeof f.entry === 'string' &&
+        (f.entry.startsWith('.') || !isPluginRelativePath(f.entry) || /[:\0]/.test(f.entry))
+      )
+        problems.push('folder.entry must be a safe file name')
+    }
   }
   const opensSomething = (isStringList(opens) && opens.length > 0) || folder !== undefined
   if (
@@ -382,8 +398,10 @@ export function parsePluginManifest(json: unknown, path = ''): Parsed<PluginMani
     }
   }
   if (folder !== undefined) {
-    const f = folder as { suffix: string; entry: string }
+    const f = folder as NonNullable<PluginManifest['folder']>
     manifest.folder = { suffix: f.suffix, entry: f.entry }
+    if (f.create)
+      manifest.folder.create = { label: f.create.label.trim(), template: f.create.template }
   }
   return { ok: true, value: manifest }
 }
@@ -414,17 +432,16 @@ export function pluginServerOrigin(port: number): string {
   return `http://localhost:${port}`
 }
 
-export function isPluginFolder(manifest: Pick<PluginManifest, 'folder'>, path: string): boolean {
+type PluginFiles = { opens: string[]; folder?: { suffix: string; entry: string } }
+
+export function isPluginFolder(manifest: Pick<PluginFiles, 'folder'>, path: string): boolean {
   if (manifest.folder === undefined) return false
   const base = path.slice(path.lastIndexOf('/') + 1)
   const { suffix } = manifest.folder
   return base.length > suffix.length && base.endsWith(suffix)
 }
 
-export function servedFile(
-  manifest: Pick<PluginManifest, 'opens' | 'folder'>,
-  path: string,
-): string | null {
+export function servedFile(manifest: PluginFiles, path: string): string | null {
   if (isPluginFolder(manifest, path)) return `${path}/${manifest.folder!.entry}`
   return opensPath(manifest, path) ? path : null
 }
@@ -438,7 +455,7 @@ export function opensPath(manifest: Pick<PluginManifest, 'opens'>, path: string)
   )
 }
 
-export function openedTypes(manifest: Pick<PluginManifest, 'opens' | 'folder'>): string[] {
+export function openedTypes(manifest: PluginFiles): string[] {
   return [
     ...manifest.opens.filter((name) => name.startsWith('*.')).map((name) => name.slice(2)),
     ...(manifest.folder === undefined ? [] : [manifest.folder.suffix.slice(1)]),
