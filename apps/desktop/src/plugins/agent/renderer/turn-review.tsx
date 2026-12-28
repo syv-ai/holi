@@ -62,6 +62,11 @@ export function TurnReview(): React.JSX.Element | null {
   const { ref: keepRef, ack } = useAck<HTMLButtonElement>()
 
   const shown = open && turn !== null
+  const renamed =
+    diff?.binary &&
+    files.some(
+      (file) => file.path === selected && file.part === part && file.status.startsWith('R'),
+    )
 
   const guard = (fn: () => Promise<unknown>) => async () => {
     setBusy(true)
@@ -76,7 +81,12 @@ export function TurnReview(): React.JSX.Element | null {
   }
 
   const onKeep = guard(async () => {
-    if (selected === null || resolved === null || diff === null) return
+    if (selected === null || diff === null || renamed) return
+    if (diff.binary) {
+      await revert({ path: selected, binary: true, base: diff.after, restore: diff.before })
+      return
+    }
+    if (resolved === null) return
     await revert({ path: selected, text: resolved, base: diff.after })
     setResolved(null)
   })
@@ -150,6 +160,10 @@ export function TurnReview(): React.JSX.Element | null {
               <EmptyState title="Pick a file to see what changed" />
             ) : diff === null ? (
               <LoadingRows label="Loading the change" lines={3} />
+            ) : renamed ? (
+              <EmptyState title="Renamed file" description="Undo the rename in the file tree." />
+            ) : diff.binary ? (
+              <EmptyState title="Binary file" description="Only the whole file can be restored." />
             ) : (
               <DiffView before={diff.before} after={diff.after} onResolve={setResolved} />
             )}
@@ -160,21 +174,27 @@ export function TurnReview(): React.JSX.Element | null {
               {error}
             </p>
           )}
-          <div className="border-t border-divider p-2">
-            <Button
-              ref={keepRef}
-              variant="secondary"
-              size="sm"
-              disabled={busy || diff === null || resolved === null}
-              onClick={() => {
-                ack('bloom')
-                void onKeep()
-              }}
-              className="w-full"
-            >
-              Keep this resolution
-            </Button>
-          </div>
+          {!renamed && (
+            <div className="border-t border-divider p-2">
+              <Button
+                ref={keepRef}
+                variant="secondary"
+                size="sm"
+                disabled={busy || diff === null || (!diff.binary && resolved === null)}
+                onClick={() => {
+                  ack('bloom')
+                  void onKeep()
+                }}
+                className="w-full"
+              >
+                {diff?.binary
+                  ? diff.before === null
+                    ? 'Remove added file'
+                    : 'Restore previous file'
+                  : 'Keep this resolution'}
+              </Button>
+            </div>
+          )}
         </>
       )}
     </DrawerShell>

@@ -35,6 +35,54 @@ beforeEach(() => {
   files.mockRejectedValue(new Error('historical read exceeded its time limit'))
 })
 
+test('takes back a binary addition only against the exact bytes created', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, remote)
+  files.mockResolvedValue([{ path: 'new.png', status: 'A', added: 0, removed: 0 }])
+  diff.mockResolvedValue({ binary: true, before: null, after: 'iVBORw==' })
+  await store.set(loadRunChangesAtom, ['job'])
+  await expect(store.set(revertRunAtom, 'job')).resolves.toEqual({ ok: true })
+  expect(revert).toHaveBeenCalledWith(remote, {
+    path: 'new.png',
+    binary: true,
+    base: 'iVBORw==',
+    restore: null,
+  })
+})
+
+test('undoes a text placeholder replaced by a picture in one retryable step', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, remote)
+  turns.mockResolvedValue([
+    { base: 'c', end: 'd', sessionId: 'job' },
+    { base: 'a', end: 'b', sessionId: 'job' },
+  ])
+  files.mockImplementation(async (_remote, { base }) => [
+    { path: 'cover.png', status: base === 'a' ? 'A' : 'M', added: 0, removed: 0 },
+  ])
+  diff
+    .mockResolvedValueOnce({ binary: true, before: 'w6k=', after: 'iVBORw==' })
+    .mockResolvedValueOnce({ before: '', after: 'é' })
+  await store.set(loadRunChangesAtom, ['job'])
+  await expect(store.set(revertRunAtom, 'job')).resolves.toEqual({ ok: true })
+  expect(revert.mock.calls.map(([, change]) => change)).toEqual([
+    { path: 'cover.png', binary: true, base: 'iVBORw==', restore: null },
+  ])
+})
+
+test('refuses a renamed binary before removing any files', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, remote)
+  files.mockResolvedValue([
+    { path: 'added.png', status: 'A' },
+    { path: 'moved.png', status: 'R100' },
+  ])
+  diff.mockResolvedValue({ binary: true, before: null, after: 'iVBORw==' })
+  await store.set(loadRunChangesAtom, ['job'])
+  await expect(store.set(revertRunAtom, 'job')).resolves.toMatchObject({ ok: false })
+  expect(revert).not.toHaveBeenCalled()
+})
+
 test('consumes the run file failure and settles the run file state', async () => {
   const store = createStore()
   store.set(activeRemoteAtom, remote)

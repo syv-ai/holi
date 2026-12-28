@@ -182,6 +182,7 @@ export function ensureAskpass(): Promise<string> {
 
 export interface RunOpts extends Pick<GitDeps, 'token' | 'gitPath' | 'env'> {
   input?: string | Buffer
+  stdoutEncoding?: 'base64'
   executionBudget?: { maxBuffer: number; timeout: number }
 }
 
@@ -278,6 +279,7 @@ export interface GitRepo {
     sha: string,
     path: string,
     executionBudget?: { maxBuffer: number; timeout: number },
+    stdoutEncoding?: 'base64',
   ): Promise<string>
   receiptMatchesBytes(revision: string, path: string, bytes: Buffer): Promise<boolean>
   commit(sha: string): Promise<Commit | null>
@@ -628,6 +630,7 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
       args,
       {
         cwd,
+        encoding: 'buffer',
         maxBuffer: opts.executionBudget?.maxBuffer ?? MAX_BUFFER,
         env,
       },
@@ -645,12 +648,17 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
             return reject(new GitResourceError('output'))
         }
         const code = err ? (typeof err.code === 'number' ? err.code : -1) : 0
-        resolve({ ok: !err, code, stdout: String(stdout), stderr: String(stderr) })
+        resolve({
+          ok: !err,
+          code,
+          stdout: stdout.toString(opts.stdoutEncoding),
+          stderr: String(stderr),
+        })
       },
     )
     if (opts.executionBudget !== undefined) {
       const accountOutput = (chunk: Buffer): void => {
-        outputBytes += Buffer.byteLength(String(chunk))
+        outputBytes += chunk.length
         if (outputExceeded || outputBytes <= opts.executionBudget!.maxBuffer) return
         outputExceeded = true
         clearTimeout(budgetTimer)
@@ -2039,6 +2047,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     sha: string,
     path: string,
     executionBudget?: { maxBuffer: number; timeout: number },
+    stdoutEncoding?: 'base64',
   ): Promise<string> {
     const readOpts = { ...opts, ...(executionBudget === undefined ? {} : { executionBudget }) }
     if (executionBudget !== undefined) {
@@ -2064,7 +2073,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       }
       if (pathType.stdout.trim() !== 'blob') throw new GitHistoricalPathMissingError()
     }
-    const res = await tryGit(root, ['show', '--end-of-options', `${sha}:${path}`], readOpts)
+    const res = await tryGit(root, ['show', '--end-of-options', `${sha}:${path}`], {
+      ...readOpts,
+      stdoutEncoding,
+    })
     if (!res.ok) {
       throw new GitError(
         `git show ${sha}:${path} failed (${res.code}): ${res.stderr.split('\n')[0] ?? ''}`,

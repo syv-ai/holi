@@ -23,10 +23,7 @@ export interface TurnFile {
   part?: number
 }
 
-export interface TurnDiff {
-  before: string
-  after: string
-}
+type TurnDiff = Awaited<ReturnType<typeof agentCap.turnDiff>>
 
 export const turnReviewOpenAtom = atom(false)
 
@@ -205,10 +202,13 @@ export const loadTurnDiffAtom = atom(null, async (get, set, selection: string | 
 
 export const revertFileAtom = atom(
   null,
-  async (get, set, { path, text, base }: { path: string; text: string; base: string }) => {
+  async (get, set, change: Parameters<typeof agentCap.revert>[1]) => {
     const remote = get(activeRemoteAtom)
     if (remote === null) return
-    await agentCap.revert(remote, { path, text, base })
+    await agentCap.revert(remote, change)
+    if ('binary' in change && get(activeRemoteAtom) === remote) {
+      toast.success(change.restore === null ? 'File removed' : 'File restored')
+    }
     await set(loadTurnFilesAtom)
   },
 )
