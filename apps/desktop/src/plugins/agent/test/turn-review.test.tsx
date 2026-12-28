@@ -76,6 +76,15 @@ test('offers whole-file restore instead of text hunks for a picture', async () =
   )
 })
 
+test('does not offer to remove a renamed picture', async () => {
+  files.mockResolvedValue([{ path: 'moved.png', status: 'R100', added: 0, removed: 0 }])
+  fileDiff.mockResolvedValue({ binary: true, before: null, after: 'iVBORw==' })
+  setup()
+  await userEvent.click(await screen.findByRole('button', { name: /moved.png/ }))
+  expect(await screen.findByText(/renamed file/i)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Remove added file' })).toBeNull()
+})
+
 test('lists each file the turn changed, with its counts', async () => {
   setup()
   const plan = await screen.findByRole('button', { name: /notes\/plan\.md/ })

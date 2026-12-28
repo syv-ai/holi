@@ -92,7 +92,29 @@ export const keepRunAtom = atom(null, (_get, set, jobId: string) =>
   set(runsReviewedAtom, (r) => ({ ...r, [jobId]: 'kept' })),
 )
 
-type UndoStep = Awaited<ReturnType<typeof agentCap.turnDiff>> & { path: string; created: boolean }
+type UndoStep = Awaited<ReturnType<typeof agentCap.turnDiff>> & {
+  path: string
+  created: boolean
+  deleted: boolean
+}
+
+function encodeText(text: string): string {
+  const bytes = new TextEncoder().encode(text)
+  let raw = ''
+  for (let offset = 0; offset < bytes.length; offset += 8192)
+    raw += String.fromCharCode(...bytes.subarray(offset, offset + 8192))
+  return btoa(raw)
+}
+
+function asBinary(step: UndoStep): UndoStep {
+  if (step.binary) return step
+  return {
+    ...step,
+    binary: true,
+    before: step.created ? null : encodeText(step.before),
+    after: step.deleted ? null : encodeText(step.after),
+  }
+}
 
 async function undoSteps(remote: string, turns: readonly Turn[]): Promise<UndoStep[]> {
   const steps: UndoStep[] = []
@@ -100,13 +122,19 @@ async function undoSteps(remote: string, turns: readonly Turn[]): Promise<UndoSt
   for (const { base, end } of turns) {
     for (const { path, status } of await agentCap.turnFiles(remote, { base, end })) {
       const diff = await agentCap.turnDiff(remote, { base, end, path })
-      const created = status === 'A'
+      if (diff.binary && status.startsWith('R'))
+        throw new Error(`Cannot undo a renamed file: ${path}`)
+      const step = { path, ...diff, created: status === 'A', deleted: status === 'D' }
       const newer = latest.get(path)
-      if (newer !== undefined && newer.binary === diff.binary && newer.before === diff.after) {
-        Object.assign(newer, { before: diff.before, created })
-        continue
+      if (newer !== undefined && newer.created === step.deleted) {
+        const bytes = newer.binary || step.binary
+        const right = bytes ? asBinary(newer) : newer
+        const left = bytes ? asBinary(step) : step
+        if (right.before === left.after) {
+          Object.assign(newer, right, { before: left.before, created: step.created })
+          continue
+        }
       }
-      const step = { path, ...diff, created }
       latest.set(path, step)
       steps.push(step)
     }
