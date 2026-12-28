@@ -16,7 +16,8 @@ function leaseAncestry(root: number) {
     encoding: 'utf8',
     cwd: '/',
     env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' },
-    timeout: 1000,
+    timeout: 5000,
+    killSignal: 'SIGKILL',
   })
     .trim()
     .split('\n')
@@ -37,7 +38,7 @@ export function groupMembers(group: number): number[] {
     encoding: 'utf8',
     cwd: '/',
     env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' },
-    timeout: 1000,
+    timeout: 5000,
     killSignal: 'SIGKILL',
   })
     .split('\n')

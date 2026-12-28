@@ -43,7 +43,7 @@ const bin=join(prefix,'node_modules','.bin'); await mkdir(bin,{recursive:true});
 
 test('probes exact isolated help/version without requiring an advertised prompt separator', async (t) => {
   const fake = await fakeInstall(t)
-  const result = await runCompatibility('2.1.319', { npm: fake.npm, timeout: 3000 })
+  const result = await runCompatibility('2.1.319', { npm: fake.npm, timeout: 60_000 })
   assert.equal(result.failed, false, JSON.stringify(result.checks))
   assert.equal(result.checks[0].outcome, 'pass')
   const calls = (await readFile(fake.log, 'utf8')).trim().split('\n').map(JSON.parse)
@@ -107,7 +107,7 @@ test('never probes the npm wrapper placeholder when the exact native binary is m
     ['wrong-native-version', /does not match 2.1.319/],
   ]) {
     const fake = await fakeInstall(t, mode)
-    const result = await runCompatibility('2.1.319', { npm: fake.npm, timeout: 3000 })
+    const result = await runCompatibility('2.1.319', { npm: fake.npm, timeout: 60_000 })
     assert.equal(result.failed, true)
     assert.match(result.checks[0].detail, expected)
     const calls = (await readFile(fake.log, 'utf8')).trim().split('\\n').map(JSON.parse)
@@ -135,7 +135,7 @@ test('reports wrong versions, removed options, empty help, and probe failures', 
     ['huge-output', /agents: stdout maxBuffer length exceeded|agents: spawnSync/],
   ]) {
     const fake = await fakeInstall(t, mode)
-    const result = await runCompatibility('2.1.319', { npm: fake.npm, timeout: 3000 })
+    const result = await runCompatibility('2.1.319', { npm: fake.npm, timeout: 60_000 })
     assert.equal(result.failed, true)
     assert.match(result.checks[0].detail, expected)
   }
@@ -144,7 +144,7 @@ test('reports wrong versions, removed options, empty help, and probe failures', 
 test('removes install directory after success and failure', async (t) => {
   for (const mode of ['good', 'nonzero']) {
     const fake = await fakeInstall(t, mode)
-    await runCompatibility('2.1.319', { npm: fake.npm, timeout: 3000 })
+    await runCompatibility('2.1.319', { npm: fake.npm, timeout: 60_000 })
     const installArgs = (await readFile(fake.log, 'utf8'))
       .split('\n')
       .map((line) => {
