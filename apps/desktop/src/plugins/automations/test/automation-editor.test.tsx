@@ -32,6 +32,7 @@ const SUMMARY: ScheduleSummary = {
   allow: [],
   prompt: 'Sort what came in.',
   fingerprint: 'abc',
+  revision: 'revision-a',
   runs: [
     {
       at: '2026-10-24T09:00:00Z',
@@ -120,6 +121,7 @@ test("a file's events show beside its times, and an added one saves with them", 
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
   )
   const call = run.mock.calls.find(([c]) => c.name === 'schedules.save')![0]
+  expect(JSON.parse(call.paramsJson)).toMatchObject({ revision: 'revision-a' })
   expect(JSON.parse(call.paramsJson).draft).toMatchObject({
     crons: ['0 9 * * 1-5'],
     on: [
@@ -328,6 +330,31 @@ test('typing a second permission keeps the line break and spaces in the rule', a
   expect(field).toHaveValue('Edit(inbox/**)\nBash(holi google read:*)')
 })
 
+test('a refreshed revision cannot be written back even if disk reverts', async () => {
+  const user = userEvent.setup()
+  const { rerender, store } = setup()
+  await user.click(screen.getByRole('combobox', { name: 'Model' }))
+  await user.click(await screen.findByRole('option', { name: 'Sonnet' }))
+  const newer = { ...SUMMARY, revision: 'newer', prompt: 'Other prompt' }
+  rerender(
+    <Provider store={store}>
+      <AutomationEditor summary={newer} initial={draftOf(newer)} />
+    </Provider>,
+  )
+  expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent('Sonnet')
+  await user.type(screen.getByRole('textbox', { name: 'Instructions' }), ' with edits')
+  rerender(
+    <Provider store={store}>
+      <AutomationEditor summary={SUMMARY} initial={draftOf(SUMMARY)} />
+    </Provider>,
+  )
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  expect(screen.getByRole('alert')).toHaveTextContent(/changed/)
+  expect(run).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' }))
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue(SUMMARY.prompt)
+})
+
 test('a refresh updates untouched fields while preserving edits and optional clears', async () => {
   const user = userEvent.setup()
   const { rerender, store } = setup({ ...SUMMARY, holi: 'writer' })
@@ -335,7 +362,12 @@ test('a refresh updates untouched fields while preserving edits and optional cle
   await user.type(screen.getByRole('textbox', { name: 'Automation name' }), 'My inbox')
   await user.click(screen.getByRole('button', { name: 'Carried out by writer' }))
   await user.click(await screen.findByRole('option', { name: /Claude Code as it is/ }))
-  const updated = { ...SUMMARY, holi: 'other', prompt: 'Updated prompt', allow: ['Edit(inbox/**)'] }
+  const updated = {
+    ...SUMMARY,
+    holi: 'other',
+    prompt: 'Updated prompt',
+    allow: ['Edit(inbox/**)'],
+  }
   rerender(
     <Provider store={store}>
       <AutomationEditor summary={updated} initial={draftOf(updated)} />
@@ -357,6 +389,8 @@ test('a refresh updates untouched fields while preserving edits and optional cle
     allow: ['Edit(inbox/**)'],
   })
   expect(savedDraft()).not.toHaveProperty('holi')
+  const call = run.mock.calls.find(([c]) => c.name === 'schedules.save')![0]
+  expect(JSON.parse(call.paramsJson).revision).toBe(SUMMARY.revision)
 })
 
 test('a refresh that disables a schedule does not infer renewed approval from stale Active', async () => {

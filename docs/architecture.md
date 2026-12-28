@@ -579,6 +579,10 @@ fills. A scan that finds a file under `.holi/schedules` or `.holi/holis` added, 
 makes the app read that list again. A Holi in one `.local.yaml` file is found by the 30 second scan
 only, and what a linked Holi points to by none. See [ADR 0081](adr/0081-a-definition-that-does-not-read-is-not-edited-by-field.md).
 
+For an existing definition, `schedules.save` and `holis.update` require the revision
+that the editor read. Main refuses a stale draft without replacing the file. See
+[ADR 0106](adr/0106-save-the-definition-that-was-edited.md).
+
 A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
 an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be
 read is dropped, and an optional field that cannot be read is left out of the run it is on.

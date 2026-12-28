@@ -418,10 +418,18 @@ export const createHoliAtom = atom(
 
 export const updateHoliAtom = atom(
   null,
-  async (_get, _set, args: { remote: string; holi: string; edits: HoliEdits }): Promise<Result> => {
+  async (
+    _get,
+    _set,
+    args: { remote: string; holi: string; revision?: string; edits: HoliEdits },
+  ): Promise<{ ok: true; updated: HoliSummary } | { ok: false; message: string }> => {
     try {
-      await holiCap.update(args.remote, { holi: args.holi, edits: args.edits })
-      return { ok: true }
+      const updated = await holiCap.update(args.remote, {
+        holi: args.holi,
+        revision: args.revision,
+        edits: args.edits,
+      })
+      return { ok: true, updated }
     } catch (err) {
       return failed(err)
     }

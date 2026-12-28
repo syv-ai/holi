@@ -124,9 +124,13 @@ export function AutomationEditor({
   const select = useSetAtom(selectAutomationAtom)
   const [draft, setDraft] = useState(initial)
   const [baseline, setBaseline] = useState(initial)
-  const [seen, setSeen] = useState(initial)
-  if (!same(seen, initial)) {
-    const keys = new Set([...Object.keys(baseline), ...Object.keys(initial)]) as Set<keyof Draft>
+  const [revision, setRevision] = useState<string | undefined | null>(summary?.revision)
+  if (!same(baseline, initial)) {
+    const keys = new Set([
+      ...Object.keys(baseline),
+      ...Object.keys(initial),
+      ...Object.keys(draft),
+    ]) as Set<keyof Draft>
     const next = { ...initial }
     for (const key of keys) {
       if (JSON.stringify(draft[key]) !== JSON.stringify(baseline[key])) {
@@ -134,11 +138,12 @@ export function AutomationEditor({
         else Object.assign(next, { [key]: draft[key] })
       }
     }
-    setSeen(initial)
+    if (!same(draft, baseline) && summary?.revision !== revision) setRevision(null)
     setBaseline(initial)
     setDraft(next)
   }
   const dirty = !same(draft, initial)
+  if (!dirty && revision !== summary?.revision) setRevision(summary?.revision)
   const remove = useSetAtom(removeAutomationAtom)
   const leaving = useAtomValue(automationsRemovingAtom).has(summary?.path ?? '')
   const mounted = useRef(true)
@@ -196,8 +201,12 @@ export function AutomationEditor({
 
   const save = () =>
     apply(async () => {
+      if (summary?.revision !== revision)
+        throw new Error(
+          'This automation changed on disk. Copy your edits, then reset to review the changes.',
+        )
       const saved = await schedulesCap.save(remote!, {
-        ...(summary === undefined ? {} : { path: summary.path }),
+        ...(summary === undefined ? {} : { path: summary.path, revision: summary.revision }),
         draft: {
           name: draft.name.trim(),
           crons: draft.triggers.map((t) => cronOfTrigger(t)),
@@ -210,6 +219,7 @@ export function AutomationEditor({
         },
       })
       if (store.get(activeRemoteAtom) !== remote || !mounted.current) return
+      setRevision(saved.revision)
       if (isNew) select(saved.path)
       if (
         draft.active &&
@@ -295,7 +305,6 @@ export function AutomationEditor({
                   }
                   setDraft(initial)
                   setBaseline(initial)
-                  setSeen(initial)
                   setError(null)
                 }}
               >

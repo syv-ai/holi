@@ -4,7 +4,7 @@
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Settings, Sparkles, StickyNote } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { activeRemoteAtom } from '@/plugin-api'
 import { holiSettingsAtom, holisAtom, type SettingsSection } from './state'
 import { Button } from '@/components/ui/button'
@@ -26,6 +26,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: typeof Settings }[] 
 ]
 
 export function HoliSettingsDialog(): React.JSX.Element | null {
+  const pending = useRef<Promise<boolean> | null>(null)
   const open = useAtomValue(holiSettingsAtom)
   const setOpen = useSetAtom(holiSettingsAtom)
   const holis = useAtomValue(holisAtom)
@@ -38,13 +39,27 @@ export function HoliSettingsDialog(): React.JSX.Element | null {
       setOpen(null)
     }
   }, [activeRemote, holi, open, setOpen])
+  useEffect(() => {
+    pending.current = null
+  }, [open?.remote, open?.path])
   if (open === null || activeRemote !== open.remote || holi === undefined) return null
 
   return (
     <Dialog
       open
-      onOpenChange={(next) => {
+      onOpenChange={async (next) => {
         if (next) return
+        const saving = pending.current
+        if (saving !== null) {
+          const saved = await saving
+          if (pending.current !== saving) return
+          pending.current = null
+          if (!saved) {
+            setError('Your edits were not saved. Close again to discard them.')
+            setOpen({ ...open, section: 'general' })
+            return
+          }
+        }
         setError(null)
         setOpen(null)
       }}
@@ -76,7 +91,14 @@ export function HoliSettingsDialog(): React.JSX.Element | null {
                 </p>
               )}
               <div hidden={open.section !== 'general'}>
-                <General key={holi.path} holi={holi} />
+                <General
+                  key={holi.path}
+                  holi={holi}
+                  onSaving={(saving) => {
+                    pending.current = saving
+                    setError(null)
+                  }}
+                />
               </div>
               <div hidden={open.section !== 'soul'} className="min-h-0 flex-1">
                 <Soul holi={holi} onError={setError} />

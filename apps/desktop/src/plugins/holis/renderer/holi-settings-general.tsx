@@ -58,14 +58,23 @@ const reveal = (el: HTMLElement | null): void => el?.scrollIntoView({ block: 'ne
 
 type EditKey = keyof HoliEdits
 
-function useHoliEdits(holi: HoliSummary, remote: string | null) {
+type Saving = (pending: Promise<boolean>) => void
+
+function useHoliEdits(holi: HoliSummary, remote: string | null, onSaving?: Saving) {
+  const pending = useRef<Promise<HoliSummary | undefined> | null>(null)
   const update = useSetAtom(updateHoliAtom)
+  const [seen, setSeen] = useState(holi)
   const [read, setRead] = useState(holi)
-  if (holi.unread === undefined && read !== holi) setRead(holi)
+  const [revision, setRevision] = useState(holi.revision)
+  if (holi.unread === undefined && seen !== holi) {
+    setSeen(holi)
+    setRead(holi)
+  }
   const name = useKeptEdit(read.name)
   const allow = useKeptEdit((read.allow ?? []).join('\n'))
   const accepts = useKeptEdit((read.accepts ?? []).join('\n'))
   const edited = name.edited || allow.edited || accepts.edited
+  if (!edited && revision !== read.revision) setRevision(read.revision)
   const [refused, setRefused] = useState<Partial<Record<EditKey, string>>>({})
   if (holi.unread !== undefined && !edited && Object.keys(refused).length > 0) setRefused({})
 
@@ -75,9 +84,29 @@ function useHoliEdits(holi: HoliSummary, remote: string | null) {
     )
   const save = <K extends EditKey>(key: K, value: HoliEdits[K]) => {
     if (remote === null) return
-    void update({ remote, holi: holi.path, edits: { [key]: value } }).then((res) =>
-      settle(key, res.ok ? undefined : res.message),
-    )
+    const write = async (previous?: HoliSummary) => {
+      const res = await update({
+        remote,
+        holi: holi.path,
+        revision: previous?.revision ?? revision,
+        edits: { [key]: value },
+      })
+      settle(key, res.ok ? undefined : res.message)
+      if (!res.ok) return undefined
+      setRead(res.updated)
+      setRevision(res.updated.revision)
+      return res.updated
+    }
+    const saving =
+      pending.current === null
+        ? write()
+        : pending.current.then((previous) => previous && write(previous))
+    pending.current = saving
+    const done = saving.then((saved) => {
+      if (pending.current === saving) pending.current = null
+      return saved !== undefined
+    })
+    onSaving?.(done)
   }
   return {
     read,
@@ -276,14 +305,20 @@ function Definition({
   )
 }
 
-export function General({ holi }: { holi: HoliSummary }): React.JSX.Element {
+export function General({
+  holi,
+  onSaving,
+}: {
+  holi: HoliSummary
+  onSaving?: Saving
+}): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const close = useSetAtom(holiSettingsAtom)
   const settings = useAtomValue(holiSettingsAtom)
   const openFile = useSetAtom(openHoliFileAtom)
   const reload = useSetAtom(loadHolisAtom)
   const [removing, setRemoving] = useState(false)
-  const { read, edited, refusal, ...fields } = useHoliEdits(holi, remote)
+  const { read, edited, refusal, ...fields } = useHoliEdits(holi, remote, onSaving)
   const { unread } = holi
   const problem = refusal ?? (unread === undefined ? undefined : holi.error)
   const { count, idle } = useAtomValue(holiOpenRunsAtom)[holi.path] ?? { count: 0, idle: false }

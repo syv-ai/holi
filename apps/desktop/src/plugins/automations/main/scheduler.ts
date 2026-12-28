@@ -49,6 +49,7 @@ import {
   type EndedRuns,
   type JsonFileStore,
   type MachineClock,
+  withFileLocks,
   writeAtomic,
 } from '../../../main/plugin-api'
 import {
@@ -162,6 +163,7 @@ export interface ScheduleSummary {
   allow?: string[]
   catchUpMinutes?: number
   prompt?: string
+  revision?: string
   fingerprint?: string
   nextRun?: string
   lastRun?: string
@@ -331,7 +333,12 @@ export interface Scheduler {
   enable(vault: SchedulerVault, ref: string, seen?: string): Promise<ScheduleSummary>
   disable(vault: SchedulerVault, ref: string): Promise<ScheduleSummary>
   run(vault: SchedulerVault, ref: string, door?: Door): Promise<RunRecord>
-  save(vault: SchedulerVault, draft: ScheduleDraft, path?: string): Promise<ScheduleSummary>
+  save(
+    vault: SchedulerVault,
+    draft: ScheduleDraft,
+    path?: string,
+    revision?: string,
+  ): Promise<ScheduleSummary>
   remove(vault: SchedulerVault, ref: string): Promise<void>
   runsStopping(jobs: readonly string[]): Promise<void>
   runsStopped(
@@ -348,6 +355,7 @@ export interface Scheduler {
 
 interface FileEntry {
   path: string
+  text?: string
   unread?: UnreadFile
   parsed: ReturnType<typeof parseScheduleFile>
   provider?: AgentProviderId
@@ -510,7 +518,7 @@ async function readSchedules(root: string): Promise<SchedulesFolder> {
     }
     if (text === null || parsed === null) continue
     const lost = !parsed.ok && !isBlank(text)
-    out.push({ path, parsed, ...(lost ? { unread: { path, fix: 'text' } } : {}) })
+    out.push({ path, text, parsed, ...(lost ? { unread: { path, fix: 'text' } } : {}) })
   }
   return { entries: out, fault: null }
 }
@@ -829,6 +837,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         : {}),
       local: isLocalOnlyPath(entry.path),
       status,
+      ...(entry.text === undefined
+        ? {}
+        : { revision: createHash('sha256').update(entry.text).digest('hex') }),
       ...(entry.agentUnknown === undefined || state?.approved === undefined
         ? {}
         : { waiting: true as const }),
@@ -1818,7 +1829,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
     },
 
-    async save(vault, draft, path) {
+    async save(vault, draft, path, revision) {
       const epoch = activation
       const folder = await listSchedulesFolder(vault.root)
       observeFolder(vault, folder instanceof SchedulesFolderFault ? folder : null, epoch)
@@ -1858,6 +1869,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           `Holi cannot read what the file holds now, and saving would replace it. Correct the file as text, then try again. ${oneLine(previous.error)}`,
         )
       }
+      if (
+        before !== undefined &&
+        revision !== undefined &&
+        createHash('sha256').update(before).digest('hex') !== revision
+      )
+        throw new CapabilityError(
+          'CONFLICT',
+          'This automation changed on disk. Copy your edits, then reopen it to review the changes.',
+        )
       const text = savedText(draft, held, target)
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
@@ -1904,7 +1924,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       changed(vault.remote)
       const [[written], state] = await Promise.all([
-        resolveAll(vault, [{ path: target, parsed }]),
+        resolveAll(vault, [{ path: target, text, parsed }]),
         stateOf(vault.remote),
       ])
       const live = attached?.remote === vault.remote ? deps.sessions.sessions() : []
@@ -1973,7 +1993,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     enable: (...args) => own(() => api.enable(...args)),
     disable: (...args) => own(() => api.disable(...args)),
     run: (...args) => own(() => api.run(...args)),
-    save: (...args) => own(() => api.save(...args)),
+    save: (vault, draft, path, revision) =>
+      own(() => {
+        const save = () => api.save(vault, draft, path, revision)
+        return path === undefined || !isScheduleFilePath(path)
+          ? save()
+          : withFileLocks(vault.root, [vaultRelPath(path)], save)
+      }),
     remove: (...args) => own(() => api.remove(...args)),
     runsStopping: (...args) => own(() => api.runsStopping(...args)),
     runsStopped: (...args) => own(() => api.runsStopped(...args)),

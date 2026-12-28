@@ -674,7 +674,12 @@ export async function rig(
       : opened
   }
   const replace = (remote: typeof A | typeof B) => host.reconcile(openVault(remote), 'open')
-  const machinePost = (remote: typeof A | typeof B, args: string[], fields: [string, string][]) =>
+  const machinePost = (
+    remote: typeof A | typeof B,
+    args: string[],
+    fields: [string, string][],
+    reportToken?: string,
+  ) =>
     new Promise<{ status: number; body: string }>((resolve, reject) => {
       const req = request(
         {
@@ -682,7 +687,10 @@ export async function rig(
           port: bridge.port()!,
           path: '/cli',
           method: 'POST',
-          headers: { 'x-holi-cli-token': machineToken },
+          headers: {
+            'x-holi-cli-token': machineToken,
+            ...(reportToken === undefined ? {} : { 'x-holi-report-token': reportToken }),
+          },
         },
         (response) => {
           let body = ''
@@ -702,6 +710,8 @@ export async function rig(
     })
   const machineCall = (remote: typeof A | typeof B, ...args: string[]) =>
     machinePost(remote, args, [])
+  const reportCall = (remote: typeof A | typeof B, job: string, token: string, ...args: string[]) =>
+    machinePost(remote, ['holis', 'report', ...args], [['job', job]], token)
   const runCall = (remote: typeof A | typeof B, job: string, ...args: string[]) =>
     machinePost(remote, args, [['job', job]])
   const setActive = (remote: typeof A | typeof B) => {
@@ -750,6 +760,7 @@ export async function rig(
     expectFailedDrain,
     machineCall,
     runCall,
+    reportCall,
   }
 }
 
