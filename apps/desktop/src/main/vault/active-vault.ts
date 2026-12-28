@@ -248,6 +248,7 @@ export async function openActiveVault(args: {
   }
 
   let closed = false
+  const closing = new AbortController()
   let claimed: readonly ScanClaim[] = await args.claims()
   let cached: VaultSnapshot = await scanVault(root, claimed)
   let state: SyncState = { kind: 'up-to-date' }
@@ -538,7 +539,10 @@ export async function openActiveVault(args: {
     }
   }
 
-  async function refreshDefaultBranch(status: RepoStatus): Promise<RepoStatus | null> {
+  async function refreshDefaultBranch(
+    status: RepoStatus,
+    signal?: AbortSignal,
+  ): Promise<RepoStatus | null> {
     if (
       status.detached ||
       status.merging ||
@@ -546,8 +550,9 @@ export async function openActiveVault(args: {
     )
       return status
     try {
-      await args.repo.refreshDefaultBranch()
+      await args.repo.refreshDefaultBranch(signal)
     } catch (error) {
+      if (signal?.aborted) return null
       console.error('[vault] default branch refresh failed:', error)
       return status
     }
@@ -565,17 +570,14 @@ export async function openActiveVault(args: {
     ) {
       return Promise.resolve(null)
     }
-    const run = performPull(may, signal)
-    pullRun = run
-    void run
-      .finally(() => {
-        if (pullRun === run) pullRun = null
-      })
-      .catch(() => {})
-    return run
+    const stop = signal ? AbortSignal.any([signal, closing.signal]) : closing.signal
+    pullRun = performPull(may, stop).finally(() => {
+      pullRun = null
+    })
+    return pullRun
   }
 
-  async function performPull(may: () => boolean, signal?: AbortSignal): Promise<PullResult | null> {
+  async function performPull(may: () => boolean, signal: AbortSignal): Promise<PullResult | null> {
     try {
       let status = await args.repo.status().catch(() => null)
       if (status === null) return null
@@ -584,7 +586,7 @@ export async function openActiveVault(args: {
           setState(computeState(status))
           return null
         }
-        status = (await refreshDefaultBranch(status)) ?? null
+        status = await refreshDefaultBranch(status, signal)
         if (status === null || blockedReason(status) !== null) {
           if (status !== null) setState(computeState(status))
           return null
@@ -600,6 +602,7 @@ export async function openActiveVault(args: {
       }
       syncing = 'pulling'
       await refreshState()
+      if (signal.aborted) return null
       const result = await args.repo.pull({ signal })
       offline = false
       noteSynced()
@@ -1156,6 +1159,7 @@ export async function openActiveVault(args: {
 
       async close() {
         closed = true
+        closing.abort()
         settleCaughtUp(false)
         if (heal !== null) clearInterval(heal)
         if (pullTimer !== null) clearInterval(pullTimer)

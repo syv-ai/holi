@@ -635,34 +635,27 @@ describe('ActiveVault — commit', () => {
     expect(await count(dir)).toBe(before + 1)
   })
 
-  it('waits for a resume pull to finish before close returns', async () => {
+  it('waits for a resume merge to finish before close returns', async () => {
     const { active } = await vault({ commitQuietMs: 60_000, healIntervalMs: 60_000 })
-    const repo = active.repo
     let pulling!: () => void
     let releasePull!: () => void
     const startedPull = new Promise<void>((resolve) => (pulling = resolve))
     const pullGate = new Promise<void>((resolve) => (releasePull = resolve))
-    const pull = repo.pull.bind(repo)
-    repo.pull = async (...args) => {
+    const events: string[] = []
+    active.repo.pull = async () => {
       pulling()
       await pullGate
-      return pull(...args)
+      events.push('merge finished')
+      return { kind: 'up-to-date' }
     }
     active.pause('the assistant is working')
     active.resume()
     await startedPull
-    let closed = false
-    const closing = active.close().then(() => {
-      closed = true
-    })
+    const closing = active.close().then(() => events.push('closed'))
     await sleep(20)
-    try {
-      expect(closed).toBe(false)
-    } finally {
-      releasePull()
-    }
+    releasePull()
     await closing
-    expect(closed).toBe(true)
+    expect(events).toEqual(['merge finished', 'closed'])
   })
 
   it('settles the turn with one autosave on resume and still pulls', async () => {
@@ -1243,6 +1236,36 @@ describe('ActiveVault — sync', () => {
     const came = await active.syncUnderHold(() => true, going)
     expect(came!.to).toBe(await active.repo.head())
     expect((await active.repo.status()).dirtyPaths).toEqual(['answered.md'])
+  })
+
+  it('closes without merging when a resume pull is waiting for remote verification', async () => {
+    const { active, dir, teammate } = await withTeammate()
+    active.pause('the assistant is working')
+    await theyPublish(teammate, 'theirs.md', 'their note\n')
+    const before = await active.repo.head()
+    let verifying!: () => void
+    let release!: () => void
+    const started = new Promise<void>((resolve) => (verifying = resolve))
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    active.repo.pull = openRepo(dir, {
+      resolveDefaultBranch: async () => {
+        verifying()
+        await gate
+        return 'main'
+      },
+    }).pull
+    active.resume()
+    await started
+    let closed = false
+    const closing = active.close().then(() => (closed = true))
+    try {
+      await waitFor('vault close', () => closed, 1500)
+    } finally {
+      release()
+      await closing
+    }
+    expect(await active.repo.head()).toBe(before)
+    await expect(readFile(join(dir, 'theirs.md'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('merges nothing and reports no failure when a round is called off', async () => {
