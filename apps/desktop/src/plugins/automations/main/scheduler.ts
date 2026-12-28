@@ -1558,9 +1558,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       router.running(entry.path, started !== undefined && started.finishedAt === undefined)
       sweep(entry, s, at)
       if (
-        !settling.has(entry.path) &&
         router.due(entry.path, at.getTime()) &&
-        !firing.has(entry.path)
+        !firing.has(entry.path) &&
+        !(
+          settling.has(entry.path) &&
+          router.batch(entry.path).causes.some((cause) => cause.source === 'file')
+        )
       ) {
         firing.add(entry.path)
         const generation = admittedGenerations.get(entry.path) ?? 0
