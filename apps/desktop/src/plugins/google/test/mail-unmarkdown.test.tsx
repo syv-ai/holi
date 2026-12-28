@@ -152,6 +152,19 @@ describe('mailHtmlToMarkdown', () => {
     for (const line of markdown.split('\n')) expect(line).toBe(line.replace(/\s+$/, ''))
   })
 
+  it('keeps literal text and block boundaries when large markup has little prose', () => {
+    const html =
+      '<!--' +
+      'x'.repeat(50_000) +
+      '--><div>Amount: 12</div>34 remaining <img alt="![photo](https://example.org/pixel)"> **plain**'
+    const markdown = mailHtmlToMarkdown(html)
+    expect(markdown).toContain('12\n34 remaining')
+    const host = document.createElement('div')
+    host.innerHTML = renderMailMarkdown(markdown)
+    expect(host.querySelector('img, strong')).toBeNull()
+    expect(host.textContent).toContain('![photo](https://example.org/pixel) **plain**')
+  })
+
   it('keeps links and image descriptions but not executable or styling text in large replies', () => {
     const html =
       '<p>intro</p>'.repeat(4000) +

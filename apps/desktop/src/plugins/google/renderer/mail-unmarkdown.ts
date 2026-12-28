@@ -1,5 +1,6 @@
 import TurndownService from 'turndown'
 import { gfm } from 'turndown-plugin-gfm'
+import { richTextFits } from './mail-markdown'
 import { sanitizeMailHtml } from './mail-html'
 
 const MAX_RICH_CONVERSION_LENGTH = 32_768
@@ -69,36 +70,38 @@ function oversizedHtmlAsText(html: string): string {
       },
     },
   )
+  const block =
+    /^(P|DIV|TR|LI|H[1-6]|BLOCKQUOTE|PRE|HR|SECTION|ARTICLE|TABLE|UL|OL|ADDRESS|FIGURE|HEADER|FOOTER)$/
   const parts: string[] = []
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.nodeType === Node.TEXT_NODE) {
-      parts.push(node.textContent ?? '')
-      continue
-    }
-    const element = node as Element
-    switch (element.tagName) {
-      case 'TH':
-      case 'TD':
-        parts.push('\t')
-        break
-      case 'A': {
+  let node = walker.firstChild()
+  while (node) {
+    if (node.nodeType === Node.TEXT_NODE) parts.push(node.textContent ?? '')
+    else {
+      const element = node as Element
+      if (block.test(element.tagName) || element.tagName === 'BR') parts.push('\n')
+      if (element.tagName === 'TH' || element.tagName === 'TD') parts.push('\t')
+      if (element.tagName === 'A') {
         const href = element.getAttribute('href')?.trim()
         if (href && /^(https?:\/\/|mailto:)/i.test(href)) parts.push(href, ' ')
-        break
       }
-      case 'IMG':
-        parts.push(element.getAttribute('alt') ?? '')
-        break
-      default:
-        if (/^(P|DIV|TR|BR|LI|H[1-6]|BLOCKQUOTE|PRE|HR|SECTION|ARTICLE)$/.test(element.tagName))
-          parts.push('\n')
+      if (element.tagName === 'IMG') parts.push(element.getAttribute('alt') ?? '')
+    }
+    node = walker.firstChild()
+    while (!node) {
+      if (block.test(walker.currentNode.nodeName)) parts.push('\n')
+      node = walker.nextSibling()
+      if (!node && !walker.parentNode()) break
     }
   }
-  return parts
+  const text = parts
     .join('')
     .replace(/(?<![ \t])[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+  if (!richTextFits(text)) return text
+  return text
+    .replace(/[\\`*_~[\]<>|&]/g, '\\$&')
+    .replace(/^( {0,3}(?:\d+(?=[.)]))?)([#=+\-.)])/gm, '$1\\$2')
 }
 
 export function quoteAsMarkdown(text: string): string {

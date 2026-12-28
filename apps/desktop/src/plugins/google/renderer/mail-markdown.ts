@@ -1,7 +1,7 @@
 import { escapeHtml } from '@holi/shared'
 import { Marked } from 'marked'
 
-function richTextFits(text: string): boolean {
+export function richTextFits(text: string): boolean {
   if (text.length > 32_768) return false
   let delimiters = 0
   for (const char of text) {
