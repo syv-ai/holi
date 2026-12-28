@@ -840,8 +840,10 @@ describe('ActiveVault — commit', () => {
       reports: createUiReports(),
     })('syv-ai/notes', dir)
     const hook = join(dir, '.git', 'hooks', 'commit-msg')
+    await active.drainSync()
     await writeFile(join(dir, 'prior.md'), 'already committed\n')
     await active.commitNow()
+    expect(await plainGit(origin, ['ls-tree', '--name-only', 'main', '--', 'prior.md'])).toBe('')
     await writeFile(hook, '#!/bin/sh\necho "no ticket number" >&2\nexit 1\n', { mode: 0o755 })
     await writeFile(join(dir, 'note.md'), 'note remains local\n')
 
@@ -862,6 +864,35 @@ describe('ActiveVault — commit', () => {
       pushed: true,
       phase: 'complete',
     })
+  })
+
+  it.each(['worktree', 'index'])('keeps a refused %s rewrite from a later push', async (target) => {
+    const { active, dir, origin } = await vault({
+      commitQuietMs: 60_000,
+      healIntervalMs: 60_000,
+      pushQuietMs: 60_000,
+    })
+    await active.drainSync()
+    const core = createCoreServices({
+      get: () => active,
+      members: { get: async () => [] } as never,
+      reports: createUiReports(),
+    })(active.remote, dir)
+    if (target === 'index') {
+      await plainGit(dir, ['config', 'filter.strip.clean', "sed '/wanted/d'"])
+      await writeFile(join(dir, '.git', 'info', 'attributes'), 'note.md filter=strip\n')
+    }
+    const hook = join(dir, '.git', 'hooks', 'commit-msg')
+    const rewrite = target === 'worktree' ? 'echo rewritten > note.md' : ''
+    await writeFile(hook, '#!/bin/sh\n' + rewrite + '\nexit 1\n', { mode: 0o755 })
+    await writeFile(join(dir, 'note.md'), 'wanted\n')
+    const revision = createHash('sha256').update('wanted\n').digest('hex')
+    expect(await core.settle('note.md', revision)).toMatchObject({ pushed: false })
+    await rm(hook)
+    await active.commitNow()
+    await active.pushNow()
+    expect(await plainGit(dir, ['ls-tree', '--name-only', 'HEAD', '--', 'note.md'])).toBe('note.md')
+    expect(await plainGit(origin, ['ls-tree', '--name-only', 'main', '--', 'note.md'])).toBe('')
   })
 
   it('keeps a hook-rejected CLI commit from auto-pushing until a verified retry', async () => {
