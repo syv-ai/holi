@@ -1494,12 +1494,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     if (merging !== '' && merging !== theirs) return null
     const inPlace = merging === theirs
     if (!inPlace) {
-      const finished = await tryGit(root, ['merge-base', '--is-ancestor', theirs, 'HEAD'], opts)
-      if (finished.ok) {
+      const current = await runGit(root, ['rev-parse', 'HEAD'], opts)
+      if ((await isAncestor(theirs, current)) && (await isAncestor(ours, current))) {
         await tryGit(root, ['update-ref', '-d', OWN_MERGE, oid], opts)
         return null
       }
-      if (finished.code !== 1) throw commandFailed('merge-base', finished)
     }
     const tree = raw.slice('tree '.length, raw.indexOf('\n'))
     const kept = JSON.parse(raw.slice(raw.indexOf('\n\n'))) as Pick<

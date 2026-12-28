@@ -1885,6 +1885,24 @@ describe('ActiveVault — sync', () => {
     },
   )
 
+  it('keeps conflict markers out of autosave after git reset origin/main', async () => {
+    const { active, dir, teammate } = await withTeammate({ commitQuietMs: 60_000 })
+    await theyPublish(teammate, 'README.md', '# Theirs\n')
+    await commitFile(dir, 'README.md', '# Ours\n')
+    await active.reconcile()
+    await plainGit(dir, ['reset', 'origin/main'])
+    const remote = await plainGit(dir, ['rev-parse', 'origin/main'])
+    expect(await readFile(join(dir, 'README.md'), 'utf8')).toContain('<<<<<<<')
+
+    expect(await active.commitNow()).toBeNull()
+    await active.syncNow()
+
+    expect(active.syncState()).toMatchObject({ kind: 'reconciling', halfway: true })
+    expect(await plainGit(dir, ['rev-parse', 'HEAD'])).toBe(remote)
+    expect(await plainGit(dir, ['ls-remote', 'origin', 'refs/heads/main'])).toContain(remote)
+    expect(await readFile(join(dir, 'README.md'), 'utf8')).toContain('<<<<<<<')
+  })
+
   it.each(['reset', 'merge --abort'])(
     'commits no half of a merge that git %s dropped',
     async (how) => {
