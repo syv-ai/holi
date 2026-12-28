@@ -64,6 +64,15 @@ describe('renderMailMarkdown', () => {
     expect(html).toContain('<p>two</p>')
   })
 
+  it('preserves long plain prose without invoking markdown structure parsing', () => {
+    const prose = '*a '.repeat(20_000)
+    const html = renderMailMarkdown(prose)
+    const host = document.createElement('div')
+    host.innerHTML = html
+
+    expect(host.textContent).toBe(prose)
+  })
+
   it('renders an empty document as an empty string', () => {
     expect(renderMailMarkdown('')).toBe('')
   })
