@@ -242,6 +242,24 @@ it('does not lose a live process when sync releases the turn during a listing ou
   }
 })
 
+it('treats a fresh absence as gone after the launch startup grace', async () => {
+  vi.useFakeTimers()
+  const t = setup()
+  try {
+    await t.attach()
+    t.cli.startBg.mockImplementationOnce(async () => ({ ok: true, id: 'launch00' }))
+    const started = await t.sessions.launch({ name: 'Automation', prompt: 'Run it' })
+    expect(started).toEqual({ ok: true, sessionId: 'launch00' })
+
+    await expect(t.sessions.runStatus('launch00')).resolves.toEqual({ kind: 'unknown' })
+    await vi.advanceTimersByTimeAsync(5000)
+    await expect(t.sessions.runStatus('launch00')).resolves.toEqual({ kind: 'gone' })
+  } finally {
+    vi.useRealTimers()
+    await t.sessions.leave()
+  }
+})
+
 it('rechecks Claude status against a fresh listing instead of its cached session', async () => {
   const { sessions, attach, setListing } = setup([row('live0001', { status: 'busy' })])
   await attach()

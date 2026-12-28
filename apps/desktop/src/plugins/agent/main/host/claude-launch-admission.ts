@@ -23,6 +23,7 @@ interface LaunchInventory {
   rows: readonly ClaudeRow[]
   listed: ReadonlySet<string>
   pending: Set<string>
+  pendingSince: Map<string, number>
   uncertain: Map<string, Unconfirmed>
   acting: ReadonlySet<string>
   unpublished: Set<string>
@@ -213,6 +214,7 @@ export function createClaudeLaunchAdmission(
     if (revoked.status === 'fulfilled') {
       inventory.revision++
       inventory.pending.delete(id)
+      inventory.pendingSince.delete(id)
       inventory.unpublished.delete(id)
       inventory.unprompted.delete(id)
     } else {

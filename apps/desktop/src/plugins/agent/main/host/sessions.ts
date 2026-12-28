@@ -31,6 +31,7 @@ import type { TurnLog } from './turn-log'
 
 const IDLE_RECHECK_MS = 1_100
 const LEAVE_CAP_MS = 5_000
+const PENDING_ABSENCE_GRACE_MS = 5_000
 
 export type ActionResult = { ok: true } | Failure | Unconfirmed
 export type OpenResult = { ok: true; terminalId: string } | Failure | Unconfirmed
@@ -194,6 +195,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     rows: [] as ClaudeRow[],
     listed: new Set<string>(),
     pending: new Set<string>(),
+    pendingSince: new Map<string, number>(),
     uncertain: new Map<string, Unconfirmed>(),
     acting: new Set<string>(),
     unpublished: new Set<string>(),
@@ -324,11 +326,13 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   function trackPendingShutdown(id: string): void {
     inventory.revision++
     inventory.pending.add(id)
+    inventory.pendingSince.set(id, Date.now())
   }
 
   function confirmStopped(id: string): void {
     inventory.revision++
     inventory.pending.delete(id)
+    inventory.pendingSince.delete(id)
     workingPid.delete(id)
     inventory.listed.delete(id)
   }
@@ -443,6 +447,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
             await lateCleanup.revoke(lease)
             if (tracked) {
               inventory.pending.delete(id)
+              inventory.pendingSince.delete(id)
               inventory.revision++
             }
           } else await lateCleanup.track(() => stopProvider(target, id))
@@ -700,7 +705,25 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     const liveRows = live()
     const liveIds = new Set(liveRows.map((r) => r.id))
     inventory.listed = new Set(liveIds)
-    for (const id of liveIds) inventory.pending.delete(id)
+    for (const id of liveIds) {
+      inventory.pending.delete(id)
+      inventory.pendingSince.delete(id)
+    }
+    for (const id of inventory.pending) {
+      const started = inventory.pendingSince.get(id)
+      if (
+        started !== undefined &&
+        Date.now() - started >= PENDING_ABSENCE_GRACE_MS &&
+        !hasProcess(id) &&
+        !coordinator.working.has(id) &&
+        !bracketed.has(id) &&
+        !inventory.unpublished.has(id) &&
+        !inventory.acting.has(id)
+      ) {
+        inventory.pending.delete(id)
+        inventory.pendingSince.delete(id)
+      }
+    }
 
     if (!c.seeded) {
       c.seeded = true
