@@ -1,6 +1,7 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SETTINGS_FILE, SETTINGS_LOCAL_FILE, VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { DefaultAgentUnknownError, readDefaultAgent } from '../src/main/vault/default-agent'
@@ -47,6 +48,17 @@ describe("this machine's default agent", () => {
     const error = await answer(app, local)
     expect(error).toBeInstanceOf(DefaultAgentUnknownError)
     expect((error as Error).message).toContain(file)
+  })
+
+  it('uses the local agent choice after a brief zero-byte save window', async () => {
+    const local = join(root, SETTINGS_LOCAL_FILE)
+    await writeFile(local, '')
+    const [agent] = await Promise.all([
+      readDefaultAgent(root),
+      delay(5).then(() => writeFile(local, 'agentProvider: codex')),
+    ])
+
+    expect(agent).toBe('codex')
   })
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
