@@ -85,7 +85,11 @@ export interface ActiveVault {
   syncState(): SyncState
   refresh(): Promise<void>
   commitNow(source?: 'turn'): Promise<string | null | 'busy'>
-  deliverNow(path: string, verify: () => Promise<boolean>): Promise<boolean>
+  deliverNow(
+    path: string,
+    verify: () => Promise<boolean>,
+    verifyPending?: () => Promise<boolean>,
+  ): Promise<boolean>
   pushNow(): Promise<void>
   onFocus(): void
   caughtUp(): Promise<boolean>
@@ -1102,7 +1106,7 @@ export async function openActiveVault(args: {
         const busy = pullRun !== null || deliveryVerifying
         return (await maybeCommit()) ?? ran ?? (busy ? 'busy' : null)
       },
-      async deliverNow(path, verify) {
+      async deliverNow(path, verify, verifyPending) {
         const waitForSync = async () => {
           while (!closed && (committing || pullRun !== null || pushInFlight)) {
             await new Promise((resolve) => setTimeout(resolve, 10))
@@ -1137,12 +1141,28 @@ export async function openActiveVault(args: {
             if (!alreadyReserved) await releaseReservation(path)
             return false
           }
+          const headBeforeCommit =
+            alreadyReserved || !verifyPending
+              ? undefined
+              : await args.repo.head().catch(() => undefined)
+          const previousFailure = commitFailure
           await maybeCommit(false, true)
           await waitForSync()
           if (closed) return false
           const afterCommit = await args.repo.status().catch(() => null)
           if (afterCommit === null || blockedReason(afterCommit) !== null || manualPause !== null)
             return false
+          if (
+            commitFailure !== null &&
+            commitFailure !== previousFailure &&
+            headBeforeCommit !== undefined &&
+            afterCommit.dirtyPaths.includes(path) &&
+            (await verifyPending?.()) &&
+            (await args.repo.head().catch(() => undefined)) === headBeforeCommit
+          ) {
+            await releaseReservation(path)
+            return false
+          }
           if (!(await verify())) {
             scheduleCommit()
             return false

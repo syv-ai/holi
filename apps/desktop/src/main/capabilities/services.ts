@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   syncBlocked,
@@ -35,7 +35,11 @@ export interface CoreServicesDeps {
     remote: string
     root: string
     syncState(): SyncState
-    deliverNow(path: string, verify: () => Promise<boolean>): Promise<boolean>
+    deliverNow(
+      path: string,
+      verify: () => Promise<boolean>,
+      verifyPending?: () => Promise<boolean>,
+    ): Promise<boolean>
     heldBack(): { path: string }[]
   } | null
   members: MembersCache
@@ -71,6 +75,33 @@ export function createUiReports(): UiReports {
   }
 }
 
+async function pendingNoteMatches(
+  root: string,
+  path: string,
+  revision: string | null,
+): Promise<boolean> {
+  const file = join(root, path)
+  const stat = await lstat(file).catch((error) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (revision === null) {
+    if (stat !== null) return false
+    const indexed = await tryGit(root, ['--literal-pathspecs', 'ls-files', '-z', '--', path])
+    return indexed.ok && indexed.stdout === ''
+  }
+  if (!stat?.isFile()) return false
+  const bytes = await readFile(file)
+  if (createHash('sha256').update(bytes).digest('hex') !== revision) return false
+  const staged = await tryGit(root, ['cat-file', 'blob', ':' + path])
+  if (!staged.ok) return false
+  const blob = Buffer.from(staged.stdout)
+  return (
+    blob.equals(bytes) ||
+    blob.equals(Buffer.from(bytes.toString('binary').replace(/\r\n/g, '\n'), 'binary'))
+  )
+}
+
 export function createCoreServices(
   deps: CoreServicesDeps,
 ): (remote: string, root: string) => CoreServices {
@@ -98,7 +129,7 @@ export function createCoreServices(
       let postHookMismatch = false
       let waitFailure: 'vault-not-open' | 'sync-blocked' | 'oversized' | null = null
       try {
-        const delivered = await active.deliverNow(path, async () => {
+        const verify = async () => {
           const stillActive = deps.get(remote)
           if (
             stillActive !== active ||
@@ -148,7 +179,10 @@ export function createCoreServices(
             return false
           }
           return !postHookMismatch
-        })
+        }
+        const delivered = await active.deliverNow(path, verify, () =>
+          pendingNoteMatches(root, path, expectedRevision),
+        )
         if (postHookMismatch) {
           return {
             commitSha: commitSha || null,
