@@ -24,10 +24,11 @@ import { activeRemoteAtom } from '@/state/vaults'
 import { reconcilePrompt } from './reconcile-prompt'
 
 type Unsettled = Extract<SyncState, { kind: 'conflict' | 'reconciling' }>
-type Act = 'ask' | 'retry' | 'abandon'
+type HeldPush = Extract<SyncState, { kind: 'markers' }>
+type Act = 'ask' | 'retry' | 'abandon' | 'push'
 
-function unsettled(state: SyncState): Unsettled | null {
-  return state.kind === 'conflict' || state.kind === 'reconciling' ? state : null
+function unsettled(state: SyncState): Unsettled | HeldPush | null {
+  return 'paths' in state ? state : null
 }
 
 const files = (count: number): string => `${count} file${count === 1 ? '' : 's'}`
@@ -151,7 +152,7 @@ export function SyncConflict({
   const store = useStore()
   const agent = useAgentService()
   const now = unsettled(state)
-  const [shown, setShown] = useState<Unsettled | null>(now)
+  const [shown, setShown] = useState<Unsettled | HeldPush | null>(now)
   const [open, setOpen] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState<Act | null>(null)
@@ -259,7 +260,31 @@ export function SyncConflict({
       >
         <PopoverTrigger asChild>{children}</PopoverTrigger>
         <PopoverContent ref={panel} side="top" align="start" size="xl">
-          {shown === null ? null : (
+          {shown === null ? null : shown.kind === 'markers' ? (
+            <>
+              <PopoverHeader>
+                <PopoverTitle>Push paused</PopoverTitle>
+                <PopoverDescription>
+                  Remove the conflict markers before syncing, or push if they’re intentional.
+                </PopoverDescription>
+              </PopoverHeader>
+              <FileList paths={shown.paths} />
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  disabled={busy !== null || now !== shown}
+                  onClick={() =>
+                    void run('push', async () => {
+                      await trpc.sync.pushAnyway.mutate({ remote, oid: shown.oid })
+                    })
+                  }
+                >
+                  {busy === 'push' ? <Spinner data-icon="inline-start" /> : null}
+                  Push anyway
+                </Button>
+              </div>
+            </>
+          ) : (
             <ConflictPanel
               remote={remote}
               shown={shown}

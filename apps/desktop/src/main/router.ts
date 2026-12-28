@@ -560,6 +560,7 @@ export function createRouter(deps: RouterDeps) {
       return `the checkout is on ${status.branch}, not the default branch ${status.defaultBranch}`
     if (syncState.kind === 'paused' && (status.dirty || !syncState.commitFailing))
       return syncState.reason
+    if (syncState.kind === 'markers') return 'conflict markers are holding the push'
     if (syncState.kind === 'conflict') return 'a merge conflict is waiting to be resolved'
     if (syncState.kind === 'reconciling') return 'a merge conflict is being reconciled'
     return null
@@ -1751,6 +1752,10 @@ export function createRouter(deps: RouterDeps) {
         await vault.retry()
         return vault.syncState()
       }),
+
+    pushAnyway: t.procedure
+      .input(fields({ remote: 'string', oid: 'string' }))
+      .mutation(({ input }) => openVaultOrThrow(input.remote).pushAnyway(input.oid)),
 
     lostByAbandon: t.procedure
       .input(fields({ remote: 'string' }))

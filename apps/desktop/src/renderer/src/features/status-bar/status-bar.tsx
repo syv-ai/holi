@@ -97,6 +97,7 @@ export function syncItemView(state: SyncState): {
         problem: state.manual ? null : 'warn',
         click: 'output',
       }
+    case 'markers':
     case 'conflict':
       return { busy: false, problem: 'warn', click: 'settle' }
     case 'no-access':

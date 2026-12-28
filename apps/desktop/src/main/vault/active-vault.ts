@@ -91,6 +91,7 @@ export interface ActiveVault {
     verifyPending?: () => Promise<boolean>,
   ): Promise<boolean>
   pushNow(): Promise<void>
+  pushAnyway(oid: string): Promise<void>
   onFocus(): void
   caughtUp(): Promise<boolean>
   pause(reason: string): void
@@ -289,6 +290,7 @@ export async function openActiveVault(args: {
   const notPaused = (): boolean => manualPause === null
   let syncing: 'pulling' | null = null
   let pullRun: Promise<PullResult | null> | null = null
+  let heldPush: Extract<SyncState, { kind: 'markers' }> | null = null
   let pushInFlight = false
   let pushRun: Promise<boolean> | null = null
   let pushFollowUp: Promise<boolean> | null = null
@@ -473,6 +475,7 @@ export async function openActiveVault(args: {
     if (syncing !== null) return { kind: 'pulling' }
     if (permissionDenied) return { kind: 'no-access' }
     if (offline) return { kind: 'offline', count: status.ahead }
+    if (heldPush !== null && status.ahead > 0) return heldPush
     if (status.ahead > 0 || status.behind > 0) {
       return { kind: 'unsynced', ahead: status.ahead, behind: status.behind }
     }
@@ -843,6 +846,7 @@ export async function openActiveVault(args: {
     duringDelivery = false,
     deliveryPath?: string,
     may = notPaused,
+    approvedOid?: string,
   ): Promise<boolean> {
     if (
       closed ||
@@ -861,6 +865,7 @@ export async function openActiveVault(args: {
       return Promise.resolve(false)
     if (pullRun !== null || committing) return Promise.resolve(false)
     if (pushInFlight) {
+      if (approvedOid !== undefined) return Promise.resolve(false)
       pushFollowUp ??= pushRun!.then(() => {
         pushFollowUp = null
         return pushNow(false, undefined, may)
@@ -868,13 +873,17 @@ export async function openActiveVault(args: {
       return pushFollowUp
     }
     pushInFlight = true
-    pushRun = runPush(duringDelivery ? deliveryPath : undefined, may).finally(() => {
+    pushRun = runPush(duringDelivery ? deliveryPath : undefined, may, approvedOid).finally(() => {
       pushRun = null
     })
     return pushRun
   }
 
-  async function runPush(deliveryPath?: string, may = notPaused): Promise<boolean> {
+  async function runPush(
+    deliveryPath?: string,
+    may = notPaused,
+    approvedOid?: string,
+  ): Promise<boolean> {
     try {
       let status = await args.repo.status().catch(() => null)
       if (status === null || !may() || conflictPaths !== null) {
@@ -898,7 +907,7 @@ export async function openActiveVault(args: {
       )
         return false
       if (status.commitBlockedReason !== undefined && status.behind > 0) return false
-      let result = await args.repo.push()
+      let result = await args.repo.push(approvedOid)
       if (result.kind === 'rejected' && result.reason === 'non-fast-forward') {
         log('git', 'info', 'Push rejected: the remote moved, pulling first')
         const pulled = await maybePull()
@@ -919,6 +928,12 @@ export async function openActiveVault(args: {
         )
           return false
         result = await args.repo.push()
+      }
+      heldPush = result.kind === 'markers' ? result : null
+      if (heldPush !== null) {
+        offline = false
+        permissionDenied = false
+        return false
       }
       const succeeded = result.kind === 'pushed' || result.kind === 'nothing-to-push'
       if (succeeded) {
@@ -1204,6 +1219,12 @@ export async function openActiveVault(args: {
           deliveryVerifying = false
           if (rejectedDeliveries.size === 0) schedulePush()
         }
+      },
+      async pushAnyway(oid) {
+        if (state.kind !== 'markers' || state.oid !== oid)
+          throw new Error('Review the current files before pushing.')
+        if (!(await pushNow(false, undefined, notPaused, oid)))
+          throw new Error('Push stopped. Check the sync panel and try again.')
       },
       async pushNow() {
         await pushNow()

@@ -38,9 +38,7 @@ const APP_RECENT_KINDS: ReadonlySet<RecentEntry['kind']> = new Set(['path', 'sur
 function syncText(state: SyncState | null): string {
   if (state === null) return 'not open'
   const text = syncLabel(state).text
-  return state.kind === 'conflict' || state.kind === 'reconciling'
-    ? [text, ...state.paths].join('\n')
-    : text
+  return 'paths' in state ? [text, ...state.paths].join('\n') : text
 }
 
 export const VAULT_NAMESPACES = ['docs', 'vault', 'sync', 'skills'] as const
@@ -516,7 +514,7 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
       if (ctx.bundle === null || state === null) return state
       if (state.kind === 'paused' && state.commitFailing)
         return { ...state, reason: 'cannot commit' }
-      if (state.kind !== 'conflict' && state.kind !== 'reconciling') return state
+      if (!('paths' in state)) return state
       return { ...state, paths: state.paths.filter((p) => readableOrNull(p) !== null) }
     },
     text: syncText,

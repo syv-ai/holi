@@ -4,6 +4,7 @@ export type SyncState =
   | { kind: 'pulling' }
   | { kind: 'offline'; count: number }
   | { kind: 'no-access' }
+  | { kind: 'markers'; oid: string; paths: string[] }
   | { kind: 'conflict'; paths: string[] }
   | { kind: 'reconciling'; paths: string[]; halfway?: boolean }
   | {
@@ -17,6 +18,7 @@ export function syncBlocked(state: SyncState): boolean {
   switch (state.kind) {
     case 'conflict':
     case 'reconciling':
+    case 'markers':
     case 'pulling':
       return true
     case 'paused':
@@ -54,6 +56,8 @@ export function syncLabel(state: SyncState): SyncLabel {
       }
     case 'no-access':
       return { text: 'no write access', tone: 'warn' }
+    case 'markers':
+      return { text: 'conflict markers', tone: 'warn' }
     case 'conflict':
       return {
         text: `${state.paths.length} file${state.paths.length === 1 ? '' : 's'} conflict`,
