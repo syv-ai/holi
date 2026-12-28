@@ -663,13 +663,31 @@ describe('pull', () => {
       await repo.commitAll('Update files', (await repo.status()).dirtyPaths)
     }
 
-    it('protects an unpushed edit on restart during a rename', async () => {
+    it('does not undo a later deletion after Git finished the move before restart', async () => {
+      const { ours, theirs } = await pair()
+      await publish(theirs, 'README.md', 'incoming')
+      const snapshot = await tmp('holi-finished-')
+      const gitPath = await gitThat(
+        `case " $* " in *" merge --ff-only "*) git "$@" && cp -R . "${snapshot}/"; exit $?;; esac`,
+      )
+      expect((await openRepo(ours, { gitPath }).pull()).kind).toBe('merged')
+      await rm(join(snapshot, 'README.md'))
+      const reopened = openRepo(snapshot)
+      await autosave(reopened)
+      expect((await reopened.status()).dirtyPaths).toEqual([])
+      await expect(readFile(join(snapshot, 'README.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
+    it.each([
+      ['before the index changes', 'rm a.md'],
+      ['after the index changes', 'for target do :; done; git read-tree -m -u HEAD "$target"'],
+    ])('protects an unpushed edit on restart during a rename %s', async (_, interrupt) => {
       const { ours, theirs, merged } = await moveIntoReadOnlyFolder()
       await chmod(join(ours, 'shut'), 0o755)
       await rm(join(ours, 'gone.md'))
       const snapshot = await tmp('holi-interrupted-')
       const gitPath = await gitThat(
-        `case " $* " in *" merge --ff-only "*) rm a.md && git add -u -- a.md && cp -R . "${snapshot}/"; exit 1;; esac`,
+        `case " $* " in *" merge --ff-only "*) ${interrupt} && cp -R . "${snapshot}/"; exit 1;; esac`,
       )
       await openRepo(ours, { gitPath }).pull()
       const reopened = openRepo(snapshot)

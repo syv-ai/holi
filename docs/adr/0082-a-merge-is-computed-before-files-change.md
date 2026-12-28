@@ -1,6 +1,7 @@
 # 0082: A pull computes its merge before any file changes
 
-- Status: Accepted
+- Status: Superseded for recovery timing and storage by
+  [ADR 0107](0107-record-a-pull-before-moving-files.md)
 - Date: 2026-12-24
 
 ## Context
