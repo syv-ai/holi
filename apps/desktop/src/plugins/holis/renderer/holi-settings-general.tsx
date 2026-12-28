@@ -60,18 +60,18 @@ type EditKey = keyof HoliEdits
 
 function useHoliEdits(holi: HoliSummary, remote: string | null) {
   const update = useSetAtom(updateHoliAtom)
-  const editedRef = useRef(false)
+  const [seen, setSeen] = useState(holi)
   const [read, setRead] = useState(holi)
-  const revision = useRef(holi.revision)
-  if (!editedRef.current && holi.unread === undefined && read !== holi) {
+  const [revision, setRevision] = useState(holi.revision)
+  if (holi.unread === undefined && seen !== holi) {
+    setSeen(holi)
     setRead(holi)
-    revision.current = holi.revision
   }
   const name = useKeptEdit(read.name)
   const allow = useKeptEdit((read.allow ?? []).join('\n'))
   const accepts = useKeptEdit((read.accepts ?? []).join('\n'))
   const edited = name.edited || allow.edited || accepts.edited
-  editedRef.current = edited
+  if (!edited && revision !== read.revision) setRevision(read.revision)
   const [refused, setRefused] = useState<Partial<Record<EditKey, string>>>({})
   if (holi.unread !== undefined && !edited && Object.keys(refused).length > 0) setRefused({})
 
@@ -84,10 +84,13 @@ function useHoliEdits(holi: HoliSummary, remote: string | null) {
     void update({
       remote,
       holi: holi.path,
-      revision: revision.current,
+      revision,
       edits: { [key]: value },
     }).then((res) => {
-      if (res.ok) revision.current = res.revision
+      if (res.ok) {
+        setRead(res.updated)
+        setRevision(res.updated.revision)
+      }
       settle(key, res.ok ? undefined : res.message)
     })
   }

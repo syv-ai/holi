@@ -136,11 +136,11 @@ export function AutomationEditor({
       }
     }
     setSeen(initial)
-    if (same(draft, baseline)) setRevision(summary?.revision)
     setBaseline(initial)
     setDraft(next)
   }
   const dirty = !same(draft, initial)
+  if (!dirty && revision !== summary?.revision) setRevision(summary?.revision)
   const remove = useSetAtom(removeAutomationAtom)
   const leaving = useAtomValue(automationsRemovingAtom).has(summary?.path ?? '')
   const mounted = useRef(true)

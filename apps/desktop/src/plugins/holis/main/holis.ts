@@ -1345,8 +1345,8 @@ export function createHolis(deps: HolisDeps): Holis {
         valid({ ...entry, parsed: parseHoliFile(text, entry.path) })
         if (revision !== undefined && createHash('sha256').update(text).digest('hex') !== revision)
           throw new CapabilityError(
-            'BAD_REQUEST',
-            `${entry.path} changed since you looked. Read it again before saving.`,
+            'CONFLICT',
+            'This Holi changed on disk. Copy your edits, then reopen settings to review the changes.',
           )
         const keys: Record<string, unknown> = {}
         const clean = (v: string | undefined): string | undefined =>
@@ -1364,7 +1364,13 @@ export function createHolis(deps: HolisDeps): Holis {
         assertActive()
         await writeText(vault.root, entry.path, next, text)
         changed(vault.remote)
-        return one(vault, entry.path)
+        const saved = await one(vault, entry.path)
+        if (saved.revision !== createHash('sha256').update(next).digest('hex'))
+          throw new CapabilityError(
+            'CONFLICT',
+            'This Holi changed again. Reopen settings to review it.',
+          )
+        return saved
       })
     },
 

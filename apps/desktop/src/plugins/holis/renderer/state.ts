@@ -422,14 +422,14 @@ export const updateHoliAtom = atom(
     _get,
     _set,
     args: { remote: string; holi: string; revision?: string; edits: HoliEdits },
-  ): Promise<Result & { revision?: string }> => {
+  ): Promise<{ ok: true; updated: HoliSummary } | { ok: false; message: string }> => {
     try {
       const updated = await holiCap.update(args.remote, {
         holi: args.holi,
         revision: args.revision,
         edits: args.edits,
       })
-      return { ok: true, revision: updated.revision }
+      return { ok: true, updated }
     } catch (err) {
       return failed(err)
     }

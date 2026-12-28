@@ -344,6 +344,22 @@ it('says the schedules changed when a scan finds one of their files changed', ()
   expect(told).toBe(2)
 })
 
+it('only accepts one of two edits based on the same automation', async () => {
+  const saved = await scheduler.save(vault(), DRAFT)
+  const results = await Promise.allSettled(
+    ['First', 'Second'].map((prompt) =>
+      scheduler.save(vault(), { ...DRAFT, prompt }, saved.path, saved.revision),
+    ),
+  )
+  expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+  expect(results).toContainEqual(
+    expect.objectContaining({
+      status: 'rejected',
+      reason: expect.objectContaining({ code: 'CONFLICT' }),
+    }),
+  )
+})
+
 it('refuses a stale edit and preserves the newer automation text', async () => {
   await mkdir(schedules())
   const path = `${FOLDER}/inbox.local.md`
@@ -353,8 +369,7 @@ it('refuses a stale edit and preserves the newer automation text', async () => {
   await writeFile(join(root, path), newer)
 
   await expect(scheduler.save(vault(), DRAFT, path, before!.revision)).rejects.toMatchObject({
-    code: 'BAD_REQUEST',
-    message: expect.stringContaining('changed since you looked'),
+    code: 'CONFLICT',
   })
   expect(await readFile(join(root, path), 'utf8')).toBe(newer)
 })
@@ -367,6 +382,9 @@ it('answers a save with the text it wrote, so a file swapped after it is not app
   const saved = await scheduler.save(vault(), DRAFT)
 
   expect(saved.prompt).toBe(DRAFT.prompt)
+  await expect(scheduler.save(vault(), DRAFT, saved.path, saved.revision)).rejects.toMatchObject({
+    code: 'CONFLICT',
+  })
   await expect(scheduler.enable(vault(), saved.path, saved.fingerprint)).rejects.toMatchObject({
     code: 'BAD_REQUEST',
   })

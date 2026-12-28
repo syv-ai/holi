@@ -2897,8 +2897,7 @@ describe('a run on an agent whose runs do not reach Holi commands', () => {
     await expect(
       holis.update(vault(), 'proposal', { description: 'Changed' }, before!.revision),
     ).rejects.toMatchObject({
-      code: 'BAD_REQUEST',
-      message: expect.stringContaining('changed since you looked'),
+      code: 'CONFLICT',
     })
     expect(await readFile(join(root, '.holi/holis/proposal/holi.yaml'), 'utf8')).toBe(newer)
   })

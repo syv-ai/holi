@@ -337,7 +337,13 @@ test('a refresh updates untouched fields while preserving edits and optional cle
   await user.type(screen.getByRole('textbox', { name: 'Automation name' }), 'My inbox')
   await user.click(screen.getByRole('button', { name: 'Carried out by writer' }))
   await user.click(await screen.findByRole('option', { name: /Claude Code as it is/ }))
-  const updated = { ...SUMMARY, holi: 'other', prompt: 'Updated prompt', allow: ['Edit(inbox/**)'] }
+  const updated = {
+    ...SUMMARY,
+    revision: 'newer',
+    holi: 'other',
+    prompt: 'Updated prompt',
+    allow: ['Edit(inbox/**)'],
+  }
   rerender(
     <Provider store={store}>
       <AutomationEditor summary={updated} initial={draftOf(updated)} />
@@ -359,6 +365,8 @@ test('a refresh updates untouched fields while preserving edits and optional cle
     allow: ['Edit(inbox/**)'],
   })
   expect(savedDraft()).not.toHaveProperty('holi')
+  const call = run.mock.calls.find(([c]) => c.name === 'schedules.save')![0]
+  expect(JSON.parse(call.paramsJson).revision).toBe(SUMMARY.revision)
 })
 
 test('a refresh that disables a schedule does not infer renewed approval from stale Active', async () => {

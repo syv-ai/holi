@@ -133,23 +133,40 @@ test.each([
 
   await readAgain(READ)
   expect(field(label)).toHaveValue(`${stored} X`)
-  await readAgain({ ...READ, name: 'Other', allow: ['Glob'], accepts: ['tilbud/**'] })
+  await readAgain({
+    ...READ,
+    revision: 'newer',
+    name: 'Other',
+    allow: ['Glob'],
+    accepts: ['tilbud/**'],
+  })
+  if (label !== 'Name') expect(field('Name')).toHaveValue('Other')
   expect(field(label)).toHaveValue(`${stored} X`)
   expect(cap.update).not.toHaveBeenCalled()
 
-  cap.update.mockResolvedValue({ ...READ, revision: 'revision-b' })
+  cap.update.mockRejectedValue(new Error('Changed on disk'))
   await user.tab()
   expect(cap.update).toHaveBeenCalledExactlyOnceWith(REMOTE, {
     holi: READ.path,
     revision: 'revision-a',
     edits,
   })
+  expect(screen.getByRole('alert')).toHaveTextContent('Changed on disk')
+  expect(field(label)).toHaveValue(`${stored} X`)
+})
+
+test('a second edit uses the revision saved by the first before the list refreshes', async () => {
+  const user = userEvent.setup()
+  open(READ)
+  cap.update.mockResolvedValue({ ...READ, name: 'Proposal X', revision: 'revision-b' })
+  await user.type(field('Name'), ' X')
+  await user.tab()
   await user.type(field('Name'), ' Y')
   await user.tab()
   expect(cap.update).toHaveBeenLastCalledWith(REMOTE, {
     holi: READ.path,
     revision: 'revision-b',
-    edits: { name: label === 'Name' ? 'Proposal X Y' : 'Proposal Y' },
+    edits: { name: 'Proposal X Y' },
   })
 })
 

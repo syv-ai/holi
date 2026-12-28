@@ -49,6 +49,7 @@ import {
   type EndedRuns,
   type JsonFileStore,
   type MachineClock,
+  withFileLock,
   writeAtomic,
 } from '../../../main/plugin-api'
 import {
@@ -1860,15 +1861,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (path !== undefined && before === undefined) {
         throw new CapabilityError('NOT_FOUND', `${target} is gone`)
       }
-      if (
-        before !== undefined &&
-        revision !== undefined &&
-        createHash('sha256').update(before).digest('hex') !== revision
-      )
-        throw new CapabilityError(
-          'BAD_REQUEST',
-          `${target} changed since you looked. Read it again before saving.`,
-        )
       const held = before === undefined || isBlank(before) ? undefined : before
       const previous = held === undefined ? undefined : parseScheduleFile(held, target)
       if (previous?.ok === false) {
@@ -1877,6 +1869,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           `Holi cannot read what the file holds now, and saving would replace it. Correct the file as text, then try again. ${oneLine(previous.error)}`,
         )
       }
+      if (
+        before !== undefined &&
+        revision !== undefined &&
+        createHash('sha256').update(before).digest('hex') !== revision
+      )
+        throw new CapabilityError(
+          'CONFLICT',
+          'This automation changed on disk. Copy your edits, then reopen it to review the changes.',
+        )
       const text = savedText(draft, held, target)
       const parsed = parseScheduleFile(text, target)
       if (!parsed.ok) throw new CapabilityError('BAD_REQUEST', parsed.error)
@@ -1923,7 +1924,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       changed(vault.remote)
       const [[written], state] = await Promise.all([
-        resolveAll(vault, [{ path: target, parsed }]),
+        resolveAll(vault, [{ path: target, text, parsed }]),
         stateOf(vault.remote),
       ])
       const live = attached?.remote === vault.remote ? deps.sessions.sessions() : []
@@ -1992,7 +1993,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     enable: (...args) => own(() => api.enable(...args)),
     disable: (...args) => own(() => api.disable(...args)),
     run: (...args) => own(() => api.run(...args)),
-    save: (...args) => own(() => api.save(...args)),
+    save: (vault, draft, path, revision) =>
+      own(() => {
+        const save = () => api.save(vault, draft, path, revision)
+        return path === undefined ? save() : withFileLock(join(vault.root, path), save)
+      }),
     remove: (...args) => own(() => api.remove(...args)),
     runsStopping: (...args) => own(() => api.runsStopping(...args)),
     runsStopped: (...args) => own(() => api.runsStopped(...args)),
