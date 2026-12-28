@@ -1042,7 +1042,9 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
           inventory.unpublished.has(id) ||
           inventory.acting.has(id)
           ? { kind: 'unknown' }
-          : { kind: 'gone' }
+          : row?.state === 'failed'
+            ? { kind: 'gone', outcome: 'failed' }
+            : { kind: 'gone' }
       const session = bg.summarise(row, coordinator.working)
       return {
         kind: 'live',
