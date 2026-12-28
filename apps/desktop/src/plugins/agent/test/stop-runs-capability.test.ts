@@ -7,6 +7,7 @@ afterEach(() => void vi.useRealTimers())
 
 function stopping(stops: Record<string, () => Promise<ActionResult>>) {
   const capability = agentCapabilities({
+    startedFor: { read: async () => null, write: async () => {} },
     sessions: {} as never,
     own: { has: () => false, sessions: () => [] } as never,
     jobs: {

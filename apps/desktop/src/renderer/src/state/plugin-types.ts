@@ -188,6 +188,7 @@ export interface AgentService {
   targets: Atom<AskTargets>
   ask(args: { text: string; target: string }): Promise<AskResult>
   start(args: { name?: string; prompt: string }): Promise<AskResult>
+  startOnce(args: { work: string; name: string; prompt: string }): Promise<AskResult>
   show(args: { session: string; live: boolean }): Promise<AskResult>
 }
 
@@ -197,6 +198,11 @@ export interface AgentServiceSource {
   targets: Atom<AskTargets>
   ask: WritableAtom<null, [{ text: string; target: string }], Promise<AskResult>>
   start: WritableAtom<null, [{ name?: string; prompt: string }], Promise<AskResult>>
+  startOnce: WritableAtom<
+    null,
+    [{ work: string; name: string; prompt: string }],
+    Promise<AskResult>
+  >
   show: WritableAtom<null, [{ session: string; live: boolean }], Promise<AskResult>>
   runs: AgentRunsSource
 }

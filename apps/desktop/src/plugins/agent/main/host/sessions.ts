@@ -80,6 +80,7 @@ function processAlive(pid: number): boolean {
 export interface AgentSessions {
   ensure(vault?: AgentVault): Promise<void>
   sessions(): SessionSummary[]
+  listed(): boolean
   past(): SessionSummary[]
   refresh(): Promise<boolean>
   open(
@@ -856,6 +857,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     },
 
     sessions: summaries,
+    listed: () => current?.seeded === true,
     past,
     refresh,
 

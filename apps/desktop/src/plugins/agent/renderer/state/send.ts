@@ -117,49 +117,71 @@ export const openSessionAtom = atom(null, async (get, set, id: string): Promise<
   return { ok: true }
 })
 
-export const startSessionAtom = atom(
-  null,
-  async (get, set, opts: { name?: string; prompt?: string } = {}): Promise<AgentResult> => {
-    const remote = get(activeRemoteAtom)
-    const revision = get(activeRemoteRevisionValueAtom)
-    const picked = get(pickedProviderAtom)
-    const res = await inVault(get, (origin) =>
-      agentCap.start(origin, {
-        ...opts,
-        ...(picked === null ? {} : { provider: picked }),
-        ...geometry(get),
-      }),
-    )
-    if (!res.ok) return res
-    if (
-      remote === null ||
-      get(activeRemoteAtom) !== remote ||
-      get(activeRemoteRevisionValueAtom) !== revision
-    ) {
-      try {
-        const stopped = await agentCap.stop(remote!, { id: res.sessionId })
-        if (!stopped.ok) {
-          return {
-            ok: false,
-            message: `Cleanup unconfirmed: the vault changed and session ${res.sessionId} may still be running. ${stopped.message}`,
-            cleanupUnconfirmed: true,
-            sessionId: res.sessionId,
-          }
-        }
-      } catch (error) {
-        const detail = error instanceof Error ? ` ${error.message}` : ''
+type Started =
+  { ok: true; sessionId: string; terminalId: string } | Extract<AgentResult, { ok: false }>
+
+async function startHere(
+  get: Getter,
+  set: Setter,
+  start: (remote: string) => Promise<Started | { ok: true; sessionId: string; terminalId: null }>,
+): Promise<AgentResult> {
+  const remote = get(activeRemoteAtom)
+  const revision = get(activeRemoteRevisionValueAtom)
+  const res = await inVault(get, start)
+  if (!res.ok) return res
+  const moved =
+    remote === null ||
+    get(activeRemoteAtom) !== remote ||
+    get(activeRemoteRevisionValueAtom) !== revision
+  if (res.terminalId === null)
+    return moved
+      ? { ok: false, message: 'The vault changed before the session opened.' }
+      : set(openSessionAtom, res.sessionId)
+  if (moved) {
+    try {
+      const stopped = await agentCap.stop(remote!, { id: res.sessionId })
+      if (!stopped.ok) {
         return {
           ok: false,
-          message: `Cleanup unconfirmed: the vault changed and session ${res.sessionId} may still be running.${detail}`,
+          message: `Cleanup unconfirmed: the vault changed and session ${res.sessionId} may still be running. ${stopped.message}`,
           cleanupUnconfirmed: true,
           sessionId: res.sessionId,
         }
       }
-      return { ok: false, message: 'The vault changed before the session opened.' }
+    } catch (error) {
+      const detail = error instanceof Error ? ` ${error.message}` : ''
+      return {
+        ok: false,
+        message: `Cleanup unconfirmed: the vault changed and session ${res.sessionId} may still be running.${detail}`,
+        cleanupUnconfirmed: true,
+        sessionId: res.sessionId,
+      }
     }
-    landSession(get, set, res.sessionId, res.terminalId)
-    return { ok: true }
-  },
+    return { ok: false, message: 'The vault changed before the session opened.' }
+  }
+  landSession(get, set, res.sessionId, res.terminalId)
+  return { ok: true }
+}
+
+const pickedProvider = (get: Getter) => {
+  const picked = get(pickedProviderAtom)
+  return picked === null ? {} : { provider: picked }
+}
+
+export const startSessionAtom = atom(
+  null,
+  (get, set, opts: { name?: string; prompt?: string } = {}): Promise<AgentResult> =>
+    startHere(get, set, (origin) =>
+      agentCap.start(origin, { ...opts, ...pickedProvider(get), ...geometry(get) }),
+    ),
+)
+
+export const startOnceAtom = atom(
+  null,
+  (get, set, opts: { work: string; name: string; prompt: string }): Promise<AgentResult> =>
+    startHere(get, set, (origin) =>
+      agentCap.startOnce(origin, { ...opts, ...pickedProvider(get), ...geometry(get) }),
+    ),
 )
 
 export const sendToAgentAtom = atom(

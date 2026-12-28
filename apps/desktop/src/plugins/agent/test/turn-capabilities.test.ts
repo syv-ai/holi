@@ -26,6 +26,7 @@ async function rig(remote = REMOTE) {
     own: {} as never,
     jobs: {} as never,
     fenced: {} as never,
+    startedFor: { read: async () => null, write: async () => {} },
     providers: () => [],
     terminals: {} as never,
     liveRemote: () => remote,

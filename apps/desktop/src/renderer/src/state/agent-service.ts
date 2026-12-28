@@ -16,6 +16,7 @@ export function useAgentService(): AgentService | null {
             targets: source.targets,
             ask: (args) => store.set(source.ask, args),
             start: (args) => store.set(source.start, args),
+            startOnce: (args) => store.set(source.startOnce, args),
             show: (args) => store.set(source.show, args),
           },
     [source, store],
