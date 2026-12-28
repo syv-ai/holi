@@ -8,12 +8,7 @@ import {
   SETTINGS,
   type Json,
 } from '../claude/settings'
-import {
-  leadsToFile,
-  mergedFileInUse,
-  SeedFileError,
-  updateSeedFile,
-} from '../../../../main/plugin-api'
+import { leadsToFile, mergedFileInUse, updateSeedFile } from '../../../../main/plugin-api'
 
 const COMMAND = hookCommand('memory-overview')
 
@@ -21,26 +16,10 @@ const OUT_OF_REACH = 'the memory setting does not reach it'
 
 const isOverview = (hook: unknown): boolean => isObject(hook) && hook.command === COMMAND
 
-const sessionStart = (settings: Json, rel: string): unknown[] => {
-  if (settings.hooks !== undefined && !isObject(settings.hooks)) {
-    throw new SeedFileError(rel, `hooks must be an object, ${OUT_OF_REACH}`)
-  }
-  const groups = isObject(settings.hooks) ? settings.hooks.SessionStart : undefined
-  if (groups !== undefined && !Array.isArray(groups)) {
-    throw new SeedFileError(rel, `hooks.SessionStart must be an array, ${OUT_OF_REACH}`)
-  }
-  if (Array.isArray(groups)) {
-    for (const [index, group] of groups.entries()) {
-      if (!isObject(group) || !Array.isArray(group.hooks)) {
-        throw new SeedFileError(
-          rel,
-          `hooks.SessionStart[${index}].hooks must be an array, ${OUT_OF_REACH}`,
-        )
-      }
-    }
-  }
-  return Array.isArray(groups) ? groups : []
-}
+const sessionStart = (settings: Json): unknown[] =>
+  isObject(settings.hooks) && Array.isArray(settings.hooks.SessionStart)
+    ? settings.hooks.SessionStart
+    : []
 
 const runsOverview = (group: unknown): group is Json & { hooks: unknown[] } =>
   isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOverview)
@@ -52,14 +31,14 @@ function withSessionStart(settings: Json, groups: unknown[]): string {
 
 const withOverview = (rel: string) => (text: string) => {
   const settings = readSettings(rel, text, OUT_OF_REACH)
-  const groups = sessionStart(settings, rel)
+  const groups = sessionStart(settings)
   if (groups.some(runsOverview)) return null
   return withSessionStart(settings, [...groups, { hooks: [{ type: 'command', command: COMMAND }] }])
 }
 
 const withoutOverview = (rel: string) => (text: string) => {
   const settings = readSettings(rel, text, OUT_OF_REACH)
-  const groups = sessionStart(settings, rel)
+  const groups = sessionStart(settings)
   if (!groups.some(runsOverview)) return null
   return withSessionStart(
     settings,

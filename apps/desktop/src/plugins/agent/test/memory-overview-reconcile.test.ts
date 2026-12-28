@@ -116,15 +116,18 @@ describe('reconcileMemoryOverviewHook', () => {
     })
   })
 
-  it('leaves malformed settings as they are, and says so once', async () => {
-    const root = await vault('{ broken')
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    await reconcileMemoryOverviewHook(root, true)
-    await reconcileMemoryOverviewHook(root, false)
-    expect(await readFile(join(root, '.claude', 'settings.json'), 'utf8')).toBe('{ broken')
-    expect(log).toHaveBeenCalledTimes(1)
-    log.mockRestore()
-  })
+  it.each(['{ broken', '{"permissions":[]}', '{"hooks":{"SessionStart":null}}'])(
+    'leaves malformed settings %s alone and warns once',
+    async (original) => {
+      const root = await vault(original)
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      await reconcileMemoryOverviewHook(root, true)
+      await reconcileMemoryOverviewHook(root, false)
+      expect(await readFile(join(root, '.claude', 'settings.json'), 'utf8')).toBe(original)
+      expect(log).toHaveBeenCalledTimes(1)
+      log.mockRestore()
+    },
+  )
 
   describe.skipIf(process.platform === 'win32')('when settings.json is a link', () => {
     const COMMAND = 'memory-overview.mjs'

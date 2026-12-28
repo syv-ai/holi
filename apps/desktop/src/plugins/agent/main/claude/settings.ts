@@ -24,9 +24,33 @@ export function settingsIn(text: string | null): Json | null {
   }
 }
 
+function settingsFault({ hooks, permissions }: Json): string | null {
+  if (hooks !== undefined) {
+    if (!isObject(hooks)) return 'hooks must be an object'
+    for (const [event, groups] of Object.entries(hooks)) {
+      const field = 'hooks.' + JSON.stringify(event).slice(1, -1)
+      if (!Array.isArray(groups)) return field + ' must be an array'
+      for (const [index, group] of groups.entries()) {
+        if (!isObject(group)) return field + '[' + index + '] must be an object'
+        if (!Array.isArray(group.hooks)) return field + '[' + index + '].hooks must be an array'
+      }
+    }
+  }
+  if (permissions !== undefined) {
+    if (!isObject(permissions)) return 'permissions must be an object'
+    for (const kind of ['ask', 'allow', 'deny']) {
+      if (permissions[kind] !== undefined && !Array.isArray(permissions[kind]))
+        return 'permissions.' + kind + ' must be an array'
+    }
+  }
+  return null
+}
+
 export function readSettings(rel: string, text: string | null, consequence: string): Json {
   const settings = settingsIn(text)
   if (settings === null) throw new SeedFileError(rel, `is not a JSON object, so ${consequence}`)
+  const fault = settingsFault(settings)
+  if (fault) throw new SeedFileError(rel, fault + ', so ' + consequence)
   return settings
 }
 
@@ -83,48 +107,8 @@ export function mergeClaudeSettings(
   read: (rel: string) => string | null = () => null,
 ): string | null {
   const settings = settingsIn(existing)
-  if (settings === null) return null
+  if (settings === null || settingsFault(settings)) return null
   const before = JSON.stringify(settings)
-  const consequence =
-    "so Holi's hooks and permission rules are not wired there, nor the question before an agent sends mail"
-  const failShape = (field: string, expected: string): never => {
-    throw new SeedFileError(SETTINGS, `${field} must be ${expected}, ${consequence}`)
-  }
-  const hooks = fragments.flatMap((fragment) => fragment.hooks ?? [])
-  if (hooks.length > 0 && settings.hooks !== undefined && !isObject(settings.hooks)) {
-    failShape('hooks', 'an object')
-  }
-  for (const event of new Set(hooks.map((hook) => hook.event))) {
-    const events = isObject(settings.hooks) ? settings.hooks[event] : undefined
-    if (events !== undefined && !Array.isArray(events)) failShape(`hooks.${event}`, 'an array')
-    if (Array.isArray(events)) {
-      for (const [index, entry] of events.entries()) {
-        if (!isObject(entry) || !Array.isArray(entry.hooks)) {
-          failShape(`hooks.${event}[${index}].hooks`, 'an array')
-        }
-      }
-    }
-  }
-  const permissionKinds = ['ask', 'allow', 'deny'] as const
-  const touchedPermissions = permissionKinds.filter((kind) =>
-    fragments.some(
-      (fragment) =>
-        (fragment.permissions?.[kind]?.length ?? 0) > 0 ||
-        (kind === 'ask' && (fragment.retired?.ask?.length ?? 0) > 0),
-    ),
-  )
-  if (
-    touchedPermissions.length > 0 &&
-    settings.permissions !== undefined &&
-    !isObject(settings.permissions)
-  ) {
-    failShape('permissions', 'an object')
-  }
-  for (const kind of touchedPermissions) {
-    const rules = isObject(settings.permissions) ? settings.permissions[kind] : undefined
-    if (rules !== undefined && !Array.isArray(rules)) failShape(`permissions.${kind}`, 'an array')
-  }
-
   removeRetired(settings, fragments, read)
 
   for (const fragment of fragments) {
