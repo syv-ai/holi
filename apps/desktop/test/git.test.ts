@@ -663,6 +663,25 @@ describe('pull', () => {
       await repo.commitAll('Update files', (await repo.status()).dirtyPaths)
     }
 
+    it('protects an unpushed edit on restart during a rename', async () => {
+      const { ours, theirs, merged } = await moveIntoReadOnlyFolder()
+      await chmod(join(ours, 'shut'), 0o755)
+      await rm(join(ours, 'gone.md'))
+      const snapshot = await tmp('holi-interrupted-')
+      const gitPath = await gitThat(
+        `case " $* " in *" merge --ff-only "*) rm a.md && git add -u -- a.md && cp -R . "${snapshot}/"; exit 1;; esac`,
+      )
+      await openRepo(ours, { gitPath }).pull()
+      const reopened = openRepo(snapshot)
+      expect((await reopened.status()).commitBlockedReason).toContain('a.md')
+      await expect(autosave(reopened)).rejects.toThrow()
+      expect((await reopened.pull()).kind).toBe('merged')
+      await reopened.push()
+      await plainGit(theirs, ['pull'])
+      expect(await readFile(join(theirs, 'shut/a.md'), 'utf8')).toBe(merged)
+      await expect(readFile(join(snapshot, 'gone.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
     it('gives back what it took away, so both edits reach the remote', async () => {
       const { ours, theirs, merged } = await moveIntoReadOnlyFolder()
       const repo = openRepo(ours)

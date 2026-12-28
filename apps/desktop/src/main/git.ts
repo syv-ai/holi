@@ -10,6 +10,7 @@ import {
   open,
   readFile,
   readdir,
+  rename,
   rm,
   rmdir,
   writeFile,
@@ -688,7 +689,7 @@ const isPrivateInAnyCase = (path: string): boolean => isPrivateCommitPath(path.t
 
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
-  const takenAwayFile = join(root, '.git', 'holi-taken-away.json')
+  const takenAwayFile = () => gitFile('holi-taken-away.json')
   let takenAway: Promise<string[]> | null = null
 
   async function identityArgs(): Promise<string[]> {
@@ -1101,6 +1102,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const keepsIgnored = !lost.replaces || (await ignoreFileProblem()) !== null
     const changing = await listPaths(['diff', '--name-only', '--no-renames', '-z', range])
     if (!(await nothingMoved())) return { kind: 'conflict', paths: [] }
+    const takenPaths = changing.filter((path) => !lost.deleted.has(path))
+    await keepTakenAway(takenPaths, next)
     if (alreadyHere.size > 0) {
       const input = [...alreadyHere.values()].join('\0')
       await runGit(root, ['update-index', '-z', '--index-info'], { ...opts, input })
@@ -1110,8 +1113,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       ['--ff-only', ...(keepsIgnored ? ['--no-overwrite-ignore'] : []), next],
       ['-c', 'merge.autoStash=false'],
     )
-    if (moved.ok) return { restored }
-    takenAway = Promise.resolve(changing.filter((path) => !lost.deleted.has(path)))
+    if (moved.ok) {
+      await keepTakenAway([])
+      return { restored }
+    }
     await unstage([...alreadyHere.keys()])
     await putBackTaken()
     if (moved.code === GIT_USAGE_ERROR) throw commandFailed('merge', moved)
@@ -1149,12 +1154,32 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function readTakenAway(): Promise<string[]> {
+    const file = await takenAwayFile()
+    let names: unknown
     try {
-      const names: unknown = JSON.parse(await readFile(takenAwayFile, 'utf8'))
-      if (Array.isArray(names) && names.every((name) => typeof name === 'string')) return names
+      names = JSON.parse(await readFile(file, 'utf8'))
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (code === 'ENOENT' || code === 'ENOTDIR') return []
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    }
+    const paths = (value: unknown): value is string[] =>
+      Array.isArray(value) && value.every((name) => typeof name === 'string')
+    if (paths(names)) return names
+    if (
+      typeof names === 'object' &&
+      names !== null &&
+      'target' in names &&
+      typeof names.target === 'string' &&
+      'paths' in names &&
+      paths(names.paths)
+    ) {
+      const head = await runGit(root, ['rev-parse', 'HEAD'], opts)
+      if (head !== names.target) {
+        const candidates = new Set(names.paths)
+        const missing = (await missingFromHead()).filter((path) => candidates.has(path))
+        if (missing.length) return missing
+      }
+      await keepTakenAway([])
+      return []
     }
     console.error(
       '[git] the list of files to put back is unreadable; every missing file is put back',
@@ -1164,13 +1189,24 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return missing
   }
 
-  async function keepTakenAway(names: string[]): Promise<void> {
+  async function keepTakenAway(names: string[], target?: string): Promise<void> {
+    const file = await takenAwayFile()
+    try {
+      if (!names.length) await rm(file, { force: true })
+      else {
+        const temp = file + '.' + randomUUID()
+        const record = target ? { target, paths: names } : names
+        try {
+          await writeFile(temp, JSON.stringify(record), { flag: 'wx' })
+          await rename(temp, file)
+        } finally {
+          await rm(temp, { force: true })
+        }
+      }
+    } catch (error) {
+      throw new PullRefusedError(`Cannot save pull recovery information: ${String(error)}`)
+    }
     takenAway = Promise.resolve(names)
-    const kept =
-      names.length === 0
-        ? rm(takenAwayFile, { recursive: true, force: true })
-        : writeFile(takenAwayFile, JSON.stringify(names))
-    await kept.catch((error) => console.error('[git] the files to put back were not kept:', error))
   }
 
   async function missingFromHead(): Promise<string[]> {
