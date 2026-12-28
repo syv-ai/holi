@@ -48,8 +48,8 @@ function machine() {
     const registry = createCapabilityRegistry()
     registry.register(['agent'], agentCapabilities(deps))
     const ctx = { remote: REMOTE, root: '/tmp/vault', bundle: null } as CapabilityContext
-    const ask = async (work: string) => {
-      const params = { work, name: 'Merge', prompt: 'go' }
+    const ask = async (work: string, provider?: string) => {
+      const params = { work, name: 'Merge', prompt: 'go', provider }
       return (await registry.run('agent.startOnce', 'ui', ctx, params)).value
     }
     return { start, ask }
@@ -82,6 +82,11 @@ it('starts none while it cannot see if the first is still there', async () => {
   const { start, ask } = holi({ listed: false })
   expect(await ask('merge-1')).toMatchObject({ ok: false })
   expect(start).not.toHaveBeenCalled()
+})
+
+it('uses the provider selected before the merge made the settings unreadable', async () => {
+  const { ask } = machine().holi({ unreadable: true })
+  expect(await ask('merge-1', 'claude')).toMatchObject({ ok: true, sessionId: 'abcd0001' })
 })
 
 it('does not replace a pending resolver absent from a successful listing', async () => {

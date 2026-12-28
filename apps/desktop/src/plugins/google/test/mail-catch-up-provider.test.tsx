@@ -318,7 +318,11 @@ test.each(['claude', 'codex', 'pi'] as const)(
 )
 
 test.each([
-  { provider: 'claude', message: /Claude Code.*trust/i },
+  {
+    provider: 'claude',
+    message:
+      /^Claude Code could not start a session\. Check that you can run claude and are signed in, then try again\.$/,
+  },
   { provider: 'codex', message: /Codex.*not found/i },
   { provider: 'pi', message: /Pi.*not installed/i },
 ] as const)(
