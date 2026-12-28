@@ -22,7 +22,9 @@ tooltip, its words and, where it says something, a Lucide icon at `size-3.5`. On
   the counts; the tooltip adds the last failure's first line. Clicking runs a sync now (commit,
   pull, push: `sync.now`) when the state is up to date, ahead and behind, or offline, opens a panel with
   recovery actions for conflicts and unfinished merges, and opens Output for other
-  problems. When committed conflict markers hold a push, the panel lists the files
+  problems. When Ask has to wait for an agent editing a conflicting file, the panel
+  names both and offers **Open session**. It continues when that turn ends.
+  When committed conflict markers hold a push, the panel lists the files
   and offers **Push anyway** for that commit ([vaults and sync](vaults-sync.md)).
 - **Synced 2m ago**: when the remote last answered a pull or a push, while the bar is wide enough.
 - **Plugins' items** (`statusItems`), then **Terminal** and **Output**, which toggle the panel on

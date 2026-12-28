@@ -20,6 +20,7 @@ import type {
   Disposer,
   LiveVault,
   MainPlugin,
+  SyncHoldOptions,
   Mention,
   Notice,
   PluginCtx,
@@ -146,7 +147,9 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     closed: boolean
     generation: number
     configuration: number
-    holds: { reasons: Map<() => void, string> } | null
+    holds: {
+      reasons: Map<() => void, { reason: string; turns: SyncHoldOptions['mergeTurns'] }>
+    } | null
     stopping: Map<string, boolean>
     invalidated: Set<string>
     leases: Set<Started['lease']>
@@ -451,17 +454,20 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       undos.set(once, retainOnFailure)
       return once
     }
-    const holdSync = (reason: string, retainOnFailure?: boolean): (() => void) => {
+    const holdSync = (reason: string, options?: SyncHoldOptions): (() => void) => {
       const mine = (state.holds ??= { reasons: new Map() })
       const release = keep(() => {
         if (!mine.reasons.delete(release)) return
         if (state.holds !== mine || runsByRemote.get(remote) !== state) return
         const still = [...mine.reasons.values()].at(-1)
         if (still === undefined) vault.resume()
-        else vault.pause(still)
-      }, retainOnFailure)
-      mine.reasons.set(release, reason)
-      vault.pause(reason)
+        else if (mine.reasons.size === 1 && still.turns) vault.pause(still.reason, still.turns)
+        else vault.pause(still.reason)
+      }, options?.retainOnFailure)
+      const turns = options?.mergeTurns
+      mine.reasons.set(release, { reason, turns })
+      if (mine.reasons.size === 1 && turns) vault.pause(reason, turns)
+      else vault.pause(reason)
       return release
     }
     const displayOwners = new Set<() => void>()
@@ -611,7 +617,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       },
       pauseSync: (reason, options) => {
         if (!valid()) throw new Error(`${remote} plugin context is no longer active`)
-        return holdSync(reason, options?.retainOnFailure)
+        return holdSync(reason, options)
       },
       pauseSyncAndDrain: async (reason, options) => {
         if (!valid()) throw new Error(`${remote} plugin context is no longer active`)

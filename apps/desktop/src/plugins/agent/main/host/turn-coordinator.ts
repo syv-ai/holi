@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { PluginCtx } from '../../../../main/plugin-api'
+import { runGit, type MergeTurns, type PluginCtx } from '../../../../main/plugin-api'
 import type { TurnLog, TurnRecord } from './turn-log'
 
 export type TurnVault = Pick<PluginCtx, 'root' | 'pauseSync' | 'commitNow' | 'head'> &
@@ -64,6 +64,9 @@ export interface TurnCoordinatorDeps {
   settleRetryMs?: number
   drainCapMs?: number
   snapshot?: (vaultRoot: string) => Promise<string | null>
+  mergeIdentity?: (
+    merge?: string,
+  ) => Promise<{ resolver: string | undefined; name: (session: string) => string }>
   turnSafetyMs?: number
   waitGraceMs?: number
   syncEveryMs?: number
@@ -95,6 +98,10 @@ interface Turn {
   base: string | null
   finalize: ReturnType<PluginCtx['captureFinalization']>
   basePending: Promise<void>
+  finished: AbortController
+  prior: { from: string; to: string }[]
+  startTree?: string
+  pausedTree?: string
   managed: boolean
   ptyDraining?: true
   teardownIgnores?: true
@@ -195,10 +202,25 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     turn: Turn,
     continues: Turn | undefined,
     besideUnrecorded: boolean,
+    previous: Turn | undefined,
   ): Promise<void> {
     if (continues !== undefined) await continues.basePending
     const head = continues !== undefined && !besideUnrecorded ? continues.base : await vault.head()
     turn.base = continues === undefined ? head : continues.base
+    if (deps.mergeIdentity && !continues) {
+      const tree = await takeSnapshot(vault.root)
+      if (tree) {
+        turn.startTree = tree
+        if (previous && !previous.finished.signal.aborted) previous.pausedTree = tree
+        if (
+          turn.overlapped ||
+          (await runGit(vault.root, ['rev-parse', '--quiet', '--verify', 'MERGE_HEAD']).catch(
+            () => '',
+          ))
+        )
+          turn.base = tree
+      }
+    }
     turn.incoming = continues?.incoming
     turn.overlapped ||= continues?.overlapped ?? false
     if (
@@ -318,7 +340,8 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         if (!hasRecordableTurn()) return empty
       }
       const commit = asked === 'busy' ? null : asked
-      return { commit, end: commit ?? (await vault.head()) }
+      const tree = commit === null && deps.mergeIdentity ? await takeSnapshot(vault.root) : null
+      return { commit, end: commit ?? tree ?? (await vault.head()) }
     })
     return { commit, end, at: new Date().toISOString() }
   }
@@ -327,7 +350,22 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     let settled: Promise<string | null> = Promise.resolve(null)
     const turn = turns.get(sessionId)
     if (turn === undefined) return settled
+    const latest = [...turns.values()].at(-1) === turn
     turns.delete(sessionId)
+    const previous = [...turns.values()].at(-1)
+    if (deps.mergeIdentity && latest && previous && turn.vault) {
+      const tree = takeSnapshot(turn.vault.root)
+      ownership = Promise.all([ownership, tree, turn.basePending, previous.basePending])
+        .then(([, end]) => {
+          if (!end || !previous.startTree || !previous.pausedTree) return
+          if (previous.startTree !== previous.pausedTree)
+            previous.prior.push({ from: previous.startTree, to: previous.pausedTree })
+          previous.startTree = end
+          delete previous.pausedTree
+        })
+        .catch((err) => log(String(err)))
+    }
+    turn.finished.abort()
 
     const vault = turn.vault
     if (record && turns.size > 0 && deps.snapshot !== undefined) {
@@ -396,7 +434,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
       const open = [...turns.values()]
       const ready = (turn: Turn): boolean =>
         mayYield(turn) && turn.seenAt >= startedAt && dueAt(turn) <= now()
-      if (open.length > 0 && open.every(ready)) await syncRound(open)
+      if (!round && open.length > 0 && open.every(ready)) await syncRound(open)
     } finally {
       checking = false
       lastCheck = now()
@@ -404,18 +442,23 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     }
   }
 
-  async function syncRound(open: readonly Turn[]): Promise<void> {
+  async function syncRound(
+    open: readonly Turn[],
+    move?: Parameters<MergeTurns['move']>[0],
+  ): Promise<void> {
     const vault = open[0]!.vault
     const hold = release
-    if (vault?.syncUnderHold === undefined || hold === null) return
+    if (!vault) return
     const sync = vault.syncUnderHold
+    const execute = move ?? (sync && hold ? () => sync(hold, stop.signal) : null)
+    if (!execute) return
     const members = open.map((turn): RoundMember => ({ turn, baseRead: turn.basePending }))
     const basesRead = () => Promise.allSettled(members.map((member) => member.baseRead))
     const stop = new AbortController()
     const limit = setTimeout(() => stop.abort(), turnSafetyMs)
     const done = (async () => {
       await basesRead()
-      const came = await sync(hold, stop.signal)
+      const came = await execute()
       if (came === null) return
       await basesRead()
       await splitTurns(
@@ -443,6 +486,12 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     const parts: Promise<TurnRecord | null>[] = []
     for (const turn of open) {
       if (turn.base === null || turn.base === to) continue
+      if (turn.startTree) {
+        const end = turn.pausedTree ?? from
+        if (turn.startTree !== end) turn.prior.push({ from: turn.startTree, to: end })
+        if (turn.pausedTree) turn.pausedTree = to
+        turn.startTree = to
+      }
       const changed = turn.base !== from
       if (changed) parts.push(writeRecord(vault, { ...turn }, from, at, turn))
       turn.incoming = { base: changed ? from : (turn.incoming?.base ?? from), end: to, at }
@@ -508,6 +557,77 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     return handle
   }
 
+  let ownership = Promise.resolve()
+  const mergeTurns: MergeTurns = {
+    async blocker(paths, merge, abandon) {
+      const identity = await deps.mergeIdentity!(merge)
+      const blocker = (turn: Turn, path: string) => ({
+        path,
+        turn: turn.logicalTurnId,
+        session: turn.sessionId,
+        name: identity.name(turn.sessionId),
+      })
+      const resolver = identity.resolver && turns.get(identity.resolver)
+      if (resolver) return abandon ? blocker(resolver, '') : null
+      if (!round) await ownership
+      const vault = deps.vault()
+      if (!vault || !turns.size) return null
+      const open = [...turns.values()]
+      await Promise.all(
+        open.map(
+          (turn) => round?.members.find((m) => m.turn === turn)?.baseRead ?? turn.basePending,
+        ),
+      )
+      const tree = await takeSnapshot(vault.root)
+      if (!tree) throw new Error('Could not check which files the agents changed.')
+      for (const turn of open) {
+        if (turn.finished.signal.aborted) continue
+        const from = turn.startTree ?? turn.base
+        if (!from) throw new Error('Could not read the start of the active turn.')
+        for (const range of [...turn.prior, { from, to: turn.pausedTree ?? tree }]) {
+          if (range.from === range.to) continue
+          const diff = await runGit(vault.root, [
+            'diff',
+            '--no-renames',
+            '--name-status',
+            '-z',
+            range.from,
+            range.to,
+            '--',
+          ])
+          const changed = new Set(diff.split('\0').filter((_, i) => i % 2 === 1))
+          const path = paths.find((path) => changed.has(path))
+          if (path && !turn.finished.signal.aborted) return blocker(turn, path)
+        }
+      }
+      return null
+    },
+    async wait(id) {
+      const turn = [...turns.values()].find((t) => t.logicalTurnId === id)
+      if (turn)
+        await new Promise<void>((resolve) =>
+          turn.finished.signal.addEventListener('abort', () => resolve(), { once: true }),
+        )
+    },
+    async move(work) {
+      if (round) await round.done
+      if (!turns.size) {
+        await work()
+        return
+      }
+      let failure: unknown
+      await syncRound([...turns.values()], async () => {
+        try {
+          return await work()
+        } catch (error) {
+          failure = error
+          return null
+        }
+      })
+      if (failure) throw failure
+    },
+  }
+
   const api: TurnCoordinator = {
     begin(sessionId) {
       if (closed) return
@@ -527,6 +647,8 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
             ? vault.captureFinalization()
             : async (work) => work(),
         basePending: Promise.resolve(),
+        finished: new AbortController(),
+        prior: [],
         managed: false,
         overlapped: !wasEmpty,
         pausedSince: now(),
@@ -552,7 +674,10 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
         const others = [...unrecorded].filter((t) => t.sessionId !== sessionId)
         for (const other of others) other.peer ??= turn
         for (const earlier of unrecorded) if (!earlier.recording) unrecorded.delete(earlier)
-        const baseRead = turn.finalize(() => readBase(vault, turn, continues, others.length > 0))
+        const previous = [...turns.values()].at(-1)
+        const baseRead = turn.finalize(() =>
+          readBase(vault, turn, continues, others.length > 0, previous),
+        )
         const inherited =
           continues &&
           round?.members.find((member) => (member.successor ?? member.turn) === continues)
@@ -565,11 +690,12 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
           [turn],
         )
       }
+      turns.set(sessionId, turn)
       if (wasEmpty && vault !== null)
         release = vault.pauseSync('the assistant is working', {
+          ...(deps.mergeIdentity ? { mergeTurns } : {}),
           retainOnFailure: process.platform !== 'win32',
         })
-      turns.set(sessionId, turn)
       turn.managed = vault?.claimManagedTurn?.(sessionId, managedTurn(turn)) ?? false
       planCheck()
       deps.onChange?.()
@@ -644,6 +770,7 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
 
     async drain() {
       closed = true
+      for (const turn of turns.values()) turn.finished.abort()
       for (const turn of unrecorded) turn.recording?.abort()
       if (check !== null) clearTimeout(check)
       let timer: ReturnType<typeof setTimeout> | undefined

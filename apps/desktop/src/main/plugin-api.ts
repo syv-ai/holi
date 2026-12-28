@@ -96,7 +96,18 @@ export interface PluginScheme {
   handle(request: Request, ctx: SchemeContext): Response | Promise<Response>
 }
 
+export interface MergeTurns {
+  blocker(
+    paths: readonly string[],
+    merge?: string,
+    abandoning?: boolean,
+  ): Promise<{ path: string; session: string; name: string; turn: string } | null>
+  wait(turn: string): Promise<void>
+  move(work: () => Promise<{ from: string; to: string } | null>): Promise<void>
+}
+
 export interface SyncHoldOptions {
+  mergeTurns?: MergeTurns
   retainOnFailure?: boolean
 }
 

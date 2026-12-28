@@ -8,6 +8,7 @@ import {
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
+import type { MergeTurns } from '../plugin-api'
 import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
 import { PullRefusedError, isIndexLockError, isPrivateCommitPath, openRepo } from '../git'
 import { errorLine, errorText, type ActivityWrite } from '../activity/log'
@@ -94,7 +95,8 @@ export interface ActiveVault {
   pushAnyway(oid: string): Promise<void>
   onFocus(): void
   caughtUp(): Promise<boolean>
-  pause(reason: string): void
+  pause(reason: string, turns?: MergeTurns): void
+  waitForTurn(turn: string): Promise<void>
   drainSync(): Promise<void>
   resume(): void
   syncUnderHold(
@@ -113,6 +115,7 @@ export interface ActiveVault {
 }
 
 type ReconcileResult =
+  | ({ kind: 'waiting' } & NonNullable<Awaited<ReturnType<MergeTurns['blocker']>>>)
   | { kind: 'open'; merge: string; paths: string[] }
   | { kind: 'settled' }
   | { kind: 'refused'; reason: string }
@@ -287,6 +290,8 @@ export async function openActiveVault(args: {
   let commitTimer: NodeJS.Timeout | null = null
   let pushTimer: NodeJS.Timeout | null = null
   let manualPause: string | null = null
+  let mergeTurns: MergeTurns | undefined
+  const mayReconcile = () => manualPause === null || mergeTurns !== undefined
   const notPaused = (): boolean => manualPause === null
   let syncing: 'pulling' | null = null
   let pullRun: Promise<PullResult | null> | null = null
@@ -462,6 +467,7 @@ export async function openActiveVault(args: {
       const moving = abandoning || reconcileRun !== null
       return { kind: 'reconciling', paths, ...(inPlace || moving ? {} : { halfway: true }) }
     }
+    if (mergeTurns && conflictPaths) return { kind: 'conflict', paths: conflictPaths }
     if (manualPause !== null) return { kind: 'paused', reason: manualPause, manual: true }
     const blocked = status === null ? null : blockedReason(status)
     if (blocked !== null) return { kind: 'paused', reason: blocked }
@@ -601,11 +607,59 @@ export async function openActiveVault(args: {
     return abandonRun
   }
 
+  let joinMove: ((turns: MergeTurns) => void) | undefined
+
+  async function trackMove<T>(
+    work: () => Promise<T>,
+    range: (result: T) => { from: string; to: string } | null,
+  ): Promise<T> {
+    if (mergeTurns) {
+      let result!: T
+      await mergeTurns.move(async () => {
+        result = await work()
+        return range(result)
+      })
+      return result
+    }
+    let finish!: (range: { from: string; to: string } | null) => void
+    const moved = new Promise<{ from: string; to: string } | null>((resolve) => {
+      finish = resolve
+    })
+    let joined: Promise<void> | undefined
+    joinMove = (turns) => {
+      joined ??= turns.move(() => moved)
+    }
+    try {
+      const result = await work()
+      finish(range(result))
+      return result
+    } finally {
+      joinMove = undefined
+      finish(null)
+      await joined
+    }
+  }
+
   async function performAbandon(agreed: readonly string[]): Promise<AbandonResult> {
     maintenanceInFlight++
     abandoning = true
     try {
-      const result = await args.repo.abortMerge(agreed)
+      const merge = reconciling
+      if (merge && mergeTurns) {
+        const busy = await mergeTurns.blocker(merge.paths, merge.id, true)
+        if (busy)
+          return {
+            kind: 'refused',
+            reason: busy.path
+              ? '“' + busy.name + '” is working on ' + busy.path + '. Stop that turn first.'
+              : '“' + busy.name + '” is resolving this merge. Stop that turn first.',
+          }
+      }
+      if (!mayReconcile() || closed) return { kind: 'refused', reason: BUSY }
+      const result = await trackMove(
+        () => args.repo.abortMerge(agreed),
+        (out) => (out.kind === 'aborted' && merge ? { from: merge.tree, to: merge.from } : null),
+      )
       if (result.kind === 'loses') return result
       if (result.kind === 'busy') return { kind: 'refused', reason: result.locked ?? BUSY }
       if (result.kind === 'no-merge') return { kind: 'settled' }
@@ -652,12 +706,33 @@ export async function openActiveVault(args: {
     if (reconciling !== null) return openMerge() ?? { kind: 'refused', reason: UNFINISHED }
     pullRefused = null
     let failure: string | null = null
-    const result = await maybePull(notPaused, undefined, () =>
-      args.repo.remerge({ signal: closing.signal }).catch((error: unknown) => {
-        failure = errorLine(error)
-        throw error
-      }),
+    let waiting: ReconcileResult | undefined
+    const mayOpen = async (paths: string[]) => {
+      const busy = await mergeTurns?.blocker(paths)
+      if (busy) {
+        conflictPaths = paths
+        waiting = { kind: 'waiting', ...busy }
+      }
+      return !busy && mayReconcile() && !closed
+    }
+    if (conflictPaths && !(await mayOpen(conflictPaths)))
+      return waiting ?? { kind: 'refused', reason: BUSY }
+    const result = await trackMove(
+      () =>
+        maybePull(mayReconcile, undefined, () =>
+          args.repo.remerge({ signal: closing.signal, mayOpen }).catch((error: unknown) => {
+            failure = errorLine(error)
+            throw error
+          }),
+        ),
+      (pulled) =>
+        pulled?.kind === 'merged'
+          ? pulled
+          : reconciling?.inPlace
+            ? { from: reconciling.from, to: reconciling.tree }
+            : null,
     )
+    if (waiting) return waiting
     if (result === null) {
       const paused = state.kind === 'paused' ? state.reason : BUSY
       return { kind: 'refused', reason: failure ?? pullRefused ?? paused }
@@ -1025,6 +1100,7 @@ export async function openActiveVault(args: {
     void pushNow()
 
     async function retry(source?: 'resume') {
+      if (manualPause !== null && conflictPaths !== null) return
       if (!reconciling) conflictPaths = null
       while (commitRun !== null) await commitRun
       if (source === 'resume' && commitTimer !== null) {
@@ -1240,10 +1316,15 @@ export async function openActiveVault(args: {
         if (!isCaughtUp && !closed) void maybePull().then(() => pushNow())
         return caughtUp
       },
-      pause(reason) {
+      async waitForTurn(turn) {
+        await mergeTurns?.wait(turn)
+      },
+      pause(reason, turns) {
         resumeRun = null
         manualPause = reason
-        if (reconciling === null) setState({ kind: 'paused', reason, manual: true })
+        mergeTurns = turns
+        if (turns) joinMove?.(turns)
+        if (reconciling === null) setState(computeState(null))
       },
       async drainSync() {
         while (
@@ -1265,6 +1346,7 @@ export async function openActiveVault(args: {
       },
       resume() {
         manualPause = null
+        mergeTurns = undefined
         void retry('resume').catch((err) => console.error('[vault] retry failed:', err))
       },
       retry,
@@ -1273,8 +1355,12 @@ export async function openActiveVault(args: {
         await refreshState()
         if (closed || abandonRun !== null) return { kind: 'refused', reason: BUSY }
         const open = openMerge()
-        if (open !== null) return open
-        if (manualPause !== null) return { kind: 'refused', reason: pausedReason(manualPause) }
+        if (open !== null) {
+          const busy = await mergeTurns?.blocker(open.paths, open.merge)
+          return busy ? { kind: 'waiting', ...busy } : open
+        }
+        if (manualPause !== null && !mergeTurns)
+          return { kind: 'refused', reason: pausedReason(manualPause) }
         maintenanceInFlight++
         try {
           reconcileRun ??= runReconcile().finally(() => (reconcileRun = null))
@@ -1289,7 +1375,8 @@ export async function openActiveVault(args: {
       async abandon(agreed) {
         if (closed) return { kind: 'refused', reason: 'This vault is no longer open.' }
         if (abandoning) return { kind: 'refused', reason: BUSY }
-        if (manualPause !== null) return { kind: 'refused', reason: pausedReason(manualPause) }
+        if (manualPause !== null && !mergeTurns)
+          return { kind: 'refused', reason: pausedReason(manualPause) }
         if (reconciling === null) return { kind: 'settled' }
         return leaveMerge(agreed)
       },

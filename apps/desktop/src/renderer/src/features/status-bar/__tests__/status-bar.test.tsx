@@ -38,6 +38,7 @@ import { StatusBar, syncedAgo, syncItemView } from '../status-bar'
 const calls: { name: string; input: unknown }[] = []
 let syncInfo: unknown = null
 let answers: Record<string, unknown> = {}
+const openedSessions: { session: string; live: boolean }[] = []
 
 vi.mock('@/lib/trpc', () => {
   const answer = (name: string): unknown => {
@@ -70,6 +71,26 @@ vi.mock('@/lib/trpc', () => {
     trpc: new Proxy({}, { get: (_t, key) => (typeof key === 'string' ? router(key) : undefined) }),
   }
 })
+
+vi.mock('@/state/agent-service', () => ({
+  useAgentService: () =>
+    !answers.agent
+      ? null
+      : {
+          startOnce: async (input: unknown) => {
+            calls.push({ name: 'agent.startOnce', input })
+            return { ok: true }
+          },
+          show: async (args: { session: string; live: boolean }) => {
+            openedSessions.push(args)
+            return { ok: true }
+          },
+        },
+}))
+vi.mock('@/state/document-runs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/state/document-runs')>()),
+  agentCapability: async () => ({ provider: 'claude' }),
+}))
 
 vi.mock('../../bottom-panel/panel-terminal', () => ({
   PanelTerminal: ({ id }: { id: string }) => <div data-testid={`term-${id}`} />,
@@ -112,6 +133,7 @@ beforeEach(() => {
   calls.length = 0
   syncInfo = null
   answers = {}
+  openedSessions.length = 0
   document.documentElement.dataset.platform = 'mac'
 })
 afterEach(() => {
@@ -301,6 +323,67 @@ describe('status bar', () => {
     await waitFor(() =>
       expect(calls).toContainEqual({ name: 'sync.pushAnyway', input: { remote: 'o/r', oid } }),
     )
+  })
+
+  test('a reconcile waiting on a turn names the file and lets the user open its session', async () => {
+    answers['sync.info'] = {
+      remote: 'o/r',
+      ahead: 0,
+      behind: 0,
+      lastSyncAt: null,
+      lastError: null,
+    }
+    answers['sync.reconcile'] = {
+      kind: 'waiting',
+      path: 'a.md',
+      session: 'session-1',
+      name: 'Research notes',
+      turn: 'turn-1',
+    }
+    answers.agent = true
+    let end!: () => void
+    answers['sync.waitForTurn'] = new Promise<void>((resolve) => {
+      end = resolve
+    })
+    const store = createStore()
+    store.set(activeRemoteAtom, 'o/r')
+    store.set(syncStateAtom, { kind: 'conflict', paths: ['a.md'] })
+    shell(store)
+    fireEvent.click(await screen.findByRole('button', { name: /^Sync:/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /reconcile/i }))
+    await waitFor(() => expect(calls.some((call) => call.name === 'sync.reconcile')).toBe(true))
+
+    expect(await screen.findByText('a.md')).toBeInTheDocument()
+    expect(await screen.findByText(/Research notes/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Open session' }))
+    expect(openedSessions).toEqual([{ session: 'session-1', live: true }])
+    expect(calls.some((call) => call.name === 'agent.startOnce')).toBe(false)
+    answers['sync.reconcile'] = { kind: 'open', merge: 'new-merge', paths: ['a.md'] }
+    end()
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        name: 'agent.startOnce',
+        input: expect.objectContaining({ work: 'new-merge' }),
+      }),
+    )
+  })
+
+  test('a switch while opening leaves no unattended new merge', async () => {
+    answers.agent = true
+    let opened!: () => void
+    answers['sync.reconcile'] = new Promise((resolve) => {
+      opened = () => resolve({ kind: 'open', merge: 'm', paths: ['a.md'] })
+    })
+    const store = onState({ kind: 'conflict', paths: ['a.md'] })
+    fireEvent.click(await screen.findByRole('button', { name: /^Sync:/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /reconcile/i }))
+    await waitFor(() => expect(calls.some((c) => c.name === 'sync.reconcile')).toBe(true))
+    act(() => store.set(activeRemoteAtom, 'other/vault'))
+    opened()
+    await waitFor(() =>
+      expect(calls).toContainEqual({ name: 'sync.abandon', input: { remote: 'o/r', agreed: [] } }),
+    )
+    expect(calls.some((c) => c.name === 'agent.startOnce')).toBe(false)
   })
 
   test('a conflict offers its ways on, and no agent to ask is said', async () => {
