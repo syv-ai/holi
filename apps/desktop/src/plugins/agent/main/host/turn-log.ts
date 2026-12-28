@@ -15,12 +15,15 @@ export interface TurnRecord {
 
 export interface TurnLog {
   list(): Promise<TurnRecord[]>
-  append(record: TurnRecord): Promise<void>
+  append(record: TurnRecord, protectedTurns?: ReadonlySet<string>): Promise<void>
 }
 
 const CAP = 50
 
-function retainRecentTurns(records: TurnRecord[]): TurnRecord[] {
+function retainRecentTurns(
+  records: TurnRecord[],
+  protectedTurns?: ReadonlySet<string>,
+): TurnRecord[] {
   const retained = new Set<string | number>()
   return records.filter(({ sessionId, logicalTurnId }, index) => {
     const key =
@@ -28,7 +31,8 @@ function retainRecentTurns(records: TurnRecord[]): TurnRecord[] {
         ? index
         : JSON.stringify([sessionId, logicalTurnId])
     if (retained.has(key)) return true
-    if (retained.size >= CAP) return false
+    if (retained.size >= CAP)
+      return logicalTurnId !== undefined && protectedTurns?.has(logicalTurnId) === true
     retained.add(key)
     return true
   })
@@ -44,18 +48,18 @@ function isRecord(value: unknown): value is TurnRecord {
 
 export function openTurnLog(vaultRoot: string): TurnLog {
   const store = stateFileStore<TurnRecord[]>(vaultRoot, TURNS_FILE, (raw) => {
-    return Array.isArray(raw) ? retainRecentTurns(raw.filter(isRecord)) : []
+    return Array.isArray(raw) ? raw.filter(isRecord) : []
   })
 
   const list = async (): Promise<TurnRecord[]> => {
     try {
-      return await store.read()
+      return retainRecentTurns(await store.read())
     } catch {
       return []
     }
   }
 
-  const append = async (record: TurnRecord): Promise<void> => {
+  const append: TurnLog['append'] = async (record, protectedTurns) => {
     await store.update((previous) => {
       const noChange = (r: TurnRecord): boolean =>
         r.base === r.end &&
@@ -63,7 +67,7 @@ export function openTurnLog(vaultRoot: string): TurnLog {
         r.sessionId !== undefined &&
         r.sessionId === record.sessionId
       const retained = noChange(record) ? previous.filter((r) => !noChange(r)) : previous
-      return retainRecentTurns([record, ...retained])
+      return retainRecentTurns([record, ...retained], protectedTurns)
     })
   }
 

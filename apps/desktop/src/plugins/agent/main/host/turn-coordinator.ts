@@ -241,7 +241,8 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     const next = writing.then(() => {
       if (!splitFrom?.continued) turn.history?.signal?.throwIfAborted()
       turn.writing = true
-      return turnLog.append(record)
+      const unfinished = [...turns.values(), ...settling, ...Array.from(pending.values()).flat()]
+      return turnLog.append(record, new Set(unfinished.map((owner) => owner.logicalTurnId)))
     })
     writing = next.catch(() => {})
     await next

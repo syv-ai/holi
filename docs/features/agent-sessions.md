@@ -745,7 +745,8 @@ Code continues to use its listing state for waiting sessions.
 **Turn review.** A turn is a commit range, `base` at start to the settle commit, or, for a turn
 that ended while another session's was still running, to a tree object of the working tree as it
 ended. `.holi/state/turns.local.json` keeps the 50 newest turns, newest first. Parts
-of the same turn in a session count together and expire together. Older records
+of the same turn in a session count together and expire together. Unfinished turns
+keep their earlier parts until they finish, even if 50 other turns pass. Older records
 without a turn ID count separately. Records are keyed by job id; files and
 diffs come from git when shown. A turn that changed nothing is recorded too, since the prompt hook
 counts "changed since your last turn" from it when its `Stop` hook has saved no tree for the
