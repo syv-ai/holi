@@ -296,6 +296,7 @@ export async function openActiveVault(args: {
   let pullRefused: string | null = null
   let reconciling: NonNullable<RepoStatus['ownMerge']> | null = null
   let abandoning = false
+  let abandonRun: Promise<AbandonResult> | null = null
   let reconcileRun: Promise<ReconcileResult> | null = null
   let maintenanceInFlight = 0
   let lastSyncAt: string | null = null
@@ -585,7 +586,15 @@ export async function openActiveVault(args: {
     return args.repo.status().catch(() => null)
   }
 
-  async function leaveMerge(agreed: readonly string[]): Promise<AbandonResult> {
+  function leaveMerge(agreed: readonly string[]): Promise<AbandonResult> {
+    if (closed || abandonRun !== null) return Promise.resolve({ kind: 'refused', reason: BUSY })
+    abandonRun = performAbandon(agreed).finally(() => {
+      abandonRun = null
+    })
+    return abandonRun
+  }
+
+  async function performAbandon(agreed: readonly string[]): Promise<AbandonResult> {
     maintenanceInFlight++
     abandoning = true
     try {
@@ -637,7 +646,7 @@ export async function openActiveVault(args: {
     pullRefused = null
     let failure: string | null = null
     const result = await maybePull(notPaused, undefined, () =>
-      args.repo.remerge().catch((error: unknown) => {
+      args.repo.remerge({ signal: closing.signal }).catch((error: unknown) => {
         failure = errorLine(error)
         throw error
       }),
@@ -1221,6 +1230,7 @@ export async function openActiveVault(args: {
       async reconcile() {
         if (closed) return { kind: 'refused', reason: 'This vault is no longer open.' }
         await refreshState()
+        if (closed || abandonRun !== null) return { kind: 'refused', reason: BUSY }
         const open = openMerge()
         if (open !== null) return open
         if (manualPause !== null) return { kind: 'refused', reason: pausedReason(manualPause) }
@@ -1258,7 +1268,7 @@ export async function openActiveVault(args: {
         failingTimer = null
         const cleanupErrors: unknown[] = []
         try {
-          await pullRun
+          await Promise.all([pullRun, reconcileRun, abandonRun])
         } catch (error) {
           cleanupErrors.push(error)
         }

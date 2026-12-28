@@ -13,7 +13,7 @@ function machine() {
   const running: { id: string; state: string; name?: string }[] = []
   let made = 0
 
-  function holi({ listed = true } = {}) {
+  function holi({ listed = true, pending = false, unreadable = false } = {}) {
     const start = vi.fn(async () => {
       const id = `abcd000${++made}`
       running.push({ id, state: 'working' })
@@ -24,9 +24,9 @@ function machine() {
       presentationLease: () => () => true,
       sessions: {
         ensure: async () => {},
-        refresh: async () => {},
-        sessions: () => (listed ? running : []),
-        listed: () => listed,
+        refresh: async () => listed,
+        sessions: () => (listed && !pending ? running : []),
+        runStatus: async () => ({ kind: pending || !listed ? 'unknown' : 'gone' }),
         start,
       } as never,
       own: none,
@@ -40,7 +40,10 @@ function machine() {
       terminals: none,
       liveRemote: () => REMOTE,
       commitNow: async () => null,
-      defaultProvider: async () => 'claude' as const,
+      defaultProvider: async () => {
+        if (unreadable) throw new Error('conflicting settings')
+        return 'claude' as const
+      },
     }
     const registry = createCapabilityRegistry()
     registry.register(['agent'], agentCapabilities(deps))
@@ -66,6 +69,7 @@ it('answers with the first session while it is there, also after a restart', asy
   running[0]!.state = 'idle'
   expect(await ask('merge-1')).toEqual(FOUND)
   expect(await holi().ask('merge-1')).toEqual(FOUND)
+  expect(await holi({ unreadable: true }).ask('merge-1')).toEqual(FOUND)
 
   running.length = 0
   expect(await ask('merge-1')).toMatchObject({ ok: true, sessionId: 'abcd0002' })
@@ -78,6 +82,14 @@ it('starts none while it cannot see if the first is still there', async () => {
   const { start, ask } = holi({ listed: false })
   expect(await ask('merge-1')).toMatchObject({ ok: false })
   expect(start).not.toHaveBeenCalled()
+})
+
+it('does not replace a pending resolver absent from a successful listing', async () => {
+  const { holi } = machine()
+  const { ask, start } = holi({ pending: true })
+  await ask('merge-1')
+  expect(await ask('merge-1')).toMatchObject({ ok: false })
+  expect(start).toHaveBeenCalledOnce()
 })
 
 it('starts none beside another agent that is working', async () => {

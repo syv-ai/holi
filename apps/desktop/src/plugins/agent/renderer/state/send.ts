@@ -1,4 +1,5 @@
 import { atom, type Getter, type Setter } from 'jotai'
+import type { AgentProviderId } from '@holi/shared'
 import { agentCap } from '../agent-cap'
 import { focusSessionTerminal } from '../lib/session-terminals'
 import {
@@ -178,10 +179,12 @@ export const startSessionAtom = atom(
 
 export const startOnceAtom = atom(
   null,
-  (get, set, opts: { work: string; name: string; prompt: string }): Promise<AgentResult> =>
-    startHere(get, set, (origin) =>
-      agentCap.startOnce(origin, { ...opts, ...pickedProvider(get), ...geometry(get) }),
-    ),
+  (
+    get,
+    set,
+    opts: { provider?: AgentProviderId; work: string; name: string; prompt: string },
+  ): Promise<AgentResult> =>
+    startHere(get, set, (origin) => agentCap.startOnce(origin, { ...opts, ...geometry(get) })),
 )
 
 export const sendToAgentAtom = atom(

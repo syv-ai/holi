@@ -73,7 +73,6 @@ export interface AgentCapabilitiesDeps {
     | 'ensure'
     | 'refresh'
     | 'sessions'
-    | 'listed'
     | 'past'
     | 'open'
     | 'start'
@@ -275,8 +274,9 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
     sessions: async () => {
       await deps.sessions.ensure()
       await deps.sessions.refresh()
-      return { rows: everySession(), listed: deps.sessions.listed() }
+      return everySession()
     },
+    gone: async (id) => (await deps.sessions.runStatus(id)).kind === 'gone',
   })
 
   const stop = async (id: string, retiredOkay = false): Promise<ActionResult> => {
@@ -521,12 +521,12 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (!live(ctx)) return notOpen
         const lease = deps.presentationLease()
         if (!lease()) return notOpen
-        const provider = named ?? (await deps.defaultProvider())
-        return oneSession.start(work, () =>
-          isBackground(provider)
+        return oneSession.start(work, async () => {
+          const provider = named ?? (await deps.defaultProvider())
+          return isBackground(provider)
             ? deps.sessions.start(args, lease)
-            : deps.own.start(provider, args, lease),
-        )
+            : deps.own.start(provider, args, lease)
+        })
       },
     }),
 

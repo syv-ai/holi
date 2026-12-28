@@ -23,7 +23,8 @@ export type OneSessionResult = StartResult | { ok: true; sessionId: string; term
 export interface OneSessionDeps {
   read(): Promise<StartedFor | null>
   write(started: StartedFor): Promise<void>
-  sessions(): Promise<{ rows: readonly SessionSummary[]; listed: boolean }>
+  sessions(): Promise<readonly SessionSummary[]>
+  gone(id: string): Promise<boolean>
 }
 
 export function createOneSession(deps: OneSessionDeps) {
@@ -35,12 +36,12 @@ export function createOneSession(deps: OneSessionDeps) {
     start: () => Promise<StartResult>,
   ): Promise<OneSessionResult> {
     remembered ??= await deps.read()
-    const { rows, listed } = await deps.sessions()
+    const rows = await deps.sessions()
     if (remembered?.work === work) {
       const { session } = remembered
       if (rows.some((row) => row.id === session))
         return { ok: true, sessionId: session, terminalId: null }
-      if (!listed && !PTY_SESSION_ID.test(session))
+      if (!PTY_SESSION_ID.test(session) && !(await deps.gone(session)))
         return {
           ok: false,
           message:

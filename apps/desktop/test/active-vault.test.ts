@@ -1839,7 +1839,7 @@ describe('ActiveVault — sync', () => {
     60_000,
   )
 
-  it('drains admitted abandon work and refuses another abandon during a migration hold', async () => {
+  it.each(['migration', 'close'])('drains admitted abandon work before %s', async (action) => {
     const { active, dir, teammate } = await withTeammate({
       pullIntervalMs: 60_000,
       healIntervalMs: 60_000,
@@ -1864,9 +1864,11 @@ describe('ActiveVault — sync', () => {
     }
     const abandoning = active.abandon([])
     await admitted
-    active.pause('PDF migration')
+    if (action === 'migration') active.pause('PDF migration')
     let drained = false
-    const draining = active.drainSync().then(() => (drained = true))
+    const draining = (action === 'migration' ? active.drainSync() : active.close()).then(
+      () => (drained = true),
+    )
     await sleep(20)
     expect(drained).toBe(false)
     await active.abandon([])
@@ -1979,6 +1981,28 @@ describe('ActiveVault — sync', () => {
     await reconciling
     await drain
     expect(drained).toBe(true)
+  })
+
+  it('cancels remote verification when the vault closes during reconciliation', async () => {
+    const { active } = await withTeammate({ pullIntervalMs: 60000 })
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let seen: AbortSignal | undefined
+    active.repo.remerge = async (options) => {
+      entered()
+      const signal = options?.signal
+      seen = signal
+      if (!signal) throw new Error('missing cancellation')
+      await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
+      throw signal.reason
+    }
+    const result = active.reconcile()
+    await started
+    await active.close()
+    expect(seen?.aborted).toBe(true)
+    expect(await result).toMatchObject({ kind: 'refused' })
   })
 
   it('reconcile() clears the banner when the merge now applies cleanly', async () => {

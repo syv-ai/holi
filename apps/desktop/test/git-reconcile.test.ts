@@ -525,13 +525,26 @@ describe('abandoning a merge', () => {
     const { ours, repo } = await opened()
     await write(ours, 'mine.md', 'mine\n')
     await plainGit(ours, ['add', '-A', 'mine.md'])
+    await write(ours, 'mine.md', 'a newer edit\n')
     await write(ours, 'plan.md', 'theirs and mine\n')
 
     expect(await repo.abortMerge([])).toEqual({ kind: 'aborted' })
 
-    expect(await read(ours, 'mine.md')).toBe('mine\n')
+    expect(await read(ours, 'mine.md')).toBe('a newer edit\n')
+    expect((await plainGit(ours, ['show', ':mine.md'])).trim()).toBe('mine')
     expect(await read(ours, 'plan.md')).toBe('theirs and mine\n')
     expect((await repo.status()).merging).toBe(false)
+  })
+
+  it('refuses to discard a resolution that exists only in the index', async () => {
+    const { ours, repo } = await opened()
+    await write(ours, 'README.md', 'first resolution\n')
+    await plainGit(ours, ['add', 'README.md'])
+    await write(ours, 'README.md', 'new version\n')
+    await expect(repo.abortMerge(['README.md'])).rejects.toThrow(/staged version of README.md/)
+    expect((await plainGit(ours, ['show', ':README.md'])).trim()).toBe('first resolution')
+    expect(await read(ours, 'README.md')).toBe('new version\n')
+    expect((await repo.status()).merging).toBe(true)
   })
 
   it('throws away work on a conflicting file only when that was agreed', async () => {

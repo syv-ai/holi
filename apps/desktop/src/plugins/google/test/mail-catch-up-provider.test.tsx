@@ -231,7 +231,6 @@ async function setup(
       ensure: claudeAccess,
       refresh: claudeAccess,
       sessions: claudeAccess,
-      listed: claudeAccess,
       past: claudeAccess,
       start: claudeAccess,
       open: claudeAccess,

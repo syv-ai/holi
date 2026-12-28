@@ -1,7 +1,7 @@
 import { useAtomValue, useStore } from 'jotai'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from '@/lib/toast'
-import type { SyncState } from '@holi/shared'
+import type { AgentProviderId, SyncState } from '@holi/shared'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -177,6 +177,10 @@ export function SyncConflict({
     run('ask', async () => {
       if (agent === null) return
       const alreadyOpen = now?.kind === 'reconciling'
+      const provider = alreadyOpen
+        ? null
+        : (await agentCapability<{ provider: AgentProviderId }>(remote, 'agent.default', {}))
+            .provider
       const result = await withSavedBuffers(() => trpc.sync.reconcile.mutate({ remote }))
       if (result === undefined) return
       if (result.kind === 'refused')
@@ -190,6 +194,7 @@ export function SyncConflict({
         store.get(activeRemoteAtom) === remote
           ? await agent
               .startOnce({
+                ...(provider === null ? {} : { provider }),
                 work: result.merge,
                 name: 'Reconcile a sync conflict',
                 prompt: reconcilePrompt(result.paths),

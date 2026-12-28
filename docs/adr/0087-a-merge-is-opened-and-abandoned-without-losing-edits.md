@@ -96,6 +96,11 @@ is git's own leftover (`isUnwritten`). It is never counted as an edit. Such a me
 commits nothing, the message names the file or what is in its place, and the next try puts the file back
 once git can write it, and Holi names it. The same goes for an opening that fails.
 
+Only paths the merge touched are reset in the index. If a staged version on one of
+those paths differs from the working file, the merge and HEAD, abandoning waits
+until the person saves that version. Resetting the whole index would also lose
+staged-only edits on unrelated paths.
+
 Files the merge did not change are never touched, staged or not. Git compares again before it moves
 the files, so an edit written after the comparison stops it, also one that made a file shorter or empty.
 Nothing has moved then. The kept merge gets the names of all its files except those an earlier try

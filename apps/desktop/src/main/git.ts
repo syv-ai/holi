@@ -282,7 +282,7 @@ export interface GitRepo {
   changedFiles(sha: string): Promise<string[]>
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
   pull(options?: { signal?: AbortSignal }): Promise<PullResult>
-  remerge(): Promise<PullResult>
+  remerge(options?: { signal?: AbortSignal }): Promise<PullResult>
   push(): Promise<PushResult>
   forgetDroppedMerge(): Promise<void>
   lostByAbort(): Promise<string[]>
@@ -705,8 +705,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     )
   }
 
-  async function remerge(): Promise<PullResult> {
-    return mergeRemote(mergeThenMove(openInTree))
+  async function remerge({ signal }: { signal?: AbortSignal } = {}): Promise<PullResult> {
+    return mergeRemote(mergeThenMove(openInTree), signal)
   }
 
   async function operationBlocked(): Promise<boolean> {
@@ -1602,6 +1602,27 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     broken: string[],
     git: ScratchGit,
   ): Promise<void> {
+    const brought = new Set(await touchedBy(merge))
+    const staged = async (against: string) =>
+      new Set(
+        await listPaths([
+          'diff',
+          '--cached',
+          '--no-renames',
+          '--diff-filter=AMT',
+          '--name-only',
+          '-z',
+          against,
+        ]),
+      )
+    const outsideHead = await staged(head)
+    const outsideMerge = await staged(merge.tree)
+    const dirty = await listPaths(['diff', '--name-only', '--no-renames', '-z'])
+    const unique = dirty.find(
+      (path) => brought.has(path) && outsideHead.has(path) && outsideMerge.has(path),
+    )
+    if (unique !== undefined)
+      throw new Error(`Save the staged version of ${unique} before abandoning the merge.`)
     await recordOwnMerge(merge, leave)
     await runGit(root, ['merge', '--quit'], opts)
     if (leave.length > 0) {
@@ -1620,10 +1641,21 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       }
       throw await leftHalfway({ ...merge, inPlace: false, movingBeside }, head, error)
     }
-    await runGit(root, ['read-tree', '--reset', head], opts)
+    if (brought.size > 0)
+      await runGit(
+        root,
+        [
+          '--literal-pathspecs',
+          'reset',
+          '-q',
+          head,
+          '--pathspec-from-file=-',
+          '--pathspec-file-nul',
+        ],
+        { ...opts, input: [...brought].join('\0') },
+      )
     await tryGit(root, ['update-index', '-q', '--refresh'], opts)
     const untouched = new Set(leave)
-    const brought = new Set(await touchedBy(merge))
     const missing = async () =>
       (await missingFromHead()).filter((path) => brought.has(path) && !untouched.has(path))
     const gone = await missing()
