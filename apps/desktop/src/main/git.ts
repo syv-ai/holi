@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import {
   MEMORY_INDEX,
+  OS_JUNK_FILES,
   appBundleOf,
   isAppDataPath,
   isLocalOnlyPath,
@@ -643,7 +644,7 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
           if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
             return reject(new GitResourceError('output'))
         }
-        const code = err ? ((err as { code?: number }).code ?? 1) : 0
+        const code = err ? (typeof err.code === 'number' ? err.code : -1) : 0
         resolve({ ok: !err, code, stdout: String(stdout), stderr: String(stderr) })
       },
     )
@@ -1077,7 +1078,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const { tree, conflicts } = merge
       if (conflicts.length > 0) {
         if (!(await nothingMoved())) return { kind: 'conflict', paths: [] }
-        const { localOnly, deletedHere, deleted } = await lostToMerge(arriving)
+        const finalPaths = [...new Set([...(await arrivingIn(`${before}..${tree}`)), ...conflicts])]
+        const { localOnly, deletedHere, deleted } = await lostToMerge(finalPaths)
         const overwrites = (await dirtyIncoming(bothSides)).filter(
           (path) => !(deleted.has(path) && isPrivateInAnyCase(path)),
         )
@@ -1760,8 +1762,29 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const restored = arriving.filter((path) => deleted.has(path) && isPrivateInAnyCase(path))
     const deletedHere = arriving.filter((path) => deleted.has(path) && !isPrivateInAnyCase(path))
     const inTheWay = await untrackedInTheWay(arriving)
-    const localOnly = inTheWay.filter(isPrivateInAnyCase)
+    const ignored = await ignoredInTheWay(inTheWay)
+    const localOnly = inTheWay.filter(
+      (path) => isPrivateInAnyCase(path) || (ignored.has(path) && !isOsJunk(path)),
+    )
     return { localOnly, deletedHere, restored, deleted, replaces: inTheWay.length > 0 }
+  }
+
+  async function ignoredInTheWay(paths: string[]): Promise<Set<string>> {
+    if (paths.length === 0) return new Set()
+    const result = await tryGit(root, ['check-ignore', '--no-index', '-z', '--stdin'], {
+      ...opts,
+      input: paths.map((path) => './' + path + '\0').join(''),
+    })
+    if (!result.ok && result.code !== 1)
+      throw new PullRefusedError(
+        'cannot pull: git could not check which files are ignored: ' + paths.join(', '),
+        result.stderr,
+      )
+    return new Set(result.stdout.split('\0').map((path) => path.slice(2)))
+  }
+
+  function isOsJunk(path: string): boolean {
+    return OS_JUNK_FILES.includes(path.slice(path.lastIndexOf('/') + 1))
   }
 
   async function untrackedInTheWay(arriving: string[]): Promise<string[]> {

@@ -1,6 +1,16 @@
 import { execFile } from 'node:child_process'
 import { commitChanges } from './commit-changes'
-import { chmod, mkdir, readFile, readdir, readlink, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  readFile,
+  readdir,
+  readlink,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -604,6 +614,52 @@ describe('pull', () => {
     expect(await plainGit(ours, ['rev-parse', 'HEAD'])).toBe(head)
   })
 
+  it('keeps an ignored file until it is moved out of a pull path', async () => {
+    const { ours, theirs } = await pair()
+    await writeFile(join(ours, '.git', 'info', 'exclude'), 'own.txt\n')
+    await writeFile(join(ours, 'own.txt'), 'mine\n')
+    await publish(theirs, 'own.txt', 'theirs\n')
+
+    const repo = openRepo(ours)
+    expect(await repo.pull()).toMatchObject({ kind: 'conflict', localOnly: ['own.txt'] })
+    expect(await readFile(join(ours, 'own.txt'), 'utf8')).toBe('mine\n')
+
+    await rename(join(ours, 'own.txt'), join(ours, 'own.local.txt'))
+    expect((await repo.pull()).kind).toBe('merged')
+    expect(await readFile(join(ours, 'own.txt'), 'utf8')).toBe('theirs\n')
+    expect(await readFile(join(ours, 'own.local.txt'), 'utf8')).toBe('mine\n')
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'protects an ignored name starting with a colon',
+    async () => {
+      const { ours, theirs } = await pair()
+      await writeFile(join(ours, '.gitignore'), ':draft.txt\n')
+      await writeFile(join(ours, ':draft.txt'), 'mine\n')
+      await publish(theirs, ':draft.txt', 'theirs\n')
+
+      expect(await openRepo(ours).pull()).toMatchObject({
+        kind: 'conflict',
+        localOnly: [':draft.txt'],
+      })
+      expect(await readFile(join(ours, ':draft.txt'), 'utf8')).toBe('mine\n')
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps the draft when the ignore check is interrupted',
+    async () => {
+      const { ours, theirs } = await pair()
+      await writeFile(join(ours, '.git', 'info', 'exclude'), 'draft.txt\n')
+      await writeFile(join(ours, 'draft.txt'), 'mine\n')
+      await publish(theirs, 'draft.txt', 'theirs\n')
+      const gitPath = await gitThat('[ "$1" = check-ignore ] && kill -TERM $$')
+
+      await expect(openRepo(ours, { gitPath }).pull()).rejects.toThrow(PullRefusedError)
+      expect(await readFile(join(ours, 'draft.txt'), 'utf8')).toBe('mine\n')
+    },
+  )
+
   it('does not overwrite an ignored file while .gitignore is unusable', async () => {
     const { ours, theirs } = await pair()
     await writeFile(join(ours, '.git', 'info', 'exclude'), 'own.txt\n')
@@ -613,6 +669,21 @@ describe('pull', () => {
 
     expect(await openRepo(ours).pull()).toMatchObject({ kind: 'conflict', paths: [] })
     expect(await readFile(join(ours, 'own.txt'), 'utf8')).toBe('mine\n')
+  })
+
+  it('keeps ignored file-folder collisions out of a conflicted reconcile', async () => {
+    const { ours, theirs } = await pair()
+    await writeFile(join(ours, '.git', 'info', 'exclude'), 'collision\n')
+    await commitFile(ours, 'README.md', '# Ours\n')
+    await writeFile(join(ours, 'collision'), 'mine\n')
+    await publish(theirs, 'README.md', '# Theirs\n')
+    await mkdir(join(theirs, 'collision'))
+    await publish(theirs, 'collision/child.txt', 'theirs\n')
+
+    const repo = openRepo(ours)
+    expect(await repo.remerge()).toMatchObject({ kind: 'conflict', localOnly: ['collision'] })
+    expect((await repo.status()).merging).toBe(false)
+    expect(await readFile(join(ours, 'collision'), 'utf8')).toBe('mine\n')
   })
 
   it('lets the system files of a folder go with it', async () => {
