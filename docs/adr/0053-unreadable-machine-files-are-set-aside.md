@@ -222,8 +222,17 @@ The guard covers the document, not its entries. An entry inside a readable file 
 does not recognise (a vault that is not an object, a run without its fields) is still dropped at
 the next write.
 
-Files main reads and writes without the store are not covered. Saved PDF signatures, the speech key
-and the GitHub sign-in still read a file they cannot use as empty and replace it at the next save.
+Saved PDF signatures now use the list guard. A mixed list still loads the entries
+with IDs. Before replacing it, the writer sets the original list aside so the
+other entries can be recovered. The viewer only starts saving changes after a
+successful load.
+
+The speech key and GitHub sign-in keep their encrypted formats outside the store.
+An unavailable keychain can look like damage. Instead of moving a possibly valid
+credential or retaining another copy of a secret, Holi refuses to overwrite a file
+it cannot read, recognise and decrypt. A read still returns no credential. Saving
+checks the existing file again, and checks its revision before publishing. Moving
+the file aside with Holi closed allows a fresh start. Explicit removal still works.
 
 A parsed handle with `cache: true` does not see a file damaged behind its back, as it does not
 see any other edit made outside the store.

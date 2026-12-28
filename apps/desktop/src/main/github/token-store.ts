@@ -1,5 +1,6 @@
 import { mkdir, open, readFile, rm } from 'node:fs/promises'
 import { renameSync } from 'node:fs'
+import { guardCredentialFile } from '../credential-file'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -19,7 +20,8 @@ export interface SafeStorageLike {
   getSelectedStorageBackend?(): string
 }
 
-type TokenStoragePhase = 'availability' | 'encryption' | 'directory' | 'write' | 'replace'
+type TokenStoragePhase =
+  'availability' | 'encryption' | 'directory' | 'write' | 'replace' | 'unreadable' | 'changed'
 
 const BACKENDS = new Set([
   'gnome_libsecret',
@@ -46,7 +48,9 @@ class TokenStorageError extends Error {
           ? linuxBackend
             ? 'Ensure a Linux login keyring and session bus are running and available, and that the keyring is unlocked, then retry sign-in.'
             : 'Ensure the operating system credential store is available, then retry sign-in.'
-          : 'Check that Holi can write its user-data folder, then retry sign-in.'
+          : phase === 'unreadable' || phase === 'changed'
+            ? 'Check the keychain and access to github-auth.enc. If needed, move the file aside with Holi closed, then retry sign-in.'
+            : 'Check that Holi can write its user-data folder, then retry sign-in.'
     super(
       `Holi could not securely save the GitHub sign-in (${phase}; backend: ${safeBackend}). ${advice} No plaintext fallback was used.`,
     )
@@ -80,20 +84,24 @@ class PreparedTokenReplacement implements PreparedTokenWrite {
   #staged: string | null
 
   #backend: string
+  #unchanged: () => boolean
 
-  constructor(target: string, staged: string, backend: string) {
+  constructor(target: string, staged: string, backend: string, unchanged: () => boolean) {
     this.#target = target
     this.#staged = staged
     this.#backend = backend
+    this.#unchanged = unchanged
   }
 
   publish(): void {
     const staged = this.#staged
     if (staged === null) throw new Error('Prepared token write already consumed')
     try {
+      if (!this.#unchanged()) throw new TokenStorageError('changed', this.#backend)
       renameSync(staged, this.#target)
       this.#staged = null
-    } catch {
+    } catch (error) {
+      if (error instanceof TokenStorageError) throw error
       throw new TokenStorageError('replace', this.#backend)
     }
   }
@@ -115,18 +123,19 @@ export class TokenStore {
   }
 
   async read(): Promise<StoredAuth | null> {
-    const text = await readFile(this.#file, 'utf8').catch(() => null)
-    if (text === null) return null
-
     try {
-      const envelope: unknown = JSON.parse(text)
-      if (!isEnvelope(envelope) || envelope.v !== VERSION) return null
-      const plain = this.#storage.decryptString(Buffer.from(envelope.data, 'base64'))
-      const auth: unknown = JSON.parse(plain)
-      return isStoredAuth(auth) ? auth : null
+      return this.#decode(await readFile(this.#file, 'utf8'))
     } catch {
       return null
     }
+  }
+
+  #decode(text: string): StoredAuth | null {
+    const envelope: unknown = JSON.parse(text)
+    if (!isEnvelope(envelope) || envelope.v !== VERSION) return null
+    const plain = this.#storage.decryptString(Buffer.from(envelope.data, 'base64'))
+    const auth: unknown = JSON.parse(plain)
+    return isStoredAuth(auth) ? auth : null
   }
 
   async prepare(auth: StoredAuth): Promise<PreparedTokenWrite> {
@@ -166,7 +175,13 @@ export class TokenStore {
       if (owned) await rm(tmp, { force: true }).catch(() => {})
       throw new TokenStorageError('write', backend)
     }
-    return new PreparedTokenReplacement(this.#file, tmp, backend)
+    try {
+      const unchanged = await guardCredentialFile(this.#file, (text) => this.#decode(text))
+      return new PreparedTokenReplacement(this.#file, tmp, backend, unchanged)
+    } catch {
+      await rm(tmp, { force: true }).catch(() => {})
+      throw new TokenStorageError('unreadable', backend)
+    }
   }
 
   async write(auth: StoredAuth): Promise<void> {

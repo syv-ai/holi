@@ -49,6 +49,15 @@ describe('the store', () => {
     await expect(store.write(null)).resolves.toBeUndefined()
   })
 
+  it('refuses to replace a damaged credential file and leaves it untouched', async () => {
+    await writeFile(file, 'damaged speech credential')
+    const store = createSpeechKeyStore(file, storage)
+
+    await expect(store.write({ key: KEY, service: null })).rejects.toBeInstanceOf(CapabilityError)
+    expect(await readFile(file, 'utf8')).toBe('damaged speech credential')
+    await expect(store.write(null)).resolves.toBeUndefined()
+  })
+
   it('reads a file the keychain can no longer decrypt as no key', async () => {
     await createSpeechKeyStore(file, storage).write({ key: KEY, service: null })
     const rekeyed = createSpeechKeyStore(file, {
@@ -58,12 +67,19 @@ describe('the store', () => {
       },
     })
     expect(await rekeyed.read()).toBeNull()
+    await expect(rekeyed.write({ key: KEY, service: LOCAL.url })).rejects.toBeInstanceOf(
+      CapabilityError,
+    )
+    expect(await createSpeechKeyStore(file, storage).read()).toEqual({ key: KEY, service: null })
   })
 
-  it('reads a key saved before services had addresses as syv.ai’s', async () => {
+  it('reads and replaces a key saved before services had addresses as syv.ai’s', async () => {
     const data = storage.encryptString(KEY).toString('base64')
     await writeFile(file, JSON.stringify({ v: 1, data }))
-    expect(await createSpeechKeyStore(file, storage).read()).toEqual({ key: KEY, service: null })
+    const store = createSpeechKeyStore(file, storage)
+    expect(await store.read()).toEqual({ key: KEY, service: null })
+    await store.write({ key: `${KEY}-next`, service: LOCAL.url })
+    expect(await store.read()).toEqual({ key: `${KEY}-next`, service: LOCAL.url })
   })
 })
 

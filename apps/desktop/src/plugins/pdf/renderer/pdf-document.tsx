@@ -542,9 +542,6 @@ export function PdfDocument({
             signatures.loadEntries(
               deserializeEntries(JSON.parse(json) as SerializedSignatureEntry[]),
             )
-          })
-          .catch((err: unknown) => console.error('[pdf] could not load signatures:', err))
-          .finally(() => {
             signatures.onEntriesChange((entries) => {
               const entriesJson = JSON.stringify(serializeEntries(entries))
               void pdfCap
@@ -552,6 +549,7 @@ export function PdfDocument({
                 .catch((err: unknown) => console.error('[pdf] could not save signatures:', err))
             })
           })
+          .catch((err: unknown) => console.error('[pdf] could not load signatures:', err))
       }
       const zoom = provided(registry, 'zoom')
       const opened = new Set<string>()

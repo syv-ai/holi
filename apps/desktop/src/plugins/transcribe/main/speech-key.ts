@@ -1,6 +1,12 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rm } from 'node:fs/promises'
+import { renameSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { CapabilityError, type SafeStorageLike } from '../../../main/plugin-api'
+import { randomUUID } from 'node:crypto'
+import {
+  CapabilityError,
+  guardCredentialFile,
+  type SafeStorageLike,
+} from '../../../main/plugin-api'
 import type { SpeechService } from '../shared/meeting'
 import { checkService, type Fetch } from './asr'
 import { isSyv } from './speech-service'
@@ -18,17 +24,18 @@ export interface SpeechKeyStore {
 const VERSION = 2
 
 export function createSpeechKeyStore(path: string, storage: SafeStorageLike): SpeechKeyStore {
+  function decode(text: string): SavedKey | null {
+    const envelope: unknown = JSON.parse(text)
+    if (!isEnvelope(envelope) || (envelope.v !== VERSION && envelope.v !== 1)) return null
+    const key = storage.decryptString(Buffer.from(envelope.data, 'base64'))
+    const service = envelope.v === 1 ? null : envelope.service
+    if (service !== null && typeof service !== 'string') return null
+    return key === '' ? null : { key, service }
+  }
   return {
     async read() {
-      const text = await readFile(path, 'utf8').catch(() => null)
-      if (text === null) return null
       try {
-        const envelope: unknown = JSON.parse(text)
-        if (!isEnvelope(envelope) || (envelope.v !== VERSION && envelope.v !== 1)) return null
-        const key = storage.decryptString(Buffer.from(envelope.data, 'base64'))
-        const service = envelope.v === 1 ? null : envelope.service
-        if (service !== null && typeof service !== 'string') return null
-        return key === '' ? null : { key, service }
+        return decode(await readFile(path, 'utf8'))
       } catch {
         return null
       }
@@ -38,24 +45,58 @@ export function createSpeechKeyStore(path: string, storage: SafeStorageLike): Sp
         await rm(path, { force: true })
         return
       }
-      if (!storage.isEncryptionAvailable()) {
+      try {
+        if (!storage.isEncryptionAvailable()) throw new Error()
+      } catch {
         throw new CapabilityError(
           'UNAVAILABLE',
           'the OS keychain is unavailable, so the speech key cannot be stored securely: ' +
             'Holi does not write a secret to disk unencrypted',
         )
       }
-      const envelope = {
-        v: VERSION,
-        data: storage.encryptString(saved.key).toString('base64'),
-        service: saved.service,
+      const unchanged = await guardCredentialFile(path, decode).catch(() => {
+        throw unreadableSpeechKeyError()
+      })
+      let encrypted: Buffer
+      try {
+        encrypted = storage.encryptString(saved.key)
+      } catch {
+        throw new CapabilityError(
+          'UNAVAILABLE',
+          'Holi could not encrypt the speech key. Check that the OS keychain is available, then retry.',
+        )
       }
-      await mkdir(dirname(path), { recursive: true })
-      const tmp = `${path}.tmp`
-      await writeFile(tmp, JSON.stringify(envelope), { mode: 0o600 })
-      await rename(tmp, path)
+      const envelope = { v: VERSION, data: encrypted.toString('base64'), service: saved.service }
+      const tmp = `${path}.${randomUUID()}.tmp`
+      let owned = false
+      try {
+        await mkdir(dirname(path), { recursive: true })
+        const handle = await open(tmp, 'wx', 0o600)
+        owned = true
+        try {
+          await handle.writeFile(JSON.stringify(envelope), 'utf8')
+        } finally {
+          await handle.close()
+        }
+        if (!unchanged()) throw unreadableSpeechKeyError()
+        renameSync(tmp, path)
+      } catch (error) {
+        if (owned) await rm(tmp, { force: true }).catch(() => {})
+        if (error instanceof CapabilityError) throw error
+        throw new CapabilityError(
+          'UNAVAILABLE',
+          'Holi could not save the encrypted speech key. Check that the user-data folder is writable, then retry.',
+        )
+      }
     },
   }
+}
+
+function unreadableSpeechKeyError(): CapabilityError {
+  return new CapabilityError(
+    'UNAVAILABLE',
+    'Holi cannot replace the saved speech key. Check the keychain and access to speech-key.enc. If needed, move the file aside with Holi closed, then retry.',
+  )
 }
 
 function isEnvelope(value: unknown): value is { v: number; data: string; service?: unknown } {

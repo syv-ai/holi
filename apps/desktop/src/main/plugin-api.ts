@@ -342,6 +342,7 @@ export { readVaultSettings, writePluginSettings, writeVaultSettings } from './va
 export { readVaultEnv } from './vault/dotenv'
 import type { SafeStorageLike } from './github/token-store'
 export { approvalSigner, type SignApproval } from './approval-signer'
+export { guardCredentialFile } from './credential-file'
 export type { SafeStorageLike } from './github/token-store'
 export { installedInfos } from './plugin-host/installed'
 export { JOB_ENV, shellJobId, shellReadBridgeEnv } from './bridge/env-file'
