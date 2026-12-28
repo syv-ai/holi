@@ -229,7 +229,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   }
 
   const coordinator: TurnCoordinator = createTurnCoordinator({
-    vault: () => current?.vault ?? null,
+    vault: () => current?.vault ?? attached,
     ...(deps.turnLogFor === undefined ? {} : { turnLogFor: deps.turnLogFor }),
     ...(deps.snapshot === undefined ? {} : { snapshot: deps.snapshot }),
     ...(deps.turnSafetyMs === undefined ? {} : { turnSafetyMs: deps.turnSafetyMs }),

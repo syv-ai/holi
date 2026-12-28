@@ -61,11 +61,11 @@ interface PiFollowUp {
   reject(error: unknown): void
 }
 
-type PiManagedTurn = Pick<ManagedTurn, 'end' | 'forget'>
+type PiManagedTurn = Pick<ManagedTurn, 'settle' | 'forget'>
 
 interface PiTurn {
   acceptingFollowUps: boolean
-  managed?: { handle: PiManagedTurn; deadline: AbortController }
+  managed?: PiManagedTurn
   begin: Promise<void>
   finalized?: Promise<void>
   promise: Promise<void>
@@ -177,8 +177,20 @@ export function createPiBackground(deps: PiBackgroundDeps) {
         if (finalEdge === 'forget') await job.run.physicalDrain
       }
       if (turn.managed === undefined) await deps.bracket(job.id, finalEdge)
-      else if (finalEdge === 'forget') turn.managed.handle.forget()
-      else await turn.managed.handle.end(turn.managed.deadline.signal)
+      else if (finalEdge === 'forget') turn.managed.forget()
+      else {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const until = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, TURN_DRAIN_MS)
+        })
+        try {
+          const settlement = await turn.managed.settle(until)
+          if (settlement !== 'recorded')
+            console.warn(`[agent] Pi turn recording ${settlement} for ${job.id}.`)
+        } finally {
+          if (timer !== undefined) clearTimeout(timer)
+        }
+      }
     })
     turn.finalized = turn.finalized.catch((error) => {
       failOwnership(job.ownership, error)
@@ -193,23 +205,23 @@ export function createPiBackground(deps: PiBackgroundDeps) {
 
   async function joinTurns(job: PiJob): Promise<void> {
     if (job.turns.size) {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      try {
-        await Promise.race([
-          Promise.allSettled([...job.turns].map((turn) => turn.promise)),
-          new Promise<void>((resolve) => {
-            timer = setTimeout(() => {
-              const cause = failOwnership(
-                job.ownership,
-                new Error('Pi turn finalization timed out.'),
-              )
-              for (const turn of job.turns) turn.managed?.deadline.abort(cause)
-              resolve()
-            }, TURN_DRAIN_MS)
-          }),
-        ])
-      } finally {
-        clearTimeout(timer)
+      const pending = Promise.allSettled([...job.turns].map((turn) => turn.promise))
+      if (deps.beginManagedTurn) await pending
+      else {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          await Promise.race([
+            pending,
+            new Promise<void>((resolve) => {
+              timer = setTimeout(() => {
+                failOwnership(job.ownership, new Error('Pi turn finalization timed out.'))
+                resolve()
+              }, TURN_DRAIN_MS)
+            }),
+          ])
+        } finally {
+          clearTimeout(timer)
+        }
       }
     }
     if (job.ownership.failure) throw job.ownership.failure.cause
@@ -360,7 +372,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     job.currentTurn = turn
     if (deps.beginManagedTurn !== undefined) {
       try {
-        turn.managed = { handle: deps.beginManagedTurn(job.id), deadline: new AbortController() }
+        turn.managed = deps.beginManagedTurn(job.id)
       } catch (error) {
         failOwnership(job.ownership, error)
       }

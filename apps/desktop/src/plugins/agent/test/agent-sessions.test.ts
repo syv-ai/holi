@@ -143,6 +143,7 @@ function setup(
       return () => {}
     },
   }
+  const configure = vi.fn(async () => ({ dir: remote === REMOTE ? '/cfg/vault' : '/cfg/other' }))
   const sessions = createAgentSessions({
     turnLogFor,
     ...(activationSignal === undefined ? {} : { activationSignal }),
@@ -151,7 +152,7 @@ function setup(
       id: 'claude',
       installed: () => claude.installed,
       notInstalled: 'not installed',
-      configure: async () => ({ dir: remote === REMOTE ? '/cfg/vault' : '/cfg/other' }),
+      configure,
       terminal: () => ({ bin: '/usr/local/bin/claude', args: [], env: {} }),
       firstSpawn: { take: takeFirstSpawn, notice: SIGN_IN_NOTICE },
       capabilities: {
@@ -179,6 +180,7 @@ function setup(
     log: () => {},
   })
   return {
+    configure,
     running,
     claude,
     syncs,
@@ -198,6 +200,25 @@ function setup(
     notifyWatch: () => watched(),
   }
 }
+
+it('records a managed turn even when Claude configuration is unavailable', async () => {
+  const append = vi.fn(async () => {})
+  const { sessions, vault, attach, configure } = setup([], undefined, ROOT, undefined, () => ({
+    list: async () => [],
+    append,
+  }))
+  configure.mockRejectedValue(new Error('no Claude configuration'))
+  const managed = createManagedTurnBrackets()
+  vault.claimManagedTurn = managed.claimManagedTurn
+  try {
+    await attach()
+    const turn = managed.begin('r0123456789ab', sessions.bracket)
+    expect(await turn.settle(new Promise(() => {}))).toBe('recorded')
+    expect(append).toHaveBeenCalledOnce()
+  } finally {
+    await sessions.leave()
+  }
+})
 
 it('does not lose a live process when sync releases the turn during a listing outage', async () => {
   vi.useFakeTimers()

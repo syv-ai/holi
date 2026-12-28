@@ -2185,8 +2185,8 @@ it('retains failed cleanup of a cancelled real respawn and refuses replacement',
   }
 })
 
-it('joins a Pi close on vault stop and reports a later turn that could not be recorded', async () => {
-  const { host, enter, call, roots, userData, expectFailedDrain } = await rig()
+it('joins a Pi close on vault stop and reopens after a turn could not be recorded', async () => {
+  const { host, enter, call, roots, userData } = await rig()
   const executable = join(userData, 'pi-turn-record-fixture')
   await writeFile(
     executable,
@@ -2278,7 +2278,6 @@ rl.on('line', (line) => {
     ])
 
     const durableFailure = new Error('A turn record rename failed')
-    expectFailedDrain()
     const enteredRename = deferred()
     releaseRename = deferred()
     adapters.historyRename = {
@@ -2297,16 +2296,9 @@ rl.on('line', (line) => {
     expect(await openTurnLog(roots[A]).list()).toEqual(priorARecords)
 
     let stopSettled = false
-    stopping = host.stop(A).then(
-      () => {
-        stopSettled = true
-        throw new Error('vault stop unexpectedly succeeded')
-      },
-      (error: unknown) => {
-        stopSettled = true
-        return error
-      },
-    )
+    stopping = host.stop(A).finally(() => {
+      stopSettled = true
+    })
     await waitForFile(join(roots[A], 'pi-fixture-sigterm'))
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(await reply(B, piB.sessionId)).toBe('B-reply')
@@ -2320,13 +2312,13 @@ rl.on('line', (line) => {
 
     await writeFile(releasePath, 'release')
     releaseRename.resolve()
-    const failure = await stopping
+    await stopping
     await waitForGone(pidA)
-    expect(failure).toBeInstanceOf(Error)
-    expect(nestedErrors(failure).some((error) => error === durableFailure)).toBe(true)
-    await expect(host.stop(A)).rejects.toBe(failure)
-    await expect(enter(A)).rejects.toBe(failure)
-    await expect(call(A, 'agent.sessions')).rejects.toThrow(/no such method/)
+    await host.stop(A)
+    await enter(A)
+    expect(await call(A, 'agent.sessions')).not.toContainEqual(
+      expect.objectContaining({ id: piA.sessionId }),
+    )
     expect(await openTurnLog(roots[A]).list()).toEqual(priorARecords)
     expect(await openTurnLog(roots[B]).list()).toEqual(afterBRecords)
     expect(await reply(B, piB.sessionId)).toBe('B-reply')

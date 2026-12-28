@@ -15,6 +15,8 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NO_TOOLS, type PiRpcOptions } from '../main/pi/rpc'
 import { createPiBackground } from '../main/pi/background'
+import { createManagedTurnBrackets, createTurnCoordinator } from '../main/host/turn-coordinator'
+import { openTurnLog } from '../main/host/turn-log'
 import { buildPiEnv } from '../main/pi/env'
 import { activationOwnership } from '../main/host/ownership'
 import { agentCapabilities } from '../main/host/capabilities'
@@ -1992,6 +1994,73 @@ describe('Pi background runs', () => {
     expect(manager.sessions()).toEqual([])
   })
 
+  it.each(['live', 'exit', 'stop', 'leave', 'failure'] as const)(
+    'keeps Pi completion separate from a missing turn record (%s)',
+    async (mode) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const rpc = fake()
+      const managed = createManagedTurnBrackets()
+      const ended = vi.fn()
+      const vault = {
+        root: '/vault',
+        head: async () => 'base',
+        pauseSync: () => () => {},
+        claimManagedTurn: managed.claimManagedTurn,
+        commitNow: async () => {
+          if (mode === 'failure') throw new Error('history unavailable')
+          return new Promise<string>(() => {})
+        },
+      }
+      const coordinator = createTurnCoordinator({
+        vault: () => vault,
+        turnLogFor: openTurnLog,
+        onTurnEnd: ended,
+      })
+      const manager = createPiBackground({
+        platform: 'darwin',
+        bin: () => '/usr/bin/pi',
+        spawn: () => rpc.child,
+        bracket: vi.fn(),
+        beginManagedTurn: (id) => managed.begin(id, (job, edge) => coordinator[edge](job)),
+        changed: () => {},
+      })
+      try {
+        manager.setVault('owner/vault', vault.root)
+        const run = await manager.launch({
+          name: 'Release notes',
+          prompt: 'Summarize changes',
+          keep: true,
+        })
+        if (!run.ok) throw new Error(run.message)
+        const id = run.sessionId
+        rpc.stdout.write(
+          '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Notes ready"}}\n{"type":"agent_settled","aborted":false}\n',
+        )
+        await tick()
+        if (mode === 'exit') rpc.exit()
+        const removal =
+          mode === 'stop' ? manager.stop(id) : mode === 'leave' ? manager.leave() : undefined
+        if (mode !== 'failure') {
+          await vi.advanceTimersByTimeAsync(4999)
+          expect(ended).not.toHaveBeenCalled()
+          await vi.advanceTimersByTimeAsync(1)
+        }
+        if (removal) {
+          await removal
+          expect(manager.sessions()).toEqual([])
+        } else {
+          expect(manager.sessions()[0]).toMatchObject({ state: 'idle', outcome: 'completed' })
+          expect(manager.reply(id)).toBe('Notes ready')
+        }
+        expect(ended).toHaveBeenCalledExactlyOnceWith(id)
+      } finally {
+        await manager.leave()
+        await coordinator.drain()
+        rpc.dispose()
+      }
+    },
+  )
+
   it.each(['success', 'failure', 'exit'] as const)(
     'queues follow-ups behind the managed history commit (%s)',
     async (mode) => {
@@ -2017,19 +2086,28 @@ describe('Pi background runs', () => {
         bracket: vi.fn(),
         beginManagedTurn: () => {
           const turn = ++begun
+          const end = async () => {
+            if (turn === 1) {
+              enterHistory()
+              await history
+            }
+            committed.push(turn)
+            return {
+              base: `commit-${turn - 1}`,
+              end: `commit-${turn}`,
+              at: new Date().toISOString(),
+            }
+          }
           return {
-            end: async () => {
-              if (turn === 1) {
-                enterHistory()
-                await history
-              }
-              committed.push(turn)
-              return {
-                base: `commit-${turn - 1}`,
-                end: `commit-${turn}`,
-                at: new Date().toISOString(),
-              }
-            },
+            end,
+            settle: async (until) =>
+              Promise.race([
+                end().then(
+                  () => 'recorded' as const,
+                  () => 'failed' as const,
+                ),
+                until.then(() => 'late' as const),
+              ]),
             forget: vi.fn(),
           }
         },
@@ -2079,13 +2157,14 @@ describe('Pi background runs', () => {
 
         if (mode === 'failure') {
           rejectHistory(failure)
-          await expect(followUp).rejects.toBe(failure)
-          expect(manager.sessions()[0]).toMatchObject({ outcome: 'failed', error: String(failure) })
-          await expect(manager.message(id, 'retry')).rejects.toBe(failure)
-          await expect(manager.stop(id)).rejects.toBe(failure)
-          expect(manager.sessions()[0]?.id).toBe(id)
-          expect(begun).toBe(1)
-          expect(published).toEqual([])
+          await expect(followUp).resolves.toBeUndefined()
+          expect(manager.sessions()[0]?.state).toBe('working')
+          expect(manager.reply(id)).toBeNull()
+          expect(begun).toBe(2)
+          expect(published).toEqual([['first reply', { total: 10 }]])
+          answer('second reply', 20)
+          await vi.waitFor(() => expect(manager.reply(id)).toBe('second reply'))
+          await expect(manager.stop(id)).resolves.toEqual({ ok: true })
         } else {
           if (mode === 'exit') rpc.exit()
           releaseHistory()
