@@ -743,6 +743,115 @@ describe('apps', () => {
   })
 })
 
+describe('folder creation', () => {
+  async function installFolderCreator() {
+    repoDir = join(dir, 'creator')
+    await mkdir(join(repoDir, 'templates'), { recursive: true })
+    await writeFile(join(repoDir, 'templates/entry.md'), '# New deck\n')
+    await writeFile(join(repoDir, 'serve.cjs'), '')
+    await writeFile(
+      join(repoDir, 'holi-plugin.json'),
+      JSON.stringify({
+        id: 'creator',
+        name: 'Creator',
+        version: '0.1.0',
+        opens: [],
+        serve: [process.execPath, 'serve.cjs', '{port}'],
+        folder: {
+          suffix: '.deck',
+          entry: 'slides.md',
+          create: { label: 'New deck', template: 'templates/entry.md' },
+        },
+      }),
+    )
+    const { call } = setup()
+    await mkdir(join(vault, '.holi/settings'), { recursive: true })
+    await writeFile(
+      join(vault, '.holi/settings/plugins.yaml'),
+      'plugins:\n  community: true\n  creator: true\n',
+    )
+    await call('community.installFolder', { folder: repoDir })
+    return call
+  }
+
+  test('creates an entry at root or in an existing folder and picks an unused name', async () => {
+    const call = await installFolderCreator()
+    expect((await call('community.list'))[0]!.folder).toEqual({
+      suffix: '.deck',
+      entry: 'slides.md',
+      create: { label: 'New deck' },
+    })
+    expect(await call('community.createFolder', { id: 'creator', parent: '' })).toBe(
+      'Untitled.deck/slides.md',
+    )
+    expect(await readFile(join(vault, 'Untitled.deck/slides.md'), 'utf8')).toBe('# New deck\n')
+    await mkdir(join(vault, 'decks/2026'), { recursive: true })
+    await mkdir(join(vault, 'decks/2026/Untitled.deck'))
+    await writeFile(join(vault, 'decks/2026/Untitled.deck/keep.txt'), 'keep')
+    expect(await call('community.createFolder', { id: 'creator', parent: 'decks/2026' })).toBe(
+      'decks/2026/Untitled (2).deck/slides.md',
+    )
+    expect(await readFile(join(vault, 'decks/2026/Untitled.deck/keep.txt'), 'utf8')).toBe('keep')
+  })
+
+  test('only the plugin that would serve the new folder offers and accepts creation', async () => {
+    const call = await installFolderCreator()
+    const other = join(dir, 'alternate')
+    await mkdir(other)
+    const manifest = JSON.parse(await readFile(join(repoDir, 'holi-plugin.json'), 'utf8'))
+    await writeFile(
+      join(other, 'holi-plugin.json'),
+      JSON.stringify({
+        ...manifest,
+        id: 'alternate',
+        folder: { suffix: '.deck', entry: 'other.md' },
+      }),
+    )
+    await call('community.installFolder', { folder: other })
+    await writeFile(
+      join(vault, '.holi/settings/plugins.yaml'),
+      'plugins:\n  community: true\n  creator: true\n  alternate: true\n',
+    )
+    expect(
+      (await call('community.list')).find((row) => row.id === 'creator')?.folder?.create,
+    ).toBeUndefined()
+    await expect(call('community.createFolder', { id: 'creator', parent: '' })).rejects.toThrow()
+    await expect(readFile(join(vault, 'Untitled.deck/slides.md'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+
+  test('refuses disabled plugins, protected locations and linked template ancestors', async () => {
+    const call = await installFolderCreator()
+    await writeFile(
+      join(vault, '.holi/settings/plugins.yaml'),
+      'plugins:\n  community: true\n  creator: false\n',
+    )
+    await expect(call('community.createFolder', { id: 'creator', parent: '' })).rejects.toThrow()
+    await writeFile(
+      join(vault, '.holi/settings/plugins.yaml'),
+      'plugins:\n  community: true\n  creator: true\n',
+    )
+    await mkdir(join(vault, '.holi/memory'), { recursive: true })
+    await expect(
+      call('community.createFolder', { id: 'creator', parent: '.holi/memory' }),
+    ).rejects.toThrow()
+    await mkdir(join(dir, 'outside-parent'))
+    await symlink(join(dir, 'outside-parent'), join(vault, 'linked-parent'))
+    await expect(
+      call('community.createFolder', { id: 'creator', parent: 'linked-parent' }),
+    ).rejects.toThrow()
+    await mkdir(join(dir, 'outside-template'))
+    await writeFile(join(dir, 'outside-template/entry.md'), '# unsafe\n')
+    await symlink(join(dir, 'outside-template'), join(repoDir, 'linked-template'))
+    const manifest = JSON.parse(await readFile(join(repoDir, 'holi-plugin.json'), 'utf8'))
+    manifest.folder.create.template = 'linked-template/entry.md'
+    await writeFile(join(repoDir, 'holi-plugin.json'), JSON.stringify(manifest))
+    await call('community.installFolder', { folder: repoDir })
+    await expect(call('community.createFolder', { id: 'creator', parent: '' })).rejects.toThrow()
+  })
+})
+
 describe('commands', () => {
   test("a running plugin's commands are linked for the agent, and go when it stops running", async () => {
     repoDir = join(dir, 'dash')

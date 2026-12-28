@@ -88,6 +88,17 @@ const claimsAtom = atom((get): readonly PathClaim[] => {
     claims.push({
       match: (path) => isPluginFolder(row, path),
       folder: { surface: SURFACE, entry: folder.entry },
+      ...(folder.create === undefined
+        ? {}
+        : {
+            create: {
+              id: 'community:' + row.id,
+              label: folder.create.label,
+              placeholder: 'Untitled',
+              run: ({ remote, parent }) =>
+                communityCap.createFolder(remote, { id: row.id, parent }),
+            },
+          }),
       decorate: {
         icon: Puzzle,
         name: (path) => documentName(path, folder.suffix),
