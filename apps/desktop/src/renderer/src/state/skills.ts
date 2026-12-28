@@ -14,6 +14,12 @@ const skills =
   capClient<Pick<ReturnType<typeof vaultCapabilities>, 'skills.update' | 'skills.status'>>('skills')
 
 const skillsStatusAtom = atom<(SkillsStatus & { remote: string }) | null>(null)
+const skillsStatusErrorAtom = atom<{ remote: string; message: string } | null>(null)
+
+export const openSkillsStatusErrorAtom = atom((get): string | null => {
+  const error = get(skillsStatusErrorAtom)
+  return error !== null && error.remote === get(activeRemoteAtom) ? error.message : null
+})
 
 export const openSkillsStatusAtom = atom((get): SkillsStatus | null => {
   const status = get(skillsStatusAtom)
@@ -74,10 +80,17 @@ const refreshSkillsAtom = atom(null, async (get, set): Promise<void> => {
   let status: SkillsStatus
   try {
     status = await skills.status(remote)
-  } catch {
-    status = { pending: [], linked: [], release: null, autoUpdate: false }
+  } catch (err) {
+    if (get(activeRemoteAtom) !== remote) return
+    set(skillsStatusAtom, null)
+    set(skillsStatusErrorAtom, {
+      remote,
+      message: err instanceof Error ? err.message : String(err),
+    })
+    return
   }
   if (get(activeRemoteAtom) !== remote) return
+  set(skillsStatusErrorAtom, null)
   set(skillsStatusAtom, { ...status, remote })
 })
 

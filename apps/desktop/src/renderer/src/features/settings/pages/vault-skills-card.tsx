@@ -7,6 +7,7 @@ import {
   dismissSkillsNoticeAtom,
   mergeSkillsConflictsAtom,
   openSkillsStatusAtom,
+  openSkillsStatusErrorAtom,
   skillsNoticeAtom,
   updateSkillsAtom,
 } from '@/state/skills'
@@ -15,6 +16,7 @@ import { useVaultSettings } from '../use-vault-settings'
 
 export function VaultSkillsCard() {
   const status = useAtomValue(openSkillsStatusAtom)
+  const statusError = useAtomValue(openSkillsStatusErrorAtom)
   const notice = useAtomValue(skillsNoticeAtom)
   const update = useSetAtom(updateSkillsAtom)
   const merge = useSetAtom(mergeSkillsConflictsAtom)
@@ -38,7 +40,12 @@ export function VaultSkillsCard() {
       title="This vault’s skills"
       description="The skills and hooks Holi gave the vault's agent, against this release."
     >
-      {status === null ? (
+      {statusError !== null ? (
+        <SettingsFieldRow
+          title="Skills status unavailable"
+          description={`Could not check this vault’s skills. ${statusError}`}
+        />
+      ) : status === null ? (
         <SettingsFieldRow title={<Skeleton className="h-4 w-48" />} />
       ) : (
         <SettingsFieldRow
