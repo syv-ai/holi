@@ -97,18 +97,10 @@ it('does not replace a pending resolver absent from a successful listing', async
   expect(start).toHaveBeenCalledOnce()
 })
 
-it('starts none beside another agent that is working', async () => {
+it('starts a new resolver beside an unrelated active agent', async () => {
   const { holi, running } = machine()
   running.push({ id: 'ffff0001', state: 'working', name: 'Tidy the budget' })
   const { start, ask } = holi()
-  const named = { ok: false, message: expect.stringContaining('Tidy the budget') }
-  const whileWorking = await ask('merge-1')
-  expect(whileWorking).toMatchObject(named)
-  running[0]!.state = 'needs-you'
-  const whileWaiting = await ask('merge-1')
-  expect(whileWaiting).toMatchObject(named)
-  expect(whileWaiting).not.toEqual(whileWorking)
-  running[0]!.state = 'idle'
   expect(await ask('merge-1')).toMatchObject({ ok: true, sessionId: 'abcd0001' })
   expect(start).toHaveBeenCalledOnce()
 })
