@@ -3,11 +3,12 @@ import userEvent from '@testing-library/user-event'
 import { Provider, createStore, useAtomValue } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom, appModeAtom, openTabDescriptorsAtom } from '@/plugin-api'
+import { HoliSettingsDialog } from '../renderer/holi-settings-dialog'
 import { General } from '../renderer/holi-settings-general'
 import { Memory } from '../renderer/holi-settings-memory'
 import { Soul } from '../renderer/holi-settings-soul'
 import { HoliView } from '../renderer/holi-view'
-import { holiEvents, holisAtom, type HoliSummary } from '../renderer/state'
+import { holiEvents, holisAtom, holiSettingsAtom, type HoliSummary } from '../renderer/state'
 
 const cap = vi.hoisted(() => ({
   list: vi.fn(),
@@ -153,6 +154,54 @@ test.each([
   })
   expect(screen.getByRole('alert')).toHaveTextContent('Changed on disk')
   expect(field(label)).toHaveValue(`${stored} X`)
+})
+
+test('a failed blur save leaves the draft visible when closing settings', async () => {
+  const user = userEvent.setup()
+  const store = createStore()
+  store.set(activeRemoteAtom, REMOTE)
+  store.set(holisAtom, [READ])
+  store.set(holiSettingsAtom, { remote: REMOTE, path: READ.path, section: 'general' })
+  let refuse!: (error: Error) => void
+  cap.update.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      refuse = reject
+    }),
+  )
+  render(
+    <Provider store={store}>
+      <HoliSettingsDialog />
+    </Provider>,
+  )
+  await user.type(field('Name'), ' X')
+  await user.click(screen.getByRole('button', { name: 'Close' }))
+  await act(async () => refuse(new Error('Changed on disk')))
+  expect(screen.getByText('Changed on disk')).toBeVisible()
+  expect(field('Name')).toHaveValue('Proposal X')
+  await user.click(screen.getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('edits made during a save follow the revision it writes', async () => {
+  const user = userEvent.setup()
+  open(READ)
+  let finish!: (saved: HoliSummary) => void
+  cap.update
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    .mockResolvedValue({ ...READ, revision: 'third', name: 'Proposal X', allow: ['Read Y'] })
+  await user.type(field('Name'), ' X')
+  await user.type(field('Permissions'), ' Y')
+  await user.tab()
+  await act(async () => finish({ ...READ, revision: 'second', name: 'Proposal X' }))
+  expect(cap.update).toHaveBeenLastCalledWith(REMOTE, {
+    holi: READ.path,
+    revision: 'second',
+    edits: { allow: ['Read Y'] },
+  })
 })
 
 test('a second edit uses the revision saved by the first before the list refreshes', async () => {

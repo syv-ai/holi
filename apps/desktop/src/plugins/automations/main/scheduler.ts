@@ -49,7 +49,7 @@ import {
   type EndedRuns,
   type JsonFileStore,
   type MachineClock,
-  withFileLock,
+  withFileLocks,
   writeAtomic,
 } from '../../../main/plugin-api'
 import {
@@ -1996,7 +1996,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     save: (vault, draft, path, revision) =>
       own(() => {
         const save = () => api.save(vault, draft, path, revision)
-        return path === undefined ? save() : withFileLock(join(vault.root, path), save)
+        return path === undefined || !isScheduleFilePath(path)
+          ? save()
+          : withFileLocks(vault.root, [vaultRelPath(path)], save)
       }),
     remove: (...args) => own(() => api.remove(...args)),
     runsStopping: (...args) => own(() => api.runsStopping(...args)),

@@ -330,6 +330,31 @@ test('typing a second permission keeps the line break and spaces in the rule', a
   expect(field).toHaveValue('Edit(inbox/**)\nBash(holi google read:*)')
 })
 
+test('a refreshed revision cannot be written back even if disk reverts', async () => {
+  const user = userEvent.setup()
+  const { rerender, store } = setup()
+  await user.click(screen.getByRole('combobox', { name: 'Model' }))
+  await user.click(await screen.findByRole('option', { name: 'Sonnet' }))
+  const newer = { ...SUMMARY, revision: 'newer', prompt: 'Other prompt' }
+  rerender(
+    <Provider store={store}>
+      <AutomationEditor summary={newer} initial={draftOf(newer)} />
+    </Provider>,
+  )
+  expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent('Sonnet')
+  await user.type(screen.getByRole('textbox', { name: 'Instructions' }), ' with edits')
+  rerender(
+    <Provider store={store}>
+      <AutomationEditor summary={SUMMARY} initial={draftOf(SUMMARY)} />
+    </Provider>,
+  )
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  expect(screen.getByRole('alert')).toHaveTextContent(/changed/)
+  expect(run).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' }))
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue(SUMMARY.prompt)
+})
+
 test('a refresh updates untouched fields while preserving edits and optional clears', async () => {
   const user = userEvent.setup()
   const { rerender, store } = setup({ ...SUMMARY, holi: 'writer' })
@@ -339,7 +364,6 @@ test('a refresh updates untouched fields while preserving edits and optional cle
   await user.click(await screen.findByRole('option', { name: /Claude Code as it is/ }))
   const updated = {
     ...SUMMARY,
-    revision: 'newer',
     holi: 'other',
     prompt: 'Updated prompt',
     allow: ['Edit(inbox/**)'],
