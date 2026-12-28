@@ -42,7 +42,12 @@ export class ScheduledSendNotDispatched extends Error {
 export interface ScheduledMailbox {
   isCurrent(): boolean
   readDraft(draftId: string, signal?: AbortSignal): Promise<DraftBody>
-  sendDraft(draftId: string, ready: () => void, signalBeforeDispatch?: AbortSignal): Promise<void>
+  sendDraft(
+    draftId: string,
+    ready: () => Promise<void>,
+    signalBeforeDispatch?: AbortSignal,
+    dispatched?: () => void,
+  ): Promise<void>
 }
 
 export interface AgentConfirmation {
@@ -252,29 +257,42 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
   const entriesOf = async (remote: string): Promise<ScheduledSend[]> =>
     (await readFile()).vaults[remote] ?? []
 
+  const notifyChanged = (remote: string) => {
+    for (const listener of listeners) {
+      try {
+        listener(remote)
+      } catch (error) {
+        log(`a schedule change could not be announced: ${describe(error)}`)
+      }
+    }
+  }
+
   async function change(
     remote: string,
     edit: (entries: ScheduledSend[]) => ScheduledSend[] | null,
+    publishOwned?: () => boolean,
   ): Promise<void> {
     let wrote = false
     try {
-      await store.update((current) => {
-        wrote = false
-        const existing = current.vaults[remote] ?? []
-        const next = edit(existing)
-        if (next === null || next === existing) return current
-        wrote = true
-        const vaults = { ...current.vaults }
-        if (next.length === 0) delete vaults[remote]
-        else vaults[remote] = next
-        return { version: VERSION, vaults }
-      })
+      await store.update(
+        (current) => {
+          wrote = false
+          const existing = current.vaults[remote] ?? []
+          const next = edit(existing)
+          if (next === null || next === existing) return current
+          wrote = true
+          const vaults = { ...current.vaults }
+          if (next.length === 0) delete vaults[remote]
+          else vaults[remote] = next
+          return { version: VERSION, vaults }
+        },
+        undefined,
+        publishOwned,
+      )
     } catch (error) {
       storageFailure(error)
     }
-    if (wrote) {
-      for (const listener of listeners) listener(remote)
-    }
+    if (wrote && !publishOwned) notifyChanged(remote)
   }
 
   const toldHeld = (remote: string) => {
@@ -292,17 +310,24 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     seen: ScheduledSend,
     to: (entry: ScheduledSend) => ScheduledSend | null,
     matched?: () => void,
+    publishOwned?: () => boolean,
   ): Promise<ScheduledSend | null> {
     let moved: ScheduledSend | null = null
-    await change(remote, (entries) => {
-      moved = null
-      const entry = entries.find((item) => item.id === seen.id)
-      if (!entry || !sameEntry(entry, seen)) return null
-      matched?.()
-      const next = to(entry)
-      moved = next ?? entry
-      return entries.flatMap((item) => (item.id !== seen.id ? [item] : next === null ? [] : [next]))
-    })
+    await change(
+      remote,
+      (entries) => {
+        moved = null
+        const entry = entries.find((item) => item.id === seen.id)
+        if (!entry || !sameEntry(entry, seen)) return null
+        matched?.()
+        const next = to(entry)
+        moved = next ?? entry
+        return entries.flatMap((item) =>
+          item.id !== seen.id ? [item] : next === null ? [] : [next],
+        )
+      },
+      publishOwned,
+    )
     return moved
   }
 
@@ -373,7 +398,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       })
     revision.pending = false
     for (const remote of affected) {
-      for (const listener of listeners) listener(remote)
+      notifyChanged(remote)
       toldHeld(remote)
     }
   }
@@ -439,8 +464,22 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     if (problem !== null) return hold(seen, problem)
 
     const mark = Symbol(seen.id)
-    try {
-      const claimed = await move(
+    let claimed: ScheduledSend | null = null
+    let unmatched = false
+    let stopped: 'missed' | 'early' | 'account-changed' | null = null
+    const publish = () => {
+      if (generation !== (recoveryGenerations.get(remote) ?? 0)) stopped = 'missed'
+      else if (changed() || !mailbox.isCurrent()) stopped = 'account-changed'
+      else if (options.onTime) {
+        const timing = sendTiming(seen.sendAt, now())
+        if (timing !== 'due') stopped = timing
+      }
+      if (options.signal?.aborted || stopped !== null)
+        throw new ScheduledSendNotDispatched('It was stopped before it left.')
+      return true
+    }
+    const ready = async () => {
+      claimed = await move(
         remote,
         seen,
         (current) => {
@@ -448,49 +487,43 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
           return { ...rest, state: 'sending', claimedAt: now() }
         },
         () => inFlight.set(seen.id, mark),
+        publish,
       )
-      if (claimed === null) return { outcome: 'unchanged' }
-      if (options.signal?.aborted) return await takeBack(claimed)
-      let stopped: 'missed' | 'early' | 'account-changed' | null = null
-      const ready = () => {
-        if (options.signal?.aborted)
-          throw new ScheduledSendNotDispatched('It was stopped before it left.')
-        if (generation !== (recoveryGenerations.get(remote) ?? 0)) stopped = 'missed'
-        else if (changed() || !mailbox.isCurrent()) stopped = 'account-changed'
-        else if (options.onTime) {
-          const timing = sendTiming(seen.sendAt, now())
-          if (timing === 'early') stopped = 'early'
-          else if (timing === 'missed') stopped = 'missed'
-        }
-        if (stopped !== null) throw new ScheduledSendNotDispatched('It was stopped before it left.')
+      if (claimed === null) {
+        unmatched = true
+        throw new ScheduledSendNotDispatched('The schedule changed before it left.')
       }
+    }
+    try {
       try {
-        await mailbox.sendDraft(seen.draftId, ready, options.signal)
+        await mailbox.sendDraft(seen.draftId, ready, options.signal, () => notifyChanged(remote))
       } catch (error) {
-        const reason = stopped as 'missed' | 'early' | 'account-changed' | null
+        const reason = stopped
         const cancelled =
           options.signal?.aborted === true && error instanceof ScheduledSendNotDispatched
-        if (cancelled) return await takeBack(claimed)
+        if (cancelled) return await takeBack(claimed ?? seen)
         if (error instanceof ScheduledSendNotDispatched && changed() && seen.state === 'scheduled')
-          return await hold(claimed, 'account-changed')
+          return await hold(claimed ?? seen, 'account-changed')
         if (reason === 'early') {
-          await putBack(claimed)
+          if (claimed !== null) await putBack(claimed)
           return { outcome: 'unchanged' }
         }
-        if (reason !== null && options.onTime) return await hold(claimed, reason)
+        if (reason !== null && options.onTime) return await hold(claimed ?? seen, reason)
         if (error instanceof ScheduledSendNotDispatched) {
-          await putBack(claimed)
+          if (claimed !== null) await putBack(claimed)
+          if (unmatched) return { outcome: 'unchanged' }
           if (options.onTime) throw error
           throw new CapabilityError(
             'UNAVAILABLE',
             reason === null ? `${error.message} Nothing was sent.` : RECONNECT,
           )
         }
+        if (claimed === null) throw error
         return error instanceof GoogleApiError
           ? await hold(claimed, 'refused', error.message)
           : await hold(claimed, 'unconfirmed')
       }
-      await move(remote, claimed, () => null)
+      if (claimed !== null) await move(remote, claimed, () => null)
       return { outcome: 'sent' }
     } finally {
       if (inFlight.get(seen.id) === mark) inFlight.delete(seen.id)

@@ -334,9 +334,10 @@ The mail-state and send-consent decisions are recorded in
   does not prevent quitting. Removing the vault, turning the Google plugin off or
   quitting while a check or Send now runs cancels its wait for a token and its draft read, and the
   message goes back to scheduled or held; a scheduled one that was already due is then held as
-  missed at the next start. If Holi cannot write that, for example on a full disk, a message already
-  marked as sending is held at the next start as one whose outcome is unknown, though it never left. A
-  send already handed to the network is never cancelled: stopping waits for its answer, up
+  missed at the next start. Holi keeps the schedule on disk until the token is ready
+  and the final checks pass. Stopping during the wait needs no write to undo a claim
+  ([ADR 0105](../adr/0105-claim-at-dispatch.md)). A send handed to the network is
+  never cancelled: stopping waits for its answer, up
   to its 20 second limit, and records the outcome. Scheduling stores a fingerprint of
   the draft (sender, recipients, subject, bodies, thread, attachments), and the draft is read
   again and sent only if it still matches. A changed draft, a draft that is gone from Gmail, any

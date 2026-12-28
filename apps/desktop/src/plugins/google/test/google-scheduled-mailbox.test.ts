@@ -34,7 +34,9 @@ describe('the mailbox a scheduled send goes out through', () => {
     const { world, mailboxes } = rig()
     const mailbox = (await mailboxes('ada/vault', 'sub-1'))!
     const order: string[] = []
-    await mailbox.sendDraft('r1', () => order.push(`ready after ${world.requests.length}`))
+    await mailbox.sendDraft('r1', async () => {
+      order.push(`ready after ${world.requests.length}`)
+    })
     expect(order).toEqual(['ready after 0'])
     expect(world.requests).toHaveLength(1)
     expect(world.requests[0]).toContain('/drafts/send')
@@ -65,7 +67,7 @@ describe('the mailbox a scheduled send goes out through', () => {
       },
     })
     const mailbox = (await mailboxes('ada/vault', 'sub-1'))!
-    await expect(mailbox.sendDraft('r1', () => {})).rejects.toBeInstanceOf(
+    await expect(mailbox.sendDraft('r1', async () => {})).rejects.toBeInstanceOf(
       ScheduledSendNotDispatched,
     )
     expect(world.requests).toEqual([])
@@ -75,7 +77,7 @@ describe('the mailbox a scheduled send goes out through', () => {
     const { world, mailboxes } = rig()
     const mailbox = (await mailboxes('ada/vault', 'sub-1'))!
     world.current = false
-    await expect(mailbox.sendDraft('r1', () => {})).rejects.toBeInstanceOf(
+    await expect(mailbox.sendDraft('r1', async () => {})).rejects.toBeInstanceOf(
       ScheduledSendNotDispatched,
     )
     expect(world.requests).toEqual([])
@@ -86,10 +88,20 @@ describe('the mailbox a scheduled send goes out through', () => {
     const mailbox = (await mailboxes('ada/vault', 'sub-1'))!
     const stop = new ScheduledSendNotDispatched('too late')
     await expect(
-      mailbox.sendDraft('r1', () => {
+      mailbox.sendDraft('r1', async () => {
         throw stop
       }),
     ).rejects.toBe(stop)
+    expect(world.requests).toEqual([])
+  })
+
+  it('does not send if the vault stops during the final check', async () => {
+    const { world, mailboxes } = rig()
+    const mailbox = (await mailboxes('ada/vault', 'sub-1'))!
+    const vault = new AbortController()
+    await expect(
+      mailbox.sendDraft('r1', async () => vault.abort(), vault.signal),
+    ).rejects.toBeInstanceOf(ScheduledSendNotDispatched)
     expect(world.requests).toEqual([])
   })
 
@@ -98,7 +110,7 @@ describe('the mailbox a scheduled send goes out through', () => {
       respond: () => Response.json({ error: { message: 'no' } }, { status: 400 }),
     })
     const mailbox = (await mailboxes('ada/vault', 'sub-1'))!
-    await expect(mailbox.sendDraft('r1', () => {})).rejects.toBeInstanceOf(GoogleApiError)
+    await expect(mailbox.sendDraft('r1', async () => {})).rejects.toBeInstanceOf(GoogleApiError)
   })
 })
 
@@ -156,7 +168,7 @@ describe('stopping the vault a scheduled send belongs to', () => {
     const vault = new AbortController()
     const other = session.getAccessToken()
     const reading = mailbox.readDraft('r1', vault.signal)
-    const sending = mailbox.sendDraft('r1', () => {}, vault.signal)
+    const sending = mailbox.sendDraft('r1', async () => {}, vault.signal)
 
     vault.abort(stop)
     await expect(reading).rejects.toBe(stop)
@@ -210,7 +222,7 @@ describe('stopping the vault a scheduled send belongs to', () => {
       return new Promise<Response>((resolve) => (answer = resolve))
     })
     const vault = new AbortController()
-    const sending = mailbox.sendDraft('r1', () => {}, vault.signal)
+    const sending = mailbox.sendDraft('r1', async () => {}, vault.signal)
     await dispatched
 
     vault.abort(stop)
