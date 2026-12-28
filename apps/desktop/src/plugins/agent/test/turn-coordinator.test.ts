@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createManagedTurnBrackets,
@@ -5,7 +8,7 @@ import {
   type TurnCoordinatorDeps,
   type TurnVault,
 } from '../main/host/turn-coordinator'
-import type { TurnRecord } from '../main/host/turn-log'
+import { openTurnLog, type TurnLog, type TurnRecord } from '../main/host/turn-log'
 
 const VAULT = 'owner/repo'
 
@@ -1025,7 +1028,7 @@ describe('sync while a session waits or runs long', () => {
 
   type Status = 'busy' | 'waiting' | 'shell'
 
-  function waitRig(syncUnderHold?: TurnVault['syncUnderHold'], snapshots = false) {
+  function waitRig(syncUnderHold?: TurnVault['syncUnderHold'], snapshots = false, log?: TurnLog) {
     const managed = createManagedTurnBrackets()
     const listing = new Map<string, Status>()
     const records: TurnRecord[] = []
@@ -1050,10 +1053,11 @@ describe('sync while a session waits or runs long', () => {
         syncUnderHold: sync,
         claimManagedTurn: managed.claimManagedTurn,
       }),
-      turnLogFor: () => ({
-        list: async () => records,
-        append: async (record) => void records.unshift(record),
-      }),
+      turnLogFor: () =>
+        log ?? {
+          list: async () => records,
+          append: async (record) => void records.unshift(record),
+        },
       readSessions: async () => read(),
       ...(snapshots ? { snapshot: async () => head } : {}),
       waitGraceMs: GRACE,
@@ -1183,6 +1187,35 @@ describe('sync while a session waits or runs long', () => {
     t.see('a', 'busy')
     await t.pass(EVERY * 3)
     expect(t.sync).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a waiting turn intact across 51 other completed turns', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-waiting-turn-'))
+    try {
+      const log = openTurnLog(root)
+      const t = waitRig(async () => ({ from: 'mine', to: 'theirs' }), true, log)
+      t.coordinator.begin('a')
+      t.see('a', 'waiting')
+      await t.pass(GRACE)
+      t.setHead('theirs')
+      for (let n = 0; n < 51; n++) {
+        const id = 'other-' + n
+        t.coordinator.begin(id)
+        await t.pass(0)
+        t.setHead('other-end-' + n)
+        await t.coordinator.end(id)
+        await t.pass(0)
+      }
+      t.setHead('end')
+      await t.coordinator.end('a')
+      const records = await openTurnLog(root).list()
+      expect(records.filter((r) => r.sessionId === 'a')).toMatchObject([
+        { base: 'theirs', end: 'end' },
+        { base: 'base', end: 'mine' },
+      ])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('keeps what a pull brought out of the records around it', async () => {

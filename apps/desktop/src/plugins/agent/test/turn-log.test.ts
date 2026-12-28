@@ -180,6 +180,46 @@ describe('appending', () => {
     expect(list[0]!.base).toBe('b50')
   })
 
+  it('keeps all 52 parts of a run after reopening the vault', async () => {
+    const log = openTurnLog(root)
+    const parts = Array.from({ length: 52 }, (_, n) => ({
+      ...record(1),
+      base: `base${n}`,
+      end: `end${n}`,
+      sessionId: 'job',
+      logicalTurnId: 'run',
+    }))
+    for (const part of parts) await log.append(part)
+    expect(await openTurnLog(root).list()).toEqual(parts.reverse())
+  })
+
+  it('evicts a split turn as a whole when a newer turn takes its place', async () => {
+    const log = openTurnLog(root)
+    const parts = [
+      { ...record(1), base: 'a-new', sessionId: 'a', logicalTurnId: 'turn-a' },
+      { ...record(2), base: 'b-new', sessionId: 'b', logicalTurnId: 'turn-b' },
+      ...Array.from({ length: 47 }, (_, n) => ({
+        ...record(4),
+        base: `legacy-${n}`,
+        end: `legacy-end-${n}`,
+      })),
+      { ...record(5), base: 'c-new', sessionId: 'c', logicalTurnId: 'turn-c' },
+      { ...record(6), base: 'c-old', sessionId: 'c', logicalTurnId: 'turn-c' },
+    ]
+    await mkdir(join(root, '.holi/state'), { recursive: true })
+    await writeFile(file(), JSON.stringify(parts), 'utf8')
+    expect(await openTurnLog(root).list()).toEqual(parts)
+
+    await log.append({ ...record(7), sessionId: 'd', logicalTurnId: 'turn-d' })
+    const persisted = await openTurnLog(root).list()
+    expect(persisted.map((item) => item.base)).toEqual([
+      'base7',
+      'a-new',
+      'b-new',
+      ...Array.from({ length: 47 }, (_, n) => `legacy-${n}`),
+    ])
+  })
+
   it('keeps a turn that changed nothing, since it still ends the session turn', async () => {
     const log = openTurnLog(root)
     const same = { base: 'same', end: 'same', at: '2026-09-09T00:00:00Z' }

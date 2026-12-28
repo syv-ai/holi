@@ -241,7 +241,12 @@ export function createTurnCoordinator(deps: TurnCoordinatorDeps): TurnCoordinato
     const next = writing.then(() => {
       if (!splitFrom?.continued) turn.history?.signal?.throwIfAborted()
       turn.writing = true
-      return turnLog.append(record)
+      const unfinished = [...turns.values(), ...settling, ...Array.from(pending.values()).flat()]
+      const split = unfinished.filter(
+        (owner) => owner.incoming && owner.logicalTurnId !== turn.logicalTurnId,
+      )
+      if (split.length === 0) return turnLog.append(record)
+      return turnLog.append(record, new Set(split.map((owner) => owner.logicalTurnId)))
     })
     writing = next.catch(() => {})
     await next
