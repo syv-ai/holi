@@ -250,6 +250,19 @@ it('rechecks Claude status against a fresh listing instead of its cached session
   await sessions.leave()
 })
 
+it('reports a PID-less failed automation as failed without keeping it live', async () => {
+  const failed = row('failed001', { pid: undefined, status: 'failed', error: 'interrupted' })
+  const t = setup([failed])
+  await t.attach()
+  await expect(t.sessions.runStatus('failed001')).resolves.toMatchObject({
+    kind: 'live',
+    session: { outcome: 'failed', error: 'interrupted' },
+  })
+  expect(t.sessions.sessions()).toEqual([])
+  expect(t.sessions.past()).toMatchObject([{ id: 'failed001', outcome: 'failed' }])
+  await t.sessions.leave()
+})
+
 it
   .runIf(process.platform !== 'win32')
   .each([

@@ -1035,6 +1035,20 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
           ? { kind: 'gone' }
           : { kind: 'unknown' }
       const row = inventory.rows.find((item) => item.id === id)
+      if (row?.status === 'failed' || row?.state === 'failed') {
+        const session = bg.summarise(row, coordinator.working)
+        return {
+          kind: 'live',
+          session: {
+            id: row.id,
+            name: session.name,
+            provider: provider.id,
+            state: session.state,
+            outcome: 'failed',
+            ...(session.error === undefined ? {} : { error: session.error }),
+          },
+        }
+      }
       if (row === undefined || !bg.isLive(row))
         return hasProcess(id) ||
           inventory.pending.has(id) ||
