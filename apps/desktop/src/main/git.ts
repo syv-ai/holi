@@ -67,7 +67,7 @@ const MERGE_TREE_RESULT = /([0-9a-f]{64}|[0-9a-f]{40})\0((?:\d{6} [0-9a-f]+ [123
 
 const OWN_MERGE = 'refs/worktree/holi-reconcile'
 
-const CONFLICT_MARKER = /^<{7} /m
+const CONFLICT_MARKER = /^(?:<{7,}|[|]{7,}|={7,}|>{7,})(?: |$)/m
 
 const MOVED_NOTHING =
   /^(?:error: (?:Entry|Updating|Untracked working tree file|Refusing to remove) '|fatal: Unable to create '.+\.lock')/m
@@ -1528,7 +1528,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function lostByAbort(): Promise<string[]> {
     const merge = await ownMerge()
     if (merge === null) return []
-    return withScratchIndex(async (git) => (await workSince(merge, 'HEAD', git)).inConflicts)
+    const current = await runGit(root, ['rev-parse', 'HEAD'], opts)
+    return withScratchIndex(async (git) => (await workSince(merge, current, git)).inConflicts)
   }
 
   async function abortMerge(agreed: readonly string[]): Promise<AbortResult> {
@@ -1602,7 +1603,9 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return {
       changed,
       unwritten,
-      inConflicts: changed.filter((path) => conflicts.includes(path)),
+      inConflicts: (head === merge.ours ? changed : notHead).filter((path) =>
+        conflicts.includes(path),
+      ),
       fromMerge: notHead.filter((path) => !notMerged.has(path)),
     }
   }

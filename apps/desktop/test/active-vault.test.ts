@@ -1900,7 +1900,23 @@ describe('ActiveVault — sync', () => {
     expect(active.syncState()).toMatchObject({ kind: 'reconciling', halfway: true })
     expect(await plainGit(dir, ['rev-parse', 'HEAD'])).toBe(remote)
     expect(await plainGit(dir, ['ls-remote', 'origin', 'refs/heads/main'])).toContain(remote)
-    expect(await readFile(join(dir, 'README.md'), 'utf8')).toContain('<<<<<<<')
+    const marked = await readFile(join(dir, 'README.md'), 'utf8')
+    expect(marked).toContain('<<<<<<<')
+    await active.close()
+
+    const again = await openActiveVault({
+      claims: CLAIMS,
+      remote: 'syv-ai/notes',
+      repo: openRepo(dir),
+      onSnapshot: () => {},
+      onSyncState: () => {},
+      timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
+    })
+    open.push(again)
+    expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe(marked)
+    expect(await again.abandon([])).toEqual({ kind: 'loses', paths: ['README.md'] })
+    expect(await again.abandon(['README.md'])).toEqual({ kind: 'abandoned' })
+    expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe('# Theirs\n')
   })
 
   it.each(['reset', 'merge --abort'])(

@@ -415,6 +415,10 @@ describe('abandoning a merge', () => {
     await repo.forgetDroppedMerge()
     expect((await repo.status()).ownMerge).toBeDefined()
 
+    await write(ours, 'list.md', text.replace(/^<<<<<<< .*$/m, ''))
+    await repo.forgetDroppedMerge()
+    expect((await repo.status()).ownMerge).toBeDefined()
+
     await write(ours, 'list.md', 'both\n')
     await repo.forgetDroppedMerge()
     expect((await repo.status()).ownMerge).toBeUndefined()
