@@ -85,6 +85,45 @@ export function mergeClaudeSettings(
   const settings = settingsIn(existing)
   if (settings === null) return null
   const before = JSON.stringify(settings)
+  const consequence =
+    "so Holi's hooks and permission rules are not wired there, nor the question before an agent sends mail"
+  const failShape = (field: string, expected: string): never => {
+    throw new SeedFileError(SETTINGS, `${field} must be ${expected}, ${consequence}`)
+  }
+  const hooks = fragments.flatMap((fragment) => fragment.hooks ?? [])
+  if (hooks.length > 0 && settings.hooks !== undefined && !isObject(settings.hooks)) {
+    failShape('hooks', 'an object')
+  }
+  for (const event of new Set(hooks.map((hook) => hook.event))) {
+    const events = isObject(settings.hooks) ? settings.hooks[event] : undefined
+    if (events !== undefined && !Array.isArray(events)) failShape(`hooks.${event}`, 'an array')
+    if (Array.isArray(events)) {
+      for (const [index, entry] of events.entries()) {
+        if (!isObject(entry) || !Array.isArray(entry.hooks)) {
+          failShape(`hooks.${event}[${index}].hooks`, 'an array')
+        }
+      }
+    }
+  }
+  const permissionKinds = ['ask', 'allow', 'deny'] as const
+  const touchedPermissions = permissionKinds.filter((kind) =>
+    fragments.some(
+      (fragment) =>
+        (fragment.permissions?.[kind]?.length ?? 0) > 0 ||
+        (kind === 'ask' && (fragment.retired?.ask?.length ?? 0) > 0),
+    ),
+  )
+  if (
+    touchedPermissions.length > 0 &&
+    settings.permissions !== undefined &&
+    !isObject(settings.permissions)
+  ) {
+    failShape('permissions', 'an object')
+  }
+  for (const kind of touchedPermissions) {
+    const rules = isObject(settings.permissions) ? settings.permissions[kind] : undefined
+    if (rules !== undefined && !Array.isArray(rules)) failShape(`permissions.${kind}`, 'an array')
+  }
 
   removeRetired(settings, fragments, read)
 
