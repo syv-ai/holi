@@ -124,6 +124,7 @@ export function AutomationEditor({
   const select = useSetAtom(selectAutomationAtom)
   const [draft, setDraft] = useState(initial)
   const [baseline, setBaseline] = useState(initial)
+  const [revision, setRevision] = useState(summary?.revision)
   const [seen, setSeen] = useState(initial)
   if (!same(seen, initial)) {
     const keys = new Set([...Object.keys(baseline), ...Object.keys(initial)]) as Set<keyof Draft>
@@ -135,6 +136,7 @@ export function AutomationEditor({
       }
     }
     setSeen(initial)
+    if (same(draft, baseline)) setRevision(summary?.revision)
     setBaseline(initial)
     setDraft(next)
   }
@@ -197,7 +199,7 @@ export function AutomationEditor({
   const save = () =>
     apply(async () => {
       const saved = await schedulesCap.save(remote!, {
-        ...(summary === undefined ? {} : { path: summary.path }),
+        ...(summary === undefined ? {} : { path: summary.path, revision }),
         draft: {
           name: draft.name.trim(),
           crons: draft.triggers.map((t) => cronOfTrigger(t)),
@@ -210,6 +212,7 @@ export function AutomationEditor({
         },
       })
       if (store.get(activeRemoteAtom) !== remote || !mounted.current) return
+      setRevision(saved.revision)
       if (isNew) select(saved.path)
       if (
         draft.active &&

@@ -22,6 +22,7 @@ const REMOTE = 'o/vault'
 const READ: HoliSummary = {
   id: 'proposal',
   path: '.holi/holis/proposal/holi.yaml',
+  revision: 'revision-a',
   dir: '.holi/holis/proposal',
   local: false,
   folder: true,
@@ -136,9 +137,20 @@ test.each([
   expect(field(label)).toHaveValue(`${stored} X`)
   expect(cap.update).not.toHaveBeenCalled()
 
-  cap.update.mockResolvedValue(READ)
+  cap.update.mockResolvedValue({ ...READ, revision: 'revision-b' })
   await user.tab()
-  expect(cap.update).toHaveBeenCalledExactlyOnceWith(REMOTE, { holi: READ.path, edits })
+  expect(cap.update).toHaveBeenCalledExactlyOnceWith(REMOTE, {
+    holi: READ.path,
+    revision: 'revision-a',
+    edits,
+  })
+  await user.type(field('Name'), ' Y')
+  await user.tab()
+  expect(cap.update).toHaveBeenLastCalledWith(REMOTE, {
+    holi: READ.path,
+    revision: 'revision-b',
+    edits: { name: label === 'Name' ? 'Proposal X Y' : 'Proposal Y' },
+  })
 })
 
 test('a field nobody typed in follows the file', async () => {

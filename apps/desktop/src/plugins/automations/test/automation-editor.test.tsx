@@ -32,6 +32,7 @@ const SUMMARY: ScheduleSummary = {
   allow: [],
   prompt: 'Sort what came in.',
   fingerprint: 'abc',
+  revision: 'revision-a',
   runs: [
     {
       at: '2026-10-24T09:00:00Z',
@@ -120,6 +121,7 @@ test("a file's events show beside its times, and an added one saves with them", 
     expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.save' })),
   )
   const call = run.mock.calls.find(([c]) => c.name === 'schedules.save')![0]
+  expect(JSON.parse(call.paramsJson)).toMatchObject({ revision: 'revision-a' })
   expect(JSON.parse(call.paramsJson).draft).toMatchObject({
     crons: ['0 9 * * 1-5'],
     on: [
