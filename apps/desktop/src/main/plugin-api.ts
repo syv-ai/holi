@@ -21,7 +21,7 @@ export type Disposer = () => void | Promise<void>
 
 export type AgentRunStatus =
   | { kind: 'unknown' }
-  | { kind: 'gone' }
+  | { kind: 'gone'; outcome?: 'failed' }
   | {
       kind: 'live'
       session: {

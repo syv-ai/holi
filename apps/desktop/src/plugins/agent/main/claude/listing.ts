@@ -4,7 +4,7 @@ import type { ProviderId } from '../provider'
 
 export const JOB_ID = /^[0-9a-f]{8}$/
 
-const STATUSES = ['busy', 'waiting', 'idle', 'shell', 'failed'] as const
+const STATUSES = ['busy', 'waiting', 'idle', 'shell'] as const
 type ClaudeStatus = (typeof STATUSES)[number]
 
 export interface ClaudeRow {
@@ -16,7 +16,6 @@ export interface ClaudeRow {
   documentPath?: string
   waitingFor?: string
   state?: string
-  error?: string
   startedAt?: number
 }
 
@@ -77,7 +76,7 @@ function toRow(value: unknown, vaultRoot: string, index: number): ClaudeRow | nu
     throw new ListingParseError(`Invalid ${field} in Claude session listing row ${index + 1}`)
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return invalid('row')
-  const { kind, cwd, id, pid, status, name, sessionId, waitingFor, state, error, startedAt } =
+  const { kind, cwd, id, pid, status, name, sessionId, waitingFor, state, startedAt } =
     value as Record<string, unknown>
   if (
     pid !== undefined &&
@@ -94,7 +93,6 @@ function toRow(value: unknown, vaultRoot: string, index: number): ClaudeRow | nu
   if (sessionId !== undefined && typeof sessionId !== 'string') return invalid('sessionId')
   if (waitingFor !== undefined && typeof waitingFor !== 'string') return invalid('waitingFor')
   if (state !== undefined && typeof state !== 'string') return invalid('state')
-  if (error !== undefined && typeof error !== 'string') return invalid('error')
   if (startedAt !== undefined && (typeof startedAt !== 'number' || !Number.isFinite(startedAt)))
     return invalid('startedAt')
   if (!isUnder(cwd, vaultRoot)) return null
@@ -106,7 +104,6 @@ function toRow(value: unknown, vaultRoot: string, index: number): ClaudeRow | nu
     ...(status === undefined ? {} : { status }),
     ...(waitingFor === undefined ? {} : { waitingFor }),
     ...(state === undefined ? {} : { state }),
-    ...(error === undefined ? {} : { error }),
     ...(startedAt === undefined ? {} : { startedAt }),
   }
 }
@@ -150,8 +147,6 @@ export function summarise(
     id: row.id,
     name,
     state,
-    ...(row.status === 'failed' || row.state === 'failed' ? { outcome: 'failed' as const } : {}),
-    ...(row.error === undefined ? {} : { error: row.error }),
     ...(state === 'needs-you' && row.waitingFor !== undefined
       ? { waitingFor: row.waitingFor }
       : {}),

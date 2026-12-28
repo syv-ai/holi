@@ -3111,6 +3111,30 @@ describe('closing a run when it is done', () => {
     expect(stopped).toEqual([id])
   })
 
+  it.each(['waiting', 'idle'] as const)(
+    'records an interrupted %s run as failed',
+    async (state) => {
+      const id = await started()
+      live[0]!.state = 'needs-you'
+      await scheduler.turnEnded(id)
+      const prior = live[0]!
+      live = []
+      let idle = state === 'idle'
+      runStatusOverride = async () => {
+        if (idle) {
+          idle = false
+          return { kind: 'live', session: { ...prior, state: 'idle', provider: 'claude' } }
+        }
+        return { kind: 'gone', outcome: 'failed' }
+      }
+      clock = minutesAfter(clock, 2)
+      await scheduler.tick()
+      expect(await latest()).toMatchObject({ outcome: 'failed', finishedAt: clock.toISOString() })
+      expect(workLog).toEqual([expect.stringContaining(': failed:')])
+      expect(stopped).toEqual([])
+    },
+  )
+
   it('leaves a run that is waiting on you, and closes it after its next turn', async () => {
     const id = await started()
     live[0]!.state = 'needs-you'

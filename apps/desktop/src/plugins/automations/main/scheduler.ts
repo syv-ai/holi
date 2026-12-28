@@ -1054,8 +1054,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           }
         if (!stopped.ok) throw new Error(stopped.message)
       }
-      if (previous?.finishedAt === undefined && prior.session.state === 'idle' && admittedNow())
-        await finish(vault, entry.path, prior.session.id, watched ? { kept: true } : null)
+      if (previous?.finishedAt === undefined && prior.session.state === 'idle' && admittedNow()) {
+        if (checked?.kind === 'gone' && checked.outcome === 'failed')
+          await closeGone(vault, entry.path, prior.session.id, checked)
+        else await finish(vault, entry.path, prior.session.id, watched ? { kept: true } : null)
+      }
     }
     const holi = entry.holi !== undefined && 'approval' in entry.holi ? entry.holi : undefined
     const { provider } = entry
@@ -1266,6 +1269,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     path: string,
     jobId: string,
     error: string,
+    status: 'live' | 'gone' = 'live',
   ): Promise<void> {
     await recordLate(vault, path)
     const at = now().toISOString()
@@ -1286,9 +1290,22 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     log(`${path}: run ${jobId} failed: ${error}`)
     await logRun(vault.root, await nameOf(vault.root, path), path, `failed: ${error}`)
     changed(vault.remote)
+    if (status === 'gone') return
     await deps.sessions.stop(jobId).catch((err: unknown) => {
       log(`${path}: could not stop failed run ${jobId}: ${String(err)}`)
     })
+  }
+
+  async function closeGone(
+    vault: SchedulerVault,
+    path: string,
+    jobId: string,
+    status: Extract<AgentRunStatus, { kind: 'gone' }>,
+  ) {
+    paused.delete(jobId)
+    if (status.outcome === 'failed')
+      return failRun(vault, path, jobId, 'The session failed.', 'gone')
+    return finish(vault, path, jobId, null)
   }
 
   async function observeRun(id: string): Promise<AgentRunStatus> {
@@ -1322,10 +1339,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         const status = await observeRun(jobId)
         if (attached !== vault || !valid(epoch) || beingStopped(path, jobId)) return
         if (status.kind === 'unknown') return
-        if (status.kind === 'gone') {
-          paused.delete(jobId)
-          return await finish(vault, path, jobId, null)
-        }
+        if (status.kind === 'gone') return await closeGone(vault, path, jobId, status)
         if (paused.has(jobId)) return
         const { session } = status
         if (session.outcome === 'failed' || session.outcome === 'aborted') {
@@ -1343,7 +1357,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           const latest = await observeRun(jobId)
           if (attached !== vault || !valid(epoch) || beingStopped(path, jobId) || paused.has(jobId))
             return
-          if (latest.kind === 'gone') return await finish(vault, path, jobId, null)
+          if (latest.kind === 'gone') return await closeGone(vault, path, jobId, latest)
           if (latest.kind !== 'live' || latest.session.state !== 'idle') return
           if (isWatched) return await finish(vault, path, jobId, { kept: true })
           const stopped = await deps.sessions.stop(jobId)
