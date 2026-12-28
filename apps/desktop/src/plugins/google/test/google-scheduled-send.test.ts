@@ -100,7 +100,7 @@ async function rig() {
         })
       }
       await world.beforeDispatch?.()
-      ready()
+      await ready()
       world.beforeAnswer?.()
       if (world.sendFails !== null) throw world.sendFails
       world.dispatched?.()
@@ -163,6 +163,29 @@ describe('scheduled sends', () => {
     await sends.runDue(VAULT)
     expect(world.sent).toEqual(['r1'])
     expect(await sends.list(VAULT)).toEqual([])
+  })
+
+  it('leaves a token-waiting schedule recoverable as missed after a crash', async () => {
+    const { world, sends, schedule, only, open, file } = await rig()
+    await schedule()
+    world.now = AT
+    world.neverAnswers = 'token'
+    const waiting = new Promise<void>((resolve) => (world.waits = resolve))
+    const stop = new AbortController()
+    const tick = sends.runDue(VAULT, stop.signal)
+    await waiting
+
+    const bytes = await readFile(file, 'utf8')
+    expect((await only())?.state).toBe('scheduled')
+    await writeFile(file, bytes)
+    world.now = AT + LATE
+    const recovered = open()
+    await recovered.recoverMissed(VAULT)
+
+    expect((await recovered.list(VAULT))[0]).toMatchObject({ state: 'held', hold: 'missed' })
+    world.neverAnswers = null
+    stop.abort()
+    await tick
   })
 
   it('holds a missed time instead of sending late, until the person sends it', async () => {
