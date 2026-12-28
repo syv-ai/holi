@@ -663,6 +663,47 @@ describe('pull', () => {
       await repo.commitAll('Update files', (await repo.status()).dirtyPaths)
     }
 
+    it('does not undo a later deletion after Git finished the move before restart', async () => {
+      const { ours, theirs } = await pair()
+      await publish(theirs, 'README.md', 'incoming')
+      const snapshot = await tmp('holi-finished-')
+      const gitPath = await gitThat(
+        `case " $* " in *" merge --ff-only "*) git "$@" && cp -R . "${snapshot}/"; exit $?;; esac`,
+      )
+      expect((await openRepo(ours, { gitPath }).pull()).kind).toBe('merged')
+      await rm(join(snapshot, 'README.md'))
+      const reopened = openRepo(snapshot)
+      await autosave(reopened)
+      expect((await reopened.status()).dirtyPaths).toEqual([])
+      await expect(readFile(join(snapshot, 'README.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
+    it.each([
+      ['before the index changes', ''],
+      ['after the index changes', 'for target do :; done; git read-tree -m -u HEAD "$target"'],
+    ])('protects an unpushed edit on restart during a rename %s', async (_, interrupt) => {
+      const { ours, theirs, merged } = await moveIntoReadOnlyFolder()
+      await chmod(join(ours, 'shut'), 0o755)
+      await rm(join(ours, 'gone.md'))
+      const snapshot = await tmp('holi-interrupted-')
+      const gitPath = await gitThat(
+        `case " $* " in *" merge --ff-only "*) ${interrupt || ':'} && cp -R . "${snapshot}/"; exit 1;; esac`,
+      )
+      await openRepo(ours, { gitPath }).pull()
+      if (!interrupt) {
+        await openRepo(snapshot).status()
+        await rm(join(snapshot, 'a.md'))
+      }
+      const reopened = openRepo(snapshot)
+      expect((await reopened.status()).commitBlockedReason).toContain('a.md')
+      await expect(autosave(reopened)).rejects.toThrow()
+      expect((await reopened.pull()).kind).toBe('merged')
+      await reopened.push()
+      await plainGit(theirs, ['pull'])
+      expect(await readFile(join(theirs, 'shut/a.md'), 'utf8')).toBe(merged)
+      await expect(readFile(join(snapshot, 'gone.md'))).rejects.toMatchObject({ code: 'ENOENT' })
+    })
+
     it('gives back what it took away, so both edits reach the remote', async () => {
       const { ours, theirs, merged } = await moveIntoReadOnlyFolder()
       const repo = openRepo(ours)
