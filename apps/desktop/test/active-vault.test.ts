@@ -827,6 +827,42 @@ describe('ActiveVault — commit', () => {
     expect(await plainGit(origin, ['show', 'main:settled.md'])).toBe('current')
   })
 
+  it('releases a failed CLI reservation when the commit hook leaves HEAD unchanged', async () => {
+    const { active, dir, origin } = await vault({
+      commitQuietMs: 60_000,
+      pushQuietMs: 60_000,
+      healIntervalMs: 60_000,
+      pullIntervalMs: 60_000,
+    })
+    const core = createCoreServices({
+      get: () => active,
+      members: { get: () => [] } as never,
+      reports: createUiReports(),
+    })('syv-ai/notes', dir)
+    const hook = join(dir, '.git', 'hooks', 'commit-msg')
+    await writeFile(join(dir, 'prior.md'), 'already committed\n')
+    await active.commitNow()
+    await writeFile(hook, '#!/bin/sh\necho "no ticket number" >&2\nexit 1\n', { mode: 0o755 })
+    await writeFile(join(dir, 'note.md'), 'note remains local\n')
+
+    const noteRevision = createHash('sha256').update('note remains local\n').digest('hex')
+    const result = await core.settle('note.md', noteRevision)
+    expect(result).toMatchObject({ pushed: false, phase: 'commit', reason: 'no-commit' })
+    await active.pushNow()
+    await waitFor(
+      'the prior commit to reach origin without settling it',
+      async () =>
+        (await plainGit(origin, ['show', 'main:prior.md']).catch(() => '')) === 'already committed',
+    )
+    expect(await plainGit(origin, ['cat-file', '-e', 'main:note.md']).catch(() => '')).toBe('')
+
+    await writeFile(hook, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    expect(await core.settle('note.md', noteRevision)).toMatchObject({
+      pushed: true,
+      phase: 'complete',
+    })
+  })
+
   it('keeps a hook-rejected CLI commit from auto-pushing until a verified retry', async () => {
     const { active, dir, origin } = await vault({
       commitQuietMs: 60_000,

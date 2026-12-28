@@ -1137,12 +1137,23 @@ export async function openActiveVault(args: {
             if (!alreadyReserved) await releaseReservation(path)
             return false
           }
+          const headBeforeCommit = await args.repo.head().catch(() => undefined)
           await maybeCommit(false, true)
           await waitForSync()
           if (closed) return false
           const afterCommit = await args.repo.status().catch(() => null)
           if (afterCommit === null || blockedReason(afterCommit) !== null || manualPause !== null)
             return false
+          const headAfterCommit = await args.repo.head().catch(() => undefined)
+          if (
+            !alreadyReserved &&
+            headBeforeCommit !== undefined &&
+            headAfterCommit === headBeforeCommit &&
+            afterCommit.dirtyPaths.includes(path)
+          ) {
+            await releaseReservation(path)
+            return false
+          }
           if (!(await verify())) {
             scheduleCommit()
             return false
