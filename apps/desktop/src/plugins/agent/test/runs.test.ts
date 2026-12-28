@@ -35,6 +35,21 @@ beforeEach(() => {
   files.mockRejectedValue(new Error('historical read exceeded its time limit'))
 })
 
+test('takes back a binary addition only against the exact bytes created', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, remote)
+  files.mockResolvedValue([{ path: 'new.png', status: 'A', added: 0, removed: 0 }])
+  diff.mockResolvedValue({ binary: true, before: null, after: 'iVBORw==' })
+  await store.set(loadRunChangesAtom, ['job'])
+  await expect(store.set(revertRunAtom, 'job')).resolves.toEqual({ ok: true })
+  expect(revert).toHaveBeenCalledWith(remote, {
+    path: 'new.png',
+    binary: true,
+    base: 'iVBORw==',
+    restore: null,
+  })
+})
+
 test('consumes the run file failure and settles the run file state', async () => {
   const store = createStore()
   store.set(activeRemoteAtom, remote)

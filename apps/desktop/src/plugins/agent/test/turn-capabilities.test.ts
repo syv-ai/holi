@@ -325,6 +325,31 @@ describe('agent.turnDiff', () => {
 })
 
 describe('agent.revert', () => {
+  it('restores binary bytes and refuses edits that decode to the same text', async () => {
+    const { run, root } = await rig()
+    const repo = openRepo(root)
+    const path = 'cover.png'
+    const file = join(root, path)
+    const original = Buffer.from([137, 80, 78, 71, 0, 255])
+    const replacement = Buffer.from([254, 128])
+    await writeFile(file, original)
+    await plainGit(root, ['add', path])
+    await plainGit(root, ['commit', '-m', 'original'])
+    const base = (await repo.head())!
+    await writeFile(file, replacement)
+    await plainGit(root, ['commit', '-am', 'replacement'])
+    const end = (await repo.head())!
+    const diff = await run('agent.turnDiff', { base, end, path })
+    const undo = { path, binary: true, base: diff.after, restore: diff.before }
+    const later = Buffer.from([253, 128])
+    await writeFile(file, later)
+    await expect(run('agent.revert', undo)).rejects.toThrow(/changed/)
+    expect(await readFile(file)).toEqual(later)
+    await writeFile(file, replacement)
+    await run('agent.revert', undo)
+    expect(await readFile(file)).toEqual(original)
+  })
+
   it('writes the resolved text and commits it as a new commit', async () => {
     const { run, root } = await rig()
     const repo = openRepo(root)

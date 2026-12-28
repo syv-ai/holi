@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import {
@@ -22,7 +23,6 @@ import {
   stringParam,
   VAULT_NOT_OPEN,
   within,
-  withFileLock,
   withFileLocks,
   writableFile,
   writeAtomic,
@@ -143,6 +143,23 @@ const unknownAgent = (id: ProviderId) => ({
 
 const MAX_MESSAGE = 100_000
 const STOP_WAIT_MS = 20_000
+type TurnDiff =
+  | { binary?: false; before: string; after: string }
+  | { binary: true; before: string | null; after: string | null }
+
+function binary(bytes: Buffer): boolean {
+  return bytes.includes(0) || !isUtf8(bytes)
+}
+
+function binaryParam(value: unknown): string | null {
+  if (
+    value === null ||
+    (typeof value === 'string' && Buffer.from(value, 'base64').toString('base64') === value)
+  )
+    return value
+  throw new CapabilityError('BAD_REQUEST', 'Expected file bytes or a missing file.')
+}
+
 const TURN_READ_BUDGET = { maxBuffer: 4 * 1024 * 1024, timeout: 10_000 }
 
 function turnPathAllowed(path: string): boolean {
@@ -1062,20 +1079,29 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         const path: string = relPath(stringParam(p, 'path'))
         return { ...rangeParams(p), path }
       },
-      run: async (ctx, { base, end, path }): Promise<{ before: string; after: string }> => {
+      run: async (ctx, { base, end, path }): Promise<TurnDiff> => {
         const repo = ctx.core.repo()
         const rel = relPath(path)
         if (!turnPathAllowed(rel))
           throw new CapabilityError('BAD_REQUEST', 'This path is not available in turn history.')
-        const before = await repo.show(base, rel, TURN_READ_BUDGET).catch((error: unknown) => {
-          if (error instanceof GitHistoricalPathMissingError) return ''
-          throw error
-        })
-        const after = await repo.show(end, rel, TURN_READ_BUDGET).catch((error: unknown) => {
-          if (error instanceof GitHistoricalPathMissingError) return ''
-          throw error
-        })
-        return { before, after }
+        const read = async (sha: string) => {
+          try {
+            return Buffer.from(await repo.show(sha, rel, TURN_READ_BUDGET, 'base64'), 'base64')
+          } catch (error) {
+            if (error instanceof GitHistoricalPathMissingError) return null
+            throw error
+          }
+        }
+        const before = await read(base)
+        const after = await read(end)
+        if ((before && binary(before)) || (after && binary(after))) {
+          return {
+            binary: true,
+            before: before?.toString('base64') ?? null,
+            after: after?.toString('base64') ?? null,
+          }
+        }
+        return { before: before?.toString() ?? '', after: after?.toString() ?? '' }
       },
     }),
 
@@ -1086,9 +1112,17 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         raw,
       ):
         | { path: string; text: string; base?: string }
+        | { path: string; binary: true; base: string | null; restore: string | null }
         | { path: string; delete: true; base?: string } => {
         const p = paramsObject(raw)
         const path: string = relPath(stringParam(p, 'path'))
+        if (p['binary'] === true)
+          return {
+            path,
+            binary: true,
+            base: binaryParam(p['base']),
+            restore: binaryParam(p['restore']),
+          }
         const { text, base } = p
         if (base !== undefined && typeof base !== 'string') {
           throw new CapabilityError('BAD_REQUEST', 'base must be the text the review showed')
@@ -1106,45 +1140,51 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           let mutationStarted = false
           let conflict = false
           try {
-            const { base } = args
             const abs = await writableFile(ctx, rel)
-            if ('delete' in args) {
-              await withFileLocks(ctx.root, [rel], async () => {
-                const current = await readFile(abs, 'utf8').catch(
-                  (error: NodeJS.ErrnoException) => {
-                    if (error.code === 'ENOENT') return null
-                    throw error
-                  },
-                )
-                if (base !== undefined && current !== null && current !== base) {
+            await withFileLocks(ctx.root, [rel], async () => {
+              const bytes = await readFile(abs).catch((error: NodeJS.ErrnoException) => {
+                if (error.code === 'ENOENT') return null
+                throw error
+              })
+              if ('binary' in args) {
+                const current = bytes?.toString('base64') ?? null
+                if (current === args.restore) return
+                if (current !== args.base) {
+                  conflict = true
+                  return
+                }
+                mutationStarted = true
+                if (args.restore === null) await removeDocFile(ctx.root, rel)
+                else await writeAtomic(ctx.root, rel, Buffer.from(args.restore, 'base64'))
+                return
+              }
+              if (bytes && binary(bytes)) {
+                conflict = true
+                return
+              }
+              const current = bytes?.toString() ?? ''
+              const { base } = args
+              if ('delete' in args) {
+                if (base !== undefined && bytes !== null && current !== base) {
                   conflict = true
                   return
                 }
                 mutationStarted = true
                 await removeDocFile(ctx.root, rel)
-              })
-            } else {
-              const { text } = args
-              await withFileLock(abs, async () => {
-                const current = await readFile(abs, 'utf8').catch(
-                  (error: NodeJS.ErrnoException) => {
-                    if (error.code === 'ENOENT') return ''
-                    throw error
-                  },
-                )
-                let next = text
-                if (base !== undefined && current !== base) {
-                  const merged = merge3(base, text, current)
-                  if (merged.kind === 'conflict') {
-                    conflict = true
-                    return
-                  }
-                  next = merged.text
+                return
+              }
+              let next = args.text
+              if (base !== undefined && current !== base) {
+                const merged = merge3(base, args.text, current)
+                if (merged.kind === 'conflict') {
+                  conflict = true
+                  return
                 }
-                mutationStarted = true
-                await writeAtomic(ctx.root, rel, next)
-              })
-            }
+                next = merged.text
+              }
+              mutationStarted = true
+              await writeAtomic(ctx.root, rel, next)
+            })
             if (conflict) {
               return {
                 refusal: new CapabilityError(

@@ -56,6 +56,26 @@ function setup(over: { turn?: Turn | null; files?: TurnFile[] } = {}) {
   }
 }
 
+test('offers whole-file restore instead of text hunks for a picture', async () => {
+  files.mockResolvedValue([{ path: 'cover.png', status: 'M', added: 0, removed: 0 }])
+  fileDiff.mockResolvedValue({ binary: true, before: 'iVBORw==', after: '/wA=' })
+  setup()
+  await userEvent.click(await screen.findByRole('button', { name: /cover.png/ }))
+  const restore = await screen.findByRole('button', { name: 'Restore previous file' })
+  expect(document.querySelector('.cm-content')).toBeNull()
+  await userEvent.click(restore)
+  await waitFor(() =>
+    expect(revert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: 'cover.png',
+        binary: true,
+        restore: 'iVBORw==',
+        base: '/wA=',
+      }),
+    ),
+  )
+})
+
 test('lists each file the turn changed, with its counts', async () => {
   setup()
   const plan = await screen.findByRole('button', { name: /notes\/plan\.md/ })

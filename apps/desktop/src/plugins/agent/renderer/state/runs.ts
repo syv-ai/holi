@@ -92,26 +92,21 @@ export const keepRunAtom = atom(null, (_get, set, jobId: string) =>
   set(runsReviewedAtom, (r) => ({ ...r, [jobId]: 'kept' })),
 )
 
-interface UndoStep {
-  path: string
-  before: string
-  after: string
-  created: boolean
-}
+type UndoStep = Awaited<ReturnType<typeof agentCap.turnDiff>> & { path: string; created: boolean }
 
 async function undoSteps(remote: string, turns: readonly Turn[]): Promise<UndoStep[]> {
   const steps: UndoStep[] = []
   const latest = new Map<string, UndoStep>()
   for (const { base, end } of turns) {
     for (const { path, status } of await agentCap.turnFiles(remote, { base, end })) {
-      const { before, after } = await agentCap.turnDiff(remote, { base, end, path })
+      const diff = await agentCap.turnDiff(remote, { base, end, path })
       const created = status === 'A'
       const newer = latest.get(path)
-      if (newer !== undefined && newer.before === after) {
-        Object.assign(newer, { before, created })
+      if (newer !== undefined && newer.binary === diff.binary && newer.before === diff.after) {
+        Object.assign(newer, { before: diff.before, created })
         continue
       }
-      const step = { path, before, after, created }
+      const step = { path, ...diff, created }
       latest.set(path, step)
       steps.push(step)
     }
@@ -128,7 +123,17 @@ export const revertRunAtom = atom(
       return { ok: false, message: 'There is nothing of this run to take back.' }
     }
     try {
-      for (const { path, before, after, created } of await undoSteps(remote, turns)) {
+      for (const step of await undoSteps(remote, turns)) {
+        if (step.binary) {
+          await agentCap.revert(remote, {
+            path: step.path,
+            binary: true,
+            base: step.after,
+            restore: step.before,
+          })
+          continue
+        }
+        const { path, before, after, created } = step
         await agentCap.revert(
           remote,
           created ? { path, delete: true, base: after } : { path, text: before, base: after },
