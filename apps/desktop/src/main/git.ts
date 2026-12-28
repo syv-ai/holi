@@ -200,7 +200,7 @@ export interface GitRepo {
   readonly root: string
   status(): Promise<RepoStatus>
   prepareDefaultBranch(): Promise<DefaultBranchPreparation>
-  refreshDefaultBranch(): Promise<void>
+  refreshDefaultBranch(signal?: AbortSignal): Promise<void>
   head(): Promise<string | null>
   historicalHead(): Promise<
     { kind: 'commit'; sha: string } | { kind: 'unborn' } | { kind: 'unavailable' }
@@ -585,7 +585,8 @@ export function isPrivateCommitPath(path: string): boolean {
   return isLocalOnlyPath(path) || isSecretPath(path)
 }
 
-async function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+async function unlessAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work
   let stop = (): void => {}
   const aborted = new Promise<never>((_, reject) => {
     stop = () => reject(signal.reason)
@@ -688,19 +689,26 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function verifiedDefault({
     refresh,
+    signal,
   }: {
     refresh: boolean
+    signal?: AbortSignal
   }): Promise<{ branch: string; oid: string | null; fresh: boolean } | null> {
+    const remote = (args: string[]) => {
+      signal?.throwIfAborted()
+      return unlessAborted(tryGit(root, args, opts), signal)
+    }
     let authority: string | null = null
     let resolverRejected = false
     if (deps.resolveDefaultBranch) {
       try {
-        authority = await deps.resolveDefaultBranch()
+        authority = await unlessAborted(deps.resolveDefaultBranch(), signal)
       } catch {
+        signal?.throwIfAborted()
         resolverRejected = true
       }
     } else {
-      const advertised = await tryGit(root, ['ls-remote', '--symref', 'origin', 'HEAD'], opts)
+      const advertised = await remote(['ls-remote', '--symref', 'origin', 'HEAD'])
       if (!advertised.ok) resolverRejected = true
       else authority = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(advertised.stdout)?.[1] ?? null
     }
@@ -728,11 +736,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       )
       return null
     }
-    const advertisedHead = await tryGit(root, ['ls-remote', '--symref', 'origin', 'HEAD'], opts)
+    const advertisedHead = await remote(['ls-remote', '--symref', 'origin', 'HEAD'])
     if (!advertisedHead.ok) return null
     const remoteDefault = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(advertisedHead.stdout)?.[1] ?? null
     if (remoteDefault !== authority) {
-      const refs = await tryGit(root, ['ls-remote', 'origin'], opts)
+      const refs = await remote(['ls-remote', 'origin'])
       if (remoteDefault !== null || !refs.ok || refs.stdout.trim() !== '') {
         await runGit(root, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD'], opts).catch(
           () => '',
@@ -740,7 +748,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         return null
       }
     }
-    const advertised = await tryGit(root, ['ls-remote', 'origin', `refs/heads/${authority}`], opts)
+    const advertised = await remote(['ls-remote', 'origin', `refs/heads/${authority}`])
     if (!advertised.ok) return null
     const advertisedText = advertised.stdout.trim()
     const line = advertisedText === '' ? [] : advertisedText.split('\t')
@@ -757,18 +765,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       opts,
     ).catch(() => '')
     if (refresh && oid !== null) {
-      const fetched = await tryGit(
-        root,
-        [
-          'fetch',
-          '--no-tags',
-          'origin',
-          `+refs/heads/${authority}:refs/remotes/origin/${authority}`,
-        ],
-        opts,
-      )
+      const fetched = await remote([
+        'fetch',
+        '--no-tags',
+        'origin',
+        `+refs/heads/${authority}:refs/remotes/origin/${authority}`,
+      ])
       if (!fetched.ok) return null
-      const refreshed = await tryGit(root, ['ls-remote', 'origin', `refs/heads/${authority}`], opts)
+      const refreshed = await remote(['ls-remote', 'origin', `refs/heads/${authority}`])
       if (!refreshed.ok || refreshed.stdout.trim() !== advertisedText) return null
     }
     if (oid === null) return { branch: authority, oid: null, fresh: true }
@@ -781,12 +785,12 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return { branch: authority, oid, fresh: true }
   }
 
-  async function requireDefaultBranch(): Promise<{
+  async function requireDefaultBranch(signal?: AbortSignal): Promise<{
     branch: string
     oid: string
     remoteOid: string
   }> {
-    const verified = await verifiedDefault({ refresh: true })
+    const verified = await verifiedDefault({ refresh: true, signal })
     const branch = await currentBranch()
     const s = await status()
     if (
@@ -850,8 +854,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     try {
       await putBackTaken()
       await unstageLocalFiles()
-      const fetching = runGit(root, ['fetch', 'origin'], opts).then(requireDefaultBranch)
-      const verified = await (signal === undefined ? fetching : unlessAborted(fetching, signal))
+      signal?.throwIfAborted()
+      await unlessAborted(runGit(root, ['fetch', 'origin'], opts), signal)
+      signal?.throwIfAborted()
+      const verified = await requireDefaultBranch(signal)
+      signal?.throwIfAborted()
       const target = `origin/${verified.branch}`
 
       const before = await runGit(root, ['rev-parse', 'HEAD'], opts)
@@ -2298,8 +2305,9 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return match[1]!
   }
 
-  async function refreshDefaultBranch(): Promise<void> {
-    await verifiedDefault({ refresh: true })
+  async function refreshDefaultBranch(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
+    await verifiedDefault({ refresh: true, signal })
   }
 
   async function prepareDefaultBranch(): Promise<DefaultBranchPreparation> {

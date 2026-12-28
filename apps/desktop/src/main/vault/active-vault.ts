@@ -248,6 +248,7 @@ export async function openActiveVault(args: {
   }
 
   let closed = false
+  const closing = new AbortController()
   let claimed: readonly ScanClaim[] = await args.claims()
   let cached: VaultSnapshot = await scanVault(root, claimed)
   let state: SyncState = { kind: 'up-to-date' }
@@ -263,7 +264,7 @@ export async function openActiveVault(args: {
   let manualPause: string | null = null
   const notPaused = (): boolean => manualPause === null
   let syncing: 'pulling' | null = null
-  let pullInFlight = false
+  let pullRun: Promise<PullResult | null> | null = null
   let pushInFlight = false
   let pushRun: Promise<boolean> | null = null
   let pushFollowUp: Promise<boolean> | null = null
@@ -465,12 +466,12 @@ export async function openActiveVault(args: {
     may = notPaused,
   ): Promise<string | null> {
     if (closed || !may() || (deliveryVerifying && !duringDelivery)) return null
-    if ((!duringPull && pullInFlight) || (committing && !duringPull)) {
+    if ((!duringPull && pullRun !== null) || (committing && !duringPull)) {
       scheduleCommit()
       return null
     }
     if (committing) return null
-    if (pullInFlight && !duringPull) return null
+    if (pullRun !== null && !duringPull) return null
     committing = true
     let landed: (sha: string | null) => void = () => {}
     commitRun = new Promise((resolve) => (landed = resolve))
@@ -538,7 +539,10 @@ export async function openActiveVault(args: {
     }
   }
 
-  async function refreshDefaultBranch(status: RepoStatus): Promise<RepoStatus | null> {
+  async function refreshDefaultBranch(
+    status: RepoStatus,
+    signal?: AbortSignal,
+  ): Promise<RepoStatus | null> {
     if (
       status.detached ||
       status.merging ||
@@ -546,26 +550,34 @@ export async function openActiveVault(args: {
     )
       return status
     try {
-      await args.repo.refreshDefaultBranch()
+      await args.repo.refreshDefaultBranch(signal)
     } catch (error) {
+      if (signal?.aborted) return null
       console.error('[vault] default branch refresh failed:', error)
       return status
     }
     return args.repo.status().catch(() => null)
   }
 
-  async function maybePull(may = notPaused, signal?: AbortSignal): Promise<PullResult | null> {
+  function maybePull(may = notPaused, signal?: AbortSignal): Promise<PullResult | null> {
     if (
       closed ||
-      pullInFlight ||
+      pullRun !== null ||
       committing ||
       deliveryVerifying ||
       !may() ||
       conflictPaths !== null
     ) {
-      return null
+      return Promise.resolve(null)
     }
-    pullInFlight = true
+    const stop = signal ? AbortSignal.any([signal, closing.signal]) : closing.signal
+    pullRun = performPull(may, stop).finally(() => {
+      pullRun = null
+    })
+    return pullRun
+  }
+
+  async function performPull(may: () => boolean, signal: AbortSignal): Promise<PullResult | null> {
     try {
       let status = await args.repo.status().catch(() => null)
       if (status === null) return null
@@ -574,7 +586,7 @@ export async function openActiveVault(args: {
           setState(computeState(status))
           return null
         }
-        status = (await refreshDefaultBranch(status)) ?? null
+        status = await refreshDefaultBranch(status, signal)
         if (status === null || blockedReason(status) !== null) {
           if (status !== null) setState(computeState(status))
           return null
@@ -590,6 +602,7 @@ export async function openActiveVault(args: {
       }
       syncing = 'pulling'
       await refreshState()
+      if (signal.aborted) return null
       const result = await args.repo.pull({ signal })
       offline = false
       noteSynced()
@@ -678,11 +691,7 @@ export async function openActiveVault(args: {
       return null
     } finally {
       syncing = null
-      try {
-        await refreshState()
-      } finally {
-        pullInFlight = false
-      }
+      await refreshState()
     }
   }
 
@@ -700,7 +709,7 @@ export async function openActiveVault(args: {
     if (pushTimer !== null) clearTimeout(pushTimer)
     pushTimer = setTimeout(() => {
       pushTimer = null
-      if (pullInFlight || committing) {
+      if (pullRun !== null || committing) {
         schedulePush()
         return
       }
@@ -728,7 +737,7 @@ export async function openActiveVault(args: {
         ))
     )
       return Promise.resolve(false)
-    if (pullInFlight || committing) return Promise.resolve(false)
+    if (pullRun !== null || committing) return Promise.resolve(false)
     if (pushInFlight) {
       pushFollowUp ??= pushRun!.then(() => {
         pushFollowUp = null
@@ -900,7 +909,7 @@ export async function openActiveVault(args: {
       syncState: () => state,
       heldBack: () => heldBack,
       async commitHeldBack(path) {
-        while (!closed && (committing || pullInFlight || pushInFlight || deliveryVerifying)) {
+        while (!closed && (committing || pullRun !== null || pushInFlight || deliveryVerifying)) {
           await new Promise((resolve) => setTimeout(resolve, 10))
         }
         if (closed || pushInFlight || manualPause !== null || conflictPaths !== null) {
@@ -971,12 +980,12 @@ export async function openActiveVault(args: {
           ran = (await commitRun) ?? ran
           if (settling && commitFailure === null) return ran
         }
-        const busy = pullInFlight || deliveryVerifying
+        const busy = pullRun !== null || deliveryVerifying
         return (await maybeCommit()) ?? ran ?? (busy ? 'busy' : null)
       },
       async deliverNow(path, verify) {
         const waitForSync = async () => {
-          while (!closed && (committing || pullInFlight || pushInFlight)) {
+          while (!closed && (committing || pullRun !== null || pushInFlight)) {
             await new Promise((resolve) => setTimeout(resolve, 10))
           }
         }
@@ -1061,7 +1070,7 @@ export async function openActiveVault(args: {
         await pushNow()
       },
       onFocus() {
-        if (pullInFlight) return
+        if (pullRun !== null) return
         const now = Date.now()
         if (now - lastFocusPull < timings.focusThrottleMs) return
         lastFocusPull = now
@@ -1080,7 +1089,7 @@ export async function openActiveVault(args: {
         while (
           !closed &&
           (committing ||
-            pullInFlight ||
+            pullRun !== null ||
             pushInFlight ||
             deliveryVerifying ||
             maintenanceInFlight > 0)
@@ -1150,6 +1159,7 @@ export async function openActiveVault(args: {
 
       async close() {
         closed = true
+        closing.abort()
         settleCaughtUp(false)
         if (heal !== null) clearInterval(heal)
         if (pullTimer !== null) clearInterval(pullTimer)
@@ -1161,6 +1171,11 @@ export async function openActiveVault(args: {
         if (failingTimer !== null) clearTimeout(failingTimer)
         failingTimer = null
         const cleanupErrors: unknown[] = []
+        try {
+          await pullRun
+        } catch (error) {
+          cleanupErrors.push(error)
+        }
         try {
           await watcher?.close()
         } catch (error) {
