@@ -108,14 +108,27 @@ export function createTriggerRouter(changed?: () => void): TriggerRouter {
         })
         return
       }
-      if (event.type !== 'happened') return
+      if (event.type !== 'happened' && event.type !== 'editor-saved') return
       for (const [key, until] of seen) if (until <= now) seen.delete(key)
       for (const s of schedules) {
         if (!s.on.some((t) => triggerHears(t, event))) continue
-        const identity = event.source === 'mail' ? `${event.account}\u0000` : ''
-        const key = `${s.path}\u0000${event.source}\u0000${identity}${event.id}\u0000${event.version}`
+        const editorSaved = event.type === 'editor-saved'
+        const source = editorSaved ? 'file' : event.source
+        const id = editorSaved ? event.path : event.id
+        const identity =
+          !editorSaved && event.type === 'happened' && event.source === 'mail'
+            ? `${event.account}\u0000`
+            : ''
+        const key = `${s.path}\u0000${source}\u0000${identity}${id}\u0000${event.version}`
+        if (editorSaved) {
+          if (heardFile(id) && !seen.has(key)) {
+            seen.set(key, now + DEDUPE_MS)
+            hold(s.path, `file\u0000${id}`, { source: 'file', kind: event.kind, id }, now)
+          }
+          continue
+        }
         if (
-          event.source === 'file' &&
+          source === 'file' &&
           working.has(s.path) &&
           (event.kind === 'added' || event.kind === 'changed')
         ) {
@@ -132,7 +145,7 @@ export function createTriggerRouter(changed?: () => void): TriggerRouter {
           })
           continue
         }
-        if (event.source === 'file' && working.has(s.path)) continue
+        if (source === 'file' && working.has(s.path)) continue
         if (seen.has(key)) continue
         seen.set(key, now + DEDUPE_MS)
         const cause: Cause | null =

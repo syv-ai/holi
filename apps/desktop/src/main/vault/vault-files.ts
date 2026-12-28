@@ -9,6 +9,7 @@ import {
   readdir,
   rename,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join, posix, relative, sep, win32 } from 'node:path'
@@ -196,6 +197,7 @@ export async function writeAtomic(
   assertCurrent?: () => void | Promise<void>,
   assertUnchanged?: () => void,
   requestedMode?: number,
+  onRenamed?: (updatedAt: string) => void,
 ): Promise<void> {
   const abs = absPathFor(root, rel)
   const tmp = tmpPathIn(dirname(abs))
@@ -214,11 +216,13 @@ export async function writeAtomic(
     await writeFile(tmp, data, { mode })
     if (mode !== undefined) await chmod(tmp, mode).catch(() => {})
     await assertCurrent?.()
+    const updatedAt = onRenamed === undefined ? undefined : (await stat(tmp)).mtime.toISOString()
     if (assertUnchanged === undefined) await rename(tmp, abs)
     else {
       assertUnchanged()
       renameSync(tmp, abs)
     }
+    if (updatedAt !== undefined) onRenamed?.(updatedAt)
   } finally {
     if (tempMayExist) await rm(tmp, { force: true }).catch(() => {})
   }

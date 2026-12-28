@@ -69,6 +69,7 @@ async function fixture() {
       syncBackground: async () => {},
       failures: () => ({}),
       scanClaimsFor: TASKS,
+      editorSaved: () => {},
     },
     vaultRoot: join(h.base, 'Holi'),
     openExternal: async () => {},

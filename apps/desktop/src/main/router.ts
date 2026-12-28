@@ -183,6 +183,7 @@ export interface RouterDeps {
     syncBackground(): Promise<void>
     failures(remote: string): Record<string, string>
     scanClaimsFor(root: string): Promise<readonly ScanClaim[]>
+    editorSaved(remote: string, path: string, kind: 'added' | 'changed', version: string): void
   }
   opened?: (remote: string) => void
   vaultRoot: string
@@ -1517,7 +1518,17 @@ export function createRouter(deps: RouterDeps) {
                 throw new TRPCError({ code: 'CONFLICT', message: `document changed: ${rel}` })
             }
           }
-          await writeAtomic(root, rel, input.text, assertCurrent)
+          const kind = await lstat(absPathFor(root, rel))
+            .then(() => 'changed' as const)
+            .catch((error: unknown) => {
+              if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'added' as const
+              throw error
+            })
+          let updatedAt: string | undefined
+          await writeAtomic(root, rel, input.text, assertCurrent, undefined, undefined, (at) => {
+            updatedAt = at
+          })
+          if (updatedAt !== undefined) deps.plugins.editorSaved(input.remote, rel, kind, updatedAt)
         })
         return { ok: true as const }
       }),
@@ -1526,7 +1537,12 @@ export function createRouter(deps: RouterDeps) {
       .input(fields({ remote: 'string', folder: 'string' }))
       .mutation(async ({ input }): Promise<{ path: string } | { refused: string }> => {
         const root = await rootFor(input.remote)
-        return createDocument(root, input.folder === '' ? '' : safe(input.folder))
+        const made = await createDocument(root, input.folder === '' ? '' : safe(input.folder))
+        if ('path' in made) {
+          const info = await stat(absPathFor(root, safe(made.path)))
+          deps.plugins.editorSaved(input.remote, made.path, 'added', info.mtime.toISOString())
+        }
+        return made
       }),
 
     delete: vaultMutation
