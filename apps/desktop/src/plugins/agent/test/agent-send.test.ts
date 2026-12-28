@@ -389,9 +389,7 @@ test.each([
   const errorToast = vi.spyOn(toast, 'error')
   const store = storeWith()
 
-  await expect(
-    store.set(startConversationViewAtom, { text: '', ...conversation }),
-  ).resolves.toEqual(failure)
+  await expect(store.set(startConversationViewAtom, conversation)).resolves.toEqual(failure)
 
   expect(errorToast).not.toHaveBeenCalled()
   errorToast.mockRestore()
