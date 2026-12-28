@@ -46,6 +46,7 @@ export interface ScheduledMailbox {
     draftId: string,
     ready: () => Promise<void>,
     signalBeforeDispatch?: AbortSignal,
+    dispatched?: () => void,
   ): Promise<void>
 }
 
@@ -256,6 +257,16 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
   const entriesOf = async (remote: string): Promise<ScheduledSend[]> =>
     (await readFile()).vaults[remote] ?? []
 
+  const notifyChanged = (remote: string) => {
+    for (const listener of listeners) {
+      try {
+        listener(remote)
+      } catch (error) {
+        log(`a schedule change could not be announced: ${describe(error)}`)
+      }
+    }
+  }
+
   async function change(
     remote: string,
     edit: (entries: ScheduledSend[]) => ScheduledSend[] | null,
@@ -281,9 +292,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     } catch (error) {
       storageFailure(error)
     }
-    if (wrote) {
-      for (const listener of listeners) listener(remote)
-    }
+    if (wrote && !publishOwned) notifyChanged(remote)
   }
 
   const toldHeld = (remote: string) => {
@@ -389,7 +398,7 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       })
     revision.pending = false
     for (const remote of affected) {
-      for (const listener of listeners) listener(remote)
+      notifyChanged(remote)
       toldHeld(remote)
     }
   }
@@ -458,53 +467,28 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     let claimed: ScheduledSend | null = null
     let unmatched = false
     let stopped: 'missed' | 'early' | 'account-changed' | null = null
-    const ready = async () => {
-      stopped = null
-      if (options.signal?.aborted)
-        throw new ScheduledSendNotDispatched('It was stopped before it left.')
+    const publish = () => {
       if (generation !== (recoveryGenerations.get(remote) ?? 0)) stopped = 'missed'
       else if (changed() || !mailbox.isCurrent()) stopped = 'account-changed'
       else if (options.onTime) {
         const timing = sendTiming(seen.sendAt, now())
-        if (timing === 'early') stopped = 'early'
-        else if (timing === 'missed') stopped = 'missed'
+        if (timing !== 'due') stopped = timing
       }
-      if (stopped !== null) throw new ScheduledSendNotDispatched('It was stopped before it left.')
-      try {
-        claimed = await move(
-          remote,
-          seen,
-          (current) => {
-            const { detail: _detail, hold: _hold, announced: _announced, ...rest } = current
-            return { ...rest, state: 'sending', claimedAt: now() }
-          },
-          () => inFlight.set(seen.id, mark),
-          () => {
-            if (options.signal?.aborted)
-              throw new ScheduledSendNotDispatched('It was stopped before it left.')
-            if (generation !== (recoveryGenerations.get(remote) ?? 0)) {
-              stopped = 'missed'
-              throw new ScheduledSendNotDispatched('It was stopped before it left.')
-            }
-            if (changed() || !mailbox.isCurrent()) {
-              stopped = 'account-changed'
-              throw new ScheduledSendNotDispatched('It was stopped before it left.')
-            }
-            if (options.onTime) {
-              const timing = sendTiming(seen.sendAt, now())
-              if (timing !== 'due') {
-                stopped = timing
-                throw new ScheduledSendNotDispatched('It was stopped before it left.')
-              }
-            }
-            return true
-          },
-        )
-      } catch (error) {
-        if (options.signal?.aborted)
-          throw new ScheduledSendNotDispatched('It was stopped before it left.')
-        throw error
-      }
+      if (options.signal?.aborted || stopped !== null)
+        throw new ScheduledSendNotDispatched('It was stopped before it left.')
+      return true
+    }
+    const ready = async () => {
+      claimed = await move(
+        remote,
+        seen,
+        (current) => {
+          const { detail: _detail, hold: _hold, announced: _announced, ...rest } = current
+          return { ...rest, state: 'sending', claimedAt: now() }
+        },
+        () => inFlight.set(seen.id, mark),
+        publish,
+      )
       if (claimed === null) {
         unmatched = true
         throw new ScheduledSendNotDispatched('The schedule changed before it left.')
@@ -512,22 +496,19 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     }
     try {
       try {
-        await mailbox.sendDraft(seen.draftId, ready, options.signal)
+        await mailbox.sendDraft(seen.draftId, ready, options.signal, () => notifyChanged(remote))
       } catch (error) {
         const reason = stopped
         const cancelled =
           options.signal?.aborted === true && error instanceof ScheduledSendNotDispatched
-        if (cancelled) return claimed === null ? takeBack(seen) : await takeBack(claimed)
+        if (cancelled) return await takeBack(claimed ?? seen)
         if (error instanceof ScheduledSendNotDispatched && changed() && seen.state === 'scheduled')
-          return claimed === null
-            ? hold(seen, 'account-changed')
-            : await hold(claimed, 'account-changed')
+          return await hold(claimed ?? seen, 'account-changed')
         if (reason === 'early') {
           if (claimed !== null) await putBack(claimed)
           return { outcome: 'unchanged' }
         }
-        if (reason !== null && options.onTime)
-          return claimed === null ? hold(seen, reason) : await hold(claimed, reason)
+        if (reason !== null && options.onTime) return await hold(claimed ?? seen, reason)
         if (error instanceof ScheduledSendNotDispatched) {
           if (claimed !== null) await putBack(claimed)
           if (unmatched) return { outcome: 'unchanged' }

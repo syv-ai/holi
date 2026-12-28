@@ -93,7 +93,7 @@ async function rig() {
       await world.afterRead?.()
       return found
     },
-    sendDraft: async (id, ready, signal) => {
+    sendDraft: async (id, ready, signal, dispatched) => {
       if (world.neverAnswers === 'token') {
         await untilStopped(signal).catch(() => {
           throw new ScheduledSendNotDispatched('Holi could not reach Google.')
@@ -101,6 +101,8 @@ async function rig() {
       }
       await world.beforeDispatch?.()
       await ready()
+      if (signal?.aborted) throw new ScheduledSendNotDispatched('Stopped before dispatch')
+      dispatched?.()
       world.beforeAnswer?.()
       if (world.sendFails !== null) throw world.sendFails
       world.dispatched?.()
@@ -165,7 +167,7 @@ describe('scheduled sends', () => {
     expect(await sends.list(VAULT)).toEqual([])
   })
 
-  it('leaves a token-waiting schedule recoverable as missed after a crash', async () => {
+  it('recovers a stopped token wait as missed when shutdown cannot write the schedule', async () => {
     const { world, sends, schedule, only, open, file } = await rig()
     await schedule()
     world.now = AT
@@ -175,17 +177,21 @@ describe('scheduled sends', () => {
     const tick = sends.runDue(VAULT, stop.signal)
     await waiting
 
-    const bytes = await readFile(file, 'utf8')
-    expect((await only())?.state).toBe('scheduled')
-    await writeFile(file, bytes)
+    await chmod(dirname(file), 0o555)
+    try {
+      stop.abort()
+      await tick
+    } finally {
+      await chmod(dirname(file), 0o755)
+    }
+    world.neverAnswers = null
     world.now = AT + LATE
     const recovered = open()
     await recovered.recoverMissed(VAULT)
 
-    expect((await recovered.list(VAULT))[0]).toMatchObject({ state: 'held', hold: 'missed' })
-    world.neverAnswers = null
-    stop.abort()
-    await tick
+    await recovered.runDue(VAULT)
+    expect(await only(recovered)).toMatchObject({ state: 'held', hold: 'missed' })
+    expect(world.sent).toEqual([])
   })
 
   it('holds a missed time instead of sending late, until the person sends it', async () => {
@@ -1302,6 +1308,23 @@ describe('scheduled sends', () => {
       })
       .catch(() => undefined)
     expect(await only()).toMatchObject({ state: 'scheduled', sendAt: AT })
+  })
+
+  it('hands off the send before a claim notification can stop the vault', async () => {
+    const { world, sends, schedule, only } = await rig()
+    const entry = await schedule()
+    const vault = new AbortController()
+    let answer!: () => void
+    world.sendWaits = new Promise<void>((resolve) => (answer = resolve))
+    const unsubscribe = sends.onChange(() => {
+      vault.abort()
+      answer()
+    })
+    const result = await sends.sendNow(VAULT, entry.id, vault.signal)
+    unsubscribe()
+    expect(result).toEqual({ outcome: 'sent' })
+    expect(world.sent).toEqual(['r1'])
+    expect(await only()).toBeUndefined()
   })
 
   it('leaves a newly held message unannounced when the vault stops during publication', async () => {

@@ -95,6 +95,16 @@ describe('the mailbox a scheduled send goes out through', () => {
     expect(world.requests).toEqual([])
   })
 
+  it('does not send if the vault stops during the final check', async () => {
+    const { world, mailboxes } = rig()
+    const mailbox = (await mailboxes('ada/vault', 'sub-1'))!
+    const vault = new AbortController()
+    await expect(
+      mailbox.sendDraft('r1', async () => vault.abort(), vault.signal),
+    ).rejects.toBeInstanceOf(ScheduledSendNotDispatched)
+    expect(world.requests).toEqual([])
+  })
+
   it('passes on what Google answered once the request was written', async () => {
     const { mailboxes } = rig({
       respond: () => Response.json({ error: { message: 'no' } }, { status: 400 }),

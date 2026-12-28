@@ -48,8 +48,8 @@ as not yet announced, and the next start tells the person.
   20 second limit.
 - After Google is turned off rather than Holi quit, that next start can repeat what the person
   already saw. The signal does not say which stop it was, and a repeat is better than silence.
-- Putting a message back is a write to the schedule file. If it fails, a message already marked
-  as sending stays so, and the next start holds it as one whose outcome is unknown although it never left.
+- [ADR 0105](0105-claim-at-dispatch.md) removes the need to undo a claim when a stop
+  interrupts the wait for a token.
 - A new loop that a stop waits for has to make its client with a signal. One that does not
   is waited for in full.
 - A loop has to treat a cancelled read as no answer. The loops already drop what arrives

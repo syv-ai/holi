@@ -25,33 +25,27 @@ export function scheduledMailboxes(deps: {
           }),
           draftId,
         ),
-      sendDraft: async (draftId, ready, signal) => {
+      sendDraft: async (draftId, ready, signal, dispatched) => {
         let written = false
-        let stopped: unknown
         const api = new GoogleApi({
           accessToken: () => session.getAccessToken(),
           untilDispatched: signal,
           assertRequest: () => {
             if (!binding.isCurrent()) throw new Error(GONE)
           },
-          fetch: async (input, init) => {
-            try {
-              await ready()
-            } catch (error) {
-              stopped = error
-              throw error
-            }
+          prepareWrite: ready,
+          fetch: (input, init) => {
             written = true
-            return fetch(input, init)
+            const pending = fetch(input, init)
+            dispatched?.()
+            return pending
           },
         })
         try {
           await sendDraft(api, draftId)
         } catch (error) {
-          if (written) throw error
-          throw stopped instanceof ScheduledSendNotDispatched
-            ? stopped
-            : new ScheduledSendNotDispatched('Holi could not reach Google.')
+          if (written || error instanceof ScheduledSendNotDispatched) throw error
+          throw new ScheduledSendNotDispatched('Holi could not reach Google.')
         }
       },
     }

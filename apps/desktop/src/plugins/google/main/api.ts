@@ -84,6 +84,7 @@ export interface GoogleApiDeps {
   accessToken: () => Promise<string>
   fetch?: typeof globalThis.fetch
   beforeRequest?: () => void
+  prepareWrite?: () => Promise<void>
   assertRequest?: () => void
   untilDispatched?: AbortSignal
 }
@@ -194,6 +195,7 @@ export class GoogleApi {
       },
       ...(body === undefined ? {} : { body: encode(body) }),
     }
+    if (isWrite && this.#deps.prepareWrite) await this.#deps.prepareWrite()
     if (options?.reserveDispatch) await untilGoogleAbort(undispatched, options.reserveDispatch)
     this.#deps.assertRequest?.()
     options?.assertDispatch?.()
