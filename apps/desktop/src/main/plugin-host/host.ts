@@ -106,6 +106,7 @@ export interface PluginHost {
   report(remote: string, report: UiReport): void
   mentioned(remote: string, mentions: readonly Mention[]): void
   snapshot(remote: string, snapshot: VaultSnapshot): void
+  editorSaved(remote: string, path: string, kind: 'added' | 'changed', version: string): void
   quitQuestions(): Promise<QuitQuestion[]>
   invalidate(remote?: string): void
   syncBackground(): Promise<void>
@@ -1283,6 +1284,20 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       snapshots.set(remote, { snapshot, generation: state.generation })
       for (const { remote: at, generation, cb } of [...snapshotListeners]) {
         if (at === remote && generation === state.generation) tell(cb, snapshot, 'snapshot')
+      }
+    },
+
+    editorSaved(remote, path, kind, version) {
+      const state = runsByRemote.get(remote)
+      if (state === undefined || state.parked) return
+      const event: VaultEvent = { type: 'editor-saved', path, kind, version }
+      for (const listener of [...eventListeners]) {
+        if (
+          listener.remote === remote &&
+          listener.generation === state.generation &&
+          listener.live()
+        )
+          tell(listener.cb, event, 'editor-saved')
       }
     },
 

@@ -151,6 +151,7 @@ export function matchesGlob(glob: string, path: string): boolean {
 
 export type VaultEvent =
   | { type: 'schedules-changed' }
+  | { type: 'editor-saved'; path: string; kind: 'added' | 'changed'; version: string }
   | { type: 'happened'; source: 'file'; kind: 'added' | 'changed'; id: string; version: string }
   | {
       type: 'happened'
@@ -209,14 +210,21 @@ export function interestOf(triggers: readonly Trigger[]): TriggerInterest {
   }
 }
 
-export function triggerHears(t: Trigger, event: VaultEvent & { type: 'happened' }): boolean {
-  if (t.source === 'file' && event.source === 'file') {
+export type TriggerEvent =
+  Extract<VaultEvent, { type: 'happened' }> | Extract<VaultEvent, { type: 'editor-saved' }>
+
+export function triggerHears(t: Trigger, event: TriggerEvent): boolean {
+  if (
+    t.source === 'file' &&
+    (event.type === 'editor-saved' || (event.type === 'happened' && event.source === 'file'))
+  ) {
+    const path = event.type === 'editor-saved' ? event.path : event.id
     return (
       (event.kind === 'added' || (t.changed && event.kind === 'changed')) &&
-      matchesGlob(t.glob, event.id)
+      matchesGlob(t.glob, path)
     )
   }
-  if (t.source === 'mail' && event.source === 'mail')
+  if (t.source === 'mail' && event.type === 'happened' && event.source === 'mail')
     return event.account === t.account && event.query === t.query
   return false
 }

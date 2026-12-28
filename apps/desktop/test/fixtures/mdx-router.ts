@@ -136,6 +136,7 @@ async function fixture(
     syncBackground: async () => {},
     failures: () => ({}),
     scanClaimsFor: async () => [],
+    editorSaved: () => {},
   }
   const consentFile = join(dir, 'mdx-consent.json')
   const consent = createMdxConsentStore(consentFile)
