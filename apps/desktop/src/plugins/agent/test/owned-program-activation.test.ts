@@ -134,6 +134,25 @@ async function fixture(dir: string, name: string, options: Partial<JobsDeps> = {
   }
 }
 
+it('refuses messages after a Windows vault job has stopped', async () => {
+  const f = await fixture(await temp(), 'stopped')
+  const { provider, name, prompt } = f.spec
+  const started = await f.jobs.start({ provider, name, prompt, allow: [] })
+  if (!started.ok) throw new Error(started.message)
+  const id = started.sessionId
+  f.adapter.stdout.write(
+    '{"type":"thread.started","thread_id":"123e4567-e89b-42d3-a456-426614174000"}\n',
+  )
+  const stopping = f.jobs.stop(id)
+  await tick()
+  f.adapter.endOutput()
+  f.adapter.close(1)
+  f.adapter.prove('empty')
+  await expect(stopping).resolves.toEqual({ ok: true })
+  expect(() => f.jobs.message(id, 'try again')).toThrow(/has been stopped/)
+  expect(f.spawn).toHaveBeenCalledOnce()
+})
+
 it('joins the real provider output and isolates two vaults until their own EMPTY receipts', async () => {
   const dir = await temp()
   const a = await fixture(dir, 'vault-a')

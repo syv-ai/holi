@@ -1787,7 +1787,7 @@ describe('a job in the vault', () => {
     expect(row).toMatchObject({ outcome: 'completed', usage: { total: 1_500 } })
   })
 
-  it('keeps the last cumulative usage total when a follow-up is stopped', async () => {
+  it('keeps usage and refuses further messages after a follow-up is stopped', async () => {
     const stoppedFollowUp = [event({ type: 'turn.started' }), 'setInterval(() => {}, 1000)'].join(
       '\n',
     )
@@ -1805,6 +1805,8 @@ describe('a job in the vault', () => {
       error: 'Stopped.',
       usage: { total: 1_500 },
     })
+    expect(() => jobs.message(id, 'try again')).toThrow(/has been stopped/)
+    expect(runs).toHaveLength(2)
   })
 
   it('is read-only with no folder to write', async () => {

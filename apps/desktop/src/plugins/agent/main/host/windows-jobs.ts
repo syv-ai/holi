@@ -1043,8 +1043,12 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
           'A job in a scratch folder takes no follow-up: it ends with its one turn.',
         )
       }
-      if (job.busy && job.stopped !== undefined) {
-        throw new CapabilityError('UNAVAILABLE', 'That job is being stopped.')
+      if (job.stopped !== undefined) {
+        throw new CapabilityError(
+          'UNAVAILABLE',
+          job.busy ? 'That job is being stopped.' : 'That job has been stopped.',
+          'Start a new job instead.',
+        )
       }
       if (job.queue.length >= MAX_QUEUE) {
         throw new CapabilityError('UNAVAILABLE', 'That job has too many messages waiting.')
