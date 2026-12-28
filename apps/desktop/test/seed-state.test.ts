@@ -42,14 +42,18 @@ describe('the state file itself', () => {
     await expect(readSeedState(root)).rejects.toThrow(/seed-state.local.json/)
   })
 
-  it('does not overwrite damaged state when recording a seed', async () => {
+  it.each([
+    Buffer.from('{ not json'),
+    Buffer.from('{"files":{"skill":{"sha":"' + sha256('before') + '","text":"after"}}}'),
+    Buffer.from('{"files":{},"plugins":["agent",null]}'),
+    Buffer.from('{"files":{},"release":[]}'),
+    Buffer.concat([Buffer.from('{"files":{},"release":"'), Buffer.from([255]), Buffer.from('"}')]),
+  ])('does not overwrite damaged state when recording a seed (%#)', async (original) => {
     const root = await tempDir()
     await mkdir(join(root, '.holi/state'), { recursive: true })
-    await writeFile(join(root, SEED_STATE_FILE), '{ not json')
-    await expect(recordSeeded(root, SKILL, '# replacement\\n')).rejects.toThrow(
-      /repair or remove this file/i,
-    )
-    expect(await readFile(join(root, SEED_STATE_FILE), 'utf8')).toBe('{ not json')
+    await writeFile(join(root, SEED_STATE_FILE), original)
+    await expect(recordSeeded(root, SKILL, 'replacement')).rejects.toThrow(SEED_STATE_FILE)
+    expect(await readFile(join(root, SEED_STATE_FILE))).toEqual(original)
   })
 
   it('records the text it wrote, the base an update merges against', async () => {

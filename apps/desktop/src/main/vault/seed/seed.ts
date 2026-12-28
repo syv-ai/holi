@@ -143,14 +143,17 @@ export async function ensureSeeded(
   await leaveRefused(root, async () => {
     creating = !(await seedEntryExists(root, VAULT_MARKER_FILE))
   })
-  const baseline = (await readSeedState(root)).plugins
+  let baseline: string[] | undefined
+  const readable = await leaveRefused(root, async () => {
+    baseline = (await readSeedState(root)).plugins
+  })
   const ids = [...plugins, ...shipped.map(([, , id]) => id).filter((id) => id.includes('@'))]
   const turnedOn = new Set(
-    creating || baseline === undefined ? [] : ids.filter((id) => !baseline.includes(id)),
+    creating || baseline === undefined ? [] : ids.filter((id) => !baseline?.includes(id)),
   )
   const toShip: [string, string][] = []
   for (const [rel, content, id] of shipped) {
-    if (!creating && !turnedOn.has(id)) continue
+    if (!readable || (!creating && !turnedOn.has(id))) continue
     await leaveRefused(root, async () => {
       if (!(await seedEntryExists(root, rel))) toShip.push([rel, content])
     })
@@ -177,9 +180,11 @@ export async function ensureSeeded(
       shippedAny = true
     })
   }
-  if (shippedAny && release !== undefined) await recordRelease(root, release)
-
-  const seen = [...new Set([...(baseline ?? []), ...ids])]
-  if (baseline === undefined || seen.length > baseline.length) await recordPlugins(root, seen)
+  if (readable)
+    await leaveRefused(root, async () => {
+      if (shippedAny && release !== undefined) await recordRelease(root, release)
+      const seen = [...new Set([...(baseline ?? []), ...ids])]
+      if (baseline === undefined || seen.length > baseline.length) await recordPlugins(root, seen)
+    })
   return { written }
 }

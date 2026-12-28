@@ -247,6 +247,13 @@ last wrote shipped files here (`release`), which `holi skills status` and Settin
 is how a vault gets the current ones. A shipped file that seeding does not reach through its link, or its
 folder's, is left as it is; `holi skills status`, Settings and the update's summary say how many.
 
+A missing seed state is normal on a new clone. If an existing state file cannot be
+read or its records are damaged, the vault still opens. Holi logs the problem and
+leaves the records alone. Skill status and updates stop rather than guessing which
+files were deleted. Restore read access, repair the file or restore a backup, then
+retry `holi skills update`. An unreadable skill also stops an update, even if Holi
+has no record of writing it.
+
 Changing a once file's seed text reaches new vaults only. To tell existing vaults something, use a
 shipped skill (through the update), a `settings.json` key or fragment, or a file whose writer
 regenerates it (`app.yaml` and the theme files are rewritten whole from the schema on every
