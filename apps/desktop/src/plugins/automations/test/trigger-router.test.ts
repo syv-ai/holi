@@ -175,14 +175,17 @@ describe('the trigger router', () => {
     expect(r.settle(INBOX.path, null, MIN)).toBe(0)
     expect(r.count(INBOX.path)).toBe(1)
     expect(line(r, INBOX.path, MIN + BATCH_MS)).toBe('file "inbox/user.md" added')
+    r.hear(added('inbox/user.md', at), [INBOX], 3 * MIN)
+    expect(r.count(INBOX.path)).toBe(0)
   })
 
   it('does not route editor saves to schedules that do not match them', () => {
     const r = createTriggerRouter()
+    r.running(INBOX.path, true)
     r.hear(
       {
         type: 'editor-saved',
-        path: '.holi/schedules/inbox.md',
+        path: 'inbox/changed.md',
         kind: 'changed',
         version: new Date(MIN).toISOString(),
       },

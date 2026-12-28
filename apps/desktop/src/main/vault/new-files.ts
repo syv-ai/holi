@@ -24,6 +24,7 @@ export async function newFilesStartLocal(
 export async function createDocument(
   root: string,
   folder: string,
+  onCreated?: (path: string, version: string) => void,
 ): Promise<{ path: string } | { refused: string }> {
   const rule = await newFilesStartLocal(root)
   if ('refused' in rule) return rule
@@ -57,7 +58,11 @@ export async function createDocument(
     if (safePath === null) return { refused: 'the destination path is unsafe' }
     try {
       const file = await open(absPathFor(root, path), 'wx')
-      await file.close()
+      const info = await file
+        .stat()
+        .catch(() => null)
+        .finally(() => file.close())
+      if (info) onCreated?.(path, info.mtime.toISOString())
       return { path }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') {

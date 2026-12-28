@@ -197,7 +197,7 @@ export async function writeAtomic(
   assertCurrent?: () => void | Promise<void>,
   assertUnchanged?: () => void,
   requestedMode?: number,
-  onRenamed?: (updatedAt: string) => void,
+  onRenamed?: (kind: 'added' | 'changed', updatedAt: string) => void,
 ): Promise<void> {
   const abs = absPathFor(root, rel)
   const tmp = tmpPathIn(dirname(abs))
@@ -206,23 +206,27 @@ export async function writeAtomic(
   let tempMayExist = false
   try {
     await assertCurrent?.()
+    let kind: 'added' | 'changed' = 'changed'
     const mode =
       requestedMode ??
       (await lstat(abs).then(
         (replaced) => (replaced.isFile() ? replaced.mode & 0o777 : undefined),
-        () => undefined,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') kind = 'added'
+          return undefined
+        },
       ))
     tempMayExist = true
     await writeFile(tmp, data, { mode })
     if (mode !== undefined) await chmod(tmp, mode).catch(() => {})
-    await assertCurrent?.()
     const updatedAt = onRenamed === undefined ? undefined : (await stat(tmp)).mtime.toISOString()
+    await assertCurrent?.()
     if (assertUnchanged === undefined) await rename(tmp, abs)
     else {
       assertUnchanged()
       renameSync(tmp, abs)
     }
-    if (updatedAt !== undefined) onRenamed?.(updatedAt)
+    if (updatedAt !== undefined) onRenamed?.(kind, updatedAt)
   } finally {
     if (tempMayExist) await rm(tmp, { force: true }).catch(() => {})
   }

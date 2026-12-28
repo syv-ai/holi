@@ -210,21 +210,14 @@ export function interestOf(triggers: readonly Trigger[]): TriggerInterest {
   }
 }
 
-export type TriggerEvent =
-  Extract<VaultEvent, { type: 'happened' }> | Extract<VaultEvent, { type: 'editor-saved' }>
-
-export function triggerHears(t: Trigger, event: TriggerEvent): boolean {
-  if (
-    t.source === 'file' &&
-    (event.type === 'editor-saved' || (event.type === 'happened' && event.source === 'file'))
-  ) {
-    const path = event.type === 'editor-saved' ? event.path : event.id
+export function triggerHears(t: Trigger, event: VaultEvent & { type: 'happened' }): boolean {
+  if (t.source === 'file' && event.source === 'file') {
     return (
       (event.kind === 'added' || (t.changed && event.kind === 'changed')) &&
-      matchesGlob(t.glob, path)
+      matchesGlob(t.glob, event.id)
     )
   }
-  if (t.source === 'mail' && event.type === 'happened' && event.source === 'mail')
+  if (t.source === 'mail' && event.source === 'mail')
     return event.account === t.account && event.query === t.query
   return false
 }

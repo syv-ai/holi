@@ -406,6 +406,7 @@ test('leaving saves immediately and hidden invalid JSON remains flushable throug
   await cmFor('src/two.ts')
   await waitFor(() =>
     expect(write).toHaveBeenCalledWith({
+      editor: true,
       remote: 'owner/repo',
       path: 'settings.json',
       text: '{"saved":true}',
@@ -424,6 +425,7 @@ test('leaving saves immediately and hidden invalid JSON remains flushable throug
   fireEvent.click(close)
   await waitFor(() =>
     expect(write).toHaveBeenCalledWith({
+      editor: true,
       remote: 'owner/repo',
       path: 'settings.json',
       text: '{"unfinished":',
@@ -460,6 +462,7 @@ test('clean hidden editors reload and stay Updated until shown; pending local ed
   expect(cm.state.doc.toString()).toBe('local edit\n')
   await act(() => flushAllBuffers())
   expect(write).toHaveBeenCalledWith({
+    editor: true,
     remote: 'owner/repo',
     path: 'src/one.ts',
     text: 'local edit\n',
@@ -659,6 +662,7 @@ test('a disk read started before a local save cannot replace that save but later
   await cmFor('src/two.ts')
   await waitFor(() =>
     expect(write).toHaveBeenCalledWith({
+      editor: true,
       remote: 'owner/repo',
       path: 'src/one.ts',
       text: 'my final edit',
@@ -730,6 +734,7 @@ test('failed navigation flush retains the dirty editor during recovery without a
     write.mockResolvedValue({ ok: true, warnings: [] })
     await act(() => flushAllBuffers())
     expect(write).toHaveBeenLastCalledWith({
+      editor: true,
       remote: 'owner/repo',
       path: 'settings.json',
       text: '{"unfinished":',

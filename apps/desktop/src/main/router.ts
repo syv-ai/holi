@@ -1484,6 +1484,7 @@ export function createRouter(deps: RouterDeps) {
           remote: 'string',
           path: 'string',
           text: 'string',
+          editor: 'boolean?',
           mustExist: 'boolean?',
           expectedText: 'string?',
         }),
@@ -1518,17 +1519,18 @@ export function createRouter(deps: RouterDeps) {
                 throw new TRPCError({ code: 'CONFLICT', message: `document changed: ${rel}` })
             }
           }
-          const kind = await lstat(absPathFor(root, rel))
-            .then(() => 'changed' as const)
-            .catch((error: unknown) => {
-              if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'added' as const
-              throw error
-            })
-          let updatedAt: string | undefined
-          await writeAtomic(root, rel, input.text, assertCurrent, undefined, undefined, (at) => {
-            updatedAt = at
-          })
-          if (updatedAt !== undefined) deps.plugins.editorSaved(input.remote, rel, kind, updatedAt)
+          if (!input.editor) return writeAtomic(root, rel, input.text, assertCurrent)
+          await writeAtomic(
+            root,
+            rel,
+            input.text,
+            assertCurrent,
+            undefined,
+            undefined,
+            (kind, version) => {
+              deps.plugins.editorSaved(input.remote, rel, kind, version)
+            },
+          )
         })
         return { ok: true as const }
       }),
@@ -1537,12 +1539,13 @@ export function createRouter(deps: RouterDeps) {
       .input(fields({ remote: 'string', folder: 'string' }))
       .mutation(async ({ input }): Promise<{ path: string } | { refused: string }> => {
         const root = await rootFor(input.remote)
-        const made = await createDocument(root, input.folder === '' ? '' : safe(input.folder))
-        if ('path' in made) {
-          const info = await stat(absPathFor(root, safe(made.path)))
-          deps.plugins.editorSaved(input.remote, made.path, 'added', info.mtime.toISOString())
-        }
-        return made
+        return createDocument(
+          root,
+          input.folder === '' ? '' : safe(input.folder),
+          (path, version) => {
+            deps.plugins.editorSaved(input.remote, path, 'added', version)
+          },
+        )
       }),
 
     delete: vaultMutation

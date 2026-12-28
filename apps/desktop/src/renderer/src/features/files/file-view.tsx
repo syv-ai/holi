@@ -279,7 +279,7 @@ function TextEditor({
         if (gated && !syntaxValid(path, next)) return callbacks.current.onSaveState('held')
         callbacks.current.onSaveState('saving')
         try {
-          await trpc.notes.write.mutate({ remote: remote!, path, text: next })
+          await trpc.notes.write.mutate({ remote: remote!, path, text: next, editor: true })
           lastText.current = next
           dirty.current = view.state.doc.toString() !== next || (captured && dirty.current)
           callbacks.current.onSaved(next)

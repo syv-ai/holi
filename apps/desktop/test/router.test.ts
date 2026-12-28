@@ -618,12 +618,20 @@ describe('notes', () => {
       const { caller, root } = await rig({ 'a.md': '# A\n' }, undefined, {
         editorSaved: (remote, path, kind, version) => saved.push({ remote, path, kind, version }),
       })
-      await caller.notes.write({ remote: REMOTE, path: 'a.md', text: '# B\n' })
+      await caller.notes.write({ remote: REMOTE, path: '.gitkeep', text: '' })
+      await caller.notes.write({ remote: REMOTE, path: 'a.md', text: 'cleaned' })
+      expect(saved).toEqual([])
+      await caller.notes.write({ remote: REMOTE, path: 'a.md', text: '# B\n', editor: true })
       const changed = await stat(join(root, 'a.md'))
       expect(saved).toEqual([
         { remote: REMOTE, path: 'a.md', kind: 'changed', version: changed.mtime.toISOString() },
       ])
-      await caller.notes.write({ remote: REMOTE, path: 'fresh.md', text: '# Fresh\n' })
+      await caller.notes.write({
+        remote: REMOTE,
+        path: 'fresh.md',
+        text: '# Fresh\n',
+        editor: true,
+      })
       const added = await stat(join(root, 'fresh.md'))
       expect(saved[1]).toEqual({
         remote: REMOTE,

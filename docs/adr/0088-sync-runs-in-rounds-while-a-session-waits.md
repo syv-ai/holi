@@ -1,6 +1,7 @@
 # 0088: Sync runs in rounds while a session waits
 
-- Status: Accepted
+- Status: Accepted. [#1632](https://github.com/syv-ai/holi/issues/1632) revises the
+  file trigger rule below: matching saves in Holi’s editors also start a follow-up.
 - Date: 2026-12-25
 
 ## Context
