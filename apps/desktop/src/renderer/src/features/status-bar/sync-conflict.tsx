@@ -213,20 +213,15 @@ export function SyncConflict({
             .provider
       if (!mounted.current || store.get(activeRemoteAtom) !== remote) return
       let result = await withSavedBuffers(() => trpc.sync.reconcile.mutate({ remote }))
-      if (result === undefined || !mounted.current || store.get(activeRemoteAtom) !== remote) return
+      if (result === undefined) return
       while (result.kind === 'waiting') {
-        setWaiting({
-          path: result.path,
-          session: result.session,
-          name: result.name,
-          turn: result.turn,
-        })
+        if (!mounted.current || store.get(activeRemoteAtom) !== remote) return
+        setWaiting(result)
         await trpc.sync.waitForTurn.query({ remote, turn: result.turn })
         if (!mounted.current || store.get(activeRemoteAtom) !== remote) return
         setWaiting(null)
         result = await withSavedBuffers(() => trpc.sync.reconcile.mutate({ remote }))
-        if (result === undefined || !mounted.current || store.get(activeRemoteAtom) !== remote)
-          return
+        if (result === undefined) return
       }
       setWaiting(null)
       if (result.kind === 'refused')
@@ -237,7 +232,7 @@ export function SyncConflict({
         return
       }
       const started =
-        store.get(activeRemoteAtom) === remote
+        mounted.current && store.get(activeRemoteAtom) === remote
           ? await agent
               .startOnce({
                 ...(provider === null ? {} : { provider }),

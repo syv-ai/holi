@@ -368,6 +368,24 @@ describe('status bar', () => {
     )
   })
 
+  test('a switch while opening leaves no unattended new merge', async () => {
+    answers.agent = true
+    let opened!: () => void
+    answers['sync.reconcile'] = new Promise((resolve) => {
+      opened = () => resolve({ kind: 'open', merge: 'm', paths: ['a.md'] })
+    })
+    const store = onState({ kind: 'conflict', paths: ['a.md'] })
+    fireEvent.click(await screen.findByRole('button', { name: /^Sync:/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /reconcile/i }))
+    await waitFor(() => expect(calls.some((c) => c.name === 'sync.reconcile')).toBe(true))
+    act(() => store.set(activeRemoteAtom, 'other/vault'))
+    opened()
+    await waitFor(() =>
+      expect(calls).toContainEqual({ name: 'sync.abandon', input: { remote: 'o/r', agreed: [] } }),
+    )
+    expect(calls.some((c) => c.name === 'agent.startOnce')).toBe(false)
+  })
+
   test('a conflict offers its ways on, and no agent to ask is said', async () => {
     onState({ kind: 'conflict', paths: ['a.md'] })
     fireEvent.click(await screen.findByRole('button', { name: /^Sync: 1 file conflict/ }))
