@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import {
   MEMORY_INDEX,
+  OS_JUNK_FILES,
   appBundleOf,
   isAppDataPath,
   isLocalOnlyPath,
@@ -1077,7 +1078,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const { tree, conflicts } = merge
       if (conflicts.length > 0) {
         if (!(await nothingMoved())) return { kind: 'conflict', paths: [] }
-        const { localOnly, deletedHere, deleted } = await lostToMerge(arriving)
+        const finalPaths = [...new Set([...(await namesBetween(before, tree)), ...conflicts])]
+        const { localOnly, deletedHere, deleted } = await lostToMerge(finalPaths)
         const overwrites = (await dirtyIncoming(bothSides)).filter(
           (path) => !(deleted.has(path) && isPrivateInAnyCase(path)),
         )
@@ -1760,8 +1762,28 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const restored = arriving.filter((path) => deleted.has(path) && isPrivateInAnyCase(path))
     const deletedHere = arriving.filter((path) => deleted.has(path) && !isPrivateInAnyCase(path))
     const inTheWay = await untrackedInTheWay(arriving)
-    const localOnly = inTheWay.filter(isPrivateInAnyCase)
+    const ignoreProblem = await ignoreFileProblem()
+    const ignored = new Set(await ignoredInTheWay(inTheWay))
+    const localOnly = inTheWay.filter(
+      (path) =>
+        (isPrivateInAnyCase(path) || ignored.has(path)) &&
+        !(ignoreProblem === null && isOsJunk(path)),
+    )
     return { localOnly, deletedHere, restored, deleted, replaces: inTheWay.length > 0 }
+  }
+
+  async function ignoredInTheWay(paths: string[]): Promise<string[]> {
+    const ignored: string[] = []
+    for (const path of paths) {
+      const result = await tryGit(root, ['check-ignore', '--no-index', '-q', '--', path], opts)
+      if (result.ok) ignored.push(path)
+      else if (result.code !== 1) throw commandFailed('check-ignore', result)
+    }
+    return ignored
+  }
+
+  function isOsJunk(path: string): boolean {
+    return OS_JUNK_FILES.includes(path.slice(path.lastIndexOf('/') + 1))
   }
 
   async function untrackedInTheWay(arriving: string[]): Promise<string[]> {
