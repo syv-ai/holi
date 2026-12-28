@@ -2737,34 +2737,49 @@ describe('a batch of events and the start it is taken for', () => {
     expect(entry!.runs[0]!.cause).toContain('"named"')
   })
 
-  it('keeps the moment an event start that failed to launch came after', async () => {
-    const moment = at(11, 0)
-    let slowAndFailing = true
-    await scheduler.dispose()
-    scheduler = make({
-      async launch(args) {
-        if (slowAndFailing) clock = secondsAfter(moment, 10)
-        if (slowAndFailing && args.name.startsWith('Late'))
-          return { ok: false, message: 'no agent' }
-        launched.push(args)
-        live.push({ id: `job${launched.length}`, name: args.name, state: 'idle' })
-        return { ok: true, sessionId: `job${launched.length}` }
-      },
-    })
-    scheduler.attach(vault())
-    await writeSchedule('early.local.md', `name: Early\n${MAIL}`)
-    await writeSchedule('late.local.md', `name: Late\ncron: '0 11 * * *'\n${MAIL}`)
-    await scheduler.enable(vault(), 'early')
-    await scheduler.enable(vault(), 'late')
-    mail('t1')
-    clock = secondsAfter(moment, -10)
-    await scheduler.tick()
-    expect(launched).toHaveLength(1)
-    slowAndFailing = false
-    clock = secondsAfter(moment, 20)
-    await scheduler.tick()
-    expect(launched.map((run) => run.name.startsWith('Late'))).toEqual([false, true])
-  })
+  it.each([true, false])(
+    'accounts for a clock moment crossed before event admission (launch fails: %s)',
+    async (fails) => {
+      const moment = at(11, 0)
+      let slow = true
+      await scheduler.dispose()
+      scheduler = make({
+        async launch(args) {
+          if (slow) clock = secondsAfter(moment, 10)
+          if (slow && fails && args.name.startsWith('Late'))
+            return { ok: false, message: 'no agent' }
+          launched.push(args)
+          live.push({ id: `job${launched.length}`, name: args.name, state: 'idle' })
+          return { ok: true, sessionId: `job${launched.length}` }
+        },
+      })
+      scheduler.attach(vault())
+      await writeSchedule('early.local.md', `name: Early\n${MAIL}`)
+      await writeSchedule('late.local.md', `name: Late\ncron: '0 11 * * *'\n${MAIL}`)
+      await scheduler.enable(vault(), 'early')
+      await scheduler.enable(vault(), 'late')
+      mail('t1')
+      clock = secondsAfter(moment, -10)
+      await scheduler.tick()
+      expect(launched).toHaveLength(fails ? 1 : 2)
+      slow = false
+      clock = secondsAfter(moment, 20)
+      await scheduler.tick()
+      expect(launched.map((run) => run.name.startsWith('Late'))).toEqual([false, true])
+      const late = (await listed(scheduler.list(vault()))).find((entry) => entry.name === 'Late')
+      expect(late?.runs).toMatchObject(
+        fails
+          ? [
+              { trigger: 'schedule', outcome: 'started' },
+              { trigger: 'event', outcome: 'failed' },
+            ]
+          : [
+              { trigger: 'event', outcome: 'started' },
+              { trigger: 'schedule', outcome: 'skipped', at: moment.toISOString() },
+            ],
+      )
+    },
+  )
 })
 
 describe('a file someone else changed while the run worked', () => {

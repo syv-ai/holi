@@ -453,9 +453,27 @@ function missedWindow(def: ScheduleDef, due: Date, at: Date, awakeSince: number)
   )
 }
 
+function runsWithRecord(state: ScheduleState, record: RunRecord, when: ScheduleDef['when']) {
+  let runs = state.runs
+  if (record.trigger === 'event' && record.outcome === 'started' && when !== undefined) {
+    const since = new Date(state.lastRun ?? state.approvedAt ?? record.at)
+    const due = latestDueRun(when, since, new Date(record.at))
+    if (due !== null) {
+      runs = addRunMergingRepeatedSkip(runs, {
+        at: due.toISOString(),
+        trigger: 'schedule',
+        outcome: 'skipped',
+        message: 'An event started this automation instead.',
+      })
+    }
+  }
+  return addRunMergingRepeatedSkip(runs, record)
+}
+
 function withLateRun(
   state: ScheduleState,
   record: RunRecord,
+  when: ScheduleDef['when'],
   progress?: ScheduleState['momentsSince'],
 ): ScheduleState {
   if (state.runs.some((r) => r.jobId === record.jobId)) return state
@@ -463,7 +481,7 @@ function withLateRun(
     ...state,
     lastRun: state.lastRun !== undefined && state.lastRun > record.at ? state.lastRun : record.at,
     ...(progress === undefined ? {} : { momentsSince: { ...state.momentsSince, ...progress } }),
-    runs: addRun(state.runs, record),
+    runs: runsWithRecord(state, record, when),
   }
 }
 
@@ -675,7 +693,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const launchedAt = new Map<string, number>()
   const unrecorded = new Map<
     string,
-    { record: RunRecord; progress?: ScheduleState['momentsSince']; writing?: Promise<void> }
+    {
+      record: RunRecord
+      when: ScheduleDef['when']
+      progress?: ScheduleState['momentsSince']
+      writing?: Promise<void>
+    }
   >()
   const stopLate = async (id: string): Promise<boolean> => {
     try {
@@ -709,8 +732,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const stored = (await deps.store.read())[remote] ?? {}
     if (attached?.remote !== remote || unrecorded.size === 0) return stored
     const seen = { ...stored }
-    for (const [path, { record }] of unrecorded)
-      seen[path] = withLateRun(seen[path] ?? { runs: [] }, record)
+    for (const [path, { record, when }] of unrecorded)
+      seen[path] = withLateRun(seen[path] ?? { runs: [] }, record, when)
     return seen
   }
 
@@ -950,6 +973,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (!valid(epoch) || attached?.remote !== vault.remote) return null
       unrecorded.set(entry.path, {
         record: started,
+        when: def.when,
         ...(batch?.progress ? { progress: batch.progress } : {}),
       })
       router.running(entry.path, true)
@@ -969,7 +993,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
             ...(record.outcome === 'started' && batch !== undefined
               ? { momentsSince: { ...s.momentsSince, ...batch.progress } }
               : {}),
-            runs: addRunMergingRepeatedSkip(s.runs, record),
+            runs: runsWithRecord(s, record, def.when),
           }),
           launchOwned,
         )
@@ -1147,7 +1171,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return
     }
     waiting.writing ??= changeState(vault.remote, path, (s) =>
-      withLateRun(s, waiting.record, waiting.progress),
+      withLateRun(s, waiting.record, waiting.when, waiting.progress),
     )
       .then(() => {
         if (unrecorded.get(path) === waiting) unrecorded.delete(path)
