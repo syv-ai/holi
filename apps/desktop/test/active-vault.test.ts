@@ -635,6 +635,36 @@ describe('ActiveVault — commit', () => {
     expect(await count(dir)).toBe(before + 1)
   })
 
+  it('waits for a resume pull to finish before close returns', async () => {
+    const { active } = await vault({ commitQuietMs: 60_000, healIntervalMs: 60_000 })
+    const repo = active.repo
+    let pulling!: () => void
+    let releasePull!: () => void
+    const startedPull = new Promise<void>((resolve) => (pulling = resolve))
+    const pullGate = new Promise<void>((resolve) => (releasePull = resolve))
+    const pull = repo.pull.bind(repo)
+    repo.pull = async (...args) => {
+      pulling()
+      await pullGate
+      return pull(...args)
+    }
+    active.pause('the assistant is working')
+    active.resume()
+    await startedPull
+    let closed = false
+    const closing = active.close().then(() => {
+      closed = true
+    })
+    await sleep(20)
+    try {
+      expect(closed).toBe(false)
+    } finally {
+      releasePull()
+    }
+    await closing
+    expect(closed).toBe(true)
+  })
+
   it('settles the turn with one autosave on resume and still pulls', async () => {
     const { active, dir, onHeldBack } = await vault({
       commitQuietMs: 60_000,
