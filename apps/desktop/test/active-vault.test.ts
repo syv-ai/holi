@@ -854,7 +854,8 @@ describe('ActiveVault — commit', () => {
       async () =>
         (await plainGit(origin, ['show', 'main:prior.md']).catch(() => '')) === 'already committed',
     )
-    expect(await plainGit(origin, ['cat-file', '-e', 'main:note.md']).catch(() => '')).toBe('')
+    expect(await plainGit(origin, ['ls-tree', '--name-only', 'main', '--', 'note.md'])).toBe('')
+    expect(await readFile(join(dir, 'note.md'), 'utf8')).toBe('note remains local\n')
 
     await writeFile(hook, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
     expect(await core.settle('note.md', noteRevision)).toMatchObject({
