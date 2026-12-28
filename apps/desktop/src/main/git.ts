@@ -15,7 +15,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve as resolvePath } from 'node:path'
 import {
   MEMORY_INDEX,
   appBundleOf,
@@ -63,13 +63,56 @@ const GIT_USAGE_ERROR = 129
 
 const MERGE_TREE_RESULT = /([0-9a-f]{64}|[0-9a-f]{40})\0((?:\d{6} [0-9a-f]+ [123]\t[^\0]+\0)*)\0*$/
 
+const OWN_MERGE = 'refs/worktree/holi-reconcile'
+
+const CONFLICT_MARKER = /^<{7} /m
+
+const MOVED_NOTHING =
+  /^(?:error: (?:Entry|Updating|Untracked working tree file|Refusing to remove) '|fatal: Unable to create '.+\.lock')/m
+
+type ScratchGit = (args: string[], input?: string) => Promise<string>
+
 type ConflictStages = Map<string, Set<string>>
 
 type MergeStep = (
-  command: 'merge' | 'commit' | 'merge-tree' | 'commit-tree',
+  command: 'merge' | 'merge-tree' | 'commit-tree',
   args: string[],
   config?: string[],
 ) => Promise<GitOutcome>
+
+interface ComputedMerge {
+  ours: string
+  theirs: string
+  tree: string
+  conflicts: string[]
+  stages: string[]
+}
+
+interface OwnMerge extends Omit<ComputedMerge, 'stages'> {
+  id: string
+  inPlace: boolean
+  movingBeside: string[] | null
+}
+
+interface WorkSince {
+  changed: string[]
+  inConflicts: string[]
+  fromMerge: string[]
+  unwritten: string[]
+}
+
+class HeadMovedError extends Error {
+  readonly locked: string | null
+
+  constructor(stderr: string) {
+    super(stderr)
+    const lock = /Unable to create '(.+\.lock)'/.exec(stderr)?.[1]
+    this.locked =
+      lock === undefined
+        ? null
+        : `Git is locked by ${lock}. Try again in a moment. When it stays and no other git command is running, delete that file.`
+  }
+}
 
 class GitEvidenceCommandError extends Error {
   constructor(readonly code: number) {
@@ -148,6 +191,7 @@ export interface RepoStatus {
   dirty: boolean
   dirtyPaths: string[]
   merging: boolean
+  ownMerge?: { id: string; from: string; paths: string[]; inPlace: boolean }
   detached: boolean
   unborn: boolean
   syncBlockedReason?: string
@@ -172,6 +216,12 @@ type PushResult =
   | { kind: 'pushed'; commits: number; branch: string }
   | { kind: 'nothing-to-push' }
   | { kind: 'rejected'; reason: 'permission' | 'non-fast-forward' }
+
+type AbortResult =
+  | { kind: 'aborted'; restored?: string[] }
+  | { kind: 'no-merge' }
+  | { kind: 'busy'; locked: string | null }
+  | { kind: 'loses'; paths: string[] }
 
 export interface Commit {
   sha: string
@@ -232,9 +282,11 @@ export interface GitRepo {
   changedFiles(sha: string): Promise<string[]>
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
   pull(options?: { signal?: AbortSignal }): Promise<PullResult>
-  remerge(): Promise<PullResult>
+  remerge(options?: { signal?: AbortSignal }): Promise<PullResult>
   push(): Promise<PushResult>
-  abortMerge(): Promise<void>
+  forgetDroppedMerge(): Promise<void>
+  lostByAbort(): Promise<string[]>
+  abortMerge(agreed: readonly string[]): Promise<AbortResult>
   commitAll(message: string, paths: string[]): Promise<string | null>
   commitFileNoVerify(path: string): Promise<string | null>
   excludeLocally(path: string): Promise<void>
@@ -492,6 +544,38 @@ export async function changedBetween(
   return changes
 }
 
+async function holdingHead<T>(
+  cwd: string,
+  oid: string,
+  opts: RunOpts,
+  work: () => Promise<T>,
+): Promise<T> {
+  const env = { ...process.env, LC_ALL: 'C', ...opts.env }
+  const held = spawn(opts.gitPath ?? 'git', ['update-ref', '--stdin'], { cwd, env })
+  let stderr = ''
+  held.stderr.on('data', (chunk: Buffer) => (stderr += chunk))
+  held.stdin.on('error', () => {})
+  const ended = new Promise<void>((resolve) => {
+    held.once('close', () => resolve())
+    held.once('error', () => resolve())
+  })
+  held.stdin.write(`start\nverify HEAD ${oid}\nprepare\n`)
+  await new Promise<void>((resolve, reject) => {
+    let stdout = ''
+    held.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk
+      if (stdout.includes('prepare: ok')) resolve()
+    })
+    void ended.then(() => reject(new HeadMovedError(stderr)))
+  })
+  try {
+    return await work()
+  } finally {
+    held.stdin.end('abort\n')
+    await ended
+  }
+}
+
 async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<GitOutcome> {
   const gitPath = opts.gitPath ?? 'git'
   const askpass = await ensureAskpass()
@@ -615,34 +699,40 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function pull({ signal }: { signal?: AbortSignal } = {}): Promise<PullResult> {
-    return mergeRemote(mergeThenMove, signal)
+    return mergeRemote(
+      mergeThenMove(async ({ conflicts }) => ({ kind: 'conflict', paths: conflicts })),
+      signal,
+    )
   }
 
-  async function remerge(): Promise<PullResult> {
-    return mergeRemote(mergeInTree)
+  async function remerge({ signal }: { signal?: AbortSignal } = {}): Promise<PullResult> {
+    return mergeRemote(mergeThenMove(openInTree), signal)
   }
 
   async function operationBlocked(): Promise<boolean> {
+    return (await gitOperationOpen()) || (await ownMerge()) !== null
+  }
+
+  async function gitOperationOpen(): Promise<boolean> {
     if ((await runGit(root, ['ls-files', '-u', '-z'], opts).catch(() => '')) !== '') return true
-    for (const marker of [
+    const markers = [
       'MERGE_HEAD',
       'CHERRY_PICK_HEAD',
       'REVERT_HEAD',
       'rebase-merge',
       'rebase-apply',
       'sequencer',
-    ]) {
-      const path = await runGit(root, ['rev-parse', '--git-path', marker], opts).catch(() => '')
-      if (
-        path !== '' &&
-        (await lstat(join(root, path)).then(
-          () => true,
+    ].flatMap((marker) => ['--git-path', marker])
+    const paths = await runGit(root, ['rev-parse', ...markers], opts).catch(() => '')
+    const found = await Promise.all(
+      paths.split('\n').map((path) =>
+        lstat(join(root, path)).then(
+          () => path !== '',
           () => false,
-        ))
-      )
-        return true
-    }
-    return false
+        ),
+      ),
+    )
+    return found.includes(true)
   }
 
   async function requireLocalDefaultBranch(): Promise<void> {
@@ -954,10 +1044,16 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
   }
 
-  async function mergeThenMove(
+  function mergeThenMove(onConflict: (merge: ComputedMerge) => Promise<PullResult>) {
+    return (branch: string, runStep: MergeStep, before: string) =>
+      computeAndMove(branch, runStep, before, onConflict)
+  }
+
+  async function computeAndMove(
     branch: string,
     runStep: MergeStep,
     before: string,
+    onConflict: (merge: ComputedMerge) => Promise<PullResult>,
   ): Promise<PullResult | { restored: string[] }> {
     const target = `origin/${branch}`
     const incoming = await runGit(root, ['rev-parse', target], opts)
@@ -975,11 +1071,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     let next = incoming
     if (shared.stdout.trim() !== before) {
       const arriving = await arrivingIn(bothSides)
-      const { tree, conflicts } = await mergeTrees(
-        [before, incoming],
-        directoryRenamesFor(arriving),
-        runStep,
-      )
+      const merge = await computeMerge(before, incoming, arriving, runStep)
+      const { tree, conflicts } = merge
       if (conflicts.length > 0) {
         if (!(await nothingMoved())) return { kind: 'conflict', paths: [] }
         const { localOnly, deletedHere, deleted } = await lostToMerge(arriving)
@@ -987,11 +1080,9 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           (path) => !(deleted.has(path) && isPrivateInAnyCase(path)),
         )
         const inTheWay = overwrites.length + localOnly.length + deletedHere.length > 0
-        return {
-          kind: 'conflict',
-          paths: conflicts,
-          ...(inTheWay ? { overwrites, localOnly, deletedHere } : {}),
-        }
+        return inTheWay
+          ? { kind: 'conflict', paths: conflicts, overwrites, localOnly, deletedHere }
+          : onConflict(merge)
       }
       next = await commitTree(
         [tree, '-p', before, '-p', incoming, '-m', `Merge remote-tracking branch '${target}'`],
@@ -1174,21 +1265,24 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return arriving.some(isPrivateInAnyCase) ? ['-c', 'merge.directoryRenames=false'] : []
   }
 
-  async function mergeTrees(
-    sides: [string, string],
-    config: string[],
+  async function computeMerge(
+    ours: string,
+    theirs: string,
+    arriving: string[],
     runStep: MergeStep,
-  ): Promise<{ tree: string; conflicts: string[] }> {
-    const args = ['--write-tree', '-z', '--no-messages', ...sides]
-    const merged = await runStep('merge-tree', args, config)
+  ): Promise<ComputedMerge> {
+    const args = ['--write-tree', '-z', '--no-messages', 'HEAD', theirs]
+    const merged = await runStep('merge-tree', args, directoryRenamesFor(arriving))
     if (merged.code === GIT_USAGE_ERROR)
       throw new PullRefusedError(
         'Git 2.38 or newer is needed to merge. Update git on this computer to resume sync',
       )
     const result = MERGE_TREE_RESULT.exec(merged.stdout)
     if (merged.code > 1 || result === null) throw mergeFailed('merge-tree', merged)
-    const [, tree = '', entries = ''] = result
-    return settleInTree(tree, stagesByPath(entries))
+    const entries = (result[2] ?? '').split('\0').filter((entry) => entry !== '')
+    const settled = await settleInTree(result[1] ?? '', stagesOf(entries))
+    const open = new Set(settled.conflicts)
+    return { ours, theirs, ...settled, stages: entries.filter((entry) => open.has(pathOf(entry))) }
   }
 
   function mergeFailed(command: string, outcome: GitOutcome): PullRefusedError {
@@ -1259,67 +1353,347 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
   }
 
-  async function mergeInTree(
-    branch: string,
-    runStep: MergeStep,
-  ): Promise<PullResult | { restored: string[] }> {
-    const target = `origin/${branch}`
-    const range = `HEAD...${target}`
-    const arriving = await arrivingIn(range).catch(() => null)
-    if (arriving === null) return { kind: 'conflict', paths: [] }
-    const { localOnly, deletedHere, restored } = await lostToMerge(arriving)
-    if (localOnly.length + deletedHere.length > 0)
-      return { kind: 'conflict', paths: [], localOnly, deletedHere }
-
-    const merge = await runStep(
-      'merge',
-      [
-        '--no-edit',
-        ...((await ignoreFileProblem()) === null ? [] : ['--ff-only', '--no-overwrite-ignore']),
-        target,
-      ],
-      ['-c', 'merge.autoStash=false', ...directoryRenamesFor(arriving)],
-    )
-    if (merge.code === GIT_USAGE_ERROR) throw commandFailed('merge', merge)
-    if (merge.ok) return { restored }
-    if (!(await isMerging()))
-      return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(range) }
-    const paths = await settleOneAnswerConflicts()
-    if (paths.length > 0) return { kind: 'conflict', paths }
-    const settled = await runStep('commit', ['--no-verify', '--no-edit'], await identityArgs())
-    if (!settled.ok) throw commandFailed('commit', settled)
-    return { restored }
+  async function gitFile(name: string): Promise<string> {
+    return resolvePath(root, await runGit(root, ['rev-parse', '--git-path', name], opts))
   }
 
-  async function settleOneAnswerConflicts(): Promise<string[]> {
-    const stages = await unmergedStages()
-    const keep: string[] = []
-    for (const [path, s] of stages) {
-      if (keepsChangeOverDelete(path, s) && (await isFileInTree(path))) keep.push(path)
-    }
-    if (keep.length > 0) await runGit(root, ['add', '--', ...keep], opts)
-    const memoryStillUnmerged = [...stages.keys()].some(
-      (p) => p !== MEMORY_INDEX && isSharedMemoryPath(p) && !keep.includes(p),
-    )
-    if (stages.has(MEMORY_INDEX) && !memoryStillUnmerged) {
-      const unstaged = await runGit(root, ['diff', '--name-only', '-z'], opts)
-      const untracked = await runGit(
-        root,
-        ['ls-files', '--others', '--exclude-standard', '-z'],
-        opts,
+  async function openInTree(merge: ComputedMerge): Promise<PullResult> {
+    const { ours, theirs, tree, conflicts, stages } = merge
+    const problem = await ignoreFileProblem()
+    if (problem !== null)
+      throw new PullRefusedError(
+        `cannot reconcile: ${problem}. Make it a readable file with your ignore rules first`,
       )
-      const heldBackMemory = `${unstaged}${untracked}`
-        .split('\0')
-        .some((path) => path !== '' && isSharedMemoryPath(path) && !stages.has(path))
-      if (!heldBackMemory) {
-        await writeMemoryIndex(root)
-        await runGit(root, ['add', '--', MEMORY_INDEX], opts)
+    const refs = await tryGit(root, ['config', '--get', 'extensions.refStorage'], opts)
+    if (refs.stdout.trim().toLowerCase() === 'reftable')
+      throw new PullRefusedError(
+        'cannot reconcile: this clone keeps its git references as a reftable, which Holi cannot open a merge in. Settle the conflict with git in a terminal',
+      )
+    const branch = await currentBranch()
+    const opening = { ours, theirs, tree, conflicts, id: randomUUID() }
+    try {
+      return await holdingHead(root, ours, opts, async () => {
+        if (await operationBlocked()) return { kind: 'conflict', paths: [] }
+        const moving = new Set(await namesBetween(ours, tree))
+        const deletedHere = (await missingFromHead()).filter(
+          (path) => moving.has(path) && !isPrivateInAnyCase(path),
+        )
+        if (deletedHere.length > 0) return { kind: 'conflict', paths: conflicts, deletedHere }
+        await recordOwnMerge(opening, [])
+        await tryGit(root, ['update-index', '-q', '--refresh'], opts)
+        let step = await tryGit(root, ['read-tree', '-m', '-u', ours, tree], opts)
+        const refused = !step.ok && MOVED_NOTHING.test(step.stderr)
+        if (step.ok) {
+          const cleared = conflicts.map((path) => `0 ${'0'.repeat(ours.length)}\t${path}`)
+          const input = [...cleared, ...stages].join('\0')
+          step = await tryGit(root, ['update-index', '-z', '--index-info'], { ...opts, input })
+        }
+        if (step.ok) {
+          const message = `Merge remote-tracking branch 'origin/${branch}'\n`
+          await writeFile(await gitFile('MERGE_MSG'), message)
+          await writeFile(await gitFile('MERGE_MODE'), '')
+          await writeFile(await gitFile('MERGE_HEAD'), `${theirs}\n`)
+          await recordOwnMerge(opening, null).catch((error) =>
+            console.error('[git] the opened merge was not marked as whole:', error),
+          )
+          return { kind: 'conflict', paths: conflicts }
+        }
+        const restored = refused
+          ? await runGit(root, ['update-ref', '-d', OWN_MERGE], opts).then(() => [])
+          : await withScratchIndex(async (git) => {
+              const halfway = { ...opening, inPlace: false, movingBeside: [] }
+              const { changed, unwritten } = await workSince(halfway, ours, git)
+              await takeBack(halfway, ours, changed, unwritten, git)
+              return unwritten
+            })
+        const failed = mergeFailed('read-tree', step)
+        if (restored.length > 0)
+          throw new PullRefusedError(
+            `${failed.message}. Put back whole: ${restored.join(', ')}`,
+            failed.stderr,
+          )
+        const overwrites = await dirtyIncoming(`${ours}...${theirs}`)
+        if (overwrites.length > 0) return { kind: 'conflict', paths: conflicts, overwrites }
+        throw failed
+      })
+    } catch (error) {
+      if (error instanceof HeadMovedError) {
+        if (error.locked !== null) throw new PullRefusedError(error.locked)
+        return { kind: 'conflict', paths: [] }
       }
+      if (error instanceof GitError) throw new PullRefusedError(error.message, error.stderr)
+      throw error
     }
-    const raw = await runGit(root, ['diff', '--name-only', '--diff-filter=U', '-z'], opts).catch(
-      () => '',
+  }
+
+  async function recordOwnMerge(
+    merge: Omit<OwnMerge, 'inPlace' | 'movingBeside'>,
+    movingBeside: string[] | null,
+  ): Promise<void> {
+    const { ours, theirs, tree, conflicts, id } = merge
+    const args = ['commit-tree', tree, '-p', ours, '-p', theirs]
+    const input = JSON.stringify({ id, conflicts, movingBeside })
+    const oid = await runGit(root, [...(await identityArgs()), ...args], { ...opts, input })
+    await runGit(root, ['update-ref', OWN_MERGE, oid], opts)
+  }
+
+  async function ownMerge(): Promise<OwnMerge | null> {
+    const recorded = await tryGit(root, ['rev-parse', '--verify', '--quiet', OWN_MERGE], opts)
+    if (recorded.code === 1) return null
+    if (!recorded.ok) throw commandFailed('rev-parse', recorded)
+    const oid = recorded.stdout.trim()
+    const raw = await runGit(root, ['cat-file', 'commit', oid], opts)
+    const [ours = '', theirs = ''] = rawCommitParents(raw)
+    const merging = (await readFile(await gitFile('MERGE_HEAD'), 'utf8').catch(() => '')).trim()
+    if (merging !== '' && merging !== theirs) return null
+    const inPlace = merging === theirs
+    if (!inPlace) {
+      const finished = await tryGit(root, ['merge-base', '--is-ancestor', theirs, 'HEAD'], opts)
+      if (finished.ok) {
+        await tryGit(root, ['update-ref', '-d', OWN_MERGE, oid], opts)
+        return null
+      }
+      if (finished.code !== 1) throw commandFailed('merge-base', finished)
+    }
+    const tree = raw.slice('tree '.length, raw.indexOf('\n'))
+    const kept = JSON.parse(raw.slice(raw.indexOf('\n\n'))) as Pick<
+      OwnMerge,
+      'id' | 'conflicts' | 'movingBeside'
+    >
+    return { ours, theirs, tree, inPlace, ...kept }
+  }
+
+  async function onOwnMerge<T>(
+    work: (merge: OwnMerge, head: string, git: ScratchGit) => Promise<T>,
+  ): Promise<T | { kind: 'no-merge' } | { kind: 'busy'; locked: string | null }> {
+    const head = await runGit(root, ['rev-parse', 'HEAD'], opts)
+    const attempt = () =>
+      withScratchIndex(async (git) => {
+        const merge = await ownMerge()
+        return merge === null ? { kind: 'no-merge' as const } : work(merge, head, git)
+      })
+    try {
+      return await holdingHead(root, head, opts, () => attempt().catch(attempt))
+    } catch (error) {
+      if (error instanceof HeadMovedError) return { kind: 'busy', locked: error.locked }
+      throw error
+    }
+  }
+
+  async function lostByAbort(): Promise<string[]> {
+    const merge = await ownMerge()
+    if (merge === null) return []
+    return withScratchIndex(async (git) => (await workSince(merge, 'HEAD', git)).inConflicts)
+  }
+
+  async function abortMerge(agreed: readonly string[]): Promise<AbortResult> {
+    return onOwnMerge(async (merge, head, git): Promise<AbortResult> => {
+      const { changed, inConflicts, unwritten } = await workSince(merge, head, git)
+      if (inConflicts.some((path) => !agreed.includes(path)))
+        return { kind: 'loses', paths: inConflicts }
+      const discarded = new Set(inConflicts)
+      const leave = changed.filter((path) => !discarded.has(path))
+      await takeBack(merge, head, leave, unwritten, git)
+      return { kind: 'aborted', ...(unwritten.length === 0 ? {} : { restored: unwritten }) }
+    })
+  }
+
+  async function forgetDroppedMerge(): Promise<void> {
+    await onOwnMerge(async (merge, head, git) => {
+      if (merge.inPlace) return
+      const { changed, inConflicts, fromMerge, unwritten } = await workSince(merge, head, git)
+      const texts = inConflicts.map((path) => readFile(join(root, path), 'utf8').catch(() => ''))
+      const marked = (await Promise.all(texts)).some((text) => CONFLICT_MARKER.test(text))
+      if (fromMerge.length + unwritten.length === 0 && !marked)
+        await takeBack(merge, head, changed, unwritten, git)
+    })
+  }
+
+  async function withScratchIndex<T>(work: (git: ScratchGit) => Promise<T>): Promise<T> {
+    const scratch = await mkdtemp(join(tmpdir(), 'holi-merge-'))
+    const env = { ...opts.env, GIT_INDEX_FILE: join(scratch, 'index') }
+    try {
+      return await work((args, input) => runGit(root, args, { ...opts, env, input }))
+    } finally {
+      await rm(scratch, { recursive: true, force: true })
+    }
+  }
+
+  async function namesBetween(from: string, to: string): Promise<string[]> {
+    return listPaths(['diff', '--name-only', '--no-renames', '-z', from, to])
+  }
+
+  async function touchedBy({ ours, tree, conflicts }: OwnMerge): Promise<string[]> {
+    return [...new Set([...(await namesBetween(ours, tree)), ...conflicts])]
+  }
+
+  async function workSince(merge: OwnMerge, head: string, git: ScratchGit): Promise<WorkSince> {
+    const { tree, conflicts, inPlace, movingBeside } = merge
+    const brought = await touchedBy(merge)
+    const folders = await Promise.all(
+      brought.map((path) =>
+        lstat(join(root, path)).then(
+          (entry) => entry.isDirectory(),
+          () => false,
+        ),
+      ),
     )
-    return raw.split('\0').filter((p) => p !== '')
+    const files = brought.filter((_, index) => !folders[index])
+    await git(['read-tree', head])
+    await git(['update-index', '-z', '--add', '--remove', '--replace', '--stdin'], files.join('\0'))
+    const here = await git(['write-tree'])
+    const notMerged = new Set(await namesBetween(tree, here))
+    const notHead = await namesBetween(head, here)
+    const changed: string[] = []
+    const unwritten: string[] = []
+    for (const path of notHead.filter((name) => notMerged.has(name))) {
+      const byGit =
+        !inPlace &&
+        movingBeside !== null &&
+        !movingBeside.includes(path) &&
+        (await isUnwritten(path, [head, tree]))
+      ;(byGit ? unwritten : changed).push(path)
+    }
+    return {
+      changed,
+      unwritten,
+      inConflicts: changed.filter((path) => conflicts.includes(path)),
+      fromMerge: notHead.filter((path) => !notMerged.has(path)),
+    }
+  }
+
+  async function isUnwritten(path: string, versions: string[]): Promise<boolean> {
+    const entry = await lstat(join(root, path)).catch(() => null)
+    if (entry === null) return true
+    if (!entry.isFile()) return false
+    if (entry.size === 0) return true
+    const here = await readFile(join(root, path))
+    for (const version of versions) {
+      const blob = ['rev-parse', '--verify', '--quiet', `${version}:${path}`]
+      const oid = await tryGit(root, blob, opts)
+      if (!oid.ok) continue
+      const whole = await gitBytes(['cat-file', '--filters', `--path=${path}`, oid.stdout.trim()])
+      if (whole.length > here.length && whole.subarray(0, here.length).equals(here)) return true
+    }
+    return false
+  }
+
+  async function gitBytes(args: string[]): Promise<Buffer> {
+    const env = { ...process.env, LC_ALL: 'C', ...opts.env }
+    return new Promise((resolve, reject) => {
+      execFile(
+        opts.gitPath ?? 'git',
+        args,
+        { cwd: root, env, encoding: 'buffer', maxBuffer: MAX_BUFFER },
+        (error, stdout, stderr) =>
+          error === null
+            ? resolve(stdout)
+            : reject(
+                commandFailed(args[0], { ok: false, code: 1, stdout: '', stderr: `${stderr}` }),
+              ),
+      )
+    })
+  }
+
+  async function takeBack(
+    merge: OwnMerge,
+    head: string,
+    leave: string[],
+    broken: string[],
+    git: ScratchGit,
+  ): Promise<void> {
+    const brought = new Set(await touchedBy(merge))
+    const staged = async (against: string) =>
+      new Set(
+        await listPaths([
+          'diff',
+          '--cached',
+          '--no-renames',
+          '--diff-filter=AMT',
+          '--name-only',
+          '-z',
+          against,
+        ]),
+      )
+    const outsideHead = await staged(head)
+    const outsideMerge = await staged(merge.tree)
+    const dirty = await listPaths(['diff', '--name-only', '--no-renames', '-z'])
+    const unique = dirty.find(
+      (path) => brought.has(path) && outsideHead.has(path) && outsideMerge.has(path),
+    )
+    if (unique !== undefined)
+      throw new Error(`Save the staged version of ${unique} before abandoning the merge.`)
+    await recordOwnMerge(merge, leave)
+    await runGit(root, ['merge', '--quit'], opts)
+    if (leave.length > 0) {
+      const args = ['--literal-pathspecs', 'ls-tree', '-z', head, '--', ...leave]
+      const cleared = leave.map((path) => `0 ${'0'.repeat(head.length)}\t${path}`)
+      const input = [...cleared, ...(await listPaths(args))].join('\0')
+      await git(['update-index', '-z', '--index-info'], input)
+    }
+    try {
+      await git(['read-tree', '-m', '-u', await git(['write-tree']), head])
+    } catch (error) {
+      let movingBeside = leave
+      if (error instanceof GitError && MOVED_NOTHING.test(error.stderr)) {
+        movingBeside = (await touchedBy(merge)).filter((path) => !broken.includes(path))
+        await recordOwnMerge(merge, movingBeside)
+      }
+      throw await leftHalfway({ ...merge, inPlace: false, movingBeside }, head, error)
+    }
+    if (brought.size > 0)
+      await runGit(
+        root,
+        [
+          '--literal-pathspecs',
+          'reset',
+          '-q',
+          head,
+          '--pathspec-from-file=-',
+          '--pathspec-file-nul',
+        ],
+        { ...opts, input: [...brought].join('\0') },
+      )
+    await tryGit(root, ['update-index', '-q', '--refresh'], opts)
+    const untouched = new Set(leave)
+    const missing = async () =>
+      (await missingFromHead()).filter((path) => brought.has(path) && !untouched.has(path))
+    const gone = await missing()
+    if (gone.length > 0) {
+      await copyFromIndex(gone)
+      const stillGone = await missing()
+      if (stillGone.length > 0) throw await notPutBack(merge, stillGone, '')
+    }
+    await runGit(root, ['update-ref', '-d', OWN_MERGE], opts)
+  }
+
+  async function leftHalfway(merge: OwnMerge, head: string, error: unknown): Promise<unknown> {
+    if (!(error instanceof GitError)) return error
+    const work = await withScratchIndex((git) => workSince(merge, head, git)).catch(() => null)
+    if (work === null) return error
+    const { unwritten, fromMerge } = work
+    return notPutBack(merge, unwritten.length > 0 ? unwritten : fromMerge, error.stderr)
+  }
+
+  async function notPutBack(
+    merge: OwnMerge,
+    paths: string[],
+    stderr: string,
+  ): Promise<PullRefusedError> {
+    const brought = new Set(await touchedBy(merge))
+    const missing = (await missingFromHead()).filter((path) => brought.has(path))
+    const found = await Promise.all(missing.map(inThePlaceOf))
+    const places = [...new Set(found.filter((place) => place !== null))]
+    if (places.length > 0)
+      return new PullRefusedError(
+        `In the way of a file from before the merge: ${places.join(', ')}. Move that out of the vault, then abandon again`,
+      )
+    const names = paths.length === 0 ? 'every file' : paths.slice(0, 3).join(', ')
+    const more = paths.length > 3 ? ` and ${paths.length - 3} more` : ''
+    const said = /^(?:error|fatal): (.+)$/m.exec(stderr)?.[1] ?? 'still missing'
+    return new PullRefusedError(
+      `Git could not put back ${names}${more}: ${said}. The merge is left halfway, and nothing is committed until it is out`,
+    )
   }
 
   function keepsChangeOverDelete(path: string, stages: Set<string>): boolean {
@@ -1327,11 +1701,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const bundle = appBundleOf(path)
     if (bundle !== null && isAppDataPath(path.slice(bundle.length + 1))) return false
     return stages.has('1') && stages.has('2') !== stages.has('3')
-  }
-
-  async function isFileInTree(path: string): Promise<boolean> {
-    const s = await lstat(join(root, path)).catch(() => null)
-    return s !== null && (s.isFile() || s.isSymbolicLink())
   }
 
   async function listPaths(args: string[]): Promise<string[]> {
@@ -1420,16 +1789,15 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return dirty.filter((p) => incoming.has(fold(p)))
   }
 
-  async function unmergedStages(): Promise<ConflictStages> {
-    return stagesByPath(await runGit(root, ['ls-files', '-u', '-z'], opts).catch(() => ''))
+  function pathOf(entry: string): string {
+    return entry.slice(entry.indexOf('\t') + 1)
   }
 
-  function stagesByPath(unmerged: string): ConflictStages {
+  function stagesOf(entries: string[]): ConflictStages {
     const stages: ConflictStages = new Map()
-    for (const entry of unmerged.split('\0').filter((e) => e !== '')) {
-      const tab = entry.indexOf('\t')
-      const path = entry.slice(tab + 1)
-      const stage = entry.slice(0, tab).split(' ')[2] ?? ''
+    for (const entry of entries) {
+      const path = pathOf(entry)
+      const stage = entry.slice(0, entry.indexOf('\t')).split(' ')[2] ?? ''
       stages.set(path, (stages.get(path) ?? new Set()).add(stage))
     }
     return stages
@@ -1963,10 +2331,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return out
   }
 
-  async function abortMerge(): Promise<void> {
-    if (await isMerging()) await runGit(root, ['merge', '--abort'], opts)
-  }
-
   async function push(): Promise<PushResult> {
     const verified = await requireDefaultBranch()
     const { branch, oid, remoteOid } = verified
@@ -2261,7 +2625,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
 
     const cachedDefault = await cachedDefaultBranch()
-    const operationBlockedNow = await operationBlocked()
+    const own = await ownMerge()
+    const operationBlockedNow = own !== null || (await gitOperationOpen())
     const ignoreProblem = await ignoreFileProblem()
     const commitBlockedReason =
       (await takenAwayReason()) ??
@@ -2274,6 +2639,9 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       dirty: dirtyPaths.length > 0,
       dirtyPaths,
       merging: await isMerging(),
+      ...(own === null
+        ? {}
+        : { ownMerge: { id: own.id, from: own.ours, paths: own.conflicts, inPlace: own.inPlace } }),
       detached,
       unborn,
       ...(cachedDefault === null
@@ -2484,6 +2852,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     pull,
     remerge,
     push,
+    forgetDroppedMerge,
+    lostByAbort,
     abortMerge,
   }
 }

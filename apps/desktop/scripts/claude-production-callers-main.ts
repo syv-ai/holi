@@ -629,6 +629,7 @@ async function run() {
               },
               providers: () => [ctx.provider],
               defaultProvider: async () => 'claude',
+              startedFor: { read: async () => null, write: async () => {} },
               commitNow: async () => {},
               jobs: {
                 sessions: () => [],

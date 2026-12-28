@@ -42,6 +42,7 @@ import {
   type ProviderId,
 } from '../provider'
 import type { FencedSessions } from './fenced'
+import { createOneSession, type OneSessionDeps, type OneSessionResult } from './one-session'
 import { jobMayRead, type JobResult, type Jobs, type JobScope } from './jobs'
 import { openTurnLog, type TurnRecord } from './turn-log'
 import type { HistoryGap, PtySessions } from './pty-sessions'
@@ -70,6 +71,7 @@ export interface AgentCapabilitiesDeps {
   sessions: Pick<
     AgentSessions,
     | 'ensure'
+    | 'refresh'
     | 'sessions'
     | 'past'
     | 'open'
@@ -103,6 +105,7 @@ export interface AgentCapabilitiesDeps {
   >
   jobs: Pick<Jobs, 'sessions' | 'has' | 'start' | 'message' | 'stop' | 'reply' | 'firstResult'>
   fenced: Pick<FencedSessions, 'start'>
+  startedFor: Pick<OneSessionDeps, 'read' | 'write'>
   defaultProvider(): Promise<ProviderId>
   providers(): readonly AgentProvider[]
   terminals: Pick<AgentTerminals, 'list' | 'attach' | 'close' | 'claim'>
@@ -260,6 +263,21 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
   })
 
   const piOwning = (id: string) => (deps.pi?.ran(id) === true ? deps.pi : null)
+  const everySession = (): SessionSummary[] => [
+    ...deps.sessions.sessions(),
+    ...(deps.pi?.sessions() ?? []),
+    ...deps.own.sessions(),
+    ...deps.jobs.sessions(),
+  ]
+  const oneSession = createOneSession({
+    ...deps.startedFor,
+    sessions: async () => {
+      await deps.sessions.ensure()
+      await deps.sessions.refresh()
+      return everySession()
+    },
+    gone: async (id) => (await deps.sessions.runStatus(id)).kind === 'gone',
+  })
 
   const stop = async (id: string, retiredOkay = false): Promise<ActionResult> => {
     if (deps.jobs.has(id)) return deps.jobs.stop(id)
@@ -294,12 +312,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         id: terminal.id,
         ...(terminal.launchedFor === null ? {} : { launchedFor: terminal.launchedFor }),
       })),
-    sessions: () => [
-      ...deps.sessions.sessions(),
-      ...deps.own.sessions(),
-      ...deps.jobs.sessions(),
-      ...(deps.pi?.sessions() ?? []),
-    ],
+    sessions: everySession,
     stop: (id) => stop(id, true),
     detach: async (id) => {
       if (!deps.own.ownsTerminal(id)) await deps.terminals.close(id)
@@ -325,12 +338,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       run: async (ctx): Promise<SessionSummary[]> => {
         if (!live(ctx)) return []
         await deps.sessions.ensure()
-        return [
-          ...deps.sessions.sessions(),
-          ...(deps.pi?.sessions() ?? []),
-          ...deps.own.sessions(),
-          ...deps.jobs.sessions(),
-        ]
+        return everySession()
       },
       text: (sessions) => sessions.map((s) => `${s.state}\t${quoteIdentifier(s.name)}`).join('\n'),
     }),
@@ -493,6 +501,32 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           )
         }
         return deps.sessions.start(args, lease)
+      },
+    }),
+
+    'agent.startOnce': cap({
+      doors: ['ui'],
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const provider = providerParam(p)
+        return {
+          ...geometry(p),
+          work: stringParam(p, 'work'),
+          name: stringParam(p, 'name'),
+          prompt: stringParam(p, 'prompt'),
+          ...(provider === undefined ? {} : { provider }),
+        }
+      },
+      run: async (ctx, { work, provider: named, ...args }): Promise<OneSessionResult> => {
+        if (!live(ctx)) return notOpen
+        const lease = deps.presentationLease()
+        if (!lease()) return notOpen
+        return oneSession.start(work, async () => {
+          const provider = named ?? (await deps.defaultProvider())
+          return isBackground(provider)
+            ? deps.sessions.start(args, lease)
+            : deps.own.start(provider, args, lease)
+        })
       },
     }),
 

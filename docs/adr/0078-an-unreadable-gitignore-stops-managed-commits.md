@@ -72,7 +72,7 @@ opens.
 `commitAll` refuses while `.gitignore` is there and git cannot use it: it cannot be opened, or it is
 a folder, another special file or any link. `status` reports the same check, so sync shows as paused
 with the reason and clears when the file is corrected. Pulls go on, because the correction may be what
-they bring, and in that state they never overwrite an ignored file (`mergeThenMove` in `apps/desktop/src/main/git.ts`). A reconcile only fast-forwards in that state.
+they bring, and in that state they never overwrite an ignored file (`mergeThenMove` in `apps/desktop/src/main/git.ts`). A reconcile that would conflict is refused in that state ([ADR 0087](0087-a-merge-is-opened-and-abandoned-without-losing-edits.md)).
 
 Every merge Holi runs sets `merge.autoStash=false`, so that git setting cannot make a pull move
 uncommitted edits aside and leave conflict markers in a note. It is a setting and not the

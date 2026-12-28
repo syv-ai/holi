@@ -1,6 +1,6 @@
 import type { Atom, createStore, WritableAtom } from 'jotai'
 import type { ComponentType } from 'react'
-import type { PluginInfo, VaultSnapshot } from '@holi/shared'
+import type { AgentProviderId, PluginInfo, VaultSnapshot } from '@holi/shared'
 export type { /** @public */ IconGlyph } from '@/lib/icon-glyph'
 import type { IconGlyph } from '@/lib/icon-glyph'
 import type { PluginDialog } from '@/state/dialogs'
@@ -188,6 +188,12 @@ export interface AgentService {
   targets: Atom<AskTargets>
   ask(args: { text: string; target: string }): Promise<AskResult>
   start(args: { name?: string; prompt: string }): Promise<AskResult>
+  startOnce(args: {
+    provider?: AgentProviderId
+    work: string
+    name: string
+    prompt: string
+  }): Promise<AskResult>
   show(args: { session: string; live: boolean }): Promise<AskResult>
 }
 
@@ -197,6 +203,11 @@ export interface AgentServiceSource {
   targets: Atom<AskTargets>
   ask: WritableAtom<null, [{ text: string; target: string }], Promise<AskResult>>
   start: WritableAtom<null, [{ name?: string; prompt: string }], Promise<AskResult>>
+  startOnce: WritableAtom<
+    null,
+    [{ provider?: AgentProviderId; work: string; name: string; prompt: string }],
+    Promise<AskResult>
+  >
   show: WritableAtom<null, [{ session: string; live: boolean }], Promise<AskResult>>
   runs: AgentRunsSource
 }
