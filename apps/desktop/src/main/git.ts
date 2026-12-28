@@ -1078,7 +1078,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const { tree, conflicts } = merge
       if (conflicts.length > 0) {
         if (!(await nothingMoved())) return { kind: 'conflict', paths: [] }
-        const finalPaths = [...new Set([...(await namesBetween(before, tree)), ...conflicts])]
+        const finalPaths = [...new Set([...(await arrivingIn(`${before}..${tree}`)), ...conflicts])]
         const { localOnly, deletedHere, deleted } = await lostToMerge(finalPaths)
         const overwrites = (await dirtyIncoming(bothSides)).filter(
           (path) => !(deleted.has(path) && isPrivateInAnyCase(path)),
@@ -1762,24 +1762,21 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const restored = arriving.filter((path) => deleted.has(path) && isPrivateInAnyCase(path))
     const deletedHere = arriving.filter((path) => deleted.has(path) && !isPrivateInAnyCase(path))
     const inTheWay = await untrackedInTheWay(arriving)
-    const ignoreProblem = await ignoreFileProblem()
-    const ignored = new Set(await ignoredInTheWay(inTheWay))
+    const ignored = await ignoredInTheWay(inTheWay)
     const localOnly = inTheWay.filter(
-      (path) =>
-        (isPrivateInAnyCase(path) || ignored.has(path)) &&
-        !(ignoreProblem === null && isOsJunk(path)),
+      (path) => isPrivateInAnyCase(path) || (ignored.has(path) && !isOsJunk(path)),
     )
     return { localOnly, deletedHere, restored, deleted, replaces: inTheWay.length > 0 }
   }
 
-  async function ignoredInTheWay(paths: string[]): Promise<string[]> {
-    const ignored: string[] = []
-    for (const path of paths) {
-      const result = await tryGit(root, ['check-ignore', '--no-index', '-q', '--', path], opts)
-      if (result.ok) ignored.push(path)
-      else if (result.code !== 1) throw commandFailed('check-ignore', result)
-    }
-    return ignored
+  async function ignoredInTheWay(paths: string[]): Promise<Set<string>> {
+    if (paths.length === 0) return new Set()
+    const result = await tryGit(root, ['check-ignore', '--no-index', '-z', '--stdin'], {
+      ...opts,
+      input: paths.map((path) => './' + path + '\0').join(''),
+    })
+    if (!result.ok && result.code !== 1) throw commandFailed('check-ignore', result)
+    return new Set(result.stdout.split('\0').map((path) => path.slice(2)))
   }
 
   function isOsJunk(path: string): boolean {

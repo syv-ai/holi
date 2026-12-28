@@ -1,6 +1,7 @@
 # 0078: An unreadable .gitignore is left alone and stops autosave
 
-- Status: Accepted
+- Status: Accepted. Superseded for ignored files by
+  [ADR 0108](0108-preserve-ignored-files.md)
 - Date: 2026-12-24
 
 ## Context

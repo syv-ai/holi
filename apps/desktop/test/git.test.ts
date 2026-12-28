@@ -630,6 +630,22 @@ describe('pull', () => {
     expect(await readFile(join(ours, 'own.local.txt'), 'utf8')).toBe('mine\n')
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'protects an ignored name starting with a colon',
+    async () => {
+      const { ours, theirs } = await pair()
+      await writeFile(join(ours, '.gitignore'), ':draft.txt\n')
+      await writeFile(join(ours, ':draft.txt'), 'mine\n')
+      await publish(theirs, ':draft.txt', 'theirs\n')
+
+      expect(await openRepo(ours).pull()).toMatchObject({
+        kind: 'conflict',
+        localOnly: [':draft.txt'],
+      })
+      expect(await readFile(join(ours, ':draft.txt'), 'utf8')).toBe('mine\n')
+    },
+  )
+
   it('does not overwrite an ignored file while .gitignore is unusable', async () => {
     const { ours, theirs } = await pair()
     await writeFile(join(ours, '.git', 'info', 'exclude'), 'own.txt\n')

@@ -1,6 +1,7 @@
 # 0087: A merge is opened and abandoned without losing edits
 
-- Status: Proposed
+- Status: Proposed. Superseded for ignored files by
+  [ADR 0108](0108-preserve-ignored-files.md)
 - Date: 2026-12-25
 
 ## Context
