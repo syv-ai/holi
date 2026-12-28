@@ -868,8 +868,10 @@ describe('the lifecycle', () => {
       id: 'B',
       version: '1',
     })
+    host.editorSaved('B', 'inbox/user.md', 'changed', '2026-01-01T00:00:00.000Z')
+    host.editorSaved('A', 'inbox/other.md', 'changed', '2026-01-01T00:00:00.000Z')
     await new Promise<void>((resolve) => setImmediate(resolve))
-    expect(events).toEqual(['B:still-running'])
+    expect(events).toEqual(['B:editor-saved', 'B:still-running'])
     await host.stopAll()
   })
 

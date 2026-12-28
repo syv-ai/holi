@@ -2912,16 +2912,23 @@ describe('a file someone else changed while the run worked', () => {
   })
 
   it('starts on what sync brought to a run that was stopped while it waited', async () => {
-    await writeSchedule('inbox.local.md', 'on:\n  - file: inbox/**')
+    await writeSchedule('inbox.local.md', 'on:\n  - file: inbox/**\n    changed: true')
     await scheduler.enable(vault(), 'inbox')
-    scheduler.snapshot(scan({}))
-    scheduler.snapshot(scan({ 'inbox/a.pdf': at(10, 1) }))
+    scheduler.snapshot(scan({ 'inbox/user.md': at(10, 0) }))
+    scheduler.snapshot(scan({ 'inbox/a.pdf': at(10, 1), 'inbox/user.md': at(10, 0) }))
     clock = at(10, 2)
     await scheduler.tick()
+    scheduler.hear({
+      type: 'editor-saved',
+      path: 'inbox/user.md',
+      kind: 'changed',
+      version: at(10, 39).toISOString(),
+    })
     scheduler.snapshot(
       scan({
         'inbox/a.pdf': at(10, 1),
         'inbox/theirs.pdf': at(10, 40),
+        'inbox/user.md': at(10, 39),
         'inbox/own.md': at(10, 3),
       }),
     )
@@ -2936,6 +2943,7 @@ describe('a file someone else changed while the run worked', () => {
     }
     expect(launched).toHaveLength(2)
     expect(launched[1]!.prompt).toContain('theirs.pdf')
+    expect(launched[1]!.prompt).toContain('user.md')
     expect(launched[1]!.prompt).not.toContain('own.md')
   })
 

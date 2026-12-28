@@ -583,6 +583,13 @@ For an existing definition, `schedules.save` and `holis.update` require the revi
 that the editor read. Main refuses a stale draft without replacing the file. See
 [ADR 0106](adr/0106-save-the-definition-that-was-edited.md).
 
+While a file automation runs, the note and code editors report successful saves
+through the vault’s plugin events. The scheduler queues matching saves for the next
+run and deduplicates the snapshot by path and modification time. It waits for the
+previous run’s sync changes before dispatching that batch. Other local writes still
+count as the run’s own. See
+[ADR 0088](adr/0088-sync-runs-in-rounds-while-a-session-waits.md).
+
 A time in `schedules.json` is read when it is an ISO 8601 date and time with its zone (`Z` or
 an offset); Holi writes `toISOString()`. A run whose own time, trigger or outcome cannot be
 read is dropped, and an optional field that cannot be read is left out of the run it is on.

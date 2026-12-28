@@ -746,6 +746,7 @@ function DocumentEditor({
         await trpc.notes.write.mutate({
           remote,
           path,
+          editor: true,
           text: attemptedText,
           mustExist: true,
           expectedText: expected,

@@ -58,6 +58,7 @@ export async function rig(
   overridesOrPrepare:
     | (Partial<Pick<RouterDeps, 'seed' | 'opened'>> & {
         reconcile?: RouterDeps['plugins']['reconcile']
+        editorSaved?: RouterDeps['plugins']['editorSaved']
         setDisplayed?: RouterDeps['plugins']['setDisplayed']
         prepareClone?: RouterDeps['prepareClone']
         htmlPages?: RouterDeps['htmlPages']
@@ -159,6 +160,7 @@ export async function rig(
       syncBackground: async () => {},
       failures: () => ({}),
       scanClaimsFor: TASKS,
+      editorSaved: overrides.editorSaved ?? (() => {}),
     },
     capabilities: capabilityHost,
     registry,

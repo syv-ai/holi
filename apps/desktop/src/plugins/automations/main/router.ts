@@ -1,6 +1,7 @@
 import {
   appBundleOf,
   isAppPrivatePath,
+  isKeepFile,
   isLocalOnlyPath,
   momentFireAt,
   quoteIdentifier,
@@ -99,7 +100,18 @@ export function createTriggerRouter(changed?: () => void): TriggerRouter {
   }
 
   return {
-    hear(event, schedules, now) {
+    hear(input, schedules, now) {
+      const editor = input.type === 'editor-saved'
+      if (editor && !heardFile(input.path)) return
+      const event: VaultEvent = editor
+        ? {
+            type: 'happened',
+            source: 'file',
+            kind: input.kind,
+            id: input.path,
+            version: input.version,
+          }
+        : input
       if (event.type === 'upcoming') {
         moments.set(event.source === 'task' ? 'task' : `calendar:${event.account}`, {
           heard: now,
@@ -111,11 +123,13 @@ export function createTriggerRouter(changed?: () => void): TriggerRouter {
       if (event.type !== 'happened') return
       for (const [key, until] of seen) if (until <= now) seen.delete(key)
       for (const s of schedules) {
+        if (editor && !working.has(s.path)) continue
         if (!s.on.some((t) => triggerHears(t, event))) continue
         const identity = event.source === 'mail' ? `${event.account}\u0000` : ''
         const key = `${s.path}\u0000${event.source}\u0000${identity}${event.id}\u0000${event.version}`
         if (
           event.source === 'file' &&
+          !editor &&
           working.has(s.path) &&
           (event.kind === 'added' || event.kind === 'changed')
         ) {
@@ -132,7 +146,7 @@ export function createTriggerRouter(changed?: () => void): TriggerRouter {
           })
           continue
         }
-        if (event.source === 'file' && working.has(s.path)) continue
+        if (!editor && event.source === 'file' && working.has(s.path)) continue
         if (seen.has(key)) continue
         seen.set(key, now + DEDUPE_MS)
         const cause: Cause | null =
@@ -313,7 +327,8 @@ export function describeBatch(batch: Batch): string {
 const QUIET = ['.holi/', '.claude/']
 
 function heardFile(path: string): boolean {
-  if (QUIET.some((dir) => path.startsWith(dir)) || isLocalOnlyPath(path)) return false
+  if (QUIET.some((dir) => path.startsWith(dir)) || isKeepFile(path) || isLocalOnlyPath(path))
+    return false
   const bundle = appBundleOf(path)
   return bundle === null || !isAppPrivatePath(path.slice(bundle.length + 1))
 }

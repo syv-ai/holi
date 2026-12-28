@@ -756,6 +756,7 @@ app
         setDisplayed: () => {},
         syncBackground: async () => {},
         failures: () => ({}),
+        editorSaved: () => {},
         scanClaimsFor: async () => [],
       },
       vaultRoot: dirname(vault),

@@ -613,6 +613,44 @@ describe('notes', () => {
   })
 
   describe('existing-document writes', () => {
+    it('notifies plugins with the saved path, kind, and file mtime', async () => {
+      const saved: { remote: string; path: string; kind: string; version: string }[] = []
+      const { caller, root } = await rig({ 'a.md': '# A\n' }, undefined, {
+        editorSaved: (remote, path, kind, version) => saved.push({ remote, path, kind, version }),
+      })
+      await caller.notes.write({ remote: REMOTE, path: '.gitkeep', text: '' })
+      await caller.notes.write({ remote: REMOTE, path: 'a.md', text: 'cleaned' })
+      expect(saved).toEqual([])
+      await caller.notes.write({ remote: REMOTE, path: 'a.md', text: '# B\n', editor: true })
+      const changed = await stat(join(root, 'a.md'))
+      expect(saved).toEqual([
+        { remote: REMOTE, path: 'a.md', kind: 'changed', version: changed.mtime.toISOString() },
+      ])
+      await caller.notes.write({
+        remote: REMOTE,
+        path: 'fresh.md',
+        text: '# Fresh\n',
+        editor: true,
+      })
+      const added = await stat(join(root, 'fresh.md'))
+      expect(saved[1]).toEqual({
+        remote: REMOTE,
+        path: 'fresh.md',
+        kind: 'added',
+        version: added.mtime.toISOString(),
+      })
+      const created = await caller.notes.createDocument({ remote: REMOTE, folder: '' })
+      expect('path' in created).toBe(true)
+      if (!('path' in created)) throw new Error('document was not created')
+      const createdStat = await stat(join(root, created.path))
+      expect(saved[2]).toEqual({
+        remote: REMOTE,
+        path: created.path,
+        kind: 'added',
+        version: createdStat.mtime.toISOString(),
+      })
+    })
+
     it('keeps host paths out of read failures sent across IPC', async () => {
       const { caller, root } = await rig({ 'read-error.md': '# Private fixture\n' })
       const canDenyRead = process.platform !== 'win32' && process.getuid?.() !== 0
@@ -1671,6 +1709,7 @@ async function authRig(routes: Record<string, Scripted[]>, seed?: StoredAuth) {
       setDisplayed: () => {},
       syncBackground: async () => {},
       failures: () => ({}),
+      editorSaved: () => {},
       scanClaimsFor: TASKS,
     },
     registry,

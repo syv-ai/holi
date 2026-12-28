@@ -183,6 +183,7 @@ export interface RouterDeps {
     syncBackground(): Promise<void>
     failures(remote: string): Record<string, string>
     scanClaimsFor(root: string): Promise<readonly ScanClaim[]>
+    editorSaved(remote: string, path: string, kind: 'added' | 'changed', version: string): void
   }
   opened?: (remote: string) => void
   vaultRoot: string
@@ -1483,6 +1484,7 @@ export function createRouter(deps: RouterDeps) {
           remote: 'string',
           path: 'string',
           text: 'string',
+          editor: 'boolean?',
           mustExist: 'boolean?',
           expectedText: 'string?',
         }),
@@ -1517,7 +1519,18 @@ export function createRouter(deps: RouterDeps) {
                 throw new TRPCError({ code: 'CONFLICT', message: `document changed: ${rel}` })
             }
           }
-          await writeAtomic(root, rel, input.text, assertCurrent)
+          if (!input.editor) return writeAtomic(root, rel, input.text, assertCurrent)
+          await writeAtomic(
+            root,
+            rel,
+            input.text,
+            assertCurrent,
+            undefined,
+            undefined,
+            (kind, version) => {
+              deps.plugins.editorSaved(input.remote, rel, kind, version)
+            },
+          )
         })
         return { ok: true as const }
       }),
@@ -1526,7 +1539,13 @@ export function createRouter(deps: RouterDeps) {
       .input(fields({ remote: 'string', folder: 'string' }))
       .mutation(async ({ input }): Promise<{ path: string } | { refused: string }> => {
         const root = await rootFor(input.remote)
-        return createDocument(root, input.folder === '' ? '' : safe(input.folder))
+        return createDocument(
+          root,
+          input.folder === '' ? '' : safe(input.folder),
+          (path, version) => {
+            deps.plugins.editorSaved(input.remote, path, 'added', version)
+          },
+        )
       }),
 
     delete: vaultMutation

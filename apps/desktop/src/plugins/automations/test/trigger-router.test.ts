@@ -158,6 +158,43 @@ describe('the trigger router', () => {
     )
   })
 
+  it('drops snapshot changes from a run but keeps explicitly saved matching files', () => {
+    const r = createTriggerRouter()
+    const at = new Date(20 * MIN).toISOString()
+    const saved: VaultEvent = {
+      type: 'editor-saved',
+      path: 'inbox/user.md',
+      kind: 'added',
+      version: at,
+    }
+    r.running(INBOX.path, true)
+    r.hear(added('inbox/agent.md', at), [INBOX], 0)
+    r.hear(saved, [INBOX], 1)
+    r.hear(saved, [INBOX], 2)
+    r.running(INBOX.path, false)
+    expect(r.settle(INBOX.path, null, MIN)).toBe(0)
+    expect(r.count(INBOX.path)).toBe(1)
+    expect(line(r, INBOX.path, MIN + BATCH_MS)).toBe('file "inbox/user.md" added')
+    r.hear(added('inbox/user.md', at), [INBOX], 3 * MIN)
+    expect(r.count(INBOX.path)).toBe(0)
+  })
+
+  it('does not route editor saves to schedules that do not match them', () => {
+    const r = createTriggerRouter()
+    r.running(INBOX.path, true)
+    r.hear(
+      {
+        type: 'editor-saved',
+        path: 'inbox/changed.md',
+        kind: 'changed',
+        version: new Date(MIN).toISOString(),
+      },
+      [INBOX],
+      0,
+    )
+    expect(r.count(INBOX.path)).toBe(0)
+  })
+
   it('drops what it set aside when the span is unknown', () => {
     const r = createTriggerRouter()
     r.running(INBOX.path, true)
