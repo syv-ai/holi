@@ -20,6 +20,20 @@ export interface TurnLog {
 
 const CAP = 50
 
+function retainRecentTurns(records: TurnRecord[]): TurnRecord[] {
+  const retained = new Set<string | number>()
+  return records.filter(({ sessionId, logicalTurnId }, index) => {
+    const key =
+      sessionId === undefined || logicalTurnId === undefined
+        ? index
+        : JSON.stringify([sessionId, logicalTurnId])
+    if (retained.has(key)) return true
+    if (retained.size >= CAP) return false
+    retained.add(key)
+    return true
+  })
+}
+
 function isRecord(value: unknown): value is TurnRecord {
   if (value === null || typeof value !== 'object') return false
   const r = value as Record<string, unknown>
@@ -30,7 +44,7 @@ function isRecord(value: unknown): value is TurnRecord {
 
 export function openTurnLog(vaultRoot: string): TurnLog {
   const store = stateFileStore<TurnRecord[]>(vaultRoot, TURNS_FILE, (raw) => {
-    return Array.isArray(raw) ? raw.filter(isRecord).slice(0, CAP) : []
+    return Array.isArray(raw) ? retainRecentTurns(raw.filter(isRecord)) : []
   })
 
   const list = async (): Promise<TurnRecord[]> => {
@@ -49,7 +63,7 @@ export function openTurnLog(vaultRoot: string): TurnLog {
         r.sessionId !== undefined &&
         r.sessionId === record.sessionId
       const retained = noChange(record) ? previous.filter((r) => !noChange(r)) : previous
-      return [record, ...retained].slice(0, CAP)
+      return retainRecentTurns([record, ...retained])
     })
   }
 
