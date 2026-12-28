@@ -1,6 +1,6 @@
 import type { RendererPlugin } from '@/plugin-api'
 import { AUTOMATIONS_INFO, AUTOMATIONS_READY } from '../info'
-import { AutomationsSection } from './automations-section'
+import { AutomationsSection, AutomationWaits } from './automations-section'
 import { AutomationsView } from './automations-view'
 import { automationMenuEntriesAtom, runAutomationMenuEntryAtom } from './command-menu'
 import {
@@ -14,6 +14,7 @@ import {
 export const automationsRenderer: RendererPlugin = {
   info: AUTOMATIONS_INFO,
   events: automationEvents,
+  sidebarSection: AutomationWaits,
   agentsSlot: {
     order: 10,
     ...(AUTOMATIONS_READY ? { nav: AutomationsSection } : {}),

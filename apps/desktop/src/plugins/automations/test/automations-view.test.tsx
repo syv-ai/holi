@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { expect, onTestFinished, test, vi } from 'vitest'
 import { activeRemoteAtom, appModeAtom, openTabDescriptorsAtom } from '@/plugin-api'
+import { automationsRenderer } from '../renderer/index'
 import { AutomationsView } from '../renderer/automations-view'
 import { automationMenuEntriesAtom } from '../renderer/command-menu'
 import type { ScheduleList } from '../main/scheduler'
@@ -32,7 +33,7 @@ vi.mock('@/lib/trpc', () => ({
 const REMOTE = 'syv/vault'
 const OTHER = 'syv/other'
 const FAULTY: ScheduleList = { fault: 'linked', message: 'The folder is a link.' }
-const FIXED: ScheduleList = {
+const FIXED: Extract<ScheduleList, { schedules: unknown }> = {
   schedules: [
     {
       path: '.holi/schedules/inbox.local.md',
@@ -44,6 +45,23 @@ const FIXED: ScheduleList = {
     },
   ],
 }
+
+test('the sidebar names a waiting automation until the next successful check', async () => {
+  const Notice = automationsRenderer.sidebarSection!
+  const store = createStore()
+  store.set(activeRemoteAtom, REMOTE)
+  answers.list = { schedules: [{ ...FIXED.schedules[0]!, status: 'on', runStatusUnknown: true }] }
+  onTestFinished(automationsVault(REMOTE, store))
+  render(
+    <Provider store={store}>
+      <Notice />
+    </Provider>,
+  )
+  expect(await screen.findByRole('status')).toHaveTextContent(/Sort the inbox.*previous run/)
+  answers.list = FIXED
+  await act(async () => automationEvents['schedules']!({ remote: REMOTE, payload: null }, store))
+  expect(screen.queryByRole('status')).toBeNull()
+})
 
 function pending() {
   let resolve!: (list: ScheduleList) => void

@@ -30,6 +30,7 @@ import { createTurnCoordinator, type TurnCoordinator, type TurnVault } from './t
 import type { TurnLog } from './turn-log'
 
 const IDLE_RECHECK_MS = 1_100
+const PENDING_ABSENCE_GRACE_MS = 60_000
 const LEAVE_CAP_MS = 5_000
 
 export type ActionResult = { ok: true } | Failure | Unconfirmed
@@ -193,7 +194,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
   const inventory = {
     rows: [] as ClaudeRow[],
     listed: new Set<string>(),
-    pending: new Set<string>(),
+    pending: new Map<string, number>(),
     uncertain: new Map<string, Unconfirmed>(),
     acting: new Set<string>(),
     unpublished: new Set<string>(),
@@ -323,7 +324,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
 
   function trackPendingShutdown(id: string): void {
     inventory.revision++
-    inventory.pending.add(id)
+    inventory.pending.set(id, Date.now())
   }
 
   function confirmStopped(id: string): void {
@@ -1025,6 +1026,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
       const owner = attached
       const c = await ensureCurrent()
       if (!admittedFor(c, owner)) return { kind: 'unknown' }
+      const checkedAt = Date.now()
       const read = await refresh()
       if (!admittedFor(c, owner)) return { kind: 'unknown' }
       if (!read)
@@ -1034,10 +1036,12 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
           !coordinator.working.has(id)
           ? { kind: 'gone' }
           : { kind: 'unknown' }
+      const launchedAt = inventory.pending.get(id)
       const row = inventory.rows.find((item) => item.id === id)
       if (row === undefined || !bg.isLive(row))
         return hasProcess(id) ||
-          inventory.pending.has(id) ||
+          (launchedAt !== undefined && checkedAt - launchedAt < PENDING_ABSENCE_GRACE_MS) ||
+          bracketed.has(id) ||
           coordinator.working.has(id) ||
           inventory.unpublished.has(id) ||
           inventory.acting.has(id)
@@ -1287,7 +1291,7 @@ export function createAgentSessions(deps: AgentSessionsDeps): AgentSessions & {
     if (stopSessions) {
       const shutdownIds = new Set([
         ...inventory.listed,
-        ...inventory.pending,
+        ...inventory.pending.keys(),
         ...inventory.uncertain.keys(),
       ])
       const stops = Promise.allSettled(

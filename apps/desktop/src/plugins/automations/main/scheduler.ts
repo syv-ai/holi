@@ -150,6 +150,7 @@ export interface ScheduleSummary {
   name: string
   status: ScheduleStatus
   waiting?: true
+  runStatusUnknown?: true
   pendingEvents?: number
   error?: string
   unread?: UnreadFile
@@ -609,6 +610,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   let machineClock: MachineClock | null = null
   const firing = new Set<string>()
   const closing = new Set<string>()
+  const unknownRuns = new Set<string>()
   const paused = new Set<string>()
   let sessionsRevision = 0
   const starting = new Map<string, Promise<RunRecord>>()
@@ -872,6 +874,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         ...(entry.unread === undefined ? {} : { unread: entry.unread }),
       }
     const def = entry.parsed.def
+    const previous = latestStarted(runs)
     const since = new Date(state?.lastRun ?? state?.approvedAt ?? at.toISOString())
     const waiting = def.when?.kind === 'at' ? dueRun(def.when, since, at) : null
     const next =
@@ -880,6 +883,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return {
       ...base,
       name: def.name,
+      ...(status === 'on' &&
+      attached?.remote === remote &&
+      def.on.length > 0 &&
+      previous?.jobId !== undefined &&
+      unknownRuns.has(previous.jobId)
+        ? { runStatusUnknown: true as const }
+        : {}),
       ...(error === null ? {} : { error }),
       when: describeSchedule(def),
       ...(def.when === undefined
@@ -1319,9 +1329,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
 
   async function observeRun(id: string): Promise<AgentRunStatus> {
+    const epoch = activation
     const result = await within(deps.sessions.runStatus(id), deps.goneWaitMs ?? 5000).catch(
       () => 'late' as const,
     )
+    const unknown = result === 'late' || result.kind === 'unknown'
+    if (valid(epoch) && attached !== null && unknownRuns.has(id) !== unknown) {
+      if (unknown) unknownRuns.add(id)
+      else unknownRuns.delete(id)
+      changed(attached.remote)
+    }
     return result === 'late' ? { kind: 'unknown' } : result
   }
 
@@ -1670,6 +1687,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       lastScan = null
       faultSaid = null
       routed = []
+      unknownRuns.clear()
       launchedAt.clear()
       unrecorded.clear()
       heldByHoli.clear()

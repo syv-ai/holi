@@ -22,7 +22,7 @@ export type Unconfirmed = {
 interface LaunchInventory {
   rows: readonly ClaudeRow[]
   listed: ReadonlySet<string>
-  pending: Set<string>
+  pending: Map<string, number>
   uncertain: Map<string, Unconfirmed>
   acting: ReadonlySet<string>
   unpublished: Set<string>
