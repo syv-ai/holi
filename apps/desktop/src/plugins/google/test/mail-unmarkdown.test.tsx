@@ -152,6 +152,14 @@ describe('mailHtmlToMarkdown', () => {
     for (const line of markdown.split('\n')) expect(line).toBe(line.replace(/\s+$/, ''))
   })
 
+  it('keeps prose and cell separation in oversized HTML without rich conversion', () => {
+    const html = `<table><tr><td>first</td><td>second</td></tr></table>${'<p>body</p>'.repeat(4000)}`
+    const markdown = mailHtmlToMarkdown(html)
+
+    expect(markdown).toContain('first\tsecond')
+    expect(markdown).toContain('body')
+  })
+
   it('converts an empty document to an empty string', () => {
     expect(mailHtmlToMarkdown('')).toBe('')
     expect(mailHtmlToMarkdown('   ')).toBe('')

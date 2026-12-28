@@ -2,6 +2,8 @@ import TurndownService from 'turndown'
 import { gfm } from 'turndown-plugin-gfm'
 import { sanitizeMailHtml } from './mail-html'
 
+const MAX_RICH_CONVERSION_LENGTH = 32_768
+
 const turndown = new TurndownService({
   headingStyle: 'atx',
   codeBlockStyle: 'fenced',
@@ -38,6 +40,7 @@ function unwrapLayoutTables(root: HTMLElement): void {
 }
 
 export function mailHtmlToMarkdown(html: string): string {
+  if (html.length > MAX_RICH_CONVERSION_LENGTH) return oversizedHtmlAsText(html)
   const safe = sanitizeMailHtml(html, { allowRemoteContent: true })
   const host = document.createElement('div')
   host.innerHTML = safe.html
@@ -45,6 +48,25 @@ export function mailHtmlToMarkdown(html: string): string {
   return turndown
     .turndown(host.innerHTML)
     .replace(/(?<![ \t])[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function oversizedHtmlAsText(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+  const parts: string[] = []
+  let node = walker.nextNode()
+  while (node !== null) {
+    if (node.nodeType === Node.TEXT_NODE) parts.push(node.textContent ?? '')
+    else if (node instanceof HTMLElement && ['TD', 'TH'].includes(node.tagName)) parts.push('\t')
+    else if (node instanceof HTMLElement && ['P', 'DIV', 'TR', 'BR'].includes(node.tagName))
+      parts.push('\n')
+    node = walker.nextNode()
+  }
+  return parts
+    .join('')
+    .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
