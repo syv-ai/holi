@@ -63,6 +63,7 @@ export async function rig(
         htmlPages?: RouterDeps['htmlPages']
         htmlPageOwner?: RouterDeps['htmlPageOwner']
         initializeGit?: boolean
+        commitFailingMs?: number
       })
     | (() => Promise<void>) = {},
   onSeed: typeof seedVault = seedVault,
@@ -108,7 +109,14 @@ export async function rig(
     claims: TASKS,
     onSnapshot: () => {},
     onSyncState: () => {},
-    timings: { pullIntervalMs: 3_600_000, healIntervalMs: 3_600_000, commitQuietMs: 3_600_000 },
+    timings: {
+      ...(overrides.commitFailingMs === undefined
+        ? {}
+        : { commitFailingMs: overrides.commitFailingMs }),
+      pullIntervalMs: 3_600_000,
+      healIntervalMs: 3_600_000,
+      commitQuietMs: 3_600_000,
+    },
   })
   hosts.push(host)
   const trashItem = vi.fn(async () => {})

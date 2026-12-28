@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { createCoreServices, createUiReports } from '../src/main/capabilities/services'
 import { parse as parseYaml } from 'yaml'
 import { execFile } from 'node:child_process'
 import { commitChanges } from './commit-changes'
@@ -341,6 +343,73 @@ describe('vaults', () => {
     const { caller, host } = await rig({ 'a.md': '# A\n' })
     await caller.vaults.open({ remote: REMOTE })
     expect(host.active()?.remote).toBe(REMOTE)
+  })
+
+  it('keeps a refused pull blocking settlement and leave during a retry after a manual commit', async () => {
+    const { caller, host, session, root, trashItem } = await rig({}, seeded(), {
+      commitFailingMs: 0,
+    })
+    const input = { remote: REMOTE }
+    await caller.vaults.open(input)
+    const active = host.active()!
+    await active.drainSync()
+    vi.spyOn(session.api, 'repo').mockResolvedValue({
+      ...input,
+      private: true,
+      visibility: 'private',
+      pushedAt: '2026-07-22T00:00:00Z',
+      defaultBranch: 'main',
+      canPush: true,
+      owner: { login: 'syv-ai', kind: 'org' },
+      isVault: true,
+    })
+    vi.spyOn(session.api, 'isDirectCollaborator').mockResolvedValue(true)
+    const remove = vi.spyOn(session.api, 'removeCollaborator').mockResolvedValue()
+    vi.spyOn(active.repo, 'commitAll').mockRejectedValue(new Error('disk full'))
+    await writeFile(join(root, 'mine.md'), 'mine')
+    const pull = vi
+      .spyOn(active.repo, 'pull')
+      .mockResolvedValueOnce({ kind: 'conflict', paths: [], overwrites: ['x.local.md'] })
+    await active.syncNow()
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => (release = resolve))
+    const started = new Promise<void>((resolve) => {
+      pull.mockImplementationOnce(async () => {
+        resolve()
+        await pending
+        return { kind: 'up-to-date' }
+      })
+    })
+    const retry = active.syncNow()
+    try {
+      await started
+      await plainGit(root, ['add', 'mine.md'])
+      await plainGit(root, ['commit', '--no-verify', '-m', 'manual'])
+      await plainGit(root, ['push', 'origin', 'main'])
+      const core = createCoreServices({
+        get: () => active,
+        reports: createUiReports(),
+        members: { get: async () => [] } as never,
+      })(REMOTE, root)
+      const revision = createHash('sha256').update('mine').digest('hex')
+      expect(await core.settle('mine.md', revision)).toMatchObject({ reason: 'sync-blocked' })
+      expect(await caller.vaults.settle(input)).toMatchObject({
+        ahead: 0,
+        dirty: false,
+        blocked: expect.stringContaining('x.local.md'),
+      })
+      await expect(caller.vaults.leave(input)).rejects.toMatchObject({
+        code: 'PRECONDITION_FAILED',
+      })
+      expect(remove).not.toHaveBeenCalled()
+      expect(trashItem).not.toHaveBeenCalled()
+    } finally {
+      release()
+      await retry
+    }
+    expect(await caller.vaults.settle(input)).toMatchObject({ blocked: null })
+    await caller.vaults.leave(input)
+    expect(trashItem).toHaveBeenCalledWith(root)
   })
 
   it('remove deregisters the vault but leaves the clone on disk', async () => {
