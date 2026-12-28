@@ -36,6 +36,14 @@ afterEach(() => {
 })
 
 describe('mailFrameDocument — the frame’s own policy', () => {
+  it('keeps content and image policy when sender styles are too large to normalize', () => {
+    const styles = 'margin: 17px;'.repeat(20_000)
+    const frame = doc({ html: `<p style="${styles}">Hello</p>`, css: `p{${styles}}` })
+    expect(frame).toContain('Hello')
+    expect(frame.includes('17px')).toBe(false)
+    expect(cspOf(frame)).toContain('img-src data:;')
+  })
+
   it('denies everything by default, so a route the sanitizer missed is still dead', () => {
     expect(cspOf(doc())).toContain("default-src 'none'")
   })

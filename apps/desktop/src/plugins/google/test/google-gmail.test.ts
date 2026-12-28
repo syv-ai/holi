@@ -1530,36 +1530,46 @@ describe('readThread', () => {
     )
   })
 
-  it('does not fetch inline image bytes for a prose-only thread read', async () => {
-    const { api, seen } = gmail([], {
-      t1: {
-        id: 't1',
-        messages: [
-          {
-            id: 'm1',
-            threadId: 't1',
-            payload: {
-              headers: [],
-              mimeType: 'multipart/related',
-              parts: [
-                { mimeType: 'text/html', body: { data: b64('<img src="cid:logo@example.test">') } },
-                {
-                  mimeType: 'image/png',
-                  headers: [header('Content-ID', '<logo@example.test>')],
-                  body: { size: 3, attachmentId: 'inline-1' },
-                },
-              ],
+  it.each([
+    { kind: 'prose-only', includeInlineImages: false, body: 'Hello' },
+    { kind: 'oversized', includeInlineImages: true, body: 'Hello'.repeat(60_000) },
+  ])(
+    'does not fetch inline image bytes for a $kind thread read',
+    async ({ includeInlineImages, body }) => {
+      const { api, seen } = gmail([], {
+        t1: {
+          id: 't1',
+          messages: [
+            {
+              id: 'm1',
+              threadId: 't1',
+              payload: {
+                headers: [],
+                mimeType: 'multipart/related',
+                parts: [
+                  {
+                    mimeType: 'text/html',
+                    body: { data: b64(body + '<img src="cid:logo@example.test">') },
+                  },
+                  {
+                    mimeType: 'image/png',
+                    headers: [header('Content-ID', '<logo@example.test>')],
+                    body: { size: 3, attachmentId: 'inline-1' },
+                  },
+                ],
+              },
             },
-          },
-        ],
-      },
-    })
+          ],
+        },
+      })
 
-    const thread = await readThread(api, 't1', { includeInlineImages: false })
+      const thread = await readThread(api, 't1', { includeInlineImages })
 
-    expect(thread.messages[0]!.html).toContain('cid:logo@example.test')
-    expect(seen.some((url) => url.includes('/attachments/inline-1'))).toBe(false)
-  })
+      expect(thread.messages[0]!.body).toBe(body)
+      expect(thread.messages[0]!.html).toContain('cid:logo@example.test')
+      expect(seen.some((url) => url.includes('/attachments/inline-1'))).toBe(false)
+    },
+  )
 
   it('resolves CIDs only inside the selected HTML related scope', async () => {
     const { api } = gmail([], {
@@ -1914,6 +1924,29 @@ describe('textOnly', () => {
     expect(result.messages[0]!.body).toBe(plain.replace(/\r\n/g, '\n'))
     expect(result.messages[1]!.body).toContain('Old quoted text.')
     expect(textOnly(thread, { full: true }).messages[0]!.body).toBe(plain)
+  })
+
+  it('keeps the original prose when a large HTML quote cannot be classified', async () => {
+    const history = 'Earlier details. '.repeat(16_000).trim()
+    const html =
+      '<p>On Tuesday Ada wrote:</p><blockquote>' + history + '</blockquote><p>My answer.</p>'
+    const { api } = gmail([], {
+      t1: {
+        id: 't1',
+        messages: [
+          {
+            id: 'm1',
+            threadId: 't1',
+            payload: { mimeType: 'text/html', body: { data: b64(html) } },
+          },
+        ],
+      },
+    })
+    const thread = await readThread(api, 't1')
+    const full = textOnly(thread, { full: true }).messages[0]!.body
+    expect(full).toContain(history)
+    expect(full.endsWith('My answer.')).toBe(true)
+    expect(textOnly(thread).messages[0]!.body).toBe(full)
   })
 
   it('drops recognized quoted history by default and preserves the complete body with full', () => {

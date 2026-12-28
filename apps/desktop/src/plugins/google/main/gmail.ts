@@ -828,14 +828,20 @@ export async function readThread(
     }
     const htmlText = decodeBody(html?.body?.data)
     const requestedIds = new Set<string>()
-    const parser = new Parser({
-      onopentag(_name, attributes) {
-        const src = attributes.src
-        const match = typeof src === 'string' ? /^cid:(.+)$/i.exec(src) : null
-        if (match) requestedIds.add(decodeURIComponentSafe(match[1]!))
-      },
-    })
-    parser.end(htmlText)
+    if (
+      includeInlineImages &&
+      inlineParts.size > 0 &&
+      htmlText.length <= MAX_OPTIONAL_HTML_PARSE_SIZE
+    ) {
+      const parser = new Parser({
+        onopentag(_name, attributes) {
+          const src = attributes.src
+          const match = typeof src === 'string' ? /^cid:(.+)$/i.exec(src) : null
+          if (match) requestedIds.add(decodeURIComponentSafe(match[1]!))
+        },
+      })
+      parser.end(htmlText)
+    }
     const inlineImages: MailMessage['inlineImages'] = {}
     const htmlPath = html === null ? null : (partPaths.get(html) ?? null)
     const relatedPath =
@@ -935,6 +941,8 @@ export async function readThread(
   }
 }
 
+const MAX_OPTIONAL_HTML_PARSE_SIZE = 128_000
+
 function quotedHtmlText(html: string): string {
   const spans: { start: number; end: number }[] = []
   let depth = 0
@@ -980,7 +988,9 @@ export function textOnly(
         body: full
           ? message.body
           : cleanMailText(
-              typeof _html === 'string' && message.body === htmlToText(_html)
+              typeof _html === 'string' &&
+                _html.length <= MAX_OPTIONAL_HTML_PARSE_SIZE &&
+                message.body === htmlToText(_html)
                 ? quotedHtmlText(_html)
                 : message.body,
             ),

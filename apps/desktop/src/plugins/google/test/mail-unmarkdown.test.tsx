@@ -152,6 +152,39 @@ describe('mailHtmlToMarkdown', () => {
     for (const line of markdown.split('\n')) expect(line).toBe(line.replace(/\s+$/, ''))
   })
 
+  it('keeps literal text and block boundaries when large markup has little prose', () => {
+    const html =
+      '<!--' +
+      'x'.repeat(50_000) +
+      '--><div>Amount: 12</div>34 remaining <img alt="![photo](https://example.org/pixel)"> **plain**'
+    const markdown = mailHtmlToMarkdown(html)
+    expect(markdown).toContain('12\n34 remaining')
+    const host = document.createElement('div')
+    host.innerHTML = renderMailMarkdown(markdown)
+    expect(host.querySelector('img, strong')).toBeNull()
+    expect(host.textContent).toContain('![photo](https://example.org/pixel) **plain**')
+  })
+
+  it('keeps links and image descriptions but not executable or styling text in large replies', () => {
+    const html =
+      '<p>intro</p>'.repeat(4000) +
+      '<script>secret()</script><style>.secret{}</style><a href="https://example.org">Link</a><img alt="Diagram"><p>End</p>'
+    const body = mailHtmlToMarkdown(html)
+    expect(body.includes('secret')).toBe(false)
+    expect(body).toContain('https://example.org')
+    expect(body).toContain('Diagram')
+    expect(body.endsWith('End')).toBe(true)
+  })
+
+  it('keeps prose and cell separation in oversized HTML without rich conversion', () => {
+    const html =
+      '<table><tr><th>first</th><th>second</th>' + '<th>body</th>'.repeat(19998) + '</tr></table>'
+    const markdown = mailHtmlToMarkdown(html)
+
+    expect(markdown).toContain('first\tsecond')
+    expect(markdown.split('\t')).toHaveLength(20000)
+  })
+
   it('converts an empty document to an empty string', () => {
     expect(mailHtmlToMarkdown('')).toBe('')
     expect(mailHtmlToMarkdown('   ')).toBe('')

@@ -64,6 +64,23 @@ describe('renderMailMarkdown', () => {
     expect(html).toContain('<p>two</p>')
   })
 
+  it('keeps the reply formatted and the dense quoted text literal and multiline', () => {
+    const quoted = '> ' + '*a '.repeat(2000) + '\n> <img src=x>'
+    const html = renderMailMarkdown('**Yes**\n\n' + quoted)
+    expect(html).toContain('<strong>Yes</strong>')
+    expect(html.includes('<img')).toBe(false)
+    expect(html.includes('white-space: pre-wrap')).toBe(true)
+  })
+
+  it('preserves long plain prose without invoking markdown structure parsing', () => {
+    const prose = '*a '.repeat(20_000)
+    const html = renderMailMarkdown(prose)
+    const host = document.createElement('div')
+    host.innerHTML = html
+
+    expect(host.textContent).toBe(prose)
+  })
+
   it('renders an empty document as an empty string', () => {
     expect(renderMailMarkdown('')).toBe('')
   })
