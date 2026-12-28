@@ -10,6 +10,7 @@ export function leasedPty(
   const output = child.stdout!
   let listener: ((event: { exitCode: number }) => void) | undefined
   let onSocketClose: (() => void) | undefined
+  let waitForEOF = false
   let backstop: ReturnType<typeof setTimeout> | undefined
   let path: 'already-closed' | 'output' | 'backstop' | undefined
   let settled!: () => void
@@ -47,11 +48,13 @@ export function leasedPty(
     }
     if (pty._boundClose) return
     pty._boundClose = true
-    backstop = setTimeout(() => {
-      backstop = undefined
-      path = 'backstop'
-      output.destroy()
-    }, DESTROY_OUTPUT_MS)
+    if (!waitForEOF) {
+      backstop = setTimeout(() => {
+        backstop = undefined
+        path = 'backstop'
+        output.destroy()
+      }, DESTROY_OUTPUT_MS)
+    }
     onSocketClose = () => {
       clearTimeout(backstop)
       backstop = undefined
@@ -59,5 +62,13 @@ export function leasedPty(
       publish()
     }
   })
-  return { pty, outputSettled, path: () => path, timerPending: () => backstop !== undefined }
+  return {
+    pty,
+    outputSettled,
+    path: () => path,
+    timerPending: () => backstop !== undefined,
+    waitForInheritedOutput() {
+      waitForEOF = true
+    },
+  }
 }

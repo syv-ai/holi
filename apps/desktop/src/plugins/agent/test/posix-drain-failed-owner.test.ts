@@ -34,6 +34,7 @@ it.each(families)(
       const cause = new Error(`${kind}: owned proof unavailable`)
       a.drain.hold()
       a.close.hold()
+      a.ptyOutput?.waitForInheritedOutput()
       const explicit =
         route === 'direct PTY stop' ? f.call(f.A, 'agent.stop', { id: a.sessionId }) : undefined
       if (explicit) {
