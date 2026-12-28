@@ -2308,16 +2308,31 @@ describe('a start that launched and could not be kept', () => {
   })
 
   it('leaves the last run where a later change put it when its record is written', async () => {
-    await hearOneMail()
+    await writeSchedule('early.local.md', "cron: '2 10 * * *'")
+    await writeSchedule(
+      'inbox.local.md',
+      `cron: '3 10 * * *'
+${MAIL}`,
+    )
+    await scheduler.enable(vault(), 'early')
+    await scheduler.enable(vault(), 'inbox')
+    mail('once')
+    clock = at(10, 2)
     refusingStop = true
-    duringLaunch = () => scheduler.disable(vault(), 'inbox')
+    duringLaunch = () => {
+      clock = secondsAfter(at(10, 3), 10)
+      duringLaunch = () => scheduler.disable(vault(), 'inbox')
+    }
     await check(1)
     duringLaunch = null
     const turnedOn = minutesAfter(at(10, 2), 2)
     clock = turnedOn
     await scheduler.enable(vault(), 'inbox')
-    const [entry] = await listed(scheduler.list(vault()))
-    expect(entry!.runs[0]).toMatchObject({ outcome: 'started', jobId: 'job1' })
+    const entry = (await listed(scheduler.list(vault()))).find((s) => s.slug === 'inbox')
+    expect(entry!.runs).toMatchObject([
+      { outcome: 'started', trigger: 'event', jobId: 'job2' },
+      { outcome: 'skipped', trigger: 'schedule', at: at(10, 3).toISOString() },
+    ])
     expect(entry!.lastRun).toBe(turnedOn.toISOString())
     await disposeWithItsUnstoppedSession()
   })
