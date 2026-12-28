@@ -69,6 +69,7 @@ describe('subscriptions IPC', () => {
               setDisplayed: () => {},
               syncBackground: async () => {},
               failures: () => ({}),
+              editorSaved: () => {},
               scanClaimsFor: TASKS,
             },
             vaultRoot: join(fixture.base, 'Holi'),

@@ -1926,6 +1926,7 @@ async function run() {
       setDisplayed: () => {},
       syncBackground: async () => {},
       failures: () => ({}),
+      editorSaved: () => {},
       scanClaimsFor: async () => [],
     },
     openExternal: async () => {

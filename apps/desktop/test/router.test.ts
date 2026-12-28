@@ -1709,6 +1709,7 @@ async function authRig(routes: Record<string, Scripted[]>, seed?: StoredAuth) {
       setDisplayed: () => {},
       syncBackground: async () => {},
       failures: () => ({}),
+      editorSaved: () => {},
       scanClaimsFor: TASKS,
     },
     registry,

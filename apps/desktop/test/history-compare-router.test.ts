@@ -125,6 +125,7 @@ async function fixture(reconcile: (vault: { remote: string }) => Promise<void> =
     setDisplayed: () => {},
     syncBackground: async () => {},
     failures: () => ({}),
+    editorSaved: () => {},
     scanClaimsFor: async () => [],
   }
   const caller = createRouter({
