@@ -80,8 +80,11 @@ function draftParam(raw: unknown): Partial<HoliDraft> {
   return out
 }
 
-function editsParam(raw: unknown): { holi: string; edits: HoliEdits } {
+function editsParam(raw: unknown): { holi: string; edits: HoliEdits; revision?: string } {
   const p = paramsObject(raw)
+  const revision = optionalStringParam(p, 'revision')
+  if (revision === undefined)
+    throw new CapabilityError('BAD_REQUEST', 'Read the Holi again before saving it.')
   const e = paramsObject(p['edits'])
   const edits: HoliEdits = {}
   if ('name' in e) edits.name = optionalStringParam(e, 'name') ?? ''
@@ -97,7 +100,7 @@ function editsParam(raw: unknown): { holi: string; edits: HoliEdits } {
   if ('model' in e) edits.model = optionalStringParam(e, 'model') ?? null
   if ('accepts' in e) edits.accepts = strings(e['accepts'], 'accepts') ?? []
   if ('allow' in e) edits.allow = strings(e['allow'], 'allow') ?? []
-  return { holi: stringParam(p, 'holi'), edits }
+  return { holi: stringParam(p, 'holi'), edits, revision }
 }
 
 const callingJob = (raw: Record<string, unknown>): string | null =>
@@ -228,8 +231,8 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       doors: ['ui'],
       writes: true,
       params: editsParam,
-      run: async (ctx, { holi, edits }): Promise<HoliSummary> =>
-        shown(await deps.holis.update(vaultOf(ctx), holi, edits)),
+      run: async (ctx, { holi, edits, revision }): Promise<HoliSummary> =>
+        shown(await deps.holis.update(vaultOf(ctx), holi, edits, revision!)),
     }),
 
     'holis.remove': cap({

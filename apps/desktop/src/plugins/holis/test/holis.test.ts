@@ -2888,6 +2888,21 @@ describe('a run on an agent whose runs do not reach Holi commands', () => {
     expect(blockTags(launched[0]!.system!)).not.toEqual(expect.arrayContaining(COMMAND_BLOCKS))
   })
 
+  it('refuses a stale definition edit and preserves the newer definition', async () => {
+    await writeHoli({ yaml: PROPOSAL, soul: SOUL })
+    const [before] = await holis.list(vault())
+    const newer = PROPOSAL.replace('name: Proposal', 'name: Newer')
+    await writeHoli({ yaml: newer, soul: SOUL })
+
+    await expect(
+      holis.update(vault(), 'proposal', { description: 'Changed' }, before!.revision),
+    ).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: expect.stringContaining('changed since you looked'),
+    })
+    expect(await readFile(join(root, '.holi/holis/proposal/holi.yaml'), 'utf8')).toBe(newer)
+  })
+
   it('still lists, approves, makes and edits a Holi when the agent cannot be asked', async () => {
     const caps = holiCapabilities({
       holis,
@@ -2906,7 +2921,11 @@ describe('a run on an agent whose runs do not reach Holi commands', () => {
       }),
     ).toMatchObject({ status: 'approved' })
     expect(
-      await caps['holis.update'].run(context(), { holi: 'second', edits: { description: 'Two' } }),
+      await caps['holis.update'].run(context(), {
+        holi: 'second',
+        edits: { description: 'Two' },
+        revision: made.revision!,
+      }),
     ).toMatchObject({ description: 'Two' })
     expect(await holis.list(vault())).toHaveLength(1)
   })

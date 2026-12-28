@@ -123,10 +123,17 @@ export const scheduleCapabilities = (deps: ScheduleCapabilitiesDeps) => ({
     params: (raw) => {
       const p = paramsObject(raw)
       const path = optionalStringParam(p, 'path')
-      return { draft: draftParam(p['draft']), ...(path === undefined ? {} : { path }) }
+      const revision = optionalStringParam(p, 'revision')
+      if (path !== undefined && revision === undefined)
+        throw new CapabilityError('BAD_REQUEST', 'Read the automation again before saving it.')
+      return {
+        draft: draftParam(p['draft']),
+        ...(path === undefined ? {} : { path }),
+        ...(revision === undefined ? {} : { revision }),
+      }
     },
-    run: (ctx, { draft, path }): Promise<ScheduleSummary> =>
-      deps.scheduler.save(vaultOf(ctx), draft, path),
+    run: (ctx, { draft, path, revision }): Promise<ScheduleSummary> =>
+      deps.scheduler.save(vaultOf(ctx), draft, path, revision),
   }),
 
   'schedules.remove': cap({
