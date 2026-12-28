@@ -82,6 +82,8 @@ function ConflictPanel({
   onAsk,
   onRetry,
   onAbandon,
+  waiting,
+  onOpenSession,
 }: {
   remote: string
   shown: Unsettled
@@ -89,6 +91,8 @@ function ConflictPanel({
   onAsk: () => void
   onRetry: () => void
   onAbandon: () => void
+  waiting: { path: string; session: string; name: string; turn: string } | null
+  onOpenSession: (session: string) => void
 }) {
   const agent = useDefaultAgent(remote)
   const open = shown.kind === 'reconciling'
@@ -114,6 +118,16 @@ function ConflictPanel({
         <PopoverDescription>{copy.text}</PopoverDescription>
       </PopoverHeader>
       <FileList paths={shown.paths} />
+      {waiting === null ? null : (
+        <div className="type-body flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0">
+            {waiting.path} · {waiting.name}
+          </span>
+          <Button size="sm" variant="quiet" onClick={() => onOpenSession(waiting.session)}>
+            Open session
+          </Button>
+        </div>
+      )}
       {halfway || agent.missing === null ? null : <p className="type-label">{agent.missing}</p>}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {open ? (
@@ -156,7 +170,21 @@ export function SyncConflict({
   const [open, setOpen] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
   const [busy, setBusy] = useState<Act | null>(null)
+  const [waiting, setWaiting] = useState<{
+    path: string
+    session: string
+    name: string
+    turn: string
+  } | null>(null)
   const [losing, setLosing] = useState<{ paths: readonly string[]; again: boolean } | null>(null)
+  const mounted = useRef(false)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   if (now !== null && now !== shown) setShown(now)
   if (now === null && busy === null && open) setOpen(false)
@@ -182,8 +210,24 @@ export function SyncConflict({
         ? null
         : (await agentCapability<{ provider: AgentProviderId }>(remote, 'agent.default', {}))
             .provider
-      const result = await withSavedBuffers(() => trpc.sync.reconcile.mutate({ remote }))
-      if (result === undefined) return
+      if (!mounted.current || store.get(activeRemoteAtom) !== remote) return
+      let result = await withSavedBuffers(() => trpc.sync.reconcile.mutate({ remote }))
+      if (result === undefined || !mounted.current || store.get(activeRemoteAtom) !== remote) return
+      while (result.kind === 'waiting') {
+        setWaiting({
+          path: result.path,
+          session: result.session,
+          name: result.name,
+          turn: result.turn,
+        })
+        await trpc.sync.waitForTurn.query({ remote, turn: result.turn })
+        if (!mounted.current || store.get(activeRemoteAtom) !== remote) return
+        setWaiting(null)
+        result = await withSavedBuffers(() => trpc.sync.reconcile.mutate({ remote }))
+        if (result === undefined || !mounted.current || store.get(activeRemoteAtom) !== remote)
+          return
+      }
+      setWaiting(null)
       if (result.kind === 'refused')
         throw new Error(alreadyOpen ? result.reason : `The merge was not opened. ${result.reason}`)
       if (result.kind === 'settled') {
@@ -292,6 +336,10 @@ export function SyncConflict({
               onAsk={() => void ask()}
               onRetry={() => void retry()}
               onAbandon={() => void askToAbandon()}
+              waiting={waiting}
+              onOpenSession={(session) => {
+                if (agent !== null) void agent.show({ session, live: true })
+              }}
             />
           )}
         </PopoverContent>
