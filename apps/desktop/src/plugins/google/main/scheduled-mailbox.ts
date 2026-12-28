@@ -34,9 +34,9 @@ export function scheduledMailboxes(deps: {
           assertRequest: () => {
             if (!binding.isCurrent()) throw new Error(GONE)
           },
-          fetch: (input, init) => {
+          fetch: async (input, init) => {
             try {
-              ready()
+              await ready()
             } catch (error) {
               stopped = error
               throw error
@@ -49,7 +49,9 @@ export function scheduledMailboxes(deps: {
           await sendDraft(api, draftId)
         } catch (error) {
           if (written) throw error
-          throw stopped ?? new ScheduledSendNotDispatched('Holi could not reach Google.')
+          throw stopped instanceof ScheduledSendNotDispatched
+            ? stopped
+            : new ScheduledSendNotDispatched('Holi could not reach Google.')
         }
       },
     }
