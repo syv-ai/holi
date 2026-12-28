@@ -2017,19 +2017,28 @@ describe('Pi background runs', () => {
         bracket: vi.fn(),
         beginManagedTurn: () => {
           const turn = ++begun
+          const end = async () => {
+            if (turn === 1) {
+              enterHistory()
+              await history
+            }
+            committed.push(turn)
+            return {
+              base: `commit-${turn - 1}`,
+              end: `commit-${turn}`,
+              at: new Date().toISOString(),
+            }
+          }
           return {
-            end: async () => {
-              if (turn === 1) {
-                enterHistory()
-                await history
-              }
-              committed.push(turn)
-              return {
-                base: `commit-${turn - 1}`,
-                end: `commit-${turn}`,
-                at: new Date().toISOString(),
-              }
-            },
+            end,
+            settle: async (until) =>
+              Promise.race([
+                end().then(
+                  () => 'recorded' as const,
+                  () => 'failed' as const,
+                ),
+                until.then(() => 'late' as const),
+              ]),
             forget: vi.fn(),
           }
         },
@@ -2079,13 +2088,14 @@ describe('Pi background runs', () => {
 
         if (mode === 'failure') {
           rejectHistory(failure)
-          await expect(followUp).rejects.toBe(failure)
-          expect(manager.sessions()[0]).toMatchObject({ outcome: 'failed', error: String(failure) })
-          await expect(manager.message(id, 'retry')).rejects.toBe(failure)
-          await expect(manager.stop(id)).rejects.toBe(failure)
-          expect(manager.sessions()[0]?.id).toBe(id)
-          expect(begun).toBe(1)
-          expect(published).toEqual([])
+          await expect(followUp).resolves.toBeUndefined()
+          expect(manager.sessions()[0]?.state).toBe('working')
+          expect(manager.reply(id)).toBeNull()
+          expect(begun).toBe(2)
+          expect(published).toEqual([['first reply', { total: 10 }]])
+          answer('second reply', 20)
+          await vi.waitFor(() => expect(manager.reply(id)).toBe('second reply'))
+          await expect(manager.stop(id)).resolves.toEqual({ ok: true })
         } else {
           if (mode === 'exit') rpc.exit()
           releaseHistory()
