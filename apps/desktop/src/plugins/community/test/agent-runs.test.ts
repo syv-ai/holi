@@ -40,6 +40,19 @@ describe('createCommunityAgentRuns', () => {
     expect(f.stop).toHaveBeenCalledWith('vault/plugin/install', 'private-backend-id')
   })
 
+  test('keeps a waiting observation received before the launch receipt', async () => {
+    const launch = deferred<{ ok: true; sessionId: string }>()
+    const f = fixture({ launch: () => launch.promise })
+    const started = f.runs.start('grant', 'Do useful work')
+    f.runs.observe('grant', [{ id: 'early', state: 'needs-you' }])
+    f.runs.observe('grant', [])
+    launch.resolve({ ok: true, sessionId: 'early' })
+    await started
+    expect(f.runs.list('grant')[0]?.state).toBe('needs-you')
+    f.runs.observe('grant', [])
+    expect(f.runs.list('grant')[0]?.state).toBe('needs-you')
+  })
+
   test('revocation fences admission and drains a session launched afterward', async () => {
     const launchGate = deferred<{ ok: true; sessionId: string }>()
     const launchStarted = deferred<void>()

@@ -554,6 +554,40 @@ describe('community agent delegation', () => {
     await delegation.close()
   })
 
+  it('lists a delegated Claude turn while waiting, after resuming and after completion', async () => {
+    const { delegation, routeCall } = setup(await directory())
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    const started = await routeCall('plugin', { method: 'start', prompt: 'work' })
+    const run = JSON.parse(started.body!)
+    for (const [state, expected] of [
+      ['needs-you', 'needs-you'],
+      ['working', 'running'],
+      ['idle', 'completed'],
+    ] as const) {
+      delegation.observe([{ id: 'session-1', state }])
+      const list = await routeCall('plugin', { method: 'list' })
+      expect(JSON.parse(list.body!)).toEqual([{ ...run, state: expected }])
+    }
+    await delegation.close()
+  })
+
+  it('keeps an idle Claude run active until its background work finishes', async () => {
+    const { delegation, routeCall } = setup(await directory())
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    await routeCall('plugin', { method: 'start', prompt: 'work' })
+    const state = async () =>
+      JSON.parse((await routeCall('plugin', { method: 'list' })).body!)[0].state
+    const idle = [{ id: 'session-1', state: 'idle' }]
+    delegation.observe(idle)
+    delegation.turnEnded('session-1', 2)
+    expect(await state()).toBe('running')
+    delegation.observe(idle)
+    expect(await state()).toBe('running')
+    delegation.turnEnded('session-1', 0)
+    expect(await state()).toBe('completed')
+    await delegation.close()
+  })
+
   it('lets only the owning plugin list and stop its runs', async () => {
     const { delegation, routeCall, launches } = setup(await directory())
     for (const id of ['one', 'two'])
