@@ -5,7 +5,43 @@ import { A, B, rig, adapters, deferred } from './activation-fixture'
 
 import { describe, expect, it, vi } from 'vitest'
 
+function launchScout() {
+  const reports = new Map<string, string>()
+  adapters.run.mockImplementation(async (_bin, args, { cwd }) => {
+    if (!args.includes('--bg')) return '[]'
+    const settings = args[args.indexOf('--settings') + 1]!
+    const { env } = JSON.parse(await readFile(settings, 'utf8'))
+    reports.set(cwd, env.HOLI_REPORT_TOKEN)
+    return 'backgrounded · abc12345 · Scout'
+  })
+  return reports
+}
+
 describe('automation and Holi activation contexts', () => {
+  it('requires a revision for edits but not for creation', async () => {
+    const { enter, call } = await rig(undefined, undefined, true)
+    await enter(A)
+    const draft = { name: 'Digest', crons: ['0 * * * *'], prompt: 'Read.' }
+    const schedule = (await call(A, 'schedules.save', { draft })) as {
+      path: string
+      revision: string
+    }
+    const holi = (await call(A, 'holis.create', { name: 'Scout' })) as {
+      path: string
+      revision: string
+    }
+    const edit = { path: schedule.path, draft: { ...draft, prompt: 'Summarise.' } }
+    const rename = { holi: holi.path, edits: { name: 'Reader' } }
+    await expect(call(A, 'schedules.save', edit)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    await expect(call(A, 'holis.update', rename)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(await call(A, 'schedules.save', { ...edit, revision: schedule.revision })).toMatchObject(
+      { prompt: edit.draft.prompt },
+    )
+    expect(await call(A, 'holis.update', { ...rename, revision: holi.revision })).toMatchObject({
+      name: rename.edits.name,
+    })
+  })
+
   it('holds repeated runs through unreadable listings until a fresh answer', async () => {
     const { enter, call, machineCall, roots } = await rig(undefined, undefined, true, {
       retainedContexts: true,
@@ -91,7 +127,7 @@ describe('automation and Holi activation contexts', () => {
   })
 
   it('retains independently approved Holi contexts across activation lifecycle', async () => {
-    const { enter, call, machineCall, runCall, roots, stopRemote } = await rig(
+    const { enter, call, machineCall, runCall, reportCall, roots, stopRemote } = await rig(
       undefined,
       undefined,
       true,
@@ -122,10 +158,7 @@ describe('automation and Holi activation contexts', () => {
     })
     await call(B, 'holis.approve', { holi: b.id, fingerprint: b.fingerprint })
 
-    const adapters = await import('./activation-fixture').then(({ adapters }) => adapters)
-    adapters.run.mockImplementation(async (_bin, args) =>
-      args.includes('--bg') ? 'backgrounded · abc12345 · Scout' : '[]',
-    )
+    const reports = launchScout()
     await writeVaultNote(roots[A], 'A')
     await writeVaultNote(roots[B], 'B')
     const [sentA, sentB] = await Promise.all([
@@ -143,11 +176,10 @@ describe('automation and Holi activation contexts', () => {
           [B, b, 'fact B'],
         ] as const
       ).map(async ([remote, definition, fact]) => {
-        const report = await runCall(
+        const report = await reportCall(
           remote,
           job,
-          'holis',
-          'report',
+          reports.get(roots[remote])!,
           definition.id,
           `report ${fact}`,
         )
@@ -169,7 +201,9 @@ describe('automation and Holi activation contexts', () => {
     expect(await call(B, 'holis.list')).toMatchObject([{ id: b.id, status: 'approved' }])
     await stopRemote(A)
     expect(await call(B, 'agent.inbox')).toMatchObject({ entries: [] })
-    expect((await runCall(B, job, 'holis', 'report', b.id, 'B remains live')).status).toBe(200)
+    expect((await reportCall(B, job, reports.get(roots[B])!, b.id, 'B remains live')).status).toBe(
+      200,
+    )
     expect(await call(B, 'holis.list')).toMatchObject([{ id: b.id, status: 'approved' }])
     await enter(A)
     expect(await call(A, 'holis.list')).toMatchObject([{ id: a.id, status: 'approved' }])
@@ -563,7 +597,7 @@ it.each(['approve', 'send'] as const)(
 )
 
 it('uses the original host presentation lease and immutable notification navigation', async () => {
-  const { enter, call, runCall, setActive, notifications, navigations, roots, userData } =
+  const { enter, call, reportCall, setActive, notifications, navigations, roots, userData } =
     await rig(undefined, undefined, true, { retainedContexts: true })
   await enter(A)
   await enter(B)
@@ -573,6 +607,7 @@ it('uses the original host presentation lease and immutable notification navigat
   }
   await call(A, 'holis.approve', { holi: holi.id, fingerprint: holi.fingerprint })
   await writeVaultNote(roots[A], 'A')
+  const reports = launchScout()
   const sent = (await call(A, 'holis.send', { holi: holi.id, path: 'note.md' })) as {
     sessionId: string
   }
@@ -586,11 +621,10 @@ it('uses the original host presentation lease and immutable notification navigat
     wait: release.promise,
   })
   const before = notifications.length
-  const report = runCall(
+  const report = reportCall(
     A,
     sent.sessionId,
-    'holis',
-    'report',
+    reports.get(roots[A])!,
     holi.id,
     'needs attention',
     '--needs-you',
@@ -602,8 +636,16 @@ it('uses the original host presentation lease and immutable notification navigat
   expect((await report).status).toBe(200)
   expect(notifications).toHaveLength(before)
   expect(
-    (await runCall(A, sent.sessionId, 'holis', 'report', holi.id, 'fresh attention', '--needs-you'))
-      .status,
+    (
+      await reportCall(
+        A,
+        sent.sessionId,
+        reports.get(roots[A])!,
+        holi.id,
+        'fresh attention',
+        '--needs-you',
+      )
+    ).status,
   ).toBe(200)
   expect(notifications).toHaveLength(before + 1)
   setActive(B)
@@ -638,7 +680,7 @@ it('recovers one vault after a failed launch without affecting its same-id sibli
     return args.includes('--bg') ? 'backgrounded · abc12345 · Inbox' : '[]'
   })
   await expect(call(A, 'schedules.run', { schedule: schedules[0]!.path })).rejects.toThrow(
-    'synthetic launch failure',
+    'Claude Code could not start a session. Check that you can run claude and are signed in, then try again.',
   )
   expect(await call(B, 'schedules.run', { schedule: schedules[1]!.path })).toMatchObject({
     outcome: 'started',
