@@ -85,17 +85,6 @@ function setup(summary = SUMMARY, active = false) {
   return { store, ...view }
 }
 
-test('an unreadable Claude listing explains why event delivery is waiting', () => {
-  setup({
-    ...SUMMARY,
-    status: 'invalid',
-    waitingReason: 'Waiting to confirm the previous run ended.',
-  })
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'Waiting to confirm the previous run ended. Claude Code’s session listing is unreadable, so events are held.',
-  )
-})
-
 test('a one-off needs no additional trigger to save edited instructions', async () => {
   const user = userEvent.setup()
   const { crons: _, on: _on, ...base } = SUMMARY

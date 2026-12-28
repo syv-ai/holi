@@ -252,12 +252,15 @@ it('treats a fresh absence as gone after the launch startup grace', async () => 
     expect(started).toEqual({ ok: true, sessionId: 'launch00' })
 
     await expect(t.sessions.runStatus('launch00')).resolves.toEqual({ kind: 'unknown' })
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(60_000)
+    t.cli.list.mockRejectedValueOnce(new Error('unavailable'))
+    await expect(t.sessions.runStatus('launch00')).resolves.toEqual({ kind: 'unknown' })
     await expect(t.sessions.runStatus('launch00')).resolves.toEqual({ kind: 'gone' })
   } finally {
     vi.useRealTimers()
     await t.sessions.leave()
   }
+  expect(t.cli.stop).toHaveBeenCalledWith(expect.anything(), 'launch00')
 })
 
 it('rechecks Claude status against a fresh listing instead of its cached session', async () => {

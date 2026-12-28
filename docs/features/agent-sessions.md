@@ -40,6 +40,10 @@ its per-vault directory, what it seeds. **Its core is enough to run it in a tab*
 **Checking one run.** The UI-only `agent.runStatus` capability answers live with a session,
 gone or unknown. A failed refresh does not turn the last displayed list into
 proof that a run ended. Releasing sync at its safety cap is not a turn end.
+A Claude Code run that never appeared live can be reported gone when a successful
+check started at least a minute after launch finds no live session, process or
+active turn. Holi keeps the unlisted ID for shutdown. If Holi cannot confirm the
+previous run’s status, the sidebar names the event automation and explains the wait.
 See [ADR 0099](../adr/0099-run-status-before-acting.md).
 
 **Two kinds of session, one list.** A background provider's sessions are its supervisor's, keyed

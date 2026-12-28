@@ -404,11 +404,6 @@ export function AutomationEditor({
             </Button>
           </div>
         )}
-        {summary?.waitingReason !== undefined && !dirty && (
-          <p role="status" className="type-body text-muted-foreground">
-            {summary.waitingReason} Claude Code’s session listing is unreadable, so events are held.
-          </p>
-        )}
         {(error ?? (summary?.status === 'invalid' ? summary.error : undefined)) !== undefined && (
           <p role="alert" className="text-sm text-destructive">
             {runRuleReasonText(error ?? summary?.error ?? '')}

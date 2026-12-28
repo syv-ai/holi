@@ -251,6 +251,44 @@ const runNowThrough = (door: Door, schedule: string) =>
     { schedule },
   )
 
+it.each([false, true])(
+  'explains an event automation waiting on an unreadable prior run and clears on recovery (finished: %s)',
+  async (finished) => {
+    await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
+    await scheduler.enable(vault(), 'inbox')
+    const started = await scheduler.run(vault(), 'inbox', 'ui')
+    live = []
+    if (finished) await scheduler.turnEnded(started.jobId!, 0)
+    runStatusUnknown = true
+    clock = minutesAfter(clock, 6)
+    scheduler.hear({
+      type: 'happened',
+      source: 'mail',
+      kind: 'new',
+      account: 'a',
+      id: 'recovered-message',
+      version: '1',
+      query: 'from:@example.com',
+      from: 'sender@example.com',
+    })
+    await scheduler.tick()
+    clock = minutesAfter(clock, 1)
+    await scheduler.tick()
+    expect((await listed(scheduler.list(vault())))[0]).toMatchObject({
+      status: 'on',
+      pendingEvents: 1,
+      runStatusUnknown: true,
+    })
+    expect(launched).toHaveLength(1)
+    runStatusUnknown = false
+    await scheduler.tick()
+    const row = (await listed(scheduler.list(vault())))[0]!
+    expect(row.runStatusUnknown).toBeUndefined()
+    expect(row.runs.find((r) => r.jobId === started.jobId)?.finishedAt).toBeDefined()
+    expect(launched).toHaveLength(2)
+  },
+)
+
 const agentUnknown = new DefaultAgentUnknownError({
   file: SETTINGS_LOCAL_FILE,
   reason: 'unreadable',
@@ -302,39 +340,6 @@ describe('while the default agent is unknown', () => {
     expect((await scheduler.disable(vault(), 'inbox')).waiting).toBeUndefined()
     unknown = false
     expect((await listed(scheduler.list(vault())))[0]!.status).toBe('off')
-  })
-
-  it('explains an event automation waiting on an unreadable prior run and clears on recovery', async () => {
-    await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
-    await scheduler.enable(vault(), 'inbox')
-    const started = await scheduler.run(vault(), 'inbox', 'ui')
-    live = []
-    await scheduler.turnEnded(started.jobId!, 0)
-    unknown = true
-    runStatusUnknown = true
-    await scheduler.tick()
-    expect((await listed(scheduler.list(vault())))[0]).toMatchObject({
-      status: 'invalid',
-      waitingReason: 'Waiting to confirm the previous run ended.',
-    })
-    unknown = false
-    runStatusUnknown = false
-    clock = minutesAfter(clock, 6)
-    scheduler.hear({
-      type: 'happened',
-      source: 'mail',
-      kind: 'new',
-      account: 'a',
-      id: 'recovered-message',
-      version: '1',
-      query: 'from:@example.com',
-      from: 'sender@example.com',
-    })
-    await scheduler.tick()
-    clock = minutesAfter(clock, 1)
-    await scheduler.tick()
-    expect((await listed(scheduler.list(vault())))[0]?.waitingReason).toBeUndefined()
-    expect(launched).toHaveLength(2)
   })
 
   it('mail held for an automation is kept', async () => {
