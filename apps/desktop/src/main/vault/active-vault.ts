@@ -466,10 +466,10 @@ export async function openActiveVault(args: {
     if (conflictPaths !== null) return { kind: 'conflict', paths: conflictPaths }
     if (status?.commitBlockedReason !== undefined)
       return { kind: 'paused', reason: status.commitBlockedReason }
+    if (pullRefused !== null) return { kind: 'paused', reason: pullRefused }
     if (commitFailure !== null && commitFailure.reason !== null)
       return { kind: 'paused', reason: commitFailure.reason, commitFailing: true }
     if (status === null) return state
-    if (pullRefused !== null) return { kind: 'paused', reason: pullRefused }
     if (syncing !== null) return { kind: 'pulling' }
     if (permissionDenied) return { kind: 'no-access' }
     if (offline) return { kind: 'offline', count: status.ahead }
