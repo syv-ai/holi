@@ -427,6 +427,7 @@ export async function runProducerProof({
   npm = 'npm',
   pnpm = 'pnpm',
   timeout = TOTAL_TIMEOUT,
+  runnerTimeout = TEST_TIMEOUT,
   testEnv = {},
   adapter,
   sandboxProof = false,
@@ -590,7 +591,7 @@ export async function runProducerProof({
           HOLI_CODEX_PROOF_NONCE: identity.nonce,
           HOLI_CODEX_PROCESS_LEDGER: ledgerPath,
         }),
-        timeout: TEST_TIMEOUT,
+        timeout: Math.min(TEST_TIMEOUT, runnerTimeout),
       },
       true,
     )
