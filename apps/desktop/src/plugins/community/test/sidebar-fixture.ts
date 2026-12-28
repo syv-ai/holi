@@ -1,6 +1,8 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { get } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { text } from 'node:stream/consumers'
 import { afterEach, expect } from 'vitest'
 import type { CapabilityTable, PluginCtx, PrivateRouteHandler } from '../../../main/plugin-api'
 import { communityMain } from '../main'
@@ -149,8 +151,16 @@ export async function serverStarts(root: string) {
     .filter(Boolean)
     .map((line) => JSON.parse(line) as { pid: number; agent: boolean })
 }
-export const serverResponse = async (port: number) =>
-  (await fetch(`http://127.0.0.1:${port}/`)).text()
+
+export function serverResponse(port: number) {
+  return new Promise<string>((resolve, reject) => {
+    get({ host: '127.0.0.1', port, agent: false }, (response) => resolve(text(response))).on(
+      'error',
+      reject,
+    )
+  })
+}
+
 export async function runningSidebar(
   vault: Awaited<ReturnType<Awaited<ReturnType<typeof sidebarFixture>>['activate']>>,
 ) {
