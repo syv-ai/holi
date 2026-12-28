@@ -2410,6 +2410,40 @@ describe('updateOnOpen: the update a vault asks for on open', () => {
     },
   )
 
+  it.each(['{ broken', '{"files":{"other":null}}'])(
+    'opens without losing damaged seed state %s',
+    async (damage) => {
+      const root = await vault()
+      const state = join(root, SEED_STATE_FILE)
+      await writeFile(state, damage)
+      await rm(join(root, SKILL))
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await ensureSeeded(root)
+        expect(log).toHaveBeenCalledWith(expect.stringContaining(SEED_STATE_FILE))
+      } finally {
+        log.mockRestore()
+      }
+      await expect(updateShipped(root)).rejects.toThrow(SEED_STATE_FILE)
+      await expect(run(root)).rejects.toThrow(SEED_STATE_FILE)
+      await expect(readFile(join(root, SKILL))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readFile(state, 'utf8')).toBe(damage)
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')('does not replace unreadable seed records', async () => {
+    const root = await vault()
+    const state = join(root, SEED_STATE_FILE)
+    const before = await readFile(state)
+    await chmod(state, 0o000)
+    try {
+      await expect(recordSeeded(root, SKILL, 'new')).rejects.toThrow(SEED_STATE_FILE)
+    } finally {
+      await chmod(state, 0o600)
+    }
+    expect(await readFile(state)).toEqual(before)
+  })
+
   it('brings in only what is pending, staging nothing for a file with no base', async () => {
     const root = await vault()
     const report = await run(root)

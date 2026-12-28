@@ -16,6 +16,7 @@ import { UpdatesPage } from '../pages/updates-page'
 const run = vi.hoisted(() => vi.fn())
 const write = vi.hoisted(() => vi.fn())
 const notes = vi.hoisted(() => vi.fn())
+const skillsUpdated = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
@@ -50,6 +51,7 @@ beforeEach(() => {
   )
   write.mockReset()
   write.mockResolvedValue({ ok: true, warnings: [] })
+  skillsUpdated.mockReset()
   notes.mockReset()
   notes.mockResolvedValue({
     kind: 'found',
@@ -62,7 +64,12 @@ beforeEach(() => {
   Object.assign(window, {
     holi: {
       ...(window as unknown as { holi?: object }).holi,
-      vault: { onSkillsUpdated: () => () => undefined },
+      vault: {
+        onSkillsUpdated: (callback: (notice: { remote: string }) => void) => {
+          skillsUpdated.mockImplementation(callback)
+          return () => undefined
+        },
+      },
       openExternal: vi.fn(async () => undefined),
     },
   })
@@ -126,6 +133,22 @@ test("the vault's skills update on request, and Update skills automatically is c
       }),
     ),
   )
+})
+
+test('a failed skills status shows its recovery message until a later refresh succeeds', async () => {
+  const store = setup()
+  render(
+    <Provider store={store}>
+      <UpdatesPage />
+    </Provider>,
+  )
+  run.mockRejectedValueOnce(new Error('Seed state is unreadable.'))
+  skillsUpdated({ remote: 'syv/vault', summary: 'Updated.', changed: [], conflicts: null })
+  expect(await screen.findByText(/Seed state is unreadable\./)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Update skills' })).toBeNull()
+  run.mockResolvedValueOnce({ pending: [], linked: [], release: '0.5.0', autoUpdate: false })
+  skillsUpdated({ remote: 'syv/vault', summary: 'Updated.', changed: [], conflicts: null })
+  expect(await screen.findByText('Skills and hooks are up to date')).toBeInTheDocument()
 })
 
 test('the skills row counts the files a link keeps from an update', async () => {

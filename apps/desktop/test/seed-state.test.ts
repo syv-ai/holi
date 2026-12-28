@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, mkdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isLocalOnlyPath } from '@holi/shared'
@@ -35,11 +35,25 @@ describe('the state file itself', () => {
     expect(await readSeedState(await tempDir())).toEqual({ files: {} })
   })
 
-  it('reads as empty rather than throwing when it is corrupt', async () => {
+  it('refuses to read corrupt state instead of treating it as missing', async () => {
     const root = await tempDir()
     await mkdir(join(root, '.holi/state'), { recursive: true })
     await writeFile(join(root, SEED_STATE_FILE), '{ not json')
-    expect(await readSeedState(root)).toEqual({ files: {} })
+    await expect(readSeedState(root)).rejects.toThrow(/seed-state.local.json/)
+  })
+
+  it.each([
+    Buffer.from('{ not json'),
+    Buffer.from('{"files":{"skill":{"sha":"' + sha256('before') + '","text":"after"}}}'),
+    Buffer.from('{"files":{},"plugins":["agent",null]}'),
+    Buffer.from('{"files":{},"release":[]}'),
+    Buffer.concat([Buffer.from('{"files":{},"release":"'), Buffer.from([255]), Buffer.from('"}')]),
+  ])('does not overwrite damaged state when recording a seed (%#)', async (original) => {
+    const root = await tempDir()
+    await mkdir(join(root, '.holi/state'), { recursive: true })
+    await writeFile(join(root, SEED_STATE_FILE), original)
+    await expect(recordSeeded(root, SKILL, 'replacement')).rejects.toThrow(SEED_STATE_FILE)
+    expect(await readFile(join(root, SEED_STATE_FILE))).toEqual(original)
   })
 
   it('records the text it wrote, the base an update merges against', async () => {
