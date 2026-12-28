@@ -150,6 +150,7 @@ export interface ScheduleSummary {
   name: string
   status: ScheduleStatus
   waiting?: true
+  waitingReason?: string
   pendingEvents?: number
   error?: string
   unread?: UnreadFile
@@ -841,6 +842,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     state: ScheduleState | undefined,
     live: readonly SessionSummary[],
     at: Date,
+    waitingReason?: string,
   ): ScheduleSummary {
     const status = statusOf(remote, entry, state)
     const runs = state?.runs ?? []
@@ -860,6 +862,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       ...(entry.agentUnknown === undefined || state?.approved === undefined
         ? {}
         : { waiting: true as const }),
+      ...(waitingReason === undefined ? {} : { waitingReason }),
       runs,
       ...(state?.lastRun === undefined ? {} : { lastRun: state.lastRun }),
       ...(session === undefined ? {} : { live: { id: session.id, state: session.state } }),
@@ -907,7 +910,31 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (fault !== null) return { fault: fault.fault, message: fault.message }
     const live = attached?.remote === vault.remote ? deps.sessions.sessions() : []
     const at = now()
-    return { schedules: entries.map((e) => summarise(vault.remote, e, state[e.path], live, at)) }
+    const waiting = new Map<string, string>()
+    if (attached?.remote === vault.remote) {
+      await Promise.all(
+        entries.map(async (entry) => {
+          const scheduleState = state[entry.path]
+          const previous = latestStarted(scheduleState?.runs ?? [])
+          if (
+            entry.agentUnknown === undefined ||
+            scheduleState?.approved === undefined ||
+            !entry.parsed.ok ||
+            entry.parsed.def.on.length === 0 ||
+            previous?.jobId === undefined
+          )
+            return
+          const status = await observeRun(previous.jobId)
+          if (status.kind === 'unknown' && valid(epoch) && attached?.remote === vault.remote)
+            waiting.set(entry.path, 'Waiting to confirm the previous run ended.')
+        }),
+      )
+    }
+    return {
+      schedules: entries.map((e) =>
+        summarise(vault.remote, e, state[e.path], live, at, waiting.get(e.path)),
+      ),
+    }
   }
 
   async function one(vault: SchedulerVault, path: string): Promise<ScheduleSummary> {
