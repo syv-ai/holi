@@ -1,5 +1,5 @@
 import { mkdir, open, readFile, rm } from 'node:fs/promises'
-import { renameSync } from 'node:fs'
+import { readFileSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -19,7 +19,8 @@ export interface SafeStorageLike {
   getSelectedStorageBackend?(): string
 }
 
-type TokenStoragePhase = 'availability' | 'encryption' | 'directory' | 'write' | 'replace'
+type TokenStoragePhase =
+  'availability' | 'encryption' | 'directory' | 'write' | 'replace' | 'unreadable' | 'changed'
 
 const BACKENDS = new Set([
   'gnome_libsecret',
@@ -46,7 +47,9 @@ class TokenStorageError extends Error {
           ? linuxBackend
             ? 'Ensure a Linux login keyring and session bus are running and available, and that the keyring is unlocked, then retry sign-in.'
             : 'Ensure the operating system credential store is available, then retry sign-in.'
-          : 'Check that Holi can write its user-data folder, then retry sign-in.'
+          : phase === 'unreadable' || phase === 'changed'
+            ? 'Restore or remove the damaged GitHub credential file, then retry sign-in.'
+            : 'Check that Holi can write its user-data folder, then retry sign-in.'
     super(
       `Holi could not securely save the GitHub sign-in (${phase}; backend: ${safeBackend}). ${advice} No plaintext fallback was used.`,
     )
@@ -80,20 +83,36 @@ class PreparedTokenReplacement implements PreparedTokenWrite {
   #staged: string | null
 
   #backend: string
+  #original: Buffer | null
 
-  constructor(target: string, staged: string, backend: string) {
+  constructor(target: string, staged: string, backend: string, original: Buffer | null) {
     this.#target = target
     this.#staged = staged
     this.#backend = backend
+    this.#original = original
   }
 
   publish(): void {
     const staged = this.#staged
     if (staged === null) throw new Error('Prepared token write already consumed')
     try {
+      let current: Buffer | null
+      try {
+        current = readFileSync(this.#target)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') current = null
+        else throw error
+      }
+      if (
+        current === null
+          ? this.#original !== null
+          : this.#original === null || !current.equals(this.#original)
+      )
+        throw new TokenStorageError('changed', this.#backend)
       renameSync(staged, this.#target)
       this.#staged = null
-    } catch {
+    } catch (error) {
+      if (error instanceof TokenStorageError) throw error
       throw new TokenStorageError('replace', this.#backend)
     }
   }
@@ -146,6 +165,25 @@ export class TokenStore {
       throw new TokenStorageError('encryption', backend)
     }
     const envelope: Envelope = { v: VERSION, data: encrypted.toString('base64') }
+    let original: Buffer | null
+    try {
+      original = await readFile(this.#file)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') original = null
+      else if (['ENOTDIR', 'ENAMETOOLONG'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        original = null
+      else throw new TokenStorageError('unreadable', backend)
+    }
+    if (original !== null) {
+      try {
+        const parsed: unknown = JSON.parse(original.toString('utf8'))
+        if (!isEnvelope(parsed) || parsed.v !== VERSION) throw new Error()
+        const existing = this.#storage.decryptString(Buffer.from(parsed.data, 'base64'))
+        if (!isStoredAuth(JSON.parse(existing))) throw new Error()
+      } catch {
+        throw new TokenStorageError('unreadable', backend)
+      }
+    }
 
     try {
       await mkdir(dirname(this.#file), { recursive: true })
@@ -166,7 +204,7 @@ export class TokenStore {
       if (owned) await rm(tmp, { force: true }).catch(() => {})
       throw new TokenStorageError('write', backend)
     }
-    return new PreparedTokenReplacement(this.#file, tmp, backend)
+    return new PreparedTokenReplacement(this.#file, tmp, backend, original)
   }
 
   async write(auth: StoredAuth): Promise<void> {

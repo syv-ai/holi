@@ -1,5 +1,7 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rm } from 'node:fs/promises'
+import { readFileSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { CapabilityError, type SafeStorageLike } from '../../../main/plugin-api'
 import type { SpeechService } from '../shared/meeting'
 import { checkService, type Fetch } from './asr'
@@ -38,24 +40,81 @@ export function createSpeechKeyStore(path: string, storage: SafeStorageLike): Sp
         await rm(path, { force: true })
         return
       }
-      if (!storage.isEncryptionAvailable()) {
+      try {
+        if (!storage.isEncryptionAvailable()) throw new Error()
+      } catch {
         throw new CapabilityError(
           'UNAVAILABLE',
           'the OS keychain is unavailable, so the speech key cannot be stored securely: ' +
             'Holi does not write a secret to disk unencrypted',
         )
       }
-      const envelope = {
-        v: VERSION,
-        data: storage.encryptString(saved.key).toString('base64'),
-        service: saved.service,
+      let original: Buffer | null
+      try {
+        original = await readFile(path)
+        const existing: unknown = JSON.parse(original.toString('utf8'))
+        if (!isEnvelope(existing) || (existing.v !== VERSION && existing.v !== 1)) throw new Error()
+        const oldKey = storage.decryptString(Buffer.from(existing.data, 'base64'))
+        const oldService = existing.v === 1 ? null : existing.service
+        if (oldKey === '' || (oldService !== null && typeof oldService !== 'string'))
+          throw new Error()
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') original = null
+        else throw unreadableSpeechKeyError()
       }
-      await mkdir(dirname(path), { recursive: true })
-      const tmp = `${path}.tmp`
-      await writeFile(tmp, JSON.stringify(envelope), { mode: 0o600 })
-      await rename(tmp, path)
+      let encrypted: Buffer
+      try {
+        encrypted = storage.encryptString(saved.key)
+      } catch {
+        throw new CapabilityError(
+          'UNAVAILABLE',
+          'Holi could not encrypt the speech key. Check that the OS keychain is available, then retry.',
+        )
+      }
+      const envelope = { v: VERSION, data: encrypted.toString('base64'), service: saved.service }
+      try {
+        await mkdir(dirname(path), { recursive: true })
+      } catch {
+        throw new CapabilityError(
+          'UNAVAILABLE',
+          'Holi could not save the encrypted speech key. Check that the user-data folder is writable, then retry.',
+        )
+      }
+      const tmp = `${path}.${randomUUID()}.tmp`
+      try {
+        const handle = await open(tmp, 'wx', 0o600)
+        try {
+          await handle.writeFile(JSON.stringify(envelope), 'utf8')
+        } finally {
+          await handle.close()
+        }
+        let current: Buffer | null
+        try {
+          current = readFileSync(path)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') current = null
+          else throw error
+        }
+        if (current === null ? original !== null : original === null || !current.equals(original))
+          throw unreadableSpeechKeyError()
+        renameSync(tmp, path)
+      } catch (error) {
+        await rm(tmp, { force: true }).catch(() => {})
+        if (error instanceof CapabilityError) throw error
+        throw new CapabilityError(
+          'UNAVAILABLE',
+          'Holi could not save the encrypted speech key. Check that the user-data folder is writable, then retry.',
+        )
+      }
     },
   }
+}
+
+function unreadableSpeechKeyError(): CapabilityError {
+  return new CapabilityError(
+    'UNAVAILABLE',
+    'Holi cannot replace the existing speech credential because it is damaged or unavailable. Restore or remove that file, then retry.',
+  )
 }
 
 function isEnvelope(value: unknown): value is { v: number; data: string; service?: unknown } {
