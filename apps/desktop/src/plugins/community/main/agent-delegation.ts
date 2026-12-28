@@ -569,8 +569,23 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       },
     }
   }
+  const paused = new Set<string>()
+  const idle = new Set<string>()
   const observe = (summaries: readonly { id: string; status?: string; state?: string }[]) => {
-    for (const [, state] of states) runs.observe(state.owner, summaries)
+    idle.clear()
+    const current = summaries.map((item) => {
+      if ((item.status ?? item.state) !== 'idle') return item
+      idle.add(item.id)
+      return paused.has(item.id) ? { id: item.id, state: 'working' } : item
+    })
+    for (const state of states.values()) runs.observe(state.owner, current)
+  }
+  const turnEnded = (id: string, pending: number) => {
+    if (pending > 0) paused.add(id)
+    else if (!paused.delete(id)) return
+    if (!idle.has(id)) return
+    for (const state of states.values())
+      runs.observe(state.owner, [{ id, state: pending > 0 ? 'working' : 'idle' }])
   }
   const close = async () => {
     closed = true
@@ -588,5 +603,6 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     environment,
     authorizationKey,
     observe,
+    turnEnded,
   }
 }

@@ -107,6 +107,11 @@ export const communityMain: MainPlugin = {
       },
       { once: true },
     )
+    ctx.hear('agent', 'turn-end', (payload) => {
+      const end = payload as { id?: unknown; pending?: unknown }
+      if (typeof end?.id === 'string' && typeof end.pending === 'number')
+        delegation.turnEnded(end.id, end.pending)
+    })
     ctx.hear('agent', 'sessions', (payload) => {
       if (!Array.isArray(payload)) return
       delegation.observe(

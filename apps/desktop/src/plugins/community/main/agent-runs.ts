@@ -186,7 +186,11 @@ export function createCommunityAgentRuns(deps: CommunityAgentRunsDeps) {
       const status = item.status ?? item.state
       if (status) byId.set(item.id, status)
     }
-    if (pending.has(owner)) launching.set(owner, byId)
+    if (pending.has(owner)) {
+      const buffered = launching.get(owner) ?? new Map<string, string>()
+      for (const [id, status] of byId) buffered.set(id, status)
+      launching.set(owner, buffered)
+    }
     for (const row of records.get(owner)?.values() ?? []) {
       const sessionId = sessions.get(owner)?.get(row.id)
       const status = sessionId && byId.get(sessionId)

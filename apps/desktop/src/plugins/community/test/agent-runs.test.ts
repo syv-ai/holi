@@ -45,6 +45,7 @@ describe('createCommunityAgentRuns', () => {
     const f = fixture({ launch: () => launch.promise })
     const started = f.runs.start('grant', 'Do useful work')
     f.runs.observe('grant', [{ id: 'early', state: 'needs-you' }])
+    f.runs.observe('grant', [])
     launch.resolve({ ok: true, sessionId: 'early' })
     await started
     expect(f.runs.list('grant')[0]?.state).toBe('needs-you')
