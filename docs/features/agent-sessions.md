@@ -158,6 +158,11 @@ permission bypass. Other scoped Claude work still uses its background sessions.
 A Pi run Holi starts is named `r` and twelve hex digits. Pi's `agent.launch` supports `tools: 'none'` for an RPC run. Google uses these
 paths, or Codex's empty-scope job, for [mail classification](google.md#personal-mail-labels).
 
+After a successful Pi background turn, Holi waits up to five seconds for its history
+entry, even if Pi stays open for more messages. A late or failed entry goes in the
+log. It does not discard the answer, fail the run or prevent leaving the vault.
+A follow-up can start while the earlier entry is still pending (see **Turn review**).
+
 `agent.reply` is a UI-door read of `{ output: string | null }` for a known job or
 Pi run in the current vault. Output is the final successful assistant reply, at
 most 64 KB, not terminal text or a transcript. It is unavailable while running or

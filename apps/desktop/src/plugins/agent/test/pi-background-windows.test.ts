@@ -142,6 +142,39 @@ describe('pi-background Windows integration', () => {
     },
   )
 
+  it('keeps the Windows Pi reply when recording outlasts the deadline', async () => {
+    vi.useFakeTimers()
+    const rpc = fake()
+    const receipt = deferred<OwnedCompletion>()
+    const manager = createPiBackground({
+      bin: () => '/usr/bin/pi',
+      platform: 'win32',
+      spawn: () => Object.assign(rpc.child, { pid: 43210, ownedCompletion: receipt.promise }),
+      bracket: () => {},
+      beginManagedTurn: () => ({
+        settle: async (until) => {
+          await until
+          return 'late'
+        },
+        forget: vi.fn(),
+      }),
+      changed: () => {},
+    })
+    manager.setVault('owner/vault', '/vault')
+    const run = await manager.launch({ name: 'held history', prompt: 'go', keep: true })
+    if (!run.ok) throw new Error(run.message)
+    rpc.stdout.write(
+      '{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"done"}}\n{"type":"agent_settled","aborted":false}\n',
+    )
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(manager.sessions()[0]?.state).toBe('working')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(manager.reply(run.sessionId)).toBe('done')
+    rpc.exit()
+    receipt.resolve('empty')
+    await manager.leave()
+  })
+
   it('retires an idle Windows owner on follow-up only after the full join', async () => {
     vi.useFakeTimers()
     const rpc = fake(false)

@@ -880,7 +880,9 @@ execute declarations. Its process/profile containment remains the execution secu
 boundary ([ADR 0039](adr/0039-bounded-fixture-declaration-metadata.md)).
 
 How a job's program ended, and whether its files were copied back, decides the job's outcome. The
-turn is recorded after that, and on macOS and Linux a late or failed record does not fail the run.
+turn is recorded after that. A late or failed record does not fail a job on macOS or
+Linux, or a Pi background run on any platform. Pi waits up to five seconds for the
+record of a successful turn, even when its process stays alive.
 Leaving the vault drops a late record and waits for a history write or snapshot already in
 progress, so neither can issue Git work against a retired path. A commit still running is the
 vault's to wait for, before it closes. See
