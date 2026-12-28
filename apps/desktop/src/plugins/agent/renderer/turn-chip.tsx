@@ -7,32 +7,28 @@ import {
   loadLatestTurnsAtom,
   loadTurnCountAtom,
   rangeKey,
-  reviewTurnAtom,
+  reviewSessionTurnAtom,
   turnCountsAtom,
-  turnReviewOpenAtom,
 } from './state/turns'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 export function TurnChip({ sessionId }: { sessionId: string }): React.JSX.Element | null {
-  const working =
-    useAtomValue(agentSessionsAtom).find((s) => s.id === sessionId)?.state === 'working'
+  const state = useAtomValue(agentSessionsAtom).find((s) => s.id === sessionId)?.state
   const turn = useAtomValue(latestTurnsAtom)[sessionId] ?? null
   const counts = useAtomValue(turnCountsAtom)
   const loadLatest = useSetAtom(loadLatestTurnsAtom)
   const loadCount = useSetAtom(loadTurnCountAtom)
-  const setReviewTurn = useSetAtom(reviewTurnAtom)
-  const setOpen = useSetAtom(turnReviewOpenAtom)
-  const wasWorking = useRef(working)
+  const review = useSetAtom(reviewSessionTurnAtom)
+  const previous = useRef(state)
   const { ref: chipRef, ack } = useAck<HTMLButtonElement>()
   const acked = useRef<string | null>(null)
 
   useEffect(() => {
-    const ended = wasWorking.current && !working
-    wasWorking.current = working
-    if (working) return
-    if (ended || turn === null) void loadLatest()
-  }, [working, turn, loadLatest])
+    const changed = previous.current !== state
+    previous.current = state
+    if (state !== 'working' && (changed || turn === null)) void loadLatest()
+  }, [state, turn, loadLatest])
 
   useEffect(() => {
     if (turn === null) return
@@ -57,10 +53,7 @@ export function TurnChip({ sessionId }: { sessionId: string }): React.JSX.Elemen
           variant="link"
           data-turn-chip={sessionId}
           className="h-auto shrink-0 justify-start type-caption font-normal hover:text-foreground"
-          onClick={() => {
-            setReviewTurn(turn)
-            setOpen(true)
-          }}
+          onClick={() => void review(sessionId)}
         >
           Claude changed {files}
           {turn.overlapped === true && (

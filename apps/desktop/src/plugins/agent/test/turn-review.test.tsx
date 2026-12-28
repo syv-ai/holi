@@ -111,29 +111,13 @@ test('labels and selects repeated paths by sync part', async () => {
       { ...TURN, base: 'incoming', end: 'settled' },
     ],
   }
-  const repeated: TurnFile[] = [
-    {
-      path: 'notes/plan.md',
-      status: 'M',
-      added: 2,
-      removed: 1,
-      base: 'start',
-      end: 'incoming',
-      part: 1,
-    },
-    {
-      path: 'notes/plan.md',
-      status: 'M',
-      added: 3,
-      removed: 0,
-      base: 'incoming',
-      end: 'settled',
-      part: 2,
-    },
+  const repeated = [
+    { path: 'notes/plan.md', status: 'M', added: 2, removed: 1, part: 1 },
+    { path: 'notes/plan.md', status: 'M', added: 3, removed: 0, part: 2 },
   ]
-  files.mockImplementation(async ({ base }: { base: string }) =>
-    repeated.filter((file) => file.base === base),
-  )
+  files.mockImplementation(async ({ base }: { base: string }) => [
+    repeated[base === 'start' ? 0 : 1],
+  ])
   setup({ turn: split, files: repeated })
   await userEvent.click(await screen.findByRole('button', { name: /notes\/plan\.md, part 2/ }))
   await waitFor(() =>

@@ -101,6 +101,29 @@ test('groups split records from the same logical turn without including another 
   })
 })
 
+test('a pull before the first edit does not absorb an independent legacy turn', async () => {
+  const s = store()
+  const incoming = { base: TURN.end, end: 'pulled', at: '2026-09-09T10:10:00Z' }
+  const last = { ...TURN, base: incoming.end, end: 'done', incoming, at: '2026-09-09T10:12:00Z' }
+  list.mockResolvedValue([last, TURN])
+  await s.set(loadLatestTurnsAtom)
+  expect(s.get(latestTurnsAtom)['sess-a']).toEqual(last)
+  list.mockResolvedValue([last, { ...TURN, at: incoming.at }])
+  await s.set(loadLatestTurnsAtom)
+  expect(s.get(latestTurnsAtom)['sess-a']?.parts).toHaveLength(2)
+})
+
+test('switching reviews clears the previous files and selected change before loading', async () => {
+  const s = store()
+  s.set(reviewTurnAtom, TURN)
+  await s.set(loadTurnFilesAtom)
+  await s.set(loadTurnDiffAtom, 'a.md')
+  s.set(reviewTurnAtom, { ...TURN, end: 'new' })
+  expect(s.get(turnFilesAtom)).toEqual([])
+  expect(s.get(selectedTurnPathAtom)).toBeNull()
+  expect(s.get(turnDiffAtom)).toBeNull()
+})
+
 test('looks past a turn that changed nothing to the last one that did', async () => {
   const s = store()
   list.mockResolvedValue([

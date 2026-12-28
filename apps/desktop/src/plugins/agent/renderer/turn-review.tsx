@@ -8,6 +8,7 @@ import {
   loadTurnFilesAtom,
   revertFileAtom,
   selectedTurnPathAtom,
+  selectedTurnPartAtom,
   turnDiffAtom,
   turnFilesAtom,
   turnReviewOpenAtom,
@@ -39,6 +40,7 @@ export function TurnReview(): React.JSX.Element | null {
   const turn = useAtomValue(reviewTurnAtom)
   const files = useAtomValue(turnFilesAtom)
   const diff = useAtomValue(turnDiffAtom)
+  const part = useAtomValue(selectedTurnPartAtom)
   const selected = useAtomValue(selectedTurnPathAtom)
   const loadFiles = useSetAtom(loadTurnFilesAtom)
   const loadDiff = useSetAtom(loadTurnDiffAtom)
@@ -54,7 +56,8 @@ export function TurnReview(): React.JSX.Element | null {
 
   useEffect(() => {
     setResolved(null)
-  }, [selected])
+    setError(null)
+  }, [turn, selected, part])
 
   const { ref: keepRef, ack } = useAck<HTMLButtonElement>()
 
@@ -74,23 +77,21 @@ export function TurnReview(): React.JSX.Element | null {
 
   const onKeep = guard(async () => {
     if (selected === null || resolved === null || diff === null) return
-    await revert({ path: selected.split('\u0000')[0]!, text: resolved, base: diff.after })
+    await revert({ path: selected, text: resolved, base: diff.after })
     setResolved(null)
   })
 
   const row = (file: TurnFile) => {
-    const selection =
-      turn?.parts === undefined
-        ? file.path
-        : `${file.path}\u0000${file.base ?? turn.base}\u0000${file.end ?? turn.end}`
     return (
       <Button
         variant="ghost"
         aria-label={`${file.path}${file.part === undefined ? '' : `, part ${file.part}`}, +${file.added} −${file.removed}`}
-        onClick={() => void loadDiff(turn?.parts === undefined ? file.path : file)}
+        onClick={() => void loadDiff(file)}
         className={cn(
           'h-auto w-full min-w-0 justify-between text-left text-xs font-normal',
-          selected === selection ? 'bg-accent text-foreground' : 'text-muted-foreground',
+          selected === file.path && part === file.part
+            ? 'bg-accent text-foreground'
+            : 'text-muted-foreground',
         )}
       >
         <span className="flex w-full min-w-0 items-baseline justify-between gap-2 py-1">
@@ -112,9 +113,7 @@ export function TurnReview(): React.JSX.Element | null {
     )
   }
   const tipped = (file: TurnFile) => (
-    <Tooltip
-      key={`${file.path}:${file.base ?? turn?.base}:${file.end ?? turn?.end}:${file.part ?? 0}`}
-    >
+    <Tooltip key={`${file.path}:${file.part ?? 0}`}>
       <TooltipTrigger asChild>{row(file)}</TooltipTrigger>
       <TooltipContent side="bottom">{file.path}</TooltipContent>
     </Tooltip>
@@ -166,7 +165,7 @@ export function TurnReview(): React.JSX.Element | null {
               ref={keepRef}
               variant="secondary"
               size="sm"
-              disabled={busy || resolved === null}
+              disabled={busy || diff === null || resolved === null}
               onClick={() => {
                 ack('bloom')
                 void onKeep()

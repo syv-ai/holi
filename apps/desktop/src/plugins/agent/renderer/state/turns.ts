@@ -20,8 +20,6 @@ export interface TurnFile {
   added: number
   removed: number
   status: string
-  base?: string
-  end?: string
   part?: number
 }
 
@@ -36,9 +34,21 @@ export const latestTurnsAtom = atom<Record<string, Turn>>({})
 
 export const turnCountsAtom = atom<Record<string, number>>({})
 
-export const reviewTurnAtom = atom<Turn | null>(null)
+const currentTurnAtom = atom<Turn | null>(null)
+export const reviewTurnAtom = atom(
+  (get) => get(currentTurnAtom),
+  (get, set, turn: Turn | null) => {
+    if (get(currentTurnAtom) === turn) return
+    set(currentTurnAtom, turn)
+    set(selectedTurnPartAtom, undefined)
+    set(turnFilesAtom, [])
+    set(selectedTurnPathAtom, null)
+    set(turnDiffAtom, null)
+  },
+)
 
 export const turnFilesAtom = atom<TurnFile[]>([])
+export const selectedTurnPartAtom = atom<number | undefined>(undefined)
 export const selectedTurnPathAtom = atom<string | null>(null)
 export const turnDiffAtom = atom<TurnDiff | null>(null)
 
@@ -51,7 +61,7 @@ function legacyParts(turn: Turn, turns: Turn[]): Turn[] {
         candidate.sessionId === turn.sessionId &&
         candidate.logicalTurnId === undefined &&
         candidate.end === incoming?.base &&
-        candidate.at <= incoming.at &&
+        candidate.at === incoming.at &&
         !parts.includes(candidate),
     )
     if (prior === undefined) break
@@ -65,23 +75,37 @@ export const loadLatestTurnsAtom = atom(null, async (get, set) => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return
   const turns = await agentCap.turns(remote)
+  if (get(activeRemoteAtom) !== remote) return
   const latest: Record<string, Turn> = {}
   for (const turn of turns) {
     if (turn.sessionId === undefined || turn.base === turn.end) continue
     const group = turn.logicalTurnId
-      ? turns.filter((part) => part.logicalTurnId === turn.logicalTurnId)
+      ? turns
+          .filter(
+            (part) =>
+              part.sessionId === turn.sessionId && part.logicalTurnId === turn.logicalTurnId,
+          )
+          .reverse()
       : legacyParts(turn, turns)
-    const parts = group
-      .filter((part) => part.base !== part.end)
-      .sort((a, b) => a.at.localeCompare(b.at))
-    const combined = parts.length > 1 ? { ...turn, base: parts[0]!.base, parts } : turn
+    const parts = group.filter((part) => part.base !== part.end)
+    const combined =
+      parts.length > 1
+        ? {
+            ...turn,
+            base: parts[0]!.base,
+            parts,
+            overlapped: parts.some((part) => part.overlapped),
+          }
+        : turn
     latest[turn.sessionId] ??= combined
   }
   set(latestTurnsAtom, latest)
 })
 
 export const reviewSessionTurnAtom = atom(null, async (get, set, sessionId: string) => {
+  const remote = get(activeRemoteAtom)
   await set(loadLatestTurnsAtom)
+  if (remote === null || remote !== get(activeRemoteAtom)) return false
   const turn = get(latestTurnsAtom)[sessionId]
   if (turn === undefined) return false
   set(reviewTurnAtom, turn)
@@ -123,8 +147,6 @@ export const loadTurnFilesAtom = atom(null, async (get, set) => {
         const files = await agentCap.turnFiles(remote, { base: part.base, end: part.end })
         return files.map((file) => ({
           ...file,
-          base: part.base,
-          end: part.end,
           ...(parts.length > 1 ? { part: index + 1 } : {}),
         }))
       }),
@@ -146,27 +168,30 @@ export const loadTurnDiffAtom = atom(null, async (get, set, selection: string | 
   const turn = get(reviewTurnAtom)
   const remote = get(activeRemoteAtom)
   if (turn === null || remote === null) return
-  const selectionKey =
-    typeof selection === 'string'
-      ? selection
-      : `${selection.path}\u0000${selection.base ?? turn.base}\u0000${selection.end ?? turn.end}`
-  set(selectedTurnPathAtom, selectionKey)
+  const part = typeof selection === 'string' ? undefined : selection.part
+  const range =
+    turn.parts === undefined ? turn : part === undefined ? undefined : turn.parts[part - 1]
+  if (range === undefined) return
+  set(selectedTurnPartAtom, part)
+  set(selectedTurnPathAtom, path)
   set(turnDiffAtom, null)
   try {
     const diff = await agentCap.turnDiff(remote, {
-      base: typeof selection === 'string' ? turn.base : (selection.base ?? turn.base),
-      end: typeof selection === 'string' ? turn.end : (selection.end ?? turn.end),
+      base: range.base,
+      end: range.end,
       path,
     })
     if (
-      get(selectedTurnPathAtom) === selectionKey &&
+      get(selectedTurnPathAtom) === path &&
+      get(selectedTurnPartAtom) === part &&
       get(reviewTurnAtom) === turn &&
       get(activeRemoteAtom) === remote
     )
       set(turnDiffAtom, diff)
   } catch (error) {
     if (
-      get(selectedTurnPathAtom) === selectionKey &&
+      get(selectedTurnPathAtom) === path &&
+      get(selectedTurnPartAtom) === part &&
       get(reviewTurnAtom) === turn &&
       get(activeRemoteAtom) === remote
     ) {

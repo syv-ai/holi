@@ -110,6 +110,7 @@ test('shows nothing for a turn with no reachable files', () => {
 })
 
 test('opens the review on ITS turn', async () => {
+  list.mockResolvedValue([OTHER, TURN])
   const { store } = setup({
     sessionId: 'sess-b',
     sessions: [session('sess-a'), session('sess-b')],
@@ -120,6 +121,15 @@ test('opens the review on ITS turn', async () => {
 
   expect(store.get(reviewTurnAtom)).toEqual(OTHER)
   expect(store.get(turnReviewOpenAtom)).toBe(true)
+})
+
+test('opens the settled turn even when the chip was last updated during a wait', async () => {
+  const { store } = setup()
+  const last = { ...OTHER, sessionId: 'sess-a', logicalTurnId: 'split' }
+  list.mockResolvedValue([last, { ...TURN, logicalTurnId: 'split' }])
+  await userEvent.click(await screen.findByRole('button', { name: /Claude changed/ }))
+  await waitFor(() => expect(store.get(reviewTurnAtom)?.parts).toHaveLength(2))
+  expect(await screen.findByText('Claude changed 2 files')).toBeInTheDocument()
 })
 
 test('re-asks for the records when its own session’s turn ends', async () => {

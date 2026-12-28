@@ -1284,6 +1284,12 @@ describe('sync while a session waits or runs long', () => {
         ['base', 'mine'],
       ])
     expect(of('c')).toEqual([['theirs', 'end']])
+    const parts = t.records.filter((record) => record.sessionId === 'a')
+    expect(parts[0]?.logicalTurnId).toBeDefined()
+    expect(parts[1]?.logicalTurnId).toBe(parts[0]?.logicalTurnId)
+    expect(t.records.find((record) => record.sessionId === 'b')?.logicalTurnId).not.toBe(
+      parts[0]?.logicalTurnId,
+    )
   })
 
   it.each([
