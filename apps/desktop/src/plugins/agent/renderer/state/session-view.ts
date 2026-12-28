@@ -76,7 +76,13 @@ export const startViewSessionAtom = atom(
   async (
     get,
     set,
-    args: { provider?: AgentProviderId; prompt?: string; resume?: string; beside?: boolean } = {},
+    args: {
+      provider?: AgentProviderId
+      prompt?: string
+      resume?: string
+      beside?: boolean
+      silent?: boolean
+    } = {},
   ): Promise<StartedResult> => {
     const remote = get(activeRemoteAtom)
     if (remote === null) return { ok: false, message: 'No vault is open.' }
@@ -90,7 +96,7 @@ export const startViewSessionAtom = atom(
     })
     if (!res.ok) {
       const what = named === null ? 'the session' : providerLabel(get(providersAtom), named)
-      toast.error(`Couldn't start ${what}. ${res.message}`)
+      if (!args.silent) toast.error(`Couldn't start ${what}. ${res.message}`)
       return res
     }
     set(viewTerminalsAtom, (t) => ({ ...t, [res.sessionId]: res.terminalId }))
@@ -109,11 +115,12 @@ export const startConversationViewAtom = atom(
     if (asks || start.text.trim() !== '') {
       const res = await set(startViewSessionAtom, {
         prompt: withContext(start.text, start.context),
+        silent: true,
         ...beside,
       })
       return res.ok ? { ok: true } : res
     }
-    const res = await set(startViewSessionAtom, beside)
+    const res = await set(startViewSessionAtom, { ...beside, silent: true })
     if (!res.ok) return res
     const context = withContext('', start.context)
     const remote = get(activeRemoteAtom)
