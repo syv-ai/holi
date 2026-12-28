@@ -145,18 +145,29 @@ ${sheets}
 
 function normalizeDarkMail(html: string, css: string): { html: string; css: string } {
   const parsed = new DOMParser().parseFromString(html, 'text/html')
+  const normalized = new Map<string, string>()
+  let remaining = 32_768
   for (const element of parsed.body.querySelectorAll('body, body *')) {
     for (const attribute of ['color', 'bgcolor', 'text', 'link', 'vlink', 'alink']) {
       element.removeAttribute(attribute)
     }
     const inline = element.getAttribute('style')
     if (inline !== null) {
-      element.setAttribute('style', normalizeDeclarations(`x{${inline}}`))
-      if (element.getAttribute('style') === '') element.removeAttribute('style')
+      let style = normalized.get(inline)
+      if (style === undefined && inline.length <= remaining && normalized.size < 512) {
+        remaining -= inline.length
+        style = normalizeDeclarations(`x{${inline}}`)
+        normalized.set(inline, style)
+      }
+      if (style) element.setAttribute('style', style)
+      else element.removeAttribute('style')
     }
   }
 
-  return { html: parsed.body.innerHTML, css: stripStylesheetPaint(css) }
+  return {
+    html: parsed.body.innerHTML,
+    css: css.length <= remaining ? stripStylesheetPaint(css) : '',
+  }
 }
 
 const BACKGROUND_LAYOUT_WORDS = new Set([

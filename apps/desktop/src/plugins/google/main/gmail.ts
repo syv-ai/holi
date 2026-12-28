@@ -941,7 +941,7 @@ export async function readThread(
   }
 }
 
-const MAX_OPTIONAL_HTML_PARSE_SIZE = 250_000
+const MAX_OPTIONAL_HTML_PARSE_SIZE = 128_000
 
 function quotedHtmlText(html: string): string {
   const spans: { start: number; end: number }[] = []

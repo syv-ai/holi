@@ -40,7 +40,8 @@ function unwrapLayoutTables(root: HTMLElement): void {
 }
 
 export function mailHtmlToMarkdown(html: string): string {
-  if (html.length > MAX_RICH_CONVERSION_LENGTH) return oversizedHtmlAsText(html)
+  if (html.length > MAX_RICH_CONVERSION_LENGTH || html.split('<', 1025).length > 1024)
+    return oversizedHtmlAsText(html)
   const safe = sanitizeMailHtml(html, { allowRemoteContent: true })
   const host = document.createElement('div')
   host.innerHTML = safe.html
@@ -53,20 +54,49 @@ export function mailHtmlToMarkdown(html: string): string {
 }
 
 function oversizedHtmlAsText(html: string): string {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const walker = document.createTreeWalker(
+    template.content,
+    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    {
+      acceptNode(node) {
+        return /^(SCRIPT|STYLE|NOSCRIPT|IFRAME|OBJECT|TEXTAREA|SELECT|BUTTON|TITLE)$/i.test(
+          node.nodeName,
+        )
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT
+      },
+    },
+  )
   const parts: string[] = []
-  let node = walker.nextNode()
-  while (node !== null) {
-    if (node.nodeType === Node.TEXT_NODE) parts.push(node.textContent ?? '')
-    else if (node instanceof HTMLElement && ['TD', 'TH'].includes(node.tagName)) parts.push('\t')
-    else if (node instanceof HTMLElement && ['P', 'DIV', 'TR', 'BR'].includes(node.tagName))
-      parts.push('\n')
-    node = walker.nextNode()
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parts.push(node.textContent ?? '')
+      continue
+    }
+    const element = node as Element
+    switch (element.tagName) {
+      case 'TH':
+      case 'TD':
+        parts.push('\t')
+        break
+      case 'A': {
+        const href = element.getAttribute('href')?.trim()
+        if (href && /^(https?:\/\/|mailto:)/i.test(href)) parts.push(href, ' ')
+        break
+      }
+      case 'IMG':
+        parts.push(element.getAttribute('alt') ?? '')
+        break
+      default:
+        if (/^(P|DIV|TR|BR|LI|H[1-6]|BLOCKQUOTE|PRE|HR|SECTION|ARTICLE)$/.test(element.tagName))
+          parts.push('\n')
+    }
   }
   return parts
     .join('')
-    .replace(/[ \t]+\n/g, '\n')
+    .replace(/(?<![ \t])[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }

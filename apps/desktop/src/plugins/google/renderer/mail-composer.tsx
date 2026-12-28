@@ -332,7 +332,10 @@ export function MailComposer({
     }
   }, [intent, draftId, remote, forwardLoadAttempt])
 
-  const html = useMemo(() => renderMailMarkdown(markdown), [markdown])
+  const html = useMemo(
+    () => (tab === 'preview' ? renderMailMarkdown(markdown) : ''),
+    [tab, markdown],
+  )
 
   const payload = useCallback(() => {
     const current = latest.current

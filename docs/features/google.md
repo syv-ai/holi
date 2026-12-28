@@ -308,6 +308,12 @@ The mail-state and send-consent decisions are recorded in
   (unmarked ones via `turndown`, which `patches/turndown@7.2.4.patch` makes read blanks,
   inline code and numbered lists in one pass until a release does); opening a thread with
   a draft reopens it for editing.
+  To keep long replies responsive, unusually large or tag-heavy HTML converts to
+  text instead of rich Markdown. Large or delimiter-heavy Markdown renders as
+  escaped text with line breaks intact in both Preview and outgoing HTML. A short
+  reply above a large quote can still use formatting. Dark mode limits the sender
+  styles it processes. On very large HTML messages Holi skips inline image lookup
+  and HTML quote detection, so quoted history may remain in the agent's read.
   Autosave from the first edit, 2 s idle, single-flight. Files from the vault or
   computer can be selected as attachments, copying their bytes rather than adding links.
   Selected bytes are held in the composer; computer paths never cross IPC. Draft
