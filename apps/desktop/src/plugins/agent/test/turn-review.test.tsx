@@ -101,6 +101,35 @@ test('a resolution is not written until the reviewer says so', async () => {
   expect(revert.mock.calls[0]![0]).toMatchObject({ path: 'notes/plan.md', text: 'one\ntwo\n' })
 })
 
+test('labels and selects repeated paths by sync part', async () => {
+  const split: Turn = {
+    ...TURN,
+    base: 'start',
+    end: 'settled',
+    parts: [
+      { ...TURN, base: 'start', end: 'incoming' },
+      { ...TURN, base: 'incoming', end: 'settled' },
+    ],
+  }
+  const repeated = [
+    { path: 'notes/plan.md', status: 'M', added: 2, removed: 1, part: 1 },
+    { path: 'notes/plan.md', status: 'M', added: 3, removed: 0, part: 2 },
+  ]
+  files.mockImplementation(async ({ base }: { base: string }) => [
+    repeated[base === 'start' ? 0 : 1],
+  ])
+  setup({ turn: split, files: repeated })
+  await userEvent.click(await screen.findByRole('button', { name: /notes\/plan\.md, part 2/ }))
+  await waitFor(() =>
+    expect(fileDiff).toHaveBeenCalledWith({
+      base: 'incoming',
+      end: 'settled',
+      path: 'notes/plan.md',
+    }),
+  )
+  expect(screen.getByRole('button', { name: /notes\/plan\.md, part 1/ })).toBeInTheDocument()
+})
+
 test('the control is dead until something has actually been resolved', async () => {
   setup()
   await userEvent.click(await screen.findByRole('button', { name: /notes\/plan\.md/ }))

@@ -74,6 +74,56 @@ test('skips a record from before a vault could run two sessions', async () => {
   expect(s.get(latestTurnsAtom)).toEqual({})
 })
 
+test('groups split records from the same logical turn without including another turn', async () => {
+  const s = store()
+  const last = {
+    base: 'incoming-base',
+    end: 'settled',
+    at: '2026-09-09T12:00:00Z',
+    sessionId: 'sess-a',
+    logicalTurnId: 'turn-a',
+    incoming: { base: 'prior-end', end: 'incoming-base', at: '2026-09-09T11:00:00Z' },
+  }
+  const first = {
+    base: 'start',
+    end: 'prior-end',
+    at: '2026-09-09T10:00:00Z',
+    sessionId: 'sess-a',
+    logicalTurnId: 'turn-a',
+  }
+  const unrelated = { ...TURN, logicalTurnId: 'turn-b' }
+  list.mockResolvedValue([last, unrelated, first])
+  await s.set(loadLatestTurnsAtom)
+  expect(s.get(latestTurnsAtom)['sess-a']).toMatchObject({
+    base: 'start',
+    end: 'settled',
+    parts: [first, last],
+  })
+})
+
+test('a pull before the first edit does not absorb an independent legacy turn', async () => {
+  const s = store()
+  const incoming = { base: TURN.end, end: 'pulled', at: '2026-09-09T10:10:00Z' }
+  const last = { ...TURN, base: incoming.end, end: 'done', incoming, at: '2026-09-09T10:12:00Z' }
+  list.mockResolvedValue([last, TURN])
+  await s.set(loadLatestTurnsAtom)
+  expect(s.get(latestTurnsAtom)['sess-a']).toEqual(last)
+  list.mockResolvedValue([last, { ...TURN, at: incoming.at }])
+  await s.set(loadLatestTurnsAtom)
+  expect(s.get(latestTurnsAtom)['sess-a']?.parts).toHaveLength(2)
+})
+
+test('switching reviews clears the previous files and selected change before loading', async () => {
+  const s = store()
+  s.set(reviewTurnAtom, TURN)
+  await s.set(loadTurnFilesAtom)
+  await s.set(loadTurnDiffAtom, 'a.md')
+  s.set(reviewTurnAtom, { ...TURN, end: 'new' })
+  expect(s.get(turnFilesAtom)).toEqual([])
+  expect(s.get(selectedTurnPathAtom)).toBeNull()
+  expect(s.get(turnDiffAtom)).toBeNull()
+})
+
 test('looks past a turn that changed nothing to the last one that did', async () => {
   const s = store()
   list.mockResolvedValue([
@@ -105,6 +155,24 @@ test('lists what the turn changed', async () => {
   await s.set(loadTurnFilesAtom)
   expect(files).toHaveBeenCalledWith({ base: 'aaa', end: 'bbb' })
   expect(s.get(turnFilesAtom)).toHaveLength(1)
+})
+
+test('loads each split range separately while preserving repeated paths as separate edits', async () => {
+  const s = store()
+  const first = { base: 'start', end: 'incoming', at: '2026-09-09T09:00:00Z' }
+  const last = { base: 'incoming', end: 'settled', at: '2026-09-09T11:00:00Z' }
+  const turn = { ...TURN, base: 'start', end: 'settled', parts: [first, last] }
+  files.mockImplementation(async ({ base }: { base: string }) => [
+    { path: 'a.md', status: 'M', added: base === 'start' ? 1 : 2, removed: 0 },
+  ])
+  s.set(reviewTurnAtom, turn)
+  await s.set(loadTurnFilesAtom)
+  expect(files).toHaveBeenCalledWith({ base: 'start', end: 'incoming' })
+  expect(files).toHaveBeenCalledWith({ base: 'incoming', end: 'settled' })
+  expect(s.get(turnFilesAtom)).toMatchObject([
+    { path: 'a.md', added: 1, part: 1 },
+    { path: 'a.md', added: 2, part: 2 },
+  ])
 })
 
 test('asks nothing when there is no turn to ask about', async () => {

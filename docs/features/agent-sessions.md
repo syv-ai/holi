@@ -751,8 +751,11 @@ conversation yet ([agent-config.md](agent-config.md)), but only the
 session's latest such one is kept, beside those that name what sync brought in, and the chip skips it. A chip under a session's window says
 `Claude changed N files` and opens a review with per-hunk accept and reject, saved as one new
 commit per file. When a sync round brings something in, the turn is recorded in parts, so that a
-review or a reject never touches what came from others. The review shows the last part that changed
-something; earlier parts are recorded, but the app does not offer them. The later part names the
+review or a reject never touches what came from others. **Review last turn** groups the
+recorded parts by their shared turn ID. For older records, it matches the incoming
+range to the previous part’s end and split time in the same session. A file edited
+on both sides of a pull counts once on the chip and appears once per part in the
+drawer. Each diff compares only that part’s commits. The later part names the
 range that came in (`incoming`), which is how an automation tells such a file from its run's own.
 Taking back a whole Holi run goes newest first, a file in one step as long as nothing came in between
 its parts. A created file that is already gone counts as deleted. A file that changed since where the
