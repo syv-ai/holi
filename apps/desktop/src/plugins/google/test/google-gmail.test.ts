@@ -1916,6 +1916,30 @@ describe('textOnly', () => {
     expect(textOnly(thread, { full: true }).messages[0]!.body).toBe(plain)
   })
 
+  it('keeps complete prose when quote detection is skipped for exceptionally large HTML', () => {
+    const prose = `Current message ${'and useful detail '.repeat(20_000)}`
+    const thread = {
+      id: 't1',
+      subject: 'Plan',
+      webUrl: 'https://mail.google.com/…',
+      messages: [
+        {
+          id: 'm1',
+          from: 'Jane',
+          to: [],
+          date: '2026-08-04T09:00:00.000Z',
+          body: prose,
+          html: `<p>${prose}</p><blockquote><p>Earlier message.</p></blockquote>`,
+        },
+      ],
+    } as never
+
+    expect(textOnly(thread).messages[0]!.body).toContain('Current message')
+    expect(textOnly(thread).messages[0]!.body).toContain('useful detail')
+    expect(textOnly(thread).messages[0]!.body).not.toContain('Earlier message.')
+    expect(textOnly(thread, { full: true }).messages[0]!.body).toBe(prose)
+  })
+
   it('drops recognized quoted history by default and preserves the complete body with full', () => {
     const thread = {
       id: 't1',
