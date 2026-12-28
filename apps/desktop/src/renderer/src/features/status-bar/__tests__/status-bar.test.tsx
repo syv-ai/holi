@@ -290,6 +290,19 @@ describe('status bar', () => {
     return store
   }
 
+  test('a held push names the files and requires explicit approval of the displayed commit', async () => {
+    const oid = 'a'.repeat(40)
+    onState({ kind: 'markers', oid, paths: ['plan.md', 'release.md'] })
+    fireEvent.click(await screen.findByRole('button', { name: /^Sync: .*markers/ }))
+    expect(await screen.findByText('plan.md')).toBeVisible()
+    expect(screen.getByText('release.md')).toBeVisible()
+    expect(calls.some((c) => c.name === 'sync.pushAnyway')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Push anyway' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual({ name: 'sync.pushAnyway', input: { remote: 'o/r', oid } }),
+    )
+  })
+
   test('a conflict offers its ways on, and no agent to ask is said', async () => {
     onState({ kind: 'conflict', paths: ['a.md'] })
     fireEvent.click(await screen.findByRole('button', { name: /^Sync: 1 file conflict/ }))

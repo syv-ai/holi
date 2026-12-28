@@ -2406,38 +2406,56 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function markedFiles(oid: string, remoteOid: string): Promise<string[]> {
-    const candidates =
-      remoteOid === ''
-        ? null
-        : await tryGit(
-            root,
-            [
-              'diff',
-              '--name-only',
-              '--no-renames',
-              '--diff-filter=AMT',
-              '-z',
-              remoteOid,
-              oid,
-              '--',
-            ],
-            opts,
-          )
-    if (candidates && !candidates.ok) throw commandFailed('diff', candidates)
-    const paths = candidates?.stdout.split('\0').filter(Boolean) ?? []
+    const range = remoteOid === '' ? oid : remoteOid + '..' + oid
+    const merges = await runGit(root, ['rev-list', '--merges', range], opts)
+    const candidates = new Set<string>()
+    for (const merge of merges.split('\n').filter(Boolean)) {
+      const combined = await listPaths([
+        'diff-tree',
+        '-r',
+        '-c',
+        '--no-commit-id',
+        '--no-renames',
+        '--name-only',
+        '-z',
+        merge,
+      ])
+      if (combined.length === 0) continue
+      const moved = new Map<string, string>()
+      if (merge !== oid) {
+        const renames = await listPaths([
+          'diff',
+          '-M',
+          '--diff-filter=R',
+          '--name-status',
+          '-z',
+          merge,
+          oid,
+          '--',
+        ])
+        for (let i = 0; i < renames.length; i += 3) moved.set(renames[i + 1]!, renames[i + 2]!)
+      }
+      for (const path of combined) candidates.add(moved.get(path) ?? path)
+    }
+    const paths = [...candidates]
     const marked: string[] = []
-    for (let i = 0; i < paths.length || (i === 0 && !candidates); i += 64) {
+    for (let i = 0; i < paths.length; i += 64) {
       const result = await tryGit(
         root,
         [
           '--literal-pathspecs',
           'grep',
           '--no-color',
+          '--extended-regexp',
           '-I',
           '-l',
           '-z',
           '-e',
           '^<<<<<<<',
+          '--and',
+          '--not',
+          '-e',
+          '^<<<<<<< local\r?$',
           oid,
           '--',
           ...paths.slice(i, i + 64),

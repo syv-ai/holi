@@ -1885,6 +1885,29 @@ describe('ActiveVault — sync', () => {
     },
   )
 
+  it('holds a marked merge and never extends approval to a newer tip', async () => {
+    const { active, dir, teammate } = await withTeammate({
+      commitQuietMs: 60_000,
+      pushQuietMs: 60_000,
+    })
+    await theyPublish(teammate, 'README.md', 'Theirs')
+    await commitFile(dir, 'README.md', 'Ours')
+    await active.reconcile()
+    await plainGit(dir, ['commit', '-am', 'unfinished'])
+    const oid = await plainGit(dir, ['rev-parse', 'HEAD'])
+    const remote = await plainGit(dir, ['rev-parse', 'origin/main'])
+    await active.syncNow()
+    expect(active.syncState()).toEqual({ kind: 'markers', oid, paths: ['README.md'] })
+    await commitFile(dir, 'other.md', 'next')
+    await expect(active.pushAnyway(oid)).rejects.toThrow()
+    expect(await plainGit(dir, ['ls-remote', 'origin', 'refs/heads/main'])).toContain(remote)
+    const next = await plainGit(dir, ['rev-parse', 'HEAD'])
+    expect(active.syncState()).toEqual({ kind: 'markers', oid: next, paths: ['README.md'] })
+    await active.pushAnyway(next)
+    expect(await plainGit(dir, ['ls-remote', 'origin', 'refs/heads/main'])).toContain(next)
+    expect(active.syncState().kind).toBe('up-to-date')
+  })
+
   it('keeps conflict markers out of autosave after git reset origin/main', async () => {
     const { active, dir, teammate } = await withTeammate({ commitQuietMs: 60_000 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')

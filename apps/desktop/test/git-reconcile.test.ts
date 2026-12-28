@@ -252,6 +252,47 @@ describe('opening a merge in the tree', () => {
     },
   )
 
+  it('publishes ordinary note overlaps and a corrected merge without approval', async () => {
+    const ours = await conflicted()
+    const repo = openRepo(ours)
+    expect(await repo.remerge()).toEqual(OPEN)
+    await plainGit(ours, ['commit', '-am', 'unfinished'])
+    await commitFile(ours, 'README.md', 'Resolved')
+    await commitFile(
+      ours,
+      'draft.md',
+      ['<<<<<<< local', 'mine', '=======', 'theirs', '>>>>>>> incoming'].join('\n'),
+    )
+    expect(await repo.push()).toMatchObject({ kind: 'pushed' })
+  })
+
+  it('names the current path when a marked file moves before publication', async () => {
+    const ours = await conflicted()
+    const repo = openRepo(ours)
+    expect(await repo.remerge()).toEqual(OPEN)
+    await plainGit(ours, ['commit', '-am', 'unfinished'])
+    await plainGit(ours, ['mv', 'README.md', 'Moved note.md'])
+    await plainGit(ours, ['commit', '-m', 'rename'])
+    expect(await repo.push()).toMatchObject({ kind: 'markers', paths: ['Moved note.md'] })
+  })
+
+  it('allows editor overlaps carried through a clean merge of the same note', async () => {
+    const ours = await makeClone(await makeRemote())
+    const base = 'first\nsecond\nthird\nlast\n'
+    await commitFile(ours, 'draft.md', base)
+    await plainGit(ours, ['branch', 'side'])
+    await commitFile(
+      ours,
+      'draft.md',
+      base.replace('first', '<<<<<<< local\nmine\n=======\ntheirs\n>>>>>>> incoming'),
+    )
+    await plainGit(ours, ['checkout', 'side'])
+    await commitFile(ours, 'draft.md', base.replace('last', 'final'))
+    await plainGit(ours, ['checkout', 'main'])
+    await plainGit(ours, ['merge', '--no-edit', 'side'])
+    expect(await openRepo(ours).push()).toMatchObject({ kind: 'pushed' })
+  })
+
   it('holds publication when a committed resolution still has conflict markers', async () => {
     const ours = await conflicted()
     const repo = openRepo(ours)

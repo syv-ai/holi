@@ -38,9 +38,7 @@ const APP_RECENT_KINDS: ReadonlySet<RecentEntry['kind']> = new Set(['path', 'sur
 function syncText(state: SyncState | null): string {
   if (state === null) return 'not open'
   const text = syncLabel(state).text
-  return state.kind === 'conflict' || state.kind === 'reconciling'
-    ? [text, ...state.paths].join('\n')
-    : text
+  return 'paths' in state ? [text, ...state.paths].join('\n') : text
 }
 
 export const VAULT_NAMESPACES = ['docs', 'vault', 'sync', 'skills'] as const
