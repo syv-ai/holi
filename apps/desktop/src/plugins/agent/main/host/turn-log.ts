@@ -8,6 +8,7 @@ export interface TurnRecord {
   end: string
   at: string
   sessionId?: string
+  logicalTurnId?: string
   overlapped?: boolean
   incoming?: { base: string; end: string; at: string }
 }
