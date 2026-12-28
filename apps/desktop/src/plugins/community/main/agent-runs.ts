@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
-type CommunityAgentRunState = 'starting' | 'running' | 'stopped' | 'failed' | 'completed'
+type CommunityAgentRunState =
+  'starting' | 'running' | 'needs-you' | 'stopped' | 'failed' | 'completed'
 
 export interface CommunityAgentRun {
   id: string
@@ -24,6 +25,7 @@ export function createCommunityAgentRuns(deps: CommunityAgentRunsDeps) {
   const records = new Map<string, Map<string, CommunityAgentRun>>()
   const sessions = new Map<string, Map<string, string>>()
   const pending = new Map<string, Set<Promise<void>>>()
+  const launching = new Map<string, Map<string, string>>()
   const stopping = new Map<string, Promise<void>>()
   const revoked = new Set<string>()
   let closed = false
@@ -79,6 +81,21 @@ export function createCommunityAgentRuns(deps: CommunityAgentRunsDeps) {
     }
     if (errors.length) throw new AggregateError(errors, 'Community agent runs did not drain.')
   }
+  const update = (owner: string, row: CommunityAgentRun, status: string) => {
+    if (row.state !== 'running' && row.state !== 'needs-you' && row.state !== 'completed') return
+    if (status === 'failed' || status === 'error')
+      return failed(owner, row, 'Agent session failed.')
+    const before = row.state
+    if (status === 'working') row.state = 'running'
+    else if (status === 'needs-you') row.state = 'needs-you'
+    else if (status === 'aborted') row.state = 'stopped'
+    else if (
+      (status === 'idle' && row.provider === 'claude') ||
+      ['finished', 'completed', 'done'].includes(status)
+    )
+      row.state = 'completed'
+    if (row.state !== before) publish(owner)
+  }
   const start = async (owner: string, prompt: string, name = 'Plugin run') => {
     assertAdmitted(owner)
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100_000)
@@ -121,7 +138,9 @@ export function createCommunityAgentRuns(deps: CommunityAgentRunsDeps) {
           throw new Error('Community agent run was stopped during launch.')
         }
         row.state = 'running'
-        publish(owner)
+        const status = launching.get(owner)?.get(receipt.sessionId)
+        if (status) update(owner, row, status)
+        if (row.state === 'running') publish(owner)
       } catch (error) {
         if (row.state === 'starting')
           failed(owner, row, error instanceof Error ? error.message : String(error))
@@ -132,7 +151,10 @@ export function createCommunityAgentRuns(deps: CommunityAgentRunsDeps) {
     tracked = work.finally(() => {
       const set = pending.get(owner)
       set?.delete(tracked)
-      if (!set?.size) pending.delete(owner)
+      if (!set?.size) {
+        pending.delete(owner)
+        launching.delete(owner)
+      }
     })
     let set = pending.get(owner)
     if (!set) pending.set(owner, (set = new Set()))
@@ -159,19 +181,16 @@ export function createCommunityAgentRuns(deps: CommunityAgentRunsDeps) {
     owner: string,
     summaries: readonly { id: string; status?: string; state?: string }[],
   ) => {
-    const byId = new Map(summaries.map((item) => [item.id, item]))
-    for (const row of records.get(owner)?.values() ?? []) {
-      const summary = sessions.get(owner)?.get(row.id)
-      const item = summary ? byId.get(summary) : undefined
-      if (!item) continue
+    const byId = new Map<string, string>()
+    for (const item of summaries) {
       const status = item.status ?? item.state
-      if (['finished', 'completed', 'done'].includes(status ?? '')) {
-        row.state = 'completed'
-        publish(owner)
-      }
-      if (['failed', 'error'].includes(status ?? '')) {
-        failed(owner, row, 'Agent session failed.')
-      }
+      if (status) byId.set(item.id, status)
+    }
+    if (pending.has(owner)) launching.set(owner, byId)
+    for (const row of records.get(owner)?.values() ?? []) {
+      const sessionId = sessions.get(owner)?.get(row.id)
+      const status = sessionId && byId.get(sessionId)
+      if (status) update(owner, row, status)
     }
   }
   const revoke = (owner: string) => {

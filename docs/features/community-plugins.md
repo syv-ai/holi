@@ -395,9 +395,10 @@ optional `error`. The ID is plugin-owned, not the underlying agent session ID. R
 select a vault, another plugin, provider or additional permissions. Prompts are non-empty and at
 most 100,000 characters; names are one line of at most 100. Results belong in vault files; this
 API does not promise a provider-independent transcript. Runs appear in Holi's ordinary agent
-sessions with a `[community:<id>]` name prefix. Explicit agent completion outcomes update their
-records; an absent session is not treated as proof of physical teardown. A run that waits for the
-person's answer at Needs you still has the state `running`, so declare every rule the prompt needs.
+sessions with a `[community:<id>]` name prefix. A run waiting for an answer reports
+`needs-you` and returns to `running` when work resumes. Claude Code reports a finished
+turn as idle, which the plugin sees as `completed`. Pi and Codex supply explicit
+outcomes. Neither completion nor absence releases ownership of the session.
 
 The private credential is bound to that exact serve generation. It cannot authenticate the CLI or
 another plugin's route. Browser Origin requests and preflights are refused. Credentials are not
