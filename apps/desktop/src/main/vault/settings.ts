@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { join } from 'node:path'
 import {
   isPluginsFileKey,
@@ -29,7 +30,12 @@ async function readOrNull(abs: string): Promise<string | null> {
 
 async function readAppText(abs: string): Promise<string | null | typeof UNREADABLE_SETTINGS> {
   try {
-    return await readFile(abs, 'utf8')
+    let text = await readFile(abs, 'utf8')
+    for (let attempt = 0; text === '' && attempt < 3; attempt += 1) {
+      await delay(10)
+      text = await readFile(abs, 'utf8')
+    }
+    return text
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : UNREADABLE_SETTINGS
   }

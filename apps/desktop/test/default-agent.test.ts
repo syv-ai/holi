@@ -49,6 +49,19 @@ describe("this machine's default agent", () => {
     expect((error as Error).message).toContain(file)
   })
 
+  it('uses the local agent choice after a brief zero-byte save window', async () => {
+    await writeFile(join(root, SETTINGS_LOCAL_FILE), '')
+    const save = new Promise<void>((resolve) => {
+      setTimeout(async () => {
+        await writeFile(join(root, SETTINGS_LOCAL_FILE), 'agentProvider: codex')
+        resolve()
+      }, 5)
+    })
+
+    expect(await readDefaultAgent(root)).toBe('codex')
+    await save
+  })
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'is unknown when the file may not be opened',
     async () => {
