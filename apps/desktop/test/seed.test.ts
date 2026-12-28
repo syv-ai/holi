@@ -1186,6 +1186,35 @@ describe('ensureSeeded — Claude scratchpad guidance', () => {
 })
 
 describe('ensureSeeded — settings.json', () => {
+  it.each([
+    ['hooks', { hooks: 'custom' }, 'object'],
+    ['permissions', { permissions: [] }, 'object'],
+    ['hooks.SessionStart', { hooks: { SessionStart: null } }, 'array'],
+    ['hooks.PreToolUse[0].hooks', { hooks: { PreToolUse: [{ hooks: 'custom' }] } }, 'array'],
+    ['permissions.ask', { permissions: { ask: 'Bash(ls)' } }, 'array'],
+    ['permissions.allow', { permissions: { allow: null } }, 'array'],
+    ['permissions.deny', { permissions: { deny: {} } }, 'array'],
+  ] as const)(
+    'preserves the original settings and explains malformed %s',
+    async (field, settings, shape) => {
+      const root = await tempDir()
+      const file = join(root, '.claude/settings.json')
+      const before = JSON.stringify(settings, null, 4)
+      await mkdir(dirname(file), { recursive: true })
+      await writeFile(file, before)
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        await ensureSeeded(root)
+        expect(await readFile(file, 'utf8')).toBe(before)
+        expect(log).toHaveBeenCalledWith(
+          expect.stringContaining('.claude/settings.json ' + field + ' must be an ' + shape),
+        )
+      } finally {
+        log.mockRestore()
+      }
+    },
+  )
+
   it('wires the gate into an existing settings.json on an established vault', async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-seed-settings-'))
     await mkdir(join(root, '.claude'), { recursive: true })
@@ -1636,6 +1665,16 @@ describe.skipIf(process.platform === 'win32')('seeding stays inside the vault', 
 
     expect((await lstat(join(root, SETTINGS))).isSymbolicLink()).toBe(true)
     expect(gateOf((await localSettings(root)).hooks.PreToolUse)).toBeDefined()
+  })
+
+  it('identifies the local file when a linked vault cannot merge its rules', async () => {
+    const root = await repo()
+    await link(root, SETTINGS, 'settings.local.json')
+    const original = '{ "permissions": [] }'
+    await writeFile(join(root, LOCAL_SETTINGS), original)
+    await ensureSeeded(root)
+    expect(await readFile(join(root, LOCAL_SETTINGS), 'utf8')).toBe(original)
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(LOCAL_SETTINGS + ' permissions'))
   })
 
   it('merges into the local settings when settings.json is a link to them', async () => {
