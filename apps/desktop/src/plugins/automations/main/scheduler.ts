@@ -453,9 +453,21 @@ function missedWindow(def: ScheduleDef, due: Date, at: Date, awakeSince: number)
   )
 }
 
+function runsWithRecord(runs: RunRecord[], record: RunRecord, crossed: Date | null) {
+  if (crossed === null) return addRunMergingRepeatedSkip(runs, record)
+  const skipped = addRunMergingRepeatedSkip(runs, {
+    at: crossed.toISOString(),
+    trigger: 'schedule',
+    outcome: 'skipped',
+    message: 'An event started this automation instead.',
+  })
+  return addRun(skipped, record)
+}
+
 function withLateRun(
   state: ScheduleState,
   record: RunRecord,
+  crossed: Date | null,
   progress?: ScheduleState['momentsSince'],
 ): ScheduleState {
   if (state.runs.some((r) => r.jobId === record.jobId)) return state
@@ -463,7 +475,7 @@ function withLateRun(
     ...state,
     lastRun: state.lastRun !== undefined && state.lastRun > record.at ? state.lastRun : record.at,
     ...(progress === undefined ? {} : { momentsSince: { ...state.momentsSince, ...progress } }),
-    runs: addRun(state.runs, record),
+    runs: runsWithRecord(state.runs, record, crossed),
   }
 }
 
@@ -675,7 +687,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const launchedAt = new Map<string, number>()
   const unrecorded = new Map<
     string,
-    { record: RunRecord; progress?: ScheduleState['momentsSince']; writing?: Promise<void> }
+    {
+      record: RunRecord
+      crossed: Date | null
+      progress?: ScheduleState['momentsSince']
+      writing?: Promise<void>
+    }
   >()
   const stopLate = async (id: string): Promise<boolean> => {
     try {
@@ -709,8 +726,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const stored = (await deps.store.read())[remote] ?? {}
     if (attached?.remote !== remote || unrecorded.size === 0) return stored
     const seen = { ...stored }
-    for (const [path, { record }] of unrecorded)
-      seen[path] = withLateRun(seen[path] ?? { runs: [] }, record)
+    for (const [path, { record, crossed }] of unrecorded)
+      seen[path] = withLateRun(seen[path] ?? { runs: [] }, record, crossed)
     return seen
   }
 
@@ -946,10 +963,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       launchedAt.delete(entry.path)
       return started
     }
+    let crossed: Date | null = null
     const unstopped = (started: RunRecord): RunRecord | null => {
       if (!valid(epoch) || attached?.remote !== vault.remote) return null
       unrecorded.set(entry.path, {
         record: started,
+        crossed,
         ...(batch?.progress ? { progress: batch.progress } : {}),
       })
       router.running(entry.path, true)
@@ -969,7 +988,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
             ...(record.outcome === 'started' && batch !== undefined
               ? { momentsSince: { ...s.momentsSince, ...batch.progress } }
               : {}),
-            runs: addRunMergingRepeatedSkip(s.runs, record),
+            runs: runsWithRecord(s.runs, record, crossed),
           }),
           launchOwned,
         )
@@ -1111,6 +1130,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         }
       : { at: at.toISOString(), trigger, outcome: 'failed', message: res.message }
     if (cause !== undefined) record.cause = cause
+    if (res.ok && trigger === 'event' && def.when !== undefined) {
+      const since = new Date(state?.lastRun ?? state?.approvedAt ?? record.at)
+      crossed = latestDueRun(def.when, since, at)
+    }
     if (!(await stillApproved().catch(() => false)) || !launchOwned()) {
       const taken = res.ok && !(await stopLate(res.sessionId)) ? unstopped(record) : null
       if (taken !== null) return taken
@@ -1147,7 +1170,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return
     }
     waiting.writing ??= changeState(vault.remote, path, (s) =>
-      withLateRun(s, waiting.record, waiting.progress),
+      withLateRun(s, waiting.record, waiting.crossed, waiting.progress),
     )
       .then(() => {
         if (unrecorded.get(path) === waiting) unrecorded.delete(path)

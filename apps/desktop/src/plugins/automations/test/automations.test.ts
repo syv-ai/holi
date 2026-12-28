@@ -2308,16 +2308,31 @@ describe('a start that launched and could not be kept', () => {
   })
 
   it('leaves the last run where a later change put it when its record is written', async () => {
-    await hearOneMail()
+    await writeSchedule('early.local.md', "cron: '2 10 * * *'")
+    await writeSchedule(
+      'inbox.local.md',
+      `cron: '3 10 * * *'
+${MAIL}`,
+    )
+    await scheduler.enable(vault(), 'early')
+    await scheduler.enable(vault(), 'inbox')
+    mail('once')
+    clock = at(10, 2)
     refusingStop = true
-    duringLaunch = () => scheduler.disable(vault(), 'inbox')
+    duringLaunch = () => {
+      clock = secondsAfter(at(10, 3), 10)
+      duringLaunch = () => scheduler.disable(vault(), 'inbox')
+    }
     await check(1)
     duringLaunch = null
     const turnedOn = minutesAfter(at(10, 2), 2)
     clock = turnedOn
     await scheduler.enable(vault(), 'inbox')
-    const [entry] = await listed(scheduler.list(vault()))
-    expect(entry!.runs[0]).toMatchObject({ outcome: 'started', jobId: 'job1' })
+    const entry = (await listed(scheduler.list(vault()))).find((s) => s.slug === 'inbox')
+    expect(entry!.runs).toMatchObject([
+      { outcome: 'started', trigger: 'event', jobId: 'job2' },
+      { outcome: 'skipped', trigger: 'schedule', at: at(10, 3).toISOString() },
+    ])
     expect(entry!.lastRun).toBe(turnedOn.toISOString())
     await disposeWithItsUnstoppedSession()
   })
@@ -2737,34 +2752,49 @@ describe('a batch of events and the start it is taken for', () => {
     expect(entry!.runs[0]!.cause).toContain('"named"')
   })
 
-  it('keeps the moment an event start that failed to launch came after', async () => {
-    const moment = at(11, 0)
-    let slowAndFailing = true
-    await scheduler.dispose()
-    scheduler = make({
-      async launch(args) {
-        if (slowAndFailing) clock = secondsAfter(moment, 10)
-        if (slowAndFailing && args.name.startsWith('Late'))
-          return { ok: false, message: 'no agent' }
-        launched.push(args)
-        live.push({ id: `job${launched.length}`, name: args.name, state: 'idle' })
-        return { ok: true, sessionId: `job${launched.length}` }
-      },
-    })
-    scheduler.attach(vault())
-    await writeSchedule('early.local.md', `name: Early\n${MAIL}`)
-    await writeSchedule('late.local.md', `name: Late\ncron: '0 11 * * *'\n${MAIL}`)
-    await scheduler.enable(vault(), 'early')
-    await scheduler.enable(vault(), 'late')
-    mail('t1')
-    clock = secondsAfter(moment, -10)
-    await scheduler.tick()
-    expect(launched).toHaveLength(1)
-    slowAndFailing = false
-    clock = secondsAfter(moment, 20)
-    await scheduler.tick()
-    expect(launched.map((run) => run.name.startsWith('Late'))).toEqual([false, true])
-  })
+  it.each([true, false])(
+    'accounts for a clock moment crossed before event admission (launch fails: %s)',
+    async (fails) => {
+      const moment = at(11, 0)
+      let slow = true
+      await scheduler.dispose()
+      scheduler = make({
+        async launch(args) {
+          if (slow) clock = secondsAfter(moment, 10)
+          if (slow && fails && args.name.startsWith('Late'))
+            return { ok: false, message: 'no agent' }
+          launched.push(args)
+          live.push({ id: `job${launched.length}`, name: args.name, state: 'idle' })
+          return { ok: true, sessionId: `job${launched.length}` }
+        },
+      })
+      scheduler.attach(vault())
+      await writeSchedule('early.local.md', `name: Early\n${MAIL}`)
+      await writeSchedule('late.local.md', `name: Late\ncron: '0 11 * * *'\n${MAIL}`)
+      await scheduler.enable(vault(), 'early')
+      await scheduler.enable(vault(), 'late')
+      mail('t1')
+      clock = secondsAfter(moment, -10)
+      await scheduler.tick()
+      expect(launched).toHaveLength(fails ? 1 : 2)
+      slow = false
+      clock = secondsAfter(moment, 20)
+      await scheduler.tick()
+      expect(launched.map((run) => run.name.startsWith('Late'))).toEqual([false, true])
+      const late = (await listed(scheduler.list(vault()))).find((entry) => entry.name === 'Late')
+      expect(late?.runs).toMatchObject(
+        fails
+          ? [
+              { trigger: 'schedule', outcome: 'started' },
+              { trigger: 'event', outcome: 'failed' },
+            ]
+          : [
+              { trigger: 'event', outcome: 'started' },
+              { trigger: 'schedule', outcome: 'skipped', at: moment.toISOString() },
+            ],
+      )
+    },
+  )
 })
 
 describe('a file someone else changed while the run worked', () => {
