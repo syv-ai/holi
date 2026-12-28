@@ -97,6 +97,7 @@ type HoliStatus = 'approved' | 'new' | 'changed' | 'invalid'
 
 export interface HoliSummary {
   path: string
+  revision?: string
   dir: string
   id: string
   local: boolean
@@ -271,7 +272,7 @@ export interface Holis {
   ): Promise<HoliRun>
   hearSessions(vault: HolisVault, sessions: readonly HeardSession[]): Promise<void>
   create(vault: HolisVault, draft?: Partial<HoliDraft>): Promise<HoliSummary>
-  update(vault: HolisVault, ref: string, edits: HoliEdits): Promise<HoliSummary>
+  update(vault: HolisVault, ref: string, edits: HoliEdits, revision?: string): Promise<HoliSummary>
   remove(vault: HolisVault, ref: string, link: boolean): Promise<void>
   context(vault: HolisVault, ref: string): Promise<HoliContext>
 }
@@ -282,6 +283,7 @@ interface Entry {
   listed: string
   parsed: HoliParse
   soulText: string | null
+  definitionText?: string
   fault?: HoliFileFault
   link?: true
 }
@@ -356,7 +358,7 @@ async function holisOn(files: HoliFileAccess, root: string): Promise<Entry[]> {
         name,
         soul instanceof HoliFileFault
           ? faulted(path, listed, soul)
-          : { path, listed, parsed, soulText: soul },
+          : { path, listed, parsed, soulText: soul, definitionText: text },
       )
     }
   }
@@ -908,6 +910,9 @@ export function createHolis(deps: HolisDeps): Holis {
       ...base,
       folder: def.folder,
       name: def.name,
+      revision: createHash('sha256')
+        .update(entry.definitionText ?? '')
+        .digest('hex'),
       mascot: def.mascot,
       color: def.color,
       description: def.description,
@@ -1332,12 +1337,17 @@ export function createHolis(deps: HolisDeps): Holis {
       return one(vault, path)
     },
 
-    async update(vault, ref, edits) {
+    async update(vault, ref, edits, revision) {
       const entry = find(await readHolis(vault.root), ref)
       return files.locked(vault.root, entry.path, async () => {
         const text = await readFound(vault.root, entry.path)
         if (text === null) throw noHoli(ref)
         valid({ ...entry, parsed: parseHoliFile(text, entry.path) })
+        if (revision !== undefined && createHash('sha256').update(text).digest('hex') !== revision)
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            `${entry.path} changed since you looked. Read it again before saving.`,
+          )
         const keys: Record<string, unknown> = {}
         const clean = (v: string | undefined): string | undefined =>
           v === undefined || v.trim() === '' ? undefined : v.trim()

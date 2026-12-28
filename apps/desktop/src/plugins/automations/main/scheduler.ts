@@ -162,6 +162,7 @@ export interface ScheduleSummary {
   allow?: string[]
   catchUpMinutes?: number
   prompt?: string
+  revision?: string
   fingerprint?: string
   nextRun?: string
   lastRun?: string
@@ -331,7 +332,12 @@ export interface Scheduler {
   enable(vault: SchedulerVault, ref: string, seen?: string): Promise<ScheduleSummary>
   disable(vault: SchedulerVault, ref: string): Promise<ScheduleSummary>
   run(vault: SchedulerVault, ref: string, door?: Door): Promise<RunRecord>
-  save(vault: SchedulerVault, draft: ScheduleDraft, path?: string): Promise<ScheduleSummary>
+  save(
+    vault: SchedulerVault,
+    draft: ScheduleDraft,
+    path?: string,
+    revision?: string,
+  ): Promise<ScheduleSummary>
   remove(vault: SchedulerVault, ref: string): Promise<void>
   runsStopping(jobs: readonly string[]): Promise<void>
   runsStopped(
@@ -348,6 +354,7 @@ export interface Scheduler {
 
 interface FileEntry {
   path: string
+  text?: string
   unread?: UnreadFile
   parsed: ReturnType<typeof parseScheduleFile>
   provider?: AgentProviderId
@@ -510,7 +517,7 @@ async function readSchedules(root: string): Promise<SchedulesFolder> {
     }
     if (text === null || parsed === null) continue
     const lost = !parsed.ok && !isBlank(text)
-    out.push({ path, parsed, ...(lost ? { unread: { path, fix: 'text' } } : {}) })
+    out.push({ path, text, parsed, ...(lost ? { unread: { path, fix: 'text' } } : {}) })
   }
   return { entries: out, fault: null }
 }
@@ -829,6 +836,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         : {}),
       local: isLocalOnlyPath(entry.path),
       status,
+      ...(entry.text === undefined
+        ? {}
+        : { revision: createHash('sha256').update(entry.text).digest('hex') }),
       ...(entry.agentUnknown === undefined || state?.approved === undefined
         ? {}
         : { waiting: true as const }),
@@ -1818,7 +1828,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
     },
 
-    async save(vault, draft, path) {
+    async save(vault, draft, path, revision) {
       const epoch = activation
       const folder = await listSchedulesFolder(vault.root)
       observeFolder(vault, folder instanceof SchedulesFolderFault ? folder : null, epoch)
@@ -1850,6 +1860,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (path !== undefined && before === undefined) {
         throw new CapabilityError('NOT_FOUND', `${target} is gone`)
       }
+      if (
+        before !== undefined &&
+        revision !== undefined &&
+        createHash('sha256').update(before).digest('hex') !== revision
+      )
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          `${target} changed since you looked. Read it again before saving.`,
+        )
       const held = before === undefined || isBlank(before) ? undefined : before
       const previous = held === undefined ? undefined : parseScheduleFile(held, target)
       if (previous?.ok === false) {

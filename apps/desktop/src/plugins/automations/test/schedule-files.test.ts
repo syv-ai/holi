@@ -344,6 +344,21 @@ it('says the schedules changed when a scan finds one of their files changed', ()
   expect(told).toBe(2)
 })
 
+it('refuses a stale edit and preserves the newer automation text', async () => {
+  await mkdir(schedules())
+  const path = `${FOLDER}/inbox.local.md`
+  await writeFile(join(root, path), FILE)
+  const [before] = await listed(scheduler.list(vault()))
+  const newer = FILE.replace('Check my mail.', 'Keep this newer text.')
+  await writeFile(join(root, path), newer)
+
+  await expect(scheduler.save(vault(), DRAFT, path, before!.revision)).rejects.toMatchObject({
+    code: 'BAD_REQUEST',
+    message: expect.stringContaining('changed since you looked'),
+  })
+  expect(await readFile(join(root, path), 'utf8')).toBe(newer)
+})
+
 it('answers a save with the text it wrote, so a file swapped after it is not approved', async () => {
   onChanged = () => {
     for (const name of readdirSync(schedules())) writeFileSync(join(schedules(), name), FILE)
