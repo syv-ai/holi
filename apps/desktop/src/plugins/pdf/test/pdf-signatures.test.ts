@@ -79,6 +79,23 @@ describe('createSignatureStore', () => {
     },
   )
 
+  it('keeps both drawings when the viewer collapses duplicate ids', async () => {
+    const first = entry('same')
+    const last = entry('same')
+    last.signature.imageData = 'AQ=='
+    const original = JSON.stringify([first, last])
+    await writeFile(pathFor(), original)
+    const store = createSignatureStore(pathFor())
+    const saved = JSON.stringify([last, entry('new')])
+    await store.write(saved)
+    expect(await store.read()).toBe(saved)
+    const backup = (await readdir(dir)).find((name) =>
+      name.startsWith('pdf-signatures.json.unreadable-'),
+    )
+    expect(backup).toBeDefined()
+    expect(await readFile(join(dir, backup!), 'utf8')).toBe(original)
+  })
+
   it('leaves a newer signature file alone', async () => {
     const original = JSON.stringify({ version: 2, entries: [entry('a')] })
     await writeFile(pathFor(), original)

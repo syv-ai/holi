@@ -5,7 +5,7 @@ export interface SignatureStore {
   write(json: string): Promise<void>
 }
 
-const isEntry = (value: unknown): boolean =>
+const isEntry = (value: unknown): value is { id: string } =>
   value !== null && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string'
 
 export function createSignatureStore(path: string): SignatureStore {
@@ -19,7 +19,11 @@ export function createSignatureStore(path: string): SignatureStore {
     path,
     (raw) => {
       if (!Array.isArray(raw)) return []
-      if (!raw.every(isEntry)) throw new JsonFileUnreadableError()
+      const ids = new Set<string>()
+      for (const entry of raw) {
+        if (!isEntry(entry) || ids.has(entry.id)) throw new JsonFileUnreadableError()
+        ids.add(entry.id)
+      }
       return raw
     },
     options,

@@ -109,7 +109,7 @@ describe('TokenStore', () => {
     await writeFile(join(file, 'keep'), 'unrelated')
     const entries = await readdir(join(file, '..'))
     const stagedName = entries.find((entry) => entry !== 'github-auth.enc')
-    expect(stagedName).toMatch(/^github-auth.enc.[0-9a-f-]+.tmp$/)
+    expect(stagedName).toMatch(/^github-auth\.enc\.[0-9a-f-]+\.tmp$/)
     expect(() => prepared.publish()).toThrow()
     await prepared.discard()
     await expect(store.prepare(auth())).rejects.toMatchObject({ phase: 'unreadable' })
