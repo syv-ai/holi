@@ -1186,6 +1186,25 @@ describe('ensureSeeded — Claude scratchpad guidance', () => {
 })
 
 describe('ensureSeeded — settings.json', () => {
+  it('keeps malformed managed settings fields and warns instead of replacing them', async () => {
+    const root = await tempDir()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const before = {
+      hooks: { PreToolUse: null, SessionStart: 'user value' },
+      permissions: { allow: null, ask: 'user rules', deny: { keep: true } },
+    }
+    await mkdir(join(root, '.claude'), { recursive: true })
+    await writeFile(join(root, '.claude/settings.json'), JSON.stringify(before))
+
+    const result = await ensureSeeded(root)
+
+    expect(JSON.parse(await readFile(join(root, '.claude/settings.json'), 'utf8'))).toEqual(before)
+    expect(result.written).not.toContain('.claude/settings.json')
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining('.claude/settings.json hooks.SessionStart'),
+    )
+  })
+
   it('wires the gate into an existing settings.json on an established vault', async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-seed-settings-'))
     await mkdir(join(root, '.claude'), { recursive: true })
