@@ -78,21 +78,16 @@ export function createClientStore(path: string, storage: SafeStorageLike): Googl
         throw new Error('Unreadable Google client store')
       }
       for (const [remote, client] of Object.entries(value.vaults)) {
-        if (client === null) vaults[remote] = null
-        else {
-          const parsed = parseClient(client)
-          if (!parsed) throw new Error('Unreadable Google client store')
-          vaults[remote] = parsed
-        }
+        vaults[remote] = client === null ? null : parseClient(client)
       }
-      return { legacy: parseClient(value.legacy), vaults }
+      return { legacy: value.legacy === null ? null : parseClient(value.legacy), vaults }
     } catch {
       throw new Error('the Google client store could not be read, decrypted, or parsed')
     }
   }
 
   async function save(value: StoredClients): Promise<void> {
-    if (!storage.isEncryptionAvailable())
+    if (!storage.isEncryptionAvailable() || storage.getSelectedStorageBackend?.() === 'basic_text')
       throw new EncryptionUnavailableError('your own Google client')
     const envelope = {
       v: CLIENT_VERSION,
@@ -151,9 +146,11 @@ function isEnvelope(value: unknown): value is { v: number; data: string } {
   return typeof e.v === 'number' && typeof e.data === 'string'
 }
 
-function parseClient(raw: unknown): GoogleClient | null {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+function parseClient(raw: unknown): GoogleClient {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
+    throw new Error('Invalid Google client')
   const { id, secret } = raw as Record<string, unknown>
-  if (typeof id !== 'string' || id === '') return null
+  if (typeof id !== 'string' || !id.trim() || (secret !== undefined && typeof secret !== 'string'))
+    throw new Error('Invalid Google client')
   return typeof secret === 'string' && secret !== '' ? { id, secret } : { id }
 }
