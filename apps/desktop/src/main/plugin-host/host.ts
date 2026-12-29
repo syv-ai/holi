@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   pluginLabels,
   resolvePlugins,
+  type CalendarProviderService,
+  type MailProviderService,
   type PluginResolution,
   type ResolvedVaultSettings,
   type VaultEvent,
@@ -38,6 +40,7 @@ import type { SeedContribution, SeedResult } from '../vault/seed/types'
 import { readVaultSettings } from '../vault/settings'
 import type { ActivityWrite } from '../activity/log'
 import { captureRendererDocument } from '../mdx-document-lifetime'
+import { createProviderServiceCatalog } from './provider-services'
 
 /** @public */
 export type OpenVault = LiveVault &
@@ -134,6 +137,7 @@ interface Started {
 
 export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const appFrames = deps.appFrames ?? createAppFrameLeases()
+  const providerServices = createProviderServiceCatalog()
   const infos = deps.plugins.map((p) => p.info)
   const readSettings = deps.readSettings ?? readVaultSettings
   const quitGuards = new Set<() => QuitQuestion | null | Promise<QuitQuestion | null>>()
@@ -534,6 +538,17 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           }),
         )
       },
+      registerMailProvider: (service: MailProviderService) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        return keep(providerServices.register(remote, id, 'mail', service))
+      },
+      registerCalendarProvider: (service: CalendarProviderService) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        return keep(providerServices.register(remote, id, 'calendar', service))
+      },
+      mailProviders: () => providerServices.list(remote, 'mail') as MailProviderService[],
+      calendarProviders: () =>
+        providerServices.list(remote, 'calendar') as CalendarProviderService[],
       emit: (at, name, payload, guard) => {
         if (valid() || draining()) eventBus.emit(at, name, payload, guard)
       },

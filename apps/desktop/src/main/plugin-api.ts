@@ -34,6 +34,13 @@ export type {
   ResourceIdentity,
   ResourceKind,
   ScopedResource,
+  CalendarProviderService,
+  MailProviderService,
+  ProviderAccount,
+  ProviderOperationError,
+  ProviderPage,
+  ProviderPermissionSet,
+  ProviderResult,
 } from '@holi/shared'
 export { resourceKey } from '@holi/shared'
 
@@ -146,6 +153,10 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   userData: string
   credentials: SafeStorageLike
   register(namespaces: readonly string[], table: CapabilityTable): () => void
+  registerMailProvider(service: MailProviderService): () => void
+  registerCalendarProvider(service: CalendarProviderService): () => void
+  mailProviders(): readonly MailProviderService[]
+  calendarProviders(): readonly CalendarProviderService[]
   emit(remote: string, name: string, payload: unknown, guard?: () => boolean): void
   on(
     name: string,
