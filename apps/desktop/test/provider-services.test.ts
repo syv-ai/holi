@@ -1,47 +1,88 @@
 import { describe, expect, it } from 'vitest'
 import { createProviderServiceCatalog } from '../src/main/plugin-host/provider-services'
-import type { CalendarProviderService, MailProviderService } from '@holi/shared'
+import type { ProviderRegistration } from '@holi/shared'
 
-const mail = (provider: string): MailProviderService => ({
+const mail = (
+  provider: string,
+  onRead: () => void,
+  includeLabels = false,
+): ProviderRegistration<'mail'> => ({
   provider,
-  accounts: async () => [],
-  folders: async () => ({ ok: true, value: [] }),
-  threads: async () => ({ ok: true, value: { items: [], nextCursor: null } }),
-  messages: async () => ({ ok: true, value: [] }),
+  accounts: async () => [
+    { account: { vault: 'vault', provider, account: 'a' } },
+    { account: { vault: 'vault', provider, account: 'b' } },
+  ],
+  operations: {
+    folders: async () => {
+      onRead()
+      return {
+        ok: true,
+        value: [{ id: 'inbox', vault: 'vault', provider, account: 'a', name: 'Inbox' }],
+      }
+    },
+    ...(includeLabels ? { labels: async () => ({ ok: true as const, value: [] }) } : {}),
+  },
 })
 
 describe('provider service catalog', () => {
-  it('represents read-only calendars and mail accounts without labels', async () => {
-    const calendar: CalendarProviderService = {
-      provider: 'calendar-reader',
-      accounts: async () => [
-        {
-          account: { vault: 'vault', provider: 'calendar-reader', account: 'a' },
-          permissions: { read: true, write: false, send: false },
-        },
-      ],
-      calendars: async () => ({ ok: true, value: [] }),
-      events: async () => ({ ok: true, value: { items: [], nextCursor: null } }),
-    }
-    const mailAccount = mail('mail-only')
-    expect((await calendar.accounts())[0]?.permissions.write).toBe(false)
-    expect(mailAccount.labels).toBeUndefined()
+  it('lists only registered operations and refuses unsupported operations without invoking an adapter', async () => {
+    const catalog = createProviderServiceCatalog()
+    let reads = 0
+    const registration = mail('mail-only', () => reads++)
+    const stop = catalog.register('vault', 'google', 'mail', registration, () => true)
+    const [service] = await catalog.list('vault', 'mail')
+
+    expect(service?.operations).toEqual(['folders'])
+    expect(
+      await catalog.execute('vault', 'mail', 'mail-only', 'a', 'folders', { accountId: 'a' }),
+    ).toEqual({
+      ok: true,
+      value: [{ id: 'inbox', vault: 'vault', provider: 'mail-only', account: 'a', name: 'Inbox' }],
+    })
+    expect(
+      await catalog.execute('vault', 'mail', 'mail-only', 'a', 'labels', { accountId: 'a' }),
+    ).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    expect(reads).toBe(1)
+    stop()
   })
 
-  it('keeps providers independent and withdraws only the owning plugin', () => {
+  it('withdraws services on deactivation and isolates registrations by vault and owner', async () => {
     const catalog = createProviderServiceCatalog()
-    expect(catalog.list('vault', 'mail')).toEqual([])
+    let active = true
+    const stop = catalog.register(
+      'vault',
+      'google',
+      'mail',
+      mail('google', () => {}),
+      () => active,
+    )
+    catalog.register(
+      'vault',
+      'other',
+      'mail',
+      mail('other', () => {}),
+      () => true,
+    )
+    catalog.register(
+      'other-vault',
+      'google',
+      'mail',
+      mail('google', () => {}),
+      () => true,
+    )
 
-    const stopGoogle = catalog.register('vault', 'google', 'mail', mail('google'))
-    const stopOther = catalog.register('vault', 'other', 'mail', mail('other'))
-    expect(catalog.list('vault', 'mail').map((service) => service.provider)).toEqual([
+    expect((await catalog.list('vault', 'mail')).map(({ provider }) => provider)).toEqual([
       'google',
       'other',
     ])
-
-    stopGoogle()
-    expect(catalog.list('vault', 'mail').map((service) => service.provider)).toEqual(['other'])
-    stopOther()
-    expect(catalog.list('vault', 'mail')).toEqual([])
+    active = false
+    expect((await catalog.list('vault', 'mail')).map(({ provider }) => provider)).toEqual(['other'])
+    expect(
+      await catalog.execute('vault', 'mail', 'google', 'a', 'folders', { accountId: 'a' }),
+    ).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    stop()
+    expect((await catalog.list('other-vault', 'mail')).map(({ provider }) => provider)).toEqual([
+      'google',
+    ])
   })
 })

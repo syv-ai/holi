@@ -680,14 +680,14 @@ their recurrence identity when moved. Message folder membership and labels are
 distinct, as are date-only exclusive calendar ends from timed instants. Provider
 adapters map to these records without exposing transport payloads or credentials
 ([ADR 0112](adr/0112-provider-neutral-plugin-resources.md)). Shared service contracts
-define paged mail and calendar reads, structured operation errors, and per-account
-permissions; optional operations let a mail-only account omit labels or writes and a
-calendar account expose read-only access. These contracts are portable types, not a
-credential store. First-party main plugins register mail and calendar providers
-through `ctx.registerMailProvider` and `ctx.registerCalendarProvider`. Their registrations
-are scoped to the vault activation and are withdrawn by the returned disposer; listing
-providers is vault-scoped and disabling one plugin leaves other owners registered. See
-[ADR 0113](adr/0113-mail-and-calendar-provider-contracts.md).
+define paged mail, calendar and contacts operations and structured operation errors.
+A provider registers one typed operation map per service kind; account presence and
+optional handlers determine capabilities, so mail can omit labels and a calendar can be
+read-only. `PluginCtx` exposes only provider listings and typed execution, never raw
+adapters. Registrations are scoped to the vault activation, plugin owner and service
+kind, and are withdrawn by their disposer or activation deactivation. Unsupported
+operations return a structured error without calling an adapter. See
+[ADR 0114](adr/0114-guarded-provider-operations.md).
 A built-in part may require only other built-in parts, which
 `checkPluginCatalogue` checks. A plugin
 that only adds to another says so in `PluginInfo.addsTo`: Google, PDF and vault apps add

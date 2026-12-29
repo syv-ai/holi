@@ -1,6 +1,6 @@
 # 0113: Mail and calendar provider contracts
 
-- Status: Accepted
+- Status: Superseded by [ADR 0114](0114-guarded-provider-operations.md)
 - Date: 2026-12-29
 
 ## Context
