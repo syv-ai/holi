@@ -38,6 +38,7 @@ export async function request(
   let response: Response
   try {
     response = await new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(() => req.destroy(new DiscoveryError('unreachable')), TIMEOUT)
       const req = https.request(
         url,
         {
@@ -61,18 +62,26 @@ export async function request(
             }
             chunks.push(chunk)
           })
-          res.on('end', () =>
+          res.on('end', () => {
+            clearTimeout(timer)
             resolve({
               status: res.statusCode ?? 0,
               headers: res.headers,
               body: Buffer.concat(chunks).toString('utf8'),
               url,
-            }),
-          )
+            })
+          })
+          res.on('error', (error) => {
+            clearTimeout(timer)
+            reject(error)
+          })
         },
       )
       req.on('timeout', () => req.destroy(new DiscoveryError('unreachable')))
-      req.on('error', reject)
+      req.on('error', (error) => {
+        clearTimeout(timer)
+        reject(error)
+      })
       req.end(body)
     })
   } catch (error) {

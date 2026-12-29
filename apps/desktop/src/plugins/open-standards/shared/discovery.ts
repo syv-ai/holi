@@ -19,7 +19,7 @@ export type Discovery = {
   failures: Partial<Record<ProviderServiceKind, Failure>>
 }
 
-export type Connection = {
+type Connection = {
   account: string
   kind: ProviderServiceKind
   label: string

@@ -9,7 +9,8 @@ import {
 } from '../../../main/plugin-api'
 import { OPEN_STANDARDS_INFO } from '../info'
 import type { Config, Discovery, Overview } from '../shared/discovery'
-import { discover } from './discovery'
+import { createHash } from 'node:crypto'
+import { discover, wellKnown } from './discovery'
 
 type StoredCredential = {
   kind: ProviderServiceKind
@@ -42,6 +43,7 @@ export const openStandardsMain: MainPlugin = {
       failures,
     })
     const loadConnections = async () => {
+      connections.clear()
       for (const binding of await ctx.providerBindings()) {
         if (!kinds.includes(binding.kind)) continue
         const grant = await ctx.providerAccountSecret(binding.kind, binding.account)
@@ -82,6 +84,7 @@ export const openStandardsMain: MainPlugin = {
         doors: ['ui'],
         params: (raw) => paramsObject(raw),
         run: async (_input, raw) => {
+          await loadConnections()
           const account = stringParam(raw, 'account')
           const item = connections.get(account)
           if (item) await ctx.unlinkProviderAccount(item.kind, account)
@@ -92,10 +95,11 @@ export const openStandardsMain: MainPlugin = {
     })
 
     const readPassword = async (config: Config): Promise<string | null> => {
+      const current = ctx.presentationLease()
       const origins = endpointOrigins(config)
-      if (!(await confirm(origins)) || ctx.activationSignal.aborted) return null
+      if (!current() || !(await confirm(origins)) || !current()) return null
       const { clipboard } = await import('electron')
-      if (ctx.activationSignal.aborted) return null
+      if (!current() || ctx.activationSignal.aborted) return null
       const password = clipboard.readText()
       if (!password) throw new Error('Copy the app password before connecting')
       return password
@@ -109,13 +113,15 @@ export const openStandardsMain: MainPlugin = {
       if (ctx.activationSignal.aborted) return overview()
       for (const account of found.accounts) {
         if (ctx.activationSignal.aborted) return overview(found.failures)
-        const key = accountKey(account.kind, account.endpoint, account.identity)
+        const key = accountKey(account.kind, account.endpoint, account.identity, config.username)
+        const start =
+          config.endpoints[account.kind] ?? new URL(wellKnown[account.kind], config.server).href
         const stored: StoredCredential = {
           kind: account.kind,
           identity: account.identity,
           endpoint: account.endpoint,
           label: account.label,
-          config: { username: config.username, endpoints: { [account.kind]: account.endpoint } },
+          config: { username: config.username, endpoints: { [account.kind]: start } },
           password,
         }
         const states = await ctx.providerAccounts()
@@ -148,7 +154,8 @@ export const openStandardsMain: MainPlugin = {
       }
       if (
         stored.kind !== current.kind ||
-        accountKey(stored.kind, stored.endpoint, stored.identity) !== account
+        accountKey(stored.kind, stored.endpoint, stored.identity, stored.config.username) !==
+          account
       )
         return overview({ [current.kind]: 'invalid-response' })
       const config = stored.config
@@ -163,9 +170,10 @@ export const openStandardsMain: MainPlugin = {
         (item) =>
           item.kind === stored.kind &&
           item.identity === stored.identity &&
-          accountKey(item.kind, item.endpoint, item.identity) === account,
+          accountKey(item.kind, item.endpoint, item.identity, config.username) === account,
       )
-      if (!match) return overview(failures)
+      if (!match)
+        return overview({ [current.kind]: found.failures[current.kind] ?? 'invalid-response' })
       const replacement: StoredCredential = {
         ...stored,
         endpoint: match.endpoint,
@@ -185,8 +193,15 @@ export const openStandardsMain: MainPlugin = {
   },
 }
 
-function accountKey(kind: ProviderServiceKind, endpoint: string, identity: string): string {
-  return `${kind}:${new URL(endpoint).origin}:${identity}`
+function accountKey(
+  kind: ProviderServiceKind,
+  endpoint: string,
+  identity: string,
+  username: string,
+): string {
+  return createHash('sha256')
+    .update(JSON.stringify([kind, new URL(endpoint).href, username, identity]))
+    .digest('hex')
 }
 
 function endpointOrigins(config: Config): string[] {
@@ -194,6 +209,7 @@ function endpointOrigins(config: Config): string[] {
     (value): value is string => !!value,
   )
   const origins = urls.map((value) => {
+    if (!URL.canParse(value)) throw new CapabilityError('BAD_REQUEST', 'Enter a valid HTTPS URL')
     const url = new URL(value)
     if (url.protocol !== 'https:' || url.username || url.password || url.hash)
       throw new CapabilityError('BAD_REQUEST', 'HTTPS endpoints are required')
@@ -218,10 +234,16 @@ async function confirm(origins: string[]): Promise<boolean> {
 function parseConfig(raw: unknown): Config {
   const value = paramsObject(raw)
   const username = stringParam(value, 'username')
+  if (!username.trim() || username.includes(':'))
+    throw new CapabilityError('BAD_REQUEST', 'Enter a valid username')
   const server = typeof value.server === 'string' ? value.server : undefined
   const endpoints = paramsObject(value.endpoints)
   for (const [kind, endpoint] of Object.entries(endpoints)) {
-    if (!kinds.includes(kind as ProviderServiceKind) || typeof endpoint !== 'string') {
+    if (
+      !kinds.includes(kind as ProviderServiceKind) ||
+      typeof endpoint !== 'string' ||
+      !endpoint.trim()
+    ) {
       throw new CapabilityError('BAD_REQUEST', 'Invalid service endpoint')
     }
   }

@@ -1,10 +1,9 @@
-import { createHash } from 'node:crypto'
 import type { ProviderServiceKind } from '@holi/shared'
 import type { Config, Discovery } from '../shared/discovery'
 import { discoverDav } from './dav'
 import { DiscoveryError, request } from './http'
 
-const wellKnown: Record<ProviderServiceKind, string> = {
+export const wellKnown: Record<ProviderServiceKind, string> = {
   mail: '/.well-known/jmap',
   calendar: '/.well-known/caldav',
   contacts: '/.well-known/carddav',
@@ -32,13 +31,13 @@ async function find(
   const discovered =
     kind === 'mail'
       ? await jmap(url, config.username, password, signal)
-      : await davAccount(kind, url, config.username, password, signal)
-  const remoteId = String(discovered.id)
-  const endpoint = discovered.url
-  const identity = createHash('sha256')
-    .update(`${endpoint.origin}\0${kind}\0${remoteId}`)
-    .digest('hex')
-  return { kind, identity, label: discovered.label, endpoint: endpoint.href }
+      : [await davAccount(kind, url, config.username, password, signal)]
+  return discovered.map(({ id, label, url }) => ({
+    kind,
+    identity: String(id),
+    label,
+    endpoint: url.href,
+  }))
 }
 
 async function davAccount(
@@ -49,7 +48,11 @@ async function davAccount(
   signal: AbortSignal,
 ) {
   const endpoint = await discoverDav(url, username, password, signal, kind)
-  return { id: endpoint.href, label: kind === 'calendar' ? 'CalDAV' : 'CardDAV', url: endpoint }
+  return {
+    id: endpoint.href,
+    label: `${kind === 'calendar' ? 'CalDAV' : 'CardDAV'} — ${username}`,
+    url: endpoint,
+  }
 }
 
 async function jmap(url: URL, username: string, password: string, signal: AbortSignal) {
@@ -73,18 +76,18 @@ async function jmap(url: URL, username: string, password: string, signal: AbortS
       account &&
       typeof account === 'object' &&
       'name' in account &&
-      typeof account.name === 'string',
+      typeof account.name === 'string' &&
+      'accountCapabilities' in account &&
+      account.accountCapabilities &&
+      typeof account.accountCapabilities === 'object' &&
+      'urn:ietf:params:jmap:mail' in account.accountCapabilities,
   )
-  const mailAccount =
-    accounts.find(
-      ([, account]) =>
-        account &&
-        typeof account === 'object' &&
-        'isPersonal' in account &&
-        account.isPersonal === true,
-    ) ?? accounts[0]
-  if (!mailAccount) throw new DiscoveryError('missing')
-  return { id: mailAccount[0], label: mailAccount[1].name as string, url: response.url }
+  if (!accounts.length) throw new DiscoveryError('missing')
+  return accounts.map(([id, account]) => ({
+    id,
+    label: (account as { name: string }).name,
+    url: response.url,
+  }))
 }
 
 export async function discover(
@@ -105,14 +108,11 @@ export async function discover(
   await Promise.all(
     (['mail', 'calendar', 'contacts'] as const).map(async (kind) => {
       const configured = config.endpoints[kind]
-      if (!configured && !server) {
-        result.failures[kind] = 'missing'
-        return
-      }
+      if (!configured && !server) return
       try {
         const url = configured ? secureUrl(configured) : new URL(wellKnown[kind], server)
-        const account = await find(kind, url, config, password, signal)
-        result.accounts.push(account)
+        const accounts = await find(kind, url, config, password, signal)
+        result.accounts.push(...accounts)
       } catch (error) {
         result.failures[kind] = error instanceof DiscoveryError ? error.failure : 'unreachable'
       }

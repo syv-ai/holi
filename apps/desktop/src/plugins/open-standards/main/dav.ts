@@ -11,7 +11,17 @@ function parse(xml: string): Element {
   const root: Element = { name: '', text: '', children: [] }
   const stack = [root]
   parser.on('opentag', (tag) => {
-    const item = { name: tag.local, text: '', children: [] as Element[] }
+    const namespace =
+      tag.local === 'calendar-home-set'
+        ? 'urn:ietf:params:xml:ns:caldav'
+        : tag.local === 'addressbook-home-set'
+          ? 'urn:ietf:params:xml:ns:carddav'
+          : 'DAV:'
+    const item = {
+      name: tag.uri === namespace ? tag.local : '',
+      text: '',
+      children: [] as Element[],
+    }
     stack.at(-1)!.children.push(item)
     stack.push(item)
   })
@@ -42,6 +52,15 @@ function descendant(node: Element, name: string): Element | undefined {
 function href(node: Element | undefined): string | undefined {
   return node && child(node, 'href')?.text.trim()
 }
+function successfulProps(response: Element | undefined): Element[] {
+  return (response?.children ?? [])
+    .filter((item) => item.name === 'propstat')
+    .filter((item) => {
+      const status = child(item, 'status')?.text ?? ''
+      return /^HTTP\/[\d.]+\s+2\d\d(?:\s|$)/i.test(status.trim())
+    })
+    .flatMap((item) => item.children.filter((entry) => entry.name === 'prop'))
+}
 function location(base: URL, path: string): URL {
   let result: URL
   try {
@@ -69,23 +88,19 @@ export async function discoverDav(
   const root = parse(first.body)
   const response = descendant(root, 'response')
   if (!response) throw new DiscoveryError('invalid-response')
-  const prop = response.children
-    .find((item) => item.name === 'propstat')
-    ?.children.find((item) => item.name === 'prop')
-  if (!prop) throw new DiscoveryError('missing')
+  const props = successfulProps(response)
+  if (!props.length) throw new DiscoveryError('missing')
   const setName = kind === 'calendar' ? 'calendar-home-set' : 'addressbook-home-set'
-  const direct = href(child(prop, setName))
+  const direct = props.map((prop) => href(child(prop, setName))).find(Boolean)
   if (direct) return location(first.url, direct)
-  const principal = href(child(prop, 'current-user-principal'))
+  const principal = props.map((prop) => href(child(prop, 'current-user-principal'))).find(Boolean)
   if (!principal) throw new DiscoveryError('missing')
   const principalUrl = location(first.url, principal)
   const result = await request(principalUrl, username, password, signal, 'PROPFIND', propfind)
   const principalRoot = parse(result.body)
   const principalResponse = descendant(principalRoot, 'response')
-  const principalProp = principalResponse?.children
-    .find((item) => item.name === 'propstat')
-    ?.children.find((item) => item.name === 'prop')
-  const path = href(child(principalProp ?? root, setName))
+  const principalProps = successfulProps(principalResponse)
+  const path = principalProps.map((prop) => href(child(prop, setName))).find(Boolean)
   if (!path) throw new DiscoveryError('invalid-response')
   return location(result.url, path)
 }

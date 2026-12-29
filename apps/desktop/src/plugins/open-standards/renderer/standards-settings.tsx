@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Cable, Link2Off, RefreshCw } from 'lucide-react'
+import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -7,12 +8,25 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/co
 import { SettingsList } from '@/composites/settings-ui'
 import { activeRemoteAtom } from '@/plugin-api'
 import { useAtomValue } from 'jotai'
-import type { Config, Overview } from '../shared/discovery'
+import type { Config, Overview, Failure } from '../shared/discovery'
 import { standardsCap } from './standards-cap'
+
+const failureText: Record<Failure, string> = {
+  missing: 'service not found',
+  credentials: 'check your username and app password',
+  tls: 'check the server certificate',
+  'unsafe-redirect': 'use the destination HTTPS URL as an override',
+  'invalid-response': 'check the service URL and account',
+  unreachable: 'check the network and try again',
+}
 const kinds = ['mail', 'calendar', 'contacts'] as const
 
 export function StandardsSettings(): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
+  return remote ? <ConnectionForm key={remote} remote={remote} /> : <></>
+}
+
+function ConnectionForm({ remote }: { remote: string }) {
   const [server, setServer] = useState('')
   const [username, setUsername] = useState('')
   const [endpoints, setEndpoints] = useState<Record<string, string>>({})
@@ -61,8 +75,7 @@ export function StandardsSettings(): React.JSX.Element {
     <SettingsList>
       <div className="space-y-3">
         <p className="type-body text-muted-foreground">
-          Copy your app password to the clipboard. Holi asks before sending it to the listed service
-          origins.
+          Copy your app password, then confirm which servers can receive it.
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
@@ -118,7 +131,7 @@ export function StandardsSettings(): React.JSX.Element {
       )}
       {Object.entries(overview.failures).map(([kind, failure]) => (
         <p role="status" className="type-body text-muted-foreground" key={kind}>
-          {kind}: {failure === 'missing' ? 'service not found' : `could not connect (${failure})`}
+          {kind}: {failureText[failure!]}
         </p>
       ))}
       {overview.connections.map((connection) => (
@@ -130,32 +143,44 @@ export function StandardsSettings(): React.JSX.Element {
             </ItemDescription>
           </ItemContent>
           <ItemActions>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Reconnect ${connection.label}`}
-              disabled={busy}
-              onClick={() => {
-                if (remote !== null)
-                  void refresh(() =>
-                    standardsCap.reconnect(remote, { account: connection.account }),
-                  )
-              }}
-            >
-              <RefreshCw />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Unlink ${connection.label}`}
-              disabled={busy}
-              onClick={() => {
-                if (remote !== null)
-                  void refresh(() => standardsCap.unlink(remote, { account: connection.account }))
-              }}
-            >
-              <Link2Off />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Reconnect ${connection.label}`}
+                  disabled={busy}
+                  onClick={() => {
+                    if (remote !== null)
+                      void refresh(() =>
+                        standardsCap.reconnect(remote, { account: connection.account }),
+                      )
+                  }}
+                >
+                  <RefreshCw />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Reconnect</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Unlink ${connection.label}`}
+                  disabled={busy}
+                  onClick={() => {
+                    if (remote !== null)
+                      void refresh(() =>
+                        standardsCap.unlink(remote, { account: connection.account }),
+                      )
+                  }}
+                >
+                  <Link2Off />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Unlink from this vault</TooltipContent>
+            </Tooltip>
           </ItemActions>
         </Item>
       ))}
