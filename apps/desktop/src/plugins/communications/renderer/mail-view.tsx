@@ -1,19 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useHasCapability } from '@/plugin-api'
 import type { MailDraft, MailMessage, MailThread } from '@holi/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import type { ServiceProps } from './service-cap'
+import {
+  contactSuggestions,
+  createTask as createMailTask,
+  execute,
+  type ServiceProps,
+} from './service-cap'
 
 type Folder = 'inbox' | 'sent' | 'drafts' | 'starred'
 type DraftInput = Omit<MailDraft, 'vault' | 'provider' | 'account' | 'id'>
 
 export function MailView(props: ServiceProps<'mail'>) {
-  const { service, remote, execute } = props
+  const { service, remote } = props
   const has = (operation: string) => operations.has(operation)
   const [folder, setFolder] = useState<Folder>('inbox')
   const [threads, setThreads] = useState<MailThread[]>([])
+  const [folders, setFolders] = useState<{ id: string; name: string; role?: string }[]>([])
   const [selected, setSelected] = useState<MailThread | null>(null)
   const [messages, setMessages] = useState<MailMessage[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
@@ -24,8 +30,26 @@ export function MailView(props: ServiceProps<'mail'>) {
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [suggestions, setSuggestions] = useState<string[]>([])
+  const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
+  const messageRequest = useRef(0)
   const operations = useMemo(() => new Set<string>(service.operations), [service])
   const canCreateTask = useHasCapability('tasks.create')
+
+  useEffect(() => {
+    if (!operations.has('folders')) return
+    let active = true
+    void execute(remote, service, 'folders', {})
+      .then((items) => {
+        if (active) setFolders(items)
+      })
+      .catch(() => {
+        if (active) setFolders([])
+      })
+    return () => {
+      active = false
+    }
+  }, [operations, remote, service])
 
   const load = useCallback(
     async (after?: string) => {
@@ -33,7 +57,8 @@ export function MailView(props: ServiceProps<'mail'>) {
       try {
         setError(null)
         const page = await execute(remote, service, 'threads', {
-          folderId: folder === 'starred' ? undefined : folder,
+          folderId:
+            folder === 'starred' ? undefined : folders.find((item) => item.role === folder)?.id,
           query: query || undefined,
           cursor: after,
           limit: 30,
@@ -44,10 +69,11 @@ export function MailView(props: ServiceProps<'mail'>) {
         setError(reason instanceof Error ? reason.message : 'Could not load mail.')
       }
     },
-    [execute, folder, operations, query, remote, service],
+    [folder, folders, operations, query, remote, service],
   )
 
   useEffect(() => {
+    const current = ++messageRequest.current
     setThreads([])
     if (props.source?.kind === 'mail-thread') {
       const target: MailThread = {
@@ -64,22 +90,27 @@ export function MailView(props: ServiceProps<'mail'>) {
       setSelected(target)
       if (operations.has('messages')) {
         void execute(remote, service, 'messages', { threadId: target.id })
-          .then(setMessages)
+          .then((items) => {
+            if (current === messageRequest.current) setMessages(items)
+          })
           .catch((reason: unknown) => {
-            setError(reason instanceof Error ? reason.message : 'Could not open this thread.')
+            if (current === messageRequest.current)
+              setError(reason instanceof Error ? reason.message : 'Could not open this thread.')
           })
       }
       return
     }
     setSelected(null)
     void load()
-  }, [folder, query, service, props.source, remote, operations, execute, load])
+  }, [folder, query, service, props.source, remote, operations, load])
 
   const open = async (thread: MailThread) => {
+    const current = ++messageRequest.current
     setSelected(thread)
     if (!operations.has('messages')) return setMessages([])
     try {
-      setMessages(await execute(remote, service, 'messages', { threadId: thread.id }))
+      const result = await execute(remote, service, 'messages', { threadId: thread.id })
+      if (current === messageRequest.current) setMessages(result)
       if (thread.unread && operations.has('triage'))
         await execute(remote, service, 'triage', { threadId: thread.id, action: 'read' })
     } catch (reason) {
@@ -116,6 +147,9 @@ export function MailView(props: ServiceProps<'mail'>) {
       bodyText: body,
       attachments: [],
     }
+    if (submittingRef.current) return
+    submittingRef.current = true
+    setSubmitting(true)
     try {
       const saved = await execute(remote, service, 'createDraft', { draft })
       if (send) await execute(remote, service, 'send', { draftId: saved.id })
@@ -125,6 +159,9 @@ export function MailView(props: ServiceProps<'mail'>) {
       setBody('')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not send this message.')
+    } finally {
+      submittingRef.current = false
+      setSubmitting(false)
     }
   }
 
@@ -132,7 +169,7 @@ export function MailView(props: ServiceProps<'mail'>) {
     setTo(value)
     if (!props.contacts || value.trim() === '') return setSuggestions([])
     try {
-      const found = await props.contactSuggestions(remote, props.contacts, value)
+      const found = await contactSuggestions(remote, props.contacts, value)
       setSuggestions(
         found.map((contact) =>
           contact.name ? `${contact.name} <${contact.address}>` : contact.address,
@@ -143,9 +180,9 @@ export function MailView(props: ServiceProps<'mail'>) {
     }
   }
 
-  const createTask = () => {
+  const handleCreateTask = () => {
     if (!selected || !canCreateTask) return
-    void props.createTask(remote, selected.subject || 'Mail follow-up', {
+    void createMailTask(remote, selected.subject || 'Mail follow-up', {
       provider: service.provider,
       account: service.account,
       vault: remote,
@@ -158,14 +195,18 @@ export function MailView(props: ServiceProps<'mail'>) {
     <main className="flex h-full min-h-0 flex-col overflow-hidden">
       <header className="flex flex-wrap items-center gap-2 border-b p-3">
         <span className="min-w-0 flex-1 truncate font-medium">{service.account}</span>
-        {(['inbox', 'sent', 'drafts', 'starred'] as const).map((value) => (
+        {folders.map((item) => (
           <Button
-            key={value}
+            key={item.id}
             size="sm"
-            variant={folder === value ? 'secondary' : 'ghost'}
-            onClick={() => setFolder(value)}
+            variant={
+              folders.find((candidate) => candidate.role === folder)?.id === item.id
+                ? 'secondary'
+                : 'ghost'
+            }
+            onClick={() => setFolder((item.role as Folder | undefined) ?? 'inbox')}
           >
-            {value[0]!.toUpperCase() + value.slice(1)}
+            {item.name}
           </Button>
         ))}
         <Input
@@ -174,7 +215,18 @@ export function MailView(props: ServiceProps<'mail'>) {
           onChange={(event) => setQuery(event.target.value)}
           className="max-w-56"
         />
-        {has('createDraft') && <Button onClick={() => setCompose(true)}>Compose</Button>}
+        {has('createDraft') && (
+          <Button
+            onClick={() => {
+              setTo('')
+              setSubject('')
+              setBody('')
+              setCompose(true)
+            }}
+          >
+            Compose
+          </Button>
+        )}
       </header>
       {error && (
         <p role="alert" className="px-3 py-2 text-destructive">
@@ -239,7 +291,7 @@ export function MailView(props: ServiceProps<'mail'>) {
                   </Button>
                 )}
                 {canCreateTask && (
-                  <Button size="sm" variant="outline" onClick={createTask}>
+                  <Button size="sm" variant="outline" onClick={handleCreateTask}>
                     Create task
                   </Button>
                 )}
@@ -309,10 +361,14 @@ export function MailView(props: ServiceProps<'mail'>) {
               <Button variant="outline" onClick={() => setCompose(false)}>
                 Cancel
               </Button>
-              <Button variant="outline" onClick={() => void submit(false)}>
+              <Button variant="outline" disabled={submitting} onClick={() => void submit(false)}>
                 Save draft
               </Button>
-              {has('send') && <Button onClick={() => void submit(true)}>Send</Button>}
+              {has('send') && (
+                <Button disabled={submitting} onClick={() => void submit(true)}>
+                  Send
+                </Button>
+              )}
             </div>
           </section>
         </div>
