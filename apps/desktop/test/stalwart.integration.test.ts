@@ -19,11 +19,10 @@ vi.mock('electron', () => ({
 
 it.runIf(process.env.HOLI_STALWART_TEST === '1')(
   'exchanges local mail, events and contacts with isolated Stalwart',
-  async ({ onTestFinished }) => {
+  async ({ onTestFinished, signal }) => {
     const root = await mkdtemp(join(tmpdir(), 'holi-interop-'))
     onTestFinished(() => rm(root, { recursive: true, force: true }))
-    const server = await startStalwart()
-    onTestFinished(server.close)
+    const server = await startStalwart({ onTestFinished, signal })
     let host = await standardsHost(root)
     onTestFinished(() => host.close())
     const connect = async (username: string) =>
@@ -150,9 +149,8 @@ it.runIf(process.env.HOLI_STALWART_TEST === '1')(
     expect(await reconnect()).toMatchObject({ failures: { mail: 'credentials' } })
     expect(await b.inbox()).toEqual(['Local delivery'])
     expect(
-      (await host.ctx().executeProvider('mail', 'open-standards', a.account('mail'), 'folders', {}))
-        .ok,
-    ).toBe(false)
+      await host.ctx().executeProvider('mail', 'open-standards', a.account('mail'), 'folders', {}),
+    ).toMatchObject({ ok: false, error: { code: 'permission-denied' } })
     const stale = host.ctx()
     await host.enable(false)
     const stopped = server.requests()

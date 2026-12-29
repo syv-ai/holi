@@ -10,12 +10,17 @@ import { Duplex } from 'node:stream'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import type { TestContext } from 'vitest'
+
 const image =
   'stalwartlabs/stalwart:v0.15.5@sha256:dcf575db2d53d9ef86d6ced8abe4ba491984659a0f8862cc6079ee7b41c3c568'
 const docker = async (...args: string[]) =>
   (await promisify(execFile)('docker', args, { timeout: 60000 })).stdout.trim()
 
-export async function startStalwart() {
+export async function startStalwart({
+  signal,
+  onTestFinished,
+}: Pick<TestContext, 'signal' | 'onTestFinished'>) {
   const cert = await readFile(
     new URL('../src/plugins/open-standards/test/fixtures/server.crt', import.meta.url),
   )
@@ -26,7 +31,8 @@ export async function startStalwart() {
   const bobPassword = randomUUID()
   const admin = randomUUID()
   let count = 0
-  const container = await docker(
+  signal.throwIfAborted()
+  const creation = docker(
     'create',
     '--network',
     'none',
@@ -36,6 +42,14 @@ export async function startStalwart() {
     '--config',
     '/tmp/server.toml',
   )
+  let removing: Promise<void> | undefined
+  const remove = () =>
+    (removing ??= creation.then(async (id) => {
+      await docker('rm', '-fv', id)
+    }))
+  onTestFinished(remove)
+  const container = await creation
+  signal.throwIfAborted()
   function backend(method: string, path: string, headers: http.OutgoingHttpHeaders, body: Buffer) {
     return new Promise<{ status: number; body: Buffer; headers: http.IncomingHttpHeaders }>(
       (resolve, reject) => {
@@ -49,7 +63,7 @@ export async function startStalwart() {
             '-c',
             'exec 3<>/dev/tcp/127.0.0.1/8080 || exit 1; cat <&3 & cat >&3; wait',
           ],
-          { timeout: 12000 },
+          { timeout: 12000, signal },
         )
         const socket = Duplex.from({ readable: child.stdout, writable: child.stdin })
         child.on('error', reject)
@@ -98,8 +112,9 @@ export async function startStalwart() {
     https.globalAgent.options.ca = original
     server.closeAllConnections()
     server.close()
-    await docker('rm', '-fv', container)
+    await remove()
   }
+  onTestFinished(close)
   try {
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
@@ -138,7 +153,9 @@ secret = "${admin}"
       await rm(dir, { recursive: true, force: true })
     }
     const ready = async () => {
-      for (let i = 0; i < 30; i++) {
+      const deadline = Date.now() + 10000
+      while (Date.now() < deadline) {
+        signal.throwIfAborted()
         try {
           const r = await backend(
             'GET',
@@ -148,13 +165,15 @@ secret = "${admin}"
           )
           if (r.status === 307) return
         } catch {}
-        await delay(200)
+        await delay(200, undefined, { signal })
       }
       throw Error('Stalwart failed to start')
     }
+    signal.throwIfAborted()
     await docker('start', container)
     await ready()
     async function manage(method: string, path: string, data: unknown) {
+      signal.throwIfAborted()
       const body = Buffer.from(JSON.stringify(data))
       const response = await backend(
         method,
@@ -189,7 +208,6 @@ secret = "${admin}"
       password,
       bobPassword,
       requests: () => count,
-      close,
       restart,
       async rotateAlice() {
         const next = randomUUID()
