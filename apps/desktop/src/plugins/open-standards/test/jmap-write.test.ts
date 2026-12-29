@@ -62,6 +62,80 @@ it('resolves a thread through Thread/get and batches its messages', async () => 
   ])
 })
 
+it('trashes an archived message on a single-mailbox server', async () => {
+  const calls: { method: string; args: Record<string, unknown> }[] = []
+  const provider = fakeProvider(async (method, args) => {
+    calls.push({ method, args })
+    if (method === 'Thread/get') return { list: [{ id: 'thread', emailIds: ['message'] }] }
+    if (method === 'Email/get')
+      return { list: [{ id: 'message', mailboxIds: { archive: true }, keywords: {} }], state: 's1' }
+    if (method === 'Mailbox/get')
+      return {
+        list: [
+          { id: 'archive', role: 'archive' },
+          { id: 'trash', role: 'trash' },
+        ],
+      }
+    if (method === 'Email/set') return { updated: { message: null }, newState: 's2' }
+    return {}
+  })
+  provider.maxMailboxesPerEmail = 1
+
+  const response = await writeOperations(provider).triage!(
+    { threadId: 'thread', action: 'trash' },
+    new AbortController().signal,
+  )
+
+  expect(response).toEqual({ ok: true })
+  expect(calls.find((call) => call.method === 'Email/set')?.args).toEqual({
+    ifInState: 's1',
+    update: { message: { 'mailboxIds/archive': null, 'mailboxIds/trash': true } },
+  })
+})
+
+it('resolves forwarded attachments by part id when blobs are shared', async () => {
+  const calls: { method: string; args: Record<string, unknown> }[] = []
+  const provider = fakeProvider(async (method, args) => {
+    calls.push({ method, args })
+    if (method === 'Mailbox/get') return { list: [{ id: 'drafts', role: 'drafts' }] }
+    if (method === 'Identity/get') return { list: [{ id: 'identity', email: 'me@example.com' }] }
+    if (method === 'Email/get')
+      return {
+        list: [
+          {
+            id: 'source',
+            attachments: [
+              { blobId: 'same-blob', partId: 'part-a', name: 'first.txt' },
+              { blobId: 'same-blob', partId: 'part-b', name: 'second.txt' },
+            ],
+          },
+        ],
+      }
+    if (method === 'Email/set') return { created: { draft: { id: 'created' } } }
+    return {}
+  })
+
+  const response = await writeOperations(provider).createDraft!(
+    {
+      draft: {
+        to: [],
+        cc: [],
+        bcc: [],
+        subject: '',
+        bodyText: '',
+        attachments: [{ id: 'part-b', parentId: 'source', name: 'second.txt' }],
+      },
+    } as never,
+    new AbortController().signal,
+  )
+
+  expect(response.ok).toBe(true)
+  const create = calls.find((call) => call.method === 'Email/set')?.args
+  expect(
+    (create?.create as Record<string, { attachments: unknown[] }> | undefined)?.draft?.attachments,
+  ).toEqual([{ blobId: 'same-blob', name: 'second.txt', type: 'application/octet-stream' }])
+})
+
 it('preserves an uncertain dispatch marker and blocks another submission', async () => {
   const pending: unknown[] = []
   let submissions = 0

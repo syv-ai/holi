@@ -40,6 +40,11 @@ export function historyAdapter(provider: JmapProvider) {
       const prior = previous as Snapshot | null
       if (!cursor || !prior) {
         for (let attempt = 0; attempt < 3; attempt++) {
+          const state = (
+            await call<{ state: string }>('Email/get', { ids: [], properties: ['id'] })
+          ).state
+          if (!state) throw new Error('Missing JMAP state')
+          const seen = new Set<string>()
           const emails: Email[] = []
           let position = 0
           let queryState: string | undefined
@@ -56,23 +61,15 @@ export function historyAdapter(provider: JmapProvider) {
               break
             }
             queryState = page.queryState
-            const ids = page.ids ?? []
+            const ids = page.ids
+            for (const id of ids) {
+              if (seen.has(id)) throw new Error('Repeated JMAP email')
+              seen.add(id)
+            }
             for (let offset = 0; offset < ids.length; offset += provider.client.maxObjectsInGet) {
               const batch = await call<{ list: Email[] }>('Email/get', {
                 ids: ids.slice(offset, offset + provider.client.maxObjectsInGet),
-                properties: [
-                  'id',
-                  'threadId',
-                  'mailboxIds',
-                  'keywords',
-                  'from',
-                  'to',
-                  'cc',
-                  'bcc',
-                  'subject',
-                  'receivedAt',
-                  'sentAt',
-                ],
+                properties: ['id', 'threadId', 'subject', 'mailboxIds', 'keywords'],
               })
               emails.push(...batch.list)
             }
@@ -80,9 +77,6 @@ export function historyAdapter(provider: JmapProvider) {
             position += ids.length
           }
           if (changed) continue
-          const state = (
-            await call<{ state: string }>('Email/get', { ids: [], properties: ['id'] })
-          ).state
           return { value: { emails }, cursor: state }
         }
         throw new Error('JMAP query changed during bootstrap')
@@ -111,19 +105,7 @@ export function historyAdapter(provider: JmapProvider) {
         for (let offset = 0; offset < changed.length; offset += provider.client.maxObjectsInGet) {
           const batch = await call<{ list: Email[] }>('Email/get', {
             ids: changed.slice(offset, offset + provider.client.maxObjectsInGet),
-            properties: [
-              'id',
-              'threadId',
-              'mailboxIds',
-              'keywords',
-              'from',
-              'to',
-              'cc',
-              'bcc',
-              'subject',
-              'receivedAt',
-              'sentAt',
-            ],
+            properties: ['id', 'threadId', 'subject', 'mailboxIds', 'keywords'],
           })
           const byId = new Map(emails.map((email) => [email.id, email]))
           for (const id of changed.slice(offset, offset + provider.client.maxObjectsInGet))

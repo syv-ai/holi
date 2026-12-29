@@ -17,10 +17,13 @@ it('maps queried emails to threads and scopes page cursors to their query', asyn
           ),
           total: 3,
         }
-      if (method === 'Email/get' && (args.properties as string[]).length === 2)
+      if (method === 'Email/get')
         return {
           list: (args.ids as string[]).map((id) => ({
             id,
+            subject: 'New arrival',
+            mailboxIds: { work: true },
+            keywords: {},
             threadId: id[0] === 'a' ? 'thread-a' : id[0] === 'b' ? 'thread-b' : 'thread-c',
           })),
         }
@@ -31,25 +34,18 @@ it('maps queried emails to threads and scopes page cursors to their query', asyn
     refreshProviderSync: vi.fn(async (_binding, _adapter, _signal) => ({
       emails: [
         {
-          id: 'thread-a-message',
+          id: 'a-message',
           threadId: 'thread-a',
           mailboxIds: { inbox: true, work: true },
           keywords: { $seen: true },
           subject: 'A',
         },
         {
-          id: 'thread-b-message',
+          id: 'b-message',
           threadId: 'thread-b',
           mailboxIds: { inbox: true },
           keywords: {},
           subject: 'B',
-        },
-        {
-          id: 'thread-c-message',
-          threadId: 'thread-c',
-          mailboxIds: { work: true },
-          keywords: { $seen: true },
-          subject: 'C',
         },
       ],
     })),
@@ -88,6 +84,18 @@ it('maps queried emails to threads and scopes page cursors to their query', asyn
     calls.filter(({ method }) => method === 'Email/query').map(({ args }) => args.position),
   ).toEqual([0, 0])
   expect(ctx.refreshProviderSync).toHaveBeenCalledTimes(2)
+  const next = await operations.threads!(
+    { folderId: 'inbox', query: 'hello', cursor: cursor ?? undefined, limit: 2 },
+    new AbortController().signal,
+  )
+  expect(next).toMatchObject({
+    ok: true,
+    value: {
+      items: [
+        { id: 'thread-c', subject: 'New arrival', messageIds: ['c-message'], folderIds: ['work'] },
+      ],
+    },
+  })
 })
 
 it('batches thread reads, preserves thread order, and exposes readable HTML and distinct attachment parts', async () => {

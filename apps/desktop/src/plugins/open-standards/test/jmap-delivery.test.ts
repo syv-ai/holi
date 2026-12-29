@@ -98,7 +98,7 @@ function harness() {
     if (!entry) throw new Error(`Missing capability: ${name}`)
     return entry.run({} as never, entry.params(input) as never)
   }
-  return { activation, bindings, dispose, invoke, operations, pending }
+  return { activation, bindings, dispose, grants, invoke, operations, pending }
 }
 
 async function server(
@@ -115,7 +115,7 @@ async function server(
       const body = JSON.parse(Buffer.concat(chunks).toString()) as {
         methodCalls: [string, Record<string, unknown>, string][]
       }
-      const [method, args] = body.methodCalls[0]
+      const [method, args] = body.methodCalls[0]!
       response.writeHead(200, { 'content-type': 'application/json' })
       handler(method, args, response)
     })
@@ -138,11 +138,11 @@ function answer(
 }
 
 async function connect(app: ReturnType<typeof harness>, endpoint: string) {
-  discovered.accounts[0].endpoint = endpoint
-  discovered.accounts[0].apiUrl = endpoint
+  discovered.accounts[0]!.endpoint = endpoint
+  discovered.accounts[0]!.apiUrl = endpoint
   mocks.discover.mockResolvedValue(discovered)
   await app.invoke('open-standards.connect', { username: 'ada', endpoints: { mail: endpoint } })
-  const account = [...app.bindings.keys()][0]
+  const account = [...app.bindings.keys()][0]!
   const operations = app.operations.get(account)
   if (!operations) throw new Error('mail provider was not registered')
   return { account, operations }
@@ -201,7 +201,23 @@ it('registers standalone JMAP mail and preserves unrelated memberships after a s
   expect(result.ok).toBe(true)
   expect(attempt).toBe(2)
   expect(patch).toEqual({ email: { 'mailboxIds/inbox': null, 'mailboxIds/archive': true } })
-  await app.dispose?.()
+  await (
+    await app.dispose
+  )?.()
+})
+
+it('refuses dispatch through a provider registered against an older grant revision', async () => {
+  const app = harness()
+  const endpoint = 'https://localhost:1/jmap'
+  const { operations } = await connect(app, endpoint)
+  const storedGrant = [...app.bindings.keys()][0]!
+  app.grants.set(storedGrant, { secret: '{}', revision: 'r2' })
+  const result = await operations.folders!({}, new AbortController().signal)
+  expect(result.ok).toBe(false)
+  if (!result.ok) expect(result.error.code).toBe('unavailable')
+  await (
+    await app.dispose
+  )?.()
 })
 
 it('does not retry or automatically resubmit failed or uncertain submissions after reconnect', async () => {
@@ -253,7 +269,9 @@ it('does not retry or automatically resubmit failed or uncertain submissions aft
   expect(app.pending.get(account)).toMatchObject([
     { kind: 'jmap-send', id: 'draft', status: 'uncertain' },
   ])
-  await app.dispose?.()
+  await (
+    await app.dispose
+  )?.()
 })
 
 it('aborts in-flight JMAP reads and withdraws mail operations when disabled', async () => {
@@ -272,6 +290,8 @@ it('aborts in-flight JMAP reads and withdraws mail operations when disabled', as
   await began
   app.activation.abort()
   await expect(read).resolves.toMatchObject({ ok: false })
-  await app.dispose?.()
+  await (
+    await app.dispose
+  )?.()
   expect(app.operations.size).toBe(0)
 })

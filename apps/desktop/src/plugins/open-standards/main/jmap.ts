@@ -21,6 +21,7 @@ export interface JmapProvider {
   client: JmapClient
   writable: boolean
   submission: boolean
+  maxMailboxesPerEmail?: number
 }
 
 export type MailHandlers = ProviderRegistration<'mail'>['operations']

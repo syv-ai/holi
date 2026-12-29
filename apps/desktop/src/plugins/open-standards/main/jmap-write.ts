@@ -62,13 +62,12 @@ export function writeOperations(provider: JmapProvider): MailHandlers {
   }
   const patchThread = async (
     threadId: string,
-    build: (available: Mailbox[]) => Record<string, unknown>,
+    build: (email: Email, available: Mailbox[]) => Record<string, unknown>,
     signal: AbortSignal,
   ) => {
     for (let attempt = 0; attempt < 5; attempt++) {
       const current = await findMessages(threadId, signal)
       const available = await mailboxes(signal)
-      const patch = build(available)
       let state = current.state
       try {
         for (
@@ -77,7 +76,9 @@ export function writeOperations(provider: JmapProvider): MailHandlers {
           offset += provider.client.maxObjectsInSet
         ) {
           const batch = current.list.slice(offset, offset + provider.client.maxObjectsInSet)
-          const update = Object.fromEntries(batch.map((email) => [email.id, patch]))
+          const update = Object.fromEntries(
+            batch.map((email) => [email.id, build(email, available)]),
+          )
           const response = await request<{
             updated?: Record<string, unknown>
             notUpdated?: Record<string, { type: string }>
@@ -148,7 +149,7 @@ export function writeOperations(provider: JmapProvider): MailHandlers {
       result(async () => {
         await patchThread(
           input.threadId,
-          (available) => {
+          (email, available) => {
             const patch: Record<string, unknown> = {}
             const idFor = (role: keyof typeof roleNames) =>
               available.find((item) => item.role === roleNames[role][0])?.id
@@ -161,22 +162,39 @@ export function writeOperations(provider: JmapProvider): MailHandlers {
               if (!id) throw new JmapError('mailboxNotFound', 'not-found')
               patch[`mailboxIds/${id}`] = true
             }
+            const memberships = Object.keys(email.mailboxIds ?? {}).filter(
+              (id) => email.mailboxIds?.[id],
+            )
+            const addWithinLimit = (role: keyof typeof roleNames, removing: string[]) => {
+              const id = idFor(role)
+              if (!id) throw new JmapError('mailboxNotFound', 'not-found')
+              const limit = provider.maxMailboxesPerEmail
+              const resultingCount = memberships.filter(
+                (mailboxId) => !removing.includes(mailboxId),
+              ).length
+              if (!memberships.includes(id) && limit !== undefined && resultingCount >= limit)
+                throw new JmapError('maxMailboxesPerEmail', 'conflict')
+              patch[`mailboxIds/${id}`] = true
+            }
             switch (input.action) {
               case 'archive':
                 remove('inbox')
-                if (idFor('archive')) add('archive')
+                if (idFor('archive')) addWithinLimit('archive', [idFor('inbox') ?? ''])
                 break
               case 'restore':
                 add('inbox')
                 remove('archive')
                 break
-              case 'trash':
-                add('trash')
-                remove('inbox')
+              case 'trash': {
+                const trash = idFor('trash')
+                if (!trash) throw new JmapError('mailboxNotFound', 'not-found')
+                for (const id of memberships) if (id !== trash) patch[`mailboxIds/${id}`] = null
+                patch[`mailboxIds/${trash}`] = true
                 break
+              }
               case 'untrash':
                 remove('trash')
-                add('inbox')
+                addWithinLimit('inbox', [idFor('trash') ?? ''])
                 break
               case 'read':
                 patch['keywords/$seen'] = true
@@ -216,10 +234,13 @@ async function resolveAttachments(
   const attachments = []
   for (const reference of draft.attachments) {
     const response = await provider.client.call<{
-      list: { id: string; attachments?: { blobId: string; name?: string; type?: string }[] }[]
+      list: {
+        id: string
+        attachments?: { blobId: string; partId?: string; name?: string; type?: string }[]
+      }[]
     }>('Email/get', { ids: [reference.parentId], properties: ['id', 'attachments'] }, signal)
     const source = response.list?.find((email) => email.id === reference.parentId)
-    const part = source?.attachments?.find((item) => item.blobId === reference.id)
+    const part = source?.attachments?.find((item) => (item.partId ?? item.blobId) === reference.id)
     if (!part) throw new JmapError('attachmentNotFound', 'invalid-input')
     attachments.push({
       blobId: part.blobId,

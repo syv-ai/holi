@@ -7,10 +7,17 @@ import type { JmapProvider, MailHandlers } from './jmap'
 import { writeOperations } from './jmap-write'
 import { readOperations } from './jmap-read'
 
+const activeReconciliations = new Map<string, Set<() => void | Promise<void>>>()
+
+export async function reconcileJmapAccount(account: string) {
+  await Promise.all([...(activeReconciliations.get(account) ?? [])].map((reconcile) => reconcile()))
+}
+
 export function registerJmapProviders(ctx: PluginCtx) {
   const registrations = new Map<string, { revision: string; dispose: () => void }>()
   let closed = false
   let queue = Promise.resolve()
+  const subscribed = new Set<string>()
   const reconcile = () => {
     queue = queue
       .then(async () => {
@@ -18,7 +25,15 @@ export function registerJmapProviders(ctx: PluginCtx) {
         const bindings = (await ctx.providerBindings()).filter((item) => item.kind === 'mail')
         const live = new Map<string, { revision: string; dispose: () => void }>()
         for (const binding of bindings) {
+          if (closed || ctx.activationSignal.aborted) return
+          if (!subscribed.has(binding.account)) {
+            const listeners = activeReconciliations.get(binding.account) ?? new Set()
+            listeners.add(reconcile)
+            activeReconciliations.set(binding.account, listeners)
+            subscribed.add(binding.account)
+          }
           const grant = await ctx.providerAccountSecret('mail', binding.account)
+          if (closed || ctx.activationSignal.aborted) return
           if (!grant) continue
           let stored: StoredCredential
           try {
@@ -44,6 +59,7 @@ export function registerJmapProviders(ctx: PluginCtx) {
           if (!consentedOrigins.includes(new URL(endpoint).origin)) continue
           const core = stored.capabilities?.['urn:ietf:params:jmap:core']
           const coreLimits = record(core) ? core : {}
+          const mailLimits = stored.accountCapabilities?.['urn:ietf:params:jmap:mail']
           const provider: JmapProvider = {
             scope: {
               vault: ctx.remote,
@@ -74,15 +90,44 @@ export function registerJmapProviders(ctx: PluginCtx) {
               stored.capabilities?.['urn:ietf:params:jmap:submission'] &&
               stored.accountCapabilities?.['urn:ietf:params:jmap:submission']
             ),
+            ...(record(mailLimits) && typeof mailLimits.maxMailboxesPerEmail === 'number'
+              ? { maxMailboxesPerEmail: mailLimits.maxMailboxesPerEmail }
+              : {}),
           }
-          const operations: MailHandlers = {
+          const handlers: MailHandlers = {
             ...readOperations(provider),
             ...writeOperations(provider),
           }
+          const operations: MailHandlers = Object.fromEntries(
+            Object.entries(handlers).map(([name, handler]) => [
+              name,
+              async (
+                request: Parameters<NonNullable<MailHandlers[keyof MailHandlers]>>[0],
+                signal: AbortSignal,
+              ) => {
+                const current = await ctx.providerAccountSecret('mail', binding.account)
+                if (!current || current.revision !== grant.revision) {
+                  void reconcile()
+                  return {
+                    ok: false,
+                    error: { code: 'unavailable', message: 'Provider grant changed' },
+                  }
+                }
+                return handler!(request as never, signal)
+              },
+            ]),
+          ) as MailHandlers
           const dispose = ctx.registerMailProvider({ account: binding.account, operations })
           const registered = { revision: grant.revision, dispose }
           registrations.set(binding.account, registered)
           live.set(binding.account, registered)
+        }
+        for (const account of subscribed) {
+          if (live.has(account)) continue
+          const listeners = activeReconciliations.get(account)
+          listeners?.delete(reconcile)
+          if (!listeners?.size) activeReconciliations.delete(account)
+          subscribed.delete(account)
         }
         for (const [account, registration] of registrations) {
           if (live.has(account)) continue
@@ -99,6 +144,12 @@ export function registerJmapProviders(ctx: PluginCtx) {
     if (closed) return queue
     closed = true
     ctx.activationSignal.removeEventListener('abort', abort)
+    for (const account of subscribed) {
+      const listeners = activeReconciliations.get(account)
+      listeners?.delete(reconcile)
+      if (!listeners?.size) activeReconciliations.delete(account)
+    }
+    subscribed.clear()
     return queue.then(() => {
       for (const registration of registrations.values()) registration.dispose()
       registrations.clear()

@@ -315,6 +315,11 @@ it('converges changes and deletions after reconnect and rebuilds on an expired s
   const deleted = await history({ checkpoint: 's2', cursor: undefined }, signal)
   expect(deleted).toMatchObject({ ok: true, value: { checkpoint: 's3', deletedThreadIds: ['t1'] } })
   expired = true
+  state = 's4'
+  emails = [{ id: 'e4', threadId: 't4', mailboxIds: { inbox: true }, subject: 'after expiry' }]
   const rebuilt = await history({ checkpoint: 's3', cursor: undefined }, signal)
-  expect(rebuilt).toMatchObject({ ok: true, value: { expired: false, nextCursor: null } })
+  expect(rebuilt).toMatchObject({
+    ok: true,
+    value: { checkpoint: 's4', changes: [{ threadId: 't4' }], expired: false, nextCursor: null },
+  })
 })

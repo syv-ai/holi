@@ -11,7 +11,7 @@ import { OPEN_STANDARDS_INFO } from '../info'
 import type { Config, Discovery, Overview } from '../shared/discovery'
 import { createHash } from 'node:crypto'
 import { discover, wellKnown } from './discovery'
-import { registerJmapProviders } from './provider-registration'
+import { reconcileJmapAccount, registerJmapProviders } from './provider-registration'
 
 export type StoredCredential = {
   kind: ProviderServiceKind
@@ -147,6 +147,7 @@ export const openStandardsMain: MainPlugin = {
           label: account.label,
           origin: new URL(account.endpoint).origin,
         })
+        if (account.kind === 'mail') await reconcileJmapAccount(key)
       }
       await providers.reconcile()
       return overview(found.failures)
@@ -203,6 +204,7 @@ export const openStandardsMain: MainPlugin = {
         origin: new URL(match.endpoint).origin,
       })
       await providers.reconcile()
+      if (current.kind === 'mail') await reconcileJmapAccount(account)
       return overview(failures)
     }
 

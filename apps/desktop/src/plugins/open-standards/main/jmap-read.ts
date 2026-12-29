@@ -116,19 +116,7 @@ export function readOperations(provider: JmapProvider): MailHandlers {
           signal,
         )
         const ids = response.ids ?? []
-        const metadata: Email[] = []
-        for (let offset = 0; offset < ids.length; offset += provider.client.maxObjectsInGet) {
-          const batch = await request<{ list: Email[] }>(
-            'Email/get',
-            {
-              ids: ids.slice(offset, offset + provider.client.maxObjectsInGet),
-              properties: ['id', 'threadId'],
-            },
-            signal,
-          )
-          metadata.push(...(batch.list ?? []))
-        }
-        const metadataById = new Map(metadata.map((email) => [email.id, email]))
+        const metadataById = new Map(snapshot.emails.map((email) => [email.id, email]))
         const missingIds = ids.filter((id) => !metadataById.has(id))
         for (
           let offset = 0;
@@ -139,7 +127,7 @@ export function readOperations(provider: JmapProvider): MailHandlers {
             'Email/get',
             {
               ids: missingIds.slice(offset, offset + provider.client.maxObjectsInGet),
-              properties: ['id', 'threadId'],
+              properties: ['id', 'threadId', 'subject', 'mailboxIds', 'keywords'],
             },
             signal,
           )
@@ -150,7 +138,7 @@ export function readOperations(provider: JmapProvider): MailHandlers {
         ] as string[]
         const threadEmails = new Map<string, Email[]>()
         for (const id of completeThreadIds) threadEmails.set(id, [])
-        for (const email of snapshot.emails) {
+        for (const email of metadataById.values()) {
           const group = threadEmails.get(email.threadId)
           if (group) group.push(email)
         }
@@ -161,9 +149,7 @@ export function readOperations(provider: JmapProvider): MailHandlers {
           return scoped(provider, {
             id,
             subject: emails[0]?.subject ?? '',
-            messageIds: (snapshot?.emails ?? [])
-              .filter((email) => email.threadId === id)
-              .map((email) => email.id),
+            messageIds: emails.map((email) => email.id),
             folderIds,
             labelIds,
             unread: emails.some((email) => !email.keywords?.$seen && !email.keywords?.$draft),
