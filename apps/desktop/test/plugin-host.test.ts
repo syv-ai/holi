@@ -352,6 +352,165 @@ describe('account-scoped providers', () => {
     await enter(null)
     expect(await consumer!.mailProviders()).toEqual([])
   })
+
+  it('aborts disabled refreshes without interrupting another provider', async () => {
+    const root = await tempDir()
+    const pending = new Map<string, () => void>()
+    const signals = new Map<string, AbortSignal>()
+    const contexts = new Map<string, PluginCtx>()
+    const plugins: MainPlugin[] = ['first', 'second'].map((id) => ({
+      info: { id, label: id, default: true },
+      async activate(ctx) {
+        contexts.set(id, ctx)
+        await ctx.registerProviderAccount('account', 'secret')
+        await ctx.bindProviderAccount('mail', 'account')
+        return () => {}
+      },
+    }))
+    const { enter, reconcile } = rig({ plugins, userData: await tempDir() })
+    await enter(openVault('o/r', root))
+    const first = contexts.get('first')!.refreshProviderSync('mail', 'account', {
+      refresh: ({ signal }) => {
+        signals.set('first', signal)
+        return new Promise((resolve) =>
+          pending.set('first', () => resolve({ value: 'late', cursor: 'a' })),
+        )
+      },
+    })
+    const second = contexts.get('second')!.refreshProviderSync('mail', 'account', {
+      refresh: ({ signal }) => {
+        signals.set('second', signal)
+        return new Promise((resolve) =>
+          pending.set('second', () => resolve({ value: 'kept', cursor: 'b' })),
+        )
+      },
+    })
+    await vi.waitFor(() => expect(pending.size).toBe(2))
+    await writeVaultSettings(root, { committed: { plugins: { first: false } } })
+    await reconcile('settings')
+    expect(signals.get('first')?.aborted).toBe(true)
+    pending.get('first')!()
+    pending.get('second')!()
+    await expect(first).resolves.toBeNull()
+    await expect(second).resolves.toBe('kept')
+    expect(await contexts.get('first')!.providerSyncRead('mail', 'account')).toBeNull()
+  })
+
+  it('discards late account results while a newly bound account proceeds', async () => {
+    const root = await tempDir()
+    let provider: PluginCtx
+    let releaseOld!: (value: { ok: true; value: string[] }) => void
+    const plugin: MainPlugin = {
+      info: { id: 'provider', label: 'Provider', default: true },
+      async activate(ctx) {
+        provider = ctx
+        for (const account of ['old', 'new']) {
+          await ctx.registerProviderAccount(account, 'secret')
+          await ctx.bindProviderAccount('mail', account)
+        }
+        ctx.registerMailProvider({
+          account: 'old',
+          operations: { folders: async () => new Promise((resolve) => (releaseOld = resolve)) },
+        })
+        ctx.registerMailProvider({
+          account: 'new',
+          operations: { folders: async () => ({ ok: true, value: ['new'] }) },
+        })
+        return () => {}
+      },
+    }
+    const { enter } = rig({ plugins: [plugin], userData: await tempDir() })
+    await enter(openVault('o/r', root))
+    const oldController = new AbortController()
+    const old = provider!.executeProvider(
+      'mail',
+      'provider',
+      'old',
+      'folders',
+      {},
+      oldController.signal,
+    )
+    await vi.waitFor(() => expect(releaseOld).toBeTypeOf('function'))
+    oldController.abort()
+    await provider!.unlinkProviderAccount('mail', 'old')
+    expect(await provider!.executeProvider('mail', 'provider', 'new', 'folders', {})).toEqual({
+      ok: true,
+      value: ['new'],
+    })
+    releaseOld({ ok: true, value: ['old'] })
+    await expect(old).resolves.toMatchObject({ ok: false })
+    expect(await provider!.mailProviders()).toMatchObject([{ account: 'new' }])
+  })
+
+  it('restores scoped cache after restart, rebuilds an expired cursor and removes it', async () => {
+    const root = await tempDir()
+    const userData = await tempDir()
+    let provider: PluginCtx
+    const plugin: MainPlugin = {
+      info: { id: 'provider', label: 'Provider', default: true },
+      async activate(ctx) {
+        provider = ctx
+        if (!(await ctx.providerAccounts()).some(({ account }) => account === 'account'))
+          await ctx.registerProviderAccount('account', 'secret')
+        await ctx.bindProviderAccount('mail', 'account')
+        return () => {}
+      },
+    }
+    const first = rig({ plugins: [plugin], userData })
+    await first.enter(openVault('o/r', root))
+    await provider!.refreshProviderSync('mail', 'account', {
+      refresh: async () => ({ value: { messages: ['cached'] }, cursor: 'cursor-1' }),
+    })
+    await provider!.setProviderSyncPending('mail', 'account', ['send-later'])
+    await first.enter(null)
+
+    const restarted = rig({ plugins: [plugin], userData })
+    await restarted.enter(openVault('o/r', root))
+    expect(await provider!.providerSyncRead('mail', 'account')).toEqual({
+      value: { messages: ['cached'] },
+      cursor: 'cursor-1',
+    })
+    const cursors: (string | null)[] = []
+    expect(
+      await provider!.refreshProviderSync('mail', 'account', {
+        refresh: async ({ cursor }) => {
+          cursors.push(cursor)
+          return cursor === 'cursor-1'
+            ? { value: { messages: [] }, cursor: null, expired: true }
+            : { value: { messages: ['rebuilt'] }, cursor: 'cursor-2' }
+        },
+      }),
+    ).toEqual({ messages: ['rebuilt'] })
+    expect(cursors).toEqual(['cursor-1', null])
+    expect(await provider!.providerSyncPending('mail', 'account')).toEqual(['send-later'])
+    await provider!.removeProviderAccount('account')
+    expect(await provider!.providerSyncRead('mail', 'account')).toBeNull()
+    expect(await provider!.providerSyncPending('mail', 'account')).toEqual([])
+  })
+
+  it('preserves pending work on reconnect and ignores a stale revocation', async () => {
+    const root = await tempDir()
+    let provider: PluginCtx
+    const plugin: MainPlugin = {
+      info: { id: 'provider', label: 'Provider', default: true },
+      async activate(ctx) {
+        provider = ctx
+        await ctx.registerProviderAccount('account', 'secret')
+        await ctx.bindProviderAccount('mail', 'account')
+        return () => {}
+      },
+    }
+    const { enter } = rig({ plugins: [plugin], userData: await tempDir() })
+    await enter(openVault('o/r', root))
+    await provider!.setProviderSyncPending('mail', 'account', ['send-later'])
+    const observed = (await provider!.providerAccountSecret('mail', 'account'))!
+    await provider!.reconnectProviderAccount('account', 'replacement')
+    await provider!.revokeProviderAccount('account', observed.revision)
+    expect(await provider!.providerSyncPending('mail', 'account')).toEqual(['send-later'])
+    expect(await provider!.providerAccountSecret('mail', 'account')).toMatchObject({
+      secret: 'replacement',
+    })
+  })
 })
 
 describe('quit coordination with plugin shutdown', () => {
