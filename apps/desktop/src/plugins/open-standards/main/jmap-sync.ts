@@ -12,16 +12,6 @@ type Email = {
   subject?: string
   receivedAt?: string
   sentAt?: string
-  textBody?: { partId: string }[]
-  bodyValues?: Record<string, { value: string }>
-  attachments?: {
-    blobId: string
-    name?: string
-    type?: string
-    size?: number
-    cid?: string
-    disposition?: string
-  }[]
 }
 
 type Snapshot = { emails: Email[] }
@@ -54,7 +44,7 @@ export function historyAdapter(provider: JmapProvider) {
         const emails: Email[] = []
         let position = 0
         for (;;) {
-          const page = await call<{ ids: string[] }>('Email/query', {
+          const page = await call<{ ids: string[]; total?: number }>('Email/query', {
             filter: {},
             position,
             limit: provider.client.maxObjectsInGet,
@@ -78,16 +68,20 @@ export function historyAdapter(provider: JmapProvider) {
                 'subject',
                 'receivedAt',
                 'sentAt',
-                'textBody',
-                'bodyValues',
-                'attachments',
               ],
-              fetchTextBodyValues: true,
             })
             emails.push(...batch.list)
           }
-          if (page.ids.length < provider.client.maxObjectsInGet) break
-          position += page.ids.length
+          if (page.ids.length === 0) break
+          const next = position + page.ids.length
+          if (
+            page.total !== undefined
+              ? next >= page.total
+              : page.ids.length < provider.client.maxObjectsInGet
+          )
+            break
+          if (next <= position) throw new Error('JMAP Email/query did not advance')
+          position = next
         }
         return { value: { emails }, cursor: state }
       }
@@ -127,11 +121,7 @@ export function historyAdapter(provider: JmapProvider) {
               'subject',
               'receivedAt',
               'sentAt',
-              'textBody',
-              'bodyValues',
-              'attachments',
             ],
-            fetchTextBodyValues: true,
           })
           const byId = new Map(emails.map((email) => [email.id, email]))
           for (const id of changed.slice(offset, offset + provider.client.maxObjectsInGet))
@@ -141,6 +131,8 @@ export function historyAdapter(provider: JmapProvider) {
         }
         const destroyed = new Set(page.destroyed)
         emails = emails.filter((email) => !destroyed.has(email.id))
+        if (page.hasMoreChanges && page.newState === state)
+          throw new Error('JMAP Email/changes did not advance')
         state = page.newState
         if (!page.hasMoreChanges) break
       }

@@ -23,7 +23,6 @@ export type StoredCredential = {
   apiUrl?: string
   capabilities?: Record<string, unknown>
   accountCapabilities?: Record<string, unknown>
-  accountId?: string
   isReadOnly?: boolean
 }
 
@@ -132,7 +131,6 @@ export const openStandardsMain: MainPlugin = {
           apiUrl: account.apiUrl,
           capabilities: account.capabilities,
           accountCapabilities: account.accountCapabilities,
-          accountId: account.accountId,
           isReadOnly: account.isReadOnly,
           config: { username: config.username, endpoints: { [account.kind]: start } },
           password,
@@ -195,7 +193,6 @@ export const openStandardsMain: MainPlugin = {
         apiUrl: match.apiUrl,
         capabilities: match.capabilities,
         accountCapabilities: match.accountCapabilities,
-        accountId: match.accountId,
         isReadOnly: match.isReadOnly,
         password,
       }

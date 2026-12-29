@@ -4,6 +4,7 @@ import type { Config } from '../shared/discovery'
 import type { StoredCredential } from './index'
 import { createJmapClient } from './jmap-client'
 import type { JmapProvider, MailHandlers } from './jmap'
+import { writeOperations } from './jmap-write'
 import { readOperations } from './jmap-read'
 
 export function registerJmapProviders(ctx: PluginCtx) {
@@ -55,14 +56,14 @@ export function registerJmapProviders(ctx: PluginCtx) {
               endpoint,
               username: stored.config.username,
               password: stored.password,
-              accountId: stored.accountId ?? stored.identity,
+              accountId: stored.identity,
               maxObjectsInGet: number(coreLimits.maxObjectsInGet, 256),
               maxObjectsInSet: number(coreLimits.maxObjectsInSet, 256),
               consentedOrigins,
               using: [
                 'urn:ietf:params:jmap:core',
                 'urn:ietf:params:jmap:mail',
-                ...(stored.capabilities?.['urn:ietf:params:jmap:submission'] ||
+                ...(stored.capabilities?.['urn:ietf:params:jmap:submission'] &&
                 stored.accountCapabilities?.['urn:ietf:params:jmap:submission']
                   ? ['urn:ietf:params:jmap:submission']
                   : []),
@@ -70,12 +71,13 @@ export function registerJmapProviders(ctx: PluginCtx) {
             }),
             writable: !stored.isReadOnly,
             submission: !!(
-              stored.capabilities?.['urn:ietf:params:jmap:submission'] ||
+              stored.capabilities?.['urn:ietf:params:jmap:submission'] &&
               stored.accountCapabilities?.['urn:ietf:params:jmap:submission']
             ),
           }
           const operations: MailHandlers = {
             ...readOperations(provider),
+            ...writeOperations(provider),
           }
           const dispose = ctx.registerMailProvider({ account: binding.account, operations })
           const registered = { revision: grant.revision, dispose }
@@ -88,8 +90,8 @@ export function registerJmapProviders(ctx: PluginCtx) {
           registrations.delete(account)
         }
       })
-      .catch((error: unknown) => {
-        if (!closed) ctx.log('error', `JMAP provider registration failed: ${String(error)}`)
+      .catch(() => {
+        if (!closed) ctx.log('error', 'JMAP provider registration failed')
       })
     return queue
   }

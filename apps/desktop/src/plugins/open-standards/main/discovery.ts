@@ -28,25 +28,21 @@ async function find(
   password: string,
   signal: AbortSignal,
 ) {
-  const discovered =
-    kind === 'mail'
-      ? await jmap(url, config.username, password, signal)
-      : [await davAccount(kind, url, config.username, password, signal)]
-  return discovered.map(
+  if (kind !== 'mail') {
+    const { id, label, url: home } = await davAccount(kind, url, config.username, password, signal)
+    return [{ kind, identity: id, label, endpoint: home.href }]
+  }
+  const accounts = await jmap(url, config.username, password, signal)
+  return accounts.map(
     ({ id, label, url, apiUrl, capabilities, accountCapabilities, isReadOnly }) => ({
       kind,
-      identity: String(id),
+      identity: id,
       label,
       endpoint: url.href,
-      ...(kind === 'mail'
-        ? {
-            apiUrl: apiUrl?.href,
-            capabilities,
-            accountCapabilities,
-            accountId: String(id),
-            isReadOnly,
-          }
-        : {}),
+      apiUrl: apiUrl.href,
+      capabilities,
+      accountCapabilities,
+      isReadOnly,
     }),
   )
 }

@@ -1,0 +1,234 @@
+import type { MailDraft } from '@holi/shared'
+import type { JmapProvider, MailHandlers } from './jmap'
+import { JmapError, result } from './jmap'
+import { submitDraft } from './jmap-submission'
+
+type Email = {
+  id: string
+  mailboxIds: Record<string, boolean>
+  keywords?: Record<string, boolean>
+}
+type Mailbox = { id: string; role?: string }
+type Identity = { id: string; email?: string; name?: string }
+type DraftRecord = Omit<MailDraft, 'id' | 'vault' | 'provider' | 'account'>
+
+const roleNames = {
+  inbox: ['inbox'],
+  sent: ['sent'],
+  drafts: ['drafts'],
+  archive: ['archive'],
+  trash: ['trash'],
+  spam: ['junk'],
+} as const
+
+export function writeOperations(provider: JmapProvider): MailHandlers {
+  const request = <T>(method: string, args: Record<string, unknown>, signal: AbortSignal) =>
+    provider.client.call<T>(method, args, signal)
+  const mailboxes = async (signal: AbortSignal) =>
+    (await request<{ list: Mailbox[] }>('Mailbox/get', { ids: null }, signal)).list ?? []
+  const findMessages = async (threadId: string, signal: AbortSignal) => {
+    const response = await request<{ list: { id: string; emailIds: string[] }[] }>(
+      'Thread/get',
+      { ids: [threadId], properties: ['id', 'emailIds'] },
+      signal,
+    )
+    const ids = response.list?.find((thread) => thread.id === threadId)?.emailIds ?? []
+    if (!ids.length) throw new JmapError('notFound', 'not-found')
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const messages: Email[] = []
+      const states = new Set<string>()
+      for (let offset = 0; offset < ids.length; offset += provider.client.maxObjectsInGet) {
+        const batch = await request<{ list: Email[]; state: string }>(
+          'Email/get',
+          {
+            ids: ids.slice(offset, offset + provider.client.maxObjectsInGet),
+            properties: ['id', 'mailboxIds', 'keywords'],
+          },
+          signal,
+        )
+        messages.push(...(batch.list ?? []))
+        if (batch.state) states.add(batch.state)
+      }
+      if (states.size === 1 && messages.length === ids.length)
+        return { list: messages, state: [...states][0] }
+    }
+    throw new JmapError('stateMismatch', 'conflict')
+  }
+  const roleId = async (role: keyof typeof roleNames, signal: AbortSignal) => {
+    const available = await mailboxes(signal)
+    const mailbox = available.find((item) => item.role === roleNames[role][0])
+    if (!mailbox) throw new JmapError('mailboxNotFound', 'not-found')
+    return mailbox.id
+  }
+  const patchThread = async (
+    threadId: string,
+    build: (available: Mailbox[]) => Record<string, unknown>,
+    signal: AbortSignal,
+  ) => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const current = await findMessages(threadId, signal)
+      const available = await mailboxes(signal)
+      const patch = build(available)
+      let state = current.state
+      try {
+        for (
+          let offset = 0;
+          offset < current.list.length;
+          offset += provider.client.maxObjectsInSet
+        ) {
+          const batch = current.list.slice(offset, offset + provider.client.maxObjectsInSet)
+          const update = Object.fromEntries(batch.map((email) => [email.id, patch]))
+          const response = await request<{
+            updated?: Record<string, unknown>
+            notUpdated?: Record<string, { type: string }>
+            newState?: string
+          }>('Email/set', { ifInState: state, update }, signal)
+          if (Object.keys(response.notUpdated ?? {}).length)
+            throw new JmapError(
+              response.notUpdated?.[Object.keys(response.notUpdated ?? {})[0]]?.type ??
+                'emailUpdateFailed',
+            )
+          if (Object.keys(response.updated ?? {}).length !== batch.length)
+            throw new JmapError('emailUpdateFailed')
+          if (response.newState) state = response.newState
+        }
+        return
+      } catch (error) {
+        if (!(error instanceof JmapError) || error.type !== 'stateMismatch') throw error
+      }
+    }
+    throw new JmapError('stateMismatch', 'conflict')
+  }
+  const identities = async (signal: AbortSignal) =>
+    (await request<{ list: Identity[] }>('Identity/get', { ids: null }, signal)).list ?? []
+  const setDraft = async (draft: DraftRecord, signal: AbortSignal) => {
+    const draftMailbox = await roleId('drafts', signal)
+    const sender = (await identities(signal))[0]
+    if (!sender?.email) throw new JmapError('identityNotFound', 'not-found')
+    const attachments = await resolveAttachments(draft, provider, signal)
+    const email: Record<string, unknown> = {
+      mailboxIds: { [draftMailbox]: true },
+      keywords: { $draft: true },
+      from: [{ email: sender.email, ...(sender.name ? { name: sender.name } : {}) }],
+      to: draft.to.map(({ address, name }) => ({ email: address, ...(name ? { name } : {}) })),
+      cc: draft.cc.map(({ address, name }) => ({ email: address, ...(name ? { name } : {}) })),
+      bcc: draft.bcc.map(({ address, name }) => ({ email: address, ...(name ? { name } : {}) })),
+      subject: draft.subject,
+      textBody: [{ partId: 'body', type: 'text/plain' }],
+      bodyValues: { body: { value: draft.bodyText } },
+      attachments,
+    }
+    if (draft.threadId) {
+      const threads = await request<{ list: { id: string; emailIds: string[] }[] }>(
+        'Thread/get',
+        { ids: [draft.threadId] },
+        signal,
+      )
+      const last = threads.list.find((t) => t.id === draft.threadId)?.emailIds.at(-1)
+      if (!last) throw new JmapError('notFound', 'not-found')
+      const messages = await request<{ list: { messageId?: string[]; references?: string[] }[] }>(
+        'Email/get',
+        { ids: [last], properties: ['messageId', 'references'] },
+        signal,
+      )
+      const parent = messages.list[0]
+      if (parent?.messageId?.length) {
+        email.inReplyTo = parent.messageId
+        email.references = [...(parent.references ?? []), ...parent.messageId]
+      }
+    }
+    const saved = await request<{
+      created?: Record<string, { id: string }>
+      notCreated?: Record<string, { type: string }>
+    }>('Email/set', { create: { draft: email } }, signal)
+    const id = saved.created?.draft?.id
+    if (!id) throw new JmapError(saved.notCreated?.draft?.type ?? 'draftCreationFailed')
+    return { ...draft, ...provider.scope, id }
+  }
+  const handlers: MailHandlers = {}
+  if (provider.writable) {
+    handlers.triage = (input, signal) =>
+      result(async () => {
+        await patchThread(
+          input.threadId,
+          (available) => {
+            const patch: Record<string, unknown> = {}
+            const idFor = (role: keyof typeof roleNames) =>
+              available.find((item) => item.role === roleNames[role][0])?.id
+            const remove = (role: keyof typeof roleNames) => {
+              const id = idFor(role)
+              if (id) patch[`mailboxIds/${id}`] = null
+            }
+            const add = (role: keyof typeof roleNames) => {
+              const id = idFor(role)
+              if (!id) throw new JmapError('mailboxNotFound', 'not-found')
+              patch[`mailboxIds/${id}`] = true
+            }
+            switch (input.action) {
+              case 'archive':
+                remove('inbox')
+                if (idFor('archive')) add('archive')
+                break
+              case 'restore':
+                add('inbox')
+                remove('archive')
+                break
+              case 'trash':
+                add('trash')
+                remove('inbox')
+                break
+              case 'untrash':
+                remove('trash')
+                add('inbox')
+                break
+              case 'read':
+                patch['keywords/$seen'] = true
+                break
+              case 'unread':
+                patch['keywords/$seen'] = null
+                break
+              case 'star':
+                patch['keywords/$flagged'] = true
+                break
+              case 'unstar':
+                patch['keywords/$flagged'] = null
+                break
+            }
+            return patch
+          },
+          signal,
+        )
+      })
+    if (provider.submission)
+      handlers.createDraft = (input, signal) => result(async () => setDraft(input.draft, signal))
+    if (provider.submission)
+      handlers.send = (input, signal) =>
+        result(async () => {
+          const id = input.draftId ?? (await setDraft(input.draft, signal)).id
+          await submitDraft(provider, id, signal)
+        })
+  }
+  return handlers
+}
+
+async function resolveAttachments(
+  draft: Pick<MailDraft, 'attachments'>,
+  provider: JmapProvider,
+  signal: AbortSignal,
+) {
+  const attachments = []
+  for (const reference of draft.attachments) {
+    const response = await provider.client.call<{
+      list: { id: string; attachments?: { blobId: string; name?: string; type?: string }[] }[]
+    }>('Email/get', { ids: [reference.parentId], properties: ['id', 'attachments'] }, signal)
+    const source = response.list?.find((email) => email.id === reference.parentId)
+    const part = source?.attachments?.find((item) => item.blobId === reference.id)
+    if (!part) throw new JmapError('attachmentNotFound', 'invalid-input')
+    attachments.push({
+      blobId: part.blobId,
+      name: part.name ?? '',
+      type: part.type ?? 'application/octet-stream',
+    })
+  }
+  return attachments
+}

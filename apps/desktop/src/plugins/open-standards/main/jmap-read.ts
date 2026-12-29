@@ -85,6 +85,8 @@ export function readOperations(provider: JmapProvider): MailHandlers {
         const query = input.query ?? ''
         const snapshot = await withSync(signal)
         const position = decodeCursor(input.cursor, query, folderId)
+        const limit = Math.max(1, Math.min(input.limit ?? 50, 200))
+        const pageLimit = Math.min(limit, provider.client.maxObjectsInGet)
         const response = await request<{ ids: string[]; total?: number }>(
           'Email/query',
           {
@@ -93,39 +95,56 @@ export function readOperations(provider: JmapProvider): MailHandlers {
               ...(query ? { text: query } : {}),
             },
             sort: [{ property: 'receivedAt', isAscending: false }],
-            collapseThreads: true,
             position,
-            limit: Math.max(1, Math.min(input.limit ?? 50, 200)),
+            collapseThreads: true,
+            calculateTotal: true,
+            limit: pageLimit,
           },
           signal,
         )
         const ids = response.ids ?? []
-        const threads = await request<{ list: { id: string; emailIds: string[] }[] }>(
-          'Thread/get',
-          { ids },
-          signal,
-        )
-        const items = (threads.list ?? []).map((thread) => {
-          const emails = (snapshot?.emails ?? []).filter((email) =>
-            thread.emailIds.includes(email.id),
+        const metadata: Email[] = []
+        for (let offset = 0; offset < ids.length; offset += provider.client.maxObjectsInGet) {
+          const batch = await request<{ list: Email[] }>(
+            'Email/get',
+            {
+              ids: ids.slice(offset, offset + provider.client.maxObjectsInGet),
+              properties: ['id', 'threadId'],
+            },
+            signal,
           )
+          metadata.push(...(batch.list ?? []))
+        }
+        const threadIds = [...new Set(metadata.map((email) => email.threadId))]
+        const threadEmails = new Map<string, Email[]>()
+        for (const id of threadIds) threadEmails.set(id, [])
+        for (const email of snapshot?.emails ?? []) {
+          const group = threadEmails.get(email.threadId)
+          if (group) group.push(email)
+        }
+        const items = threadIds.map((id) => {
+          const emails = threadEmails.get(id) ?? []
           const folderIds = [...new Set(emails.flatMap((email) => active(email.mailboxIds)))]
           const labelIds = [...new Set(emails.flatMap((email) => active(email.keywords)))]
           return scoped(provider, {
-            id: thread.id,
+            id,
             subject: emails[0]?.subject ?? '',
-            messageIds: thread.emailIds,
+            messageIds: (snapshot?.emails ?? [])
+              .filter((email) => email.threadId === id)
+              .map((email) => email.id),
             folderIds,
             labelIds,
             unread: emails.some((email) => !email.keywords?.$seen),
           })
         })
+        const total = response.total ?? position + ids.length + (ids.length === pageLimit ? 1 : 0)
+        const nextPosition = position + ids.length
         return {
           items,
           nextCursor:
-            position + ids.length < (response.total ?? position + ids.length) && ids.length
-              ? encodeCursor(query, folderId, position + ids.length)
-              : undefined,
+            ids.length > 0 && nextPosition < total
+              ? encodeCursor(query, folderId, nextPosition)
+              : null,
         }
       }),
     messages: (input, signal) =>
@@ -251,8 +270,12 @@ export function readOperations(provider: JmapProvider): MailHandlers {
           }
           if (page.oldState !== state)
             throw new Error('JMAP Email/changes returned an unexpected oldState')
+          if (page.oldState !== state)
+            throw new Error('JMAP Email/changes returned an unexpected oldState')
           changedIds.push(...page.created, ...page.updated)
           deletedIds.push(...page.destroyed)
+          if (page.hasMoreChanges && page.newState === state)
+            throw new Error('JMAP Email/changes did not advance')
           state = page.newState
           more = page.hasMoreChanges
         }
@@ -273,8 +296,12 @@ export function readOperations(provider: JmapProvider): MailHandlers {
           for (const id of deletedIds) {
             const previous = snapshot?.emails.find((email) => email.id === id)
             if (previous) {
+              const destroyed = new Set(deletedIds)
               const survivors = snapshot?.emails.some(
-                (email) => email.id !== id && email.threadId === previous.threadId,
+                (email) =>
+                  !destroyed.has(email.id) &&
+                  email.id !== id &&
+                  email.threadId === previous.threadId,
               )
               if (!survivors) deleted.add(previous.threadId)
               else changed.add(previous.threadId)
@@ -290,5 +317,5 @@ export function readOperations(provider: JmapProvider): MailHandlers {
           expired: false,
         }
       }),
-  } as MailHandlers
+  } satisfies MailHandlers
 }

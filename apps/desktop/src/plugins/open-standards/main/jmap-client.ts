@@ -47,13 +47,9 @@ export function createJmapClient(options: JmapClientOptions): JmapClient {
         if (item[0] === 'error') {
           const detail = isRecord(item[1]) ? item[1] : {}
           const type = typeof detail.type === 'string' ? detail.type : 'unknown'
-          throw new JmapError(
-            type,
-            'unavailable',
-            typeof detail.description === 'string' ? detail.description : 'JMAP method failed',
-          )
+          throw new JmapError(type, 'unavailable', 'JMAP method failed')
         }
-        if (item[0] !== method || !isRecord(item[1]))
+        if (item[0] !== method || !isRecord(item[1]) || item[1].accountId !== options.accountId)
           throw new JmapError('invalidResponse', 'unavailable')
         return item[1] as T
       } catch (error) {

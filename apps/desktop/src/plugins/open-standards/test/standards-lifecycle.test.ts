@@ -48,7 +48,12 @@ function harness(displayed = () => true) {
   const table: Record<string, CapabilityEntry> = {}
   const grants = new Map<string, string>()
   const bindings = new Map<string, ProviderServiceKind>()
+  const services = new Set<string>()
   const ctx = {
+    registerMailProvider: ({ account }: { account: string }) => {
+      services.add(account)
+      return () => services.delete(account)
+    },
     activationSignal: new AbortController().signal,
     presentationLease: () => displayed,
     register: (_namespaces: readonly string[], entries: Record<string, CapabilityEntry>) => {
@@ -88,7 +93,7 @@ function harness(displayed = () => true) {
     if (!capability) throw new Error(`Missing capability: ${name}`)
     return capability.run({} as never, capability.params(input) as never)
   }
-  return { invoke, grants, bindings }
+  return { invoke, grants, bindings, services }
 }
 
 beforeEach(() => {
@@ -125,6 +130,7 @@ it('activates, reloads, reconnects without replacing a failed connection, then u
   expect(mocks.discover).not.toHaveBeenCalled()
   await first.invoke('open-standards.connect', config)
   const [account] = [...first.bindings.keys()] as [string]
+  expect(first.services.has(account)).toBe(true)
   expect(first.grants.has(account)).toBe(true)
   expect(first.bindings.get(account)).toBe('mail')
 

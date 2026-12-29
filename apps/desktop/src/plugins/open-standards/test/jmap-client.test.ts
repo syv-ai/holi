@@ -29,6 +29,7 @@ async function serve(handler: Parameters<typeof https.createServer>[1]) {
 it('sends bounded JMAP calls with account scope and refuses to redirect a POST', async () => {
   https.globalAgent.options.ca = cert
   const received: unknown[] = []
+  let accountId = 'remote-account'
   let redirect = false
   const origin = await serve((request, response) => {
     received.push({ url: request.url, authorization: request.headers.authorization })
@@ -38,7 +39,9 @@ it('sends bounded JMAP calls with account scope and refuses to redirect a POST',
       received.push(JSON.parse(Buffer.concat(chunks).toString()))
       if (redirect) return response.writeHead(307, { location: '/elsewhere' }).end()
       response.end(
-        JSON.stringify({ methodResponses: [['Email/query', { ids: ['m1'] }, 'holi-0']] }),
+        JSON.stringify({
+          methodResponses: [['Email/query', { accountId, ids: ['m1'] }, 'holi-0']],
+        }),
       )
     })
   })
@@ -53,15 +56,19 @@ it('sends bounded JMAP calls with account scope and refuses to redirect a POST',
   })
   await expect(
     client.call('Email/query', { filter: {} }, new AbortController().signal),
-  ).resolves.toEqual({ ids: ['m1'] })
+  ).resolves.toEqual({ accountId, ids: ['m1'] })
   expect(received[1]).toMatchObject({
     methodCalls: [['Email/query', { filter: {}, accountId: 'remote-account' }, 'holi-0']],
   })
+  accountId = 'other'
+  await expect(client.call('Email/query', {}, new AbortController().signal)).rejects.toBeInstanceOf(
+    JmapError,
+  )
   redirect = true
   await expect(
     client.call('EmailSubmission/set', { create: {} }, new AbortController().signal),
   ).rejects.toBeInstanceOf(JmapError)
-  expect(received).toHaveLength(4)
+  expect(received).toHaveLength(6)
 })
 
 it('preserves the server method error type', async () => {
