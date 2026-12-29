@@ -437,14 +437,17 @@ test('retained mail saves before disconnecting this vault and keeps the draft on
   const editor = await screen.findByRole('textbox', { name: 'Subject' })
   await user.type(editor, 'still here')
 
-  saveDraftMock.mockRejectedValueOnce(new Error('offline'))
+  saveDraftMock.mockRejectedValue(new Error('offline'))
   await user.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
+  await user.click(screen.getByRole('button', { name: 'Disconnect' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(/draft.*not changed/i)
   expect(disconnectVaultMock).not.toHaveBeenCalled()
   expect(editor).toHaveValue('still here')
   expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeInTheDocument()
 
+  saveDraftMock.mockResolvedValue({ id: 'd-new' })
   await user.click(screen.getByRole('button', { name: 'Disconnect this vault' }))
+  await user.click(screen.getByRole('button', { name: 'Disconnect' }))
   await waitFor(() => expect(disconnectVaultMock).toHaveBeenCalledTimes(1))
   expect(saveDraftMock.mock.calls.at(-1)![0]).toMatchObject({ mail: { subject: 'still here' } })
   expect(await screen.findByRole('button', { name: 'Google account' })).toBeInTheDocument()
@@ -2394,6 +2397,7 @@ test('a failed composition save blocks thread, folder, compose, and account navi
   expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('unsaved words')
 
   await user.click(screen.getByRole('button', { name: 'Disconnect this vault' }))
+  await user.click(screen.getByRole('button', { name: 'Disconnect' }))
   expect(
     await screen.findByText(
       /could not save your mail draft, so the Google account was not changed/i,

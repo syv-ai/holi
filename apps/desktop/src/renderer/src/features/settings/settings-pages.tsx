@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 
 import { AccountPage } from './pages/account-page'
+import { ConnectionsPage } from './pages/connections-page'
 import { AppearancePage } from './pages/appearance-page'
 import { UpdatesPage } from './pages/updates-page'
 import { PluginsPage } from './pages/plugins-page'
@@ -131,6 +132,13 @@ const ACCOUNT: SettingsGroup = {
   id: 'account',
   label: 'Account',
   pages: [
+    {
+      id: 'connections',
+      label: 'Connections',
+      icon: CableIcon,
+      description: 'Accounts and connected services.',
+      Component: ConnectionsPage,
+    },
     {
       id: 'account',
       label: 'GitHub',

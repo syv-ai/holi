@@ -27,6 +27,7 @@ type Connection = {
   account: string
   kind: ProviderServiceKind
   label: string
+  username: string
   origin: string
   connected: boolean
 }
@@ -34,4 +35,13 @@ type Connection = {
 export type Overview = {
   connections: Connection[]
   failures: Discovery['failures']
+}
+
+export type AccountImpact = {
+  account: string
+  kind: ProviderServiceKind
+  label: string
+  username: string
+  origin: string
+  bindings: { remote: string; kind: ProviderServiceKind; bindingId: string }[]
 }

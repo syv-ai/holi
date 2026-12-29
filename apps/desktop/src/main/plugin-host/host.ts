@@ -589,9 +589,11 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         await changeGrant(account, () => providerAccounts.register(id, account, secret, valid))
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
-      reconnectProviderAccount: async (account, secret) => {
+      reconnectProviderAccount: async (account, secret, expectedBindingIds) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        await changeGrant(account, () => providerAccounts.reconnect(id, account, secret, valid))
+        await changeGrant(account, () =>
+          providerAccounts.reconnect(id, account, secret, valid, expectedBindingIds),
+        )
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
       revokeProviderAccount: async (account, revision) => {
@@ -601,6 +603,11 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       providerAccounts: async () => {
         if (!valid()) return []
         const result = await providerAccounts.list(id)
+        return valid() ? result : []
+      },
+      providerAccountBindings: async (account) => {
+        if (!valid()) return []
+        const result = await providerAccounts.accountBindings(id, account)
         return valid() ? result : []
       },
       providerBindings: async () => {
@@ -618,12 +625,18 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         await providerAccounts.bind({ remote, kind, provider: id, account, resources }, valid)
         if (valid()) notifyServicesChanged()
       },
-      unlinkProviderAccount: async (kind, account) => {
-        await providerAccounts.unlink({ remote, kind, provider: id, account }, valid)
+      unlinkProviderAccount: async (kind, account, expectedBindingId) => {
+        await providerAccounts.unlink(
+          { remote, kind, provider: id, account },
+          valid,
+          expectedBindingId,
+        )
         if (valid()) notifyServicesChanged()
       },
-      removeProviderAccount: async (account) => {
-        await changeGrant(account, () => providerAccounts.remove(id, account, valid))
+      removeProviderAccount: async (account, expectedBindingIds) => {
+        await changeGrant(account, () =>
+          providerAccounts.remove(id, account, valid, expectedBindingIds),
+        )
       },
       providerSyncRead: async (kind, account) => {
         const lease = await access(kind, id, account)

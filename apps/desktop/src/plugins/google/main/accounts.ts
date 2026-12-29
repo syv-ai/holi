@@ -15,6 +15,7 @@ import type { VaultAccountsStore } from './vault-accounts'
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 
 interface ConnectedAccount extends GoogleAccount {
+  clientId?: string
   sub: string
 }
 
@@ -52,6 +53,7 @@ export interface GoogleAccountsManager {
   connect(remote: string): Promise<LoopbackFlow>
   cancelConnect(remote: string): void
   link(remote: string, sub: string): Promise<void>
+  forgetExpired(remote: string): Promise<void>
   unlinkVault(remote: string, connectionId?: string): Promise<void>
   overview(remote: string): Promise<GoogleAccountsOverview>
   removeAccount(remote: string, sub: string): Promise<void>
@@ -380,13 +382,19 @@ export async function createGoogleAccounts(
     await notify(previous.id, 'unlinked', remote)
   }
   return {
-    list: (remote) =>
-      [...connections.values()]
+    list: (remote) => {
+      const entries = [...connections.values()]
         .filter((connection) => connection.remote === remote)
         .flatMap((connection) => {
           const auth = accounts[connection.grant]
           return usable(auth) ? [{ sub: connection.id, email: auth.email }] : []
-        }),
+        })
+      return entries.map((entry) =>
+        entries.some((other) => other.sub !== entry.sub && other.email === entry.email)
+          ? { ...entry, clientId: grantClient(accounts[connections.get(entry.sub)!.grant]!).id }
+          : entry,
+      )
+    },
     legacyConnection(remote, connectionId) {
       const owned = [...connections.values()].filter((item) => item.remote === remote)
       const connection = connectionId
@@ -681,6 +689,11 @@ export async function createGoogleAccounts(
       await notify(id, 'connected')
     },
     unlinkVault,
+    async forgetExpired(remote) {
+      const id = await deps.vaults.subFor(remote)
+      if (id && !connections.has(id)) await deps.vaults.unlinkConnection(remote, id)
+      await deps.vaults.forgetExpired(remote)
+    },
 
     async overview(remote) {
       await ensureVaultClient(remote)
@@ -705,7 +718,7 @@ export async function createGoogleAccounts(
       const { id, source } =
         stored === undefined ? currentClient(remote) : issuingClient(stored, remote)
       const client = { id, source }
-      if (sub === null || stored === undefined) {
+      if (!selected || sub === null || stored === undefined) {
         return {
           remote,
           state:
@@ -721,6 +734,12 @@ export async function createGoogleAccounts(
         }
       }
       const missingScopes = scopedSession(remote, sub)?.missingScopes() ?? []
+      const links = await deps.vaults.all()
+      const otherVaults = Object.entries(links).filter(
+        ([owner, record]) =>
+          owner !== remote &&
+          record.accounts.some((account) => connections.get(account)?.grant === selected.grant),
+      ).length
       return {
         remote,
         state: missingScopes.length > 0 ? 'missing-scope' : 'connected',
@@ -730,7 +749,7 @@ export async function createGoogleAccounts(
           sub,
           email: stored.email,
           missingScopes,
-          otherVaults: 0,
+          otherVaults,
         },
         client,
       }

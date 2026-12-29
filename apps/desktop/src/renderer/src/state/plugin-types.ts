@@ -126,7 +126,7 @@ export interface SettingsSection {
   description?: string
   headings: readonly SettingsSectionHeading[]
   files: readonly string[]
-  within?: 'plugins'
+  within?: 'plugins' | 'connections'
   Component: (props: { remote: string; visible?: boolean }) => React.JSX.Element
 }
 

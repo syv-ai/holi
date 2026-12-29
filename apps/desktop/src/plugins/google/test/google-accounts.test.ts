@@ -335,7 +335,7 @@ describe('overview', () => {
     expect(overview).toMatchObject({
       remote: VAULT,
       state: 'connected',
-      account: { sub: session!.accountSub, email: 'ada@syv.ai', missingScopes: [], otherVaults: 0 },
+      account: { sub: session!.accountSub, email: 'ada@syv.ai', missingScopes: [], otherVaults: 1 },
       client: { id: 'client-1', source: 'own' },
     })
     expect(JSON.stringify(overview)).not.toContain(WORK)
@@ -355,6 +355,8 @@ describe('overview', () => {
     await store.write({})
     const gone = await manager()
     expect(await gone.overview(VAULT)).toMatchObject({ state: 'needs-reconnect', account: null })
+    await gone.forgetExpired(VAULT)
+    expect(await (await manager()).overview(VAULT)).toMatchObject({ state: 'not-connected' })
   })
 })
 
@@ -433,7 +435,7 @@ describe('a grant Google refuses', () => {
       state: 'needs-reconnect',
       defaultSub: null,
     })
-    await restarted.unlinkVault(VAULT)
+    await restarted.forgetExpired(VAULT)
     expect(
       await createVaultAccounts(join(dir, 'google-vault-accounts.json')).needsReconnect(VAULT),
     ).toBe(false)

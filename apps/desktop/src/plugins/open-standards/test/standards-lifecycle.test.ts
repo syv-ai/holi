@@ -49,7 +49,7 @@ type CapabilityEntry = {
   run(context: never, params: never): Promise<unknown>
 }
 
-function harness(displayed = () => true) {
+function harness(displayed = () => true, shared = false) {
   const table: Record<string, CapabilityEntry> = {}
   const grants = new Map<string, string>()
   const bindings = new Map<string, ProviderServiceKind>()
@@ -57,6 +57,7 @@ function harness(displayed = () => true) {
   const activation = new AbortController()
   let calendar: ProviderRegistration<'calendar'> | undefined
   const ctx = {
+    remote: 'ada/notes',
     registerCalendarProvider: (provider: ProviderRegistration<'calendar'>) => {
       calendar = provider
       return () => {
@@ -88,6 +89,13 @@ function harness(displayed = () => true) {
       const secret = grants.get(id)
       return secret ? { secret, revision: 'r1' } : null
     },
+    providerAccountBindings: async (id: string) =>
+      bindings.has(id)
+        ? [
+            { remote: 'ada/notes', kind: bindings.get(id)!, bindingId: 'binding' },
+            ...(shared ? [{ remote: 'ada/work', kind: 'mail', bindingId: 'other' }] : []),
+          ]
+        : [],
     providerAccounts: async () => [...grants].map(([id]) => ({ account: id, connected: true })),
     registerProviderAccount: async (id: string, secret: string) => {
       if (grants.has(id)) throw new Error('provider account is already registered')
@@ -102,6 +110,10 @@ function harness(displayed = () => true) {
     },
     unlinkProviderAccount: async (kind: ProviderServiceKind, id: string) => {
       if (bindings.get(id) === kind) bindings.delete(id)
+    },
+    removeProviderAccount: async (id: string) => {
+      grants.delete(id)
+      bindings.delete(id)
     },
   } as unknown as PluginCtx
   const dispose = (openStandardsMain as MainPlugin).activate?.(ctx)
@@ -173,6 +185,7 @@ it('activates, reloads, reconnects without replacing a failed connection, then u
       account,
       kind: 'mail',
       label: 'Ada mail',
+      username: 'ada',
       origin: 'https://mail.example.test',
       connected: true,
     },
@@ -200,7 +213,19 @@ it('activates, reloads, reconnects without replacing a failed connection, then u
     expect.any(AbortSignal),
   )
 
-  await restarted.invoke('open-standards.unlink', { account })
+  const impact = (await restarted.invoke('open-standards.preview', { account })) as {
+    bindings: { bindingId: string; remote: string }[]
+    label: string
+  }
+  expect(impact).toMatchObject({ label: 'Ada mail', bindings: [{ remote: 'ada/notes' }] })
+  await expect(
+    restarted.invoke('open-standards.unlink', { account, bindingId: 'stale-binding' }),
+  ).rejects.toThrow()
+  expect(restarted.bindings.has(account)).toBe(true)
+  await restarted.invoke('open-standards.unlink', {
+    account,
+    bindingId: impact.bindings[0]!.bindingId,
+  })
   expect(restarted.bindings.has(account)).toBe(false)
 })
 
@@ -318,3 +343,20 @@ it('withdraws the only calendar and prevents even retained operations from reach
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
+
+it.each(['connect', 'reconnect'])(
+  'keeps the existing shared password when replacement is cancelled during %s',
+  async (verb) => {
+    const app = harness(() => true, true)
+    await app.invoke('open-standards.connect', config)
+    const [account] = app.grants.keys()
+    const before = app.grants.get(account!)
+    mocks.readText.mockReturnValue('different')
+    mocks.confirm.mockResolvedValueOnce({ response: 0 }).mockResolvedValueOnce({ response: 1 })
+    await app.invoke('open-standards.' + verb, verb === 'connect' ? config : { account })
+    expect(mocks.confirm).toHaveBeenLastCalledWith(
+      expect.objectContaining({ detail: expect.stringMatching(/ada\/notes.*ada\/work/) }),
+    )
+    expect(app.grants.get(account!)).toEqual(before)
+  },
+)

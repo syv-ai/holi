@@ -155,6 +155,7 @@ export const googleRenderer: RendererPlugin & {
   settingsSections: [
     {
       id: 'connections',
+      within: 'connections',
       label: 'Connections',
       icon: Cable,
       description: 'The accounts this vault reads mail and calendar from.',

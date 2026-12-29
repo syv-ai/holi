@@ -36,6 +36,7 @@ import { Switch } from '@/components/ui/switch'
 import { MailMarkersSettings } from './mail-markers-settings'
 import { MailLabelsSettings } from './mail-labels-settings'
 import { MailNotificationsSetting } from './mail-notifications-setting'
+import { ConfirmDialog } from '@/composites/confirm-dialog'
 
 type Outcome = 'denied' | 'timeout' | 'cancelled'
 type Phase = { kind: 'idle'; outcome?: Outcome; error?: string } | { kind: 'connecting' }
@@ -57,17 +58,26 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
     needsReconnect,
     currentSub,
     defaultSub,
-    accounts,
+    accounts: linked,
     selectAccount,
     refresh: refreshGoogle,
     refreshAndWait,
   } = useGoogleAccount()
+  const accounts = linked.map((entry) =>
+    entry.clientId ? { ...entry, email: entry.email + ' · ' + entry.clientId } : entry,
+  )
   const remote = useAtomValue(activeRemoteAtom)
   const oauthClient = useOAuthClient(visible)
   const syvOnly = oauthClient.client?.source === 'shipped'
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [lifecycleError, setLifecycleError] = useState<string | null>(null)
   const [changingAccount, setChangingAccount] = useState(false)
+  const [pendingAction, setPendingAction] = useState<{
+    kind: 'disconnect' | 'remove' | 'forget'
+    sub: string
+    email: string
+    remote: string
+  } | null>(null)
   const connecting = useRef<string | null>(null)
   const generation = useRef(0)
   const invalidateGeneration = () => {
@@ -84,6 +94,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
     setPhase({ kind: 'idle' })
     setChangingAccount(false)
     setLifecycleError(null)
+    setPendingAction(null)
     return () => {
       invalidateGeneration()
       const remote = connecting.current
@@ -151,9 +162,16 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
     }
   }
 
-  const disconnect = async (sub: string) => {
-    if (remote === null) return
-    await changeAccount(() => googleCap.disconnectVault(remote, { sub }))
+  const confirmPendingAction = async () => {
+    const action = pendingAction
+    if (action === null || action.remote !== remote) return
+    await changeAccount(() =>
+      action.kind === 'forget'
+        ? googleCap.forgetExpired(action.remote)
+        : action.kind === 'disconnect'
+          ? googleCap.disconnectVault(action.remote, { sub: action.sub })
+          : googleCap.removeAccount(action.remote, { sub: action.sub }),
+    )
   }
 
   const chooseAccount = async (sub: string) => {
@@ -194,7 +212,10 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
               <ItemDescription className="break-words">
                 {connected ? (
                   <>
-                    Mail and Calendar, as <span className="text-foreground">{account.email}</span>
+                    Mail and Calendar, as{' '}
+                    <span className="text-foreground">
+                      {accounts.find((item) => item.sub === currentSub)?.email ?? account.email}
+                    </span>
                   </>
                 ) : phase.kind === 'connecting' ? (
                   'Waiting for your browser…'
@@ -246,7 +267,11 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
                     size="sm"
                     aria-label="Disconnect this vault"
                     disabled={busy}
-                    onClick={() => void disconnect(currentSub ?? '')}
+                    onClick={() => {
+                      const email = accounts.find((entry) => entry.sub === currentSub)?.email
+                      if (currentSub && email && remote)
+                        setPendingAction({ kind: 'disconnect', sub: currentSub, email, remote })
+                    }}
                   >
                     Disconnect
                   </Button>
@@ -265,7 +290,9 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
                       variant="outline"
                       size="sm"
                       disabled={busy}
-                      onClick={() => void disconnect(currentSub ?? '')}
+                      onClick={() =>
+                        remote && setPendingAction({ kind: 'forget', remote, sub: '', email: '' })
+                      }
                     >
                       Forget this vault's connection
                     </Button>
@@ -315,9 +342,30 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
                   size="sm"
                   aria-label={`Disconnect ${entry.email}`}
                   disabled={busy}
-                  onClick={() => void disconnect(entry.sub)}
+                  onClick={() =>
+                    remote &&
+                    setPendingAction({
+                      kind: 'disconnect',
+                      sub: entry.sub,
+                      email: entry.email,
+                      remote,
+                    })
+                  }
                 >
                   Disconnect
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Remove ${entry.email} from this vault`}
+                  disabled={busy || remote === null}
+                  onClick={() =>
+                    remote &&
+                    setPendingAction({ kind: 'remove', sub: entry.sub, email: entry.email, remote })
+                  }
+                >
+                  Remove account
                 </Button>
               </ItemActions>
             </Item>
@@ -366,6 +414,37 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
             />
           )}
 
+          <ConfirmDialog
+            open={pendingAction !== null && pendingAction.remote === remote}
+            onOpenChange={(open) => {
+              if (!open) setPendingAction(null)
+            }}
+            title={
+              pendingAction?.kind === 'forget'
+                ? 'Forget expired Google connections?'
+                : pendingAction?.kind === 'remove'
+                  ? 'Remove Google account?'
+                  : 'Disconnect Google?'
+            }
+            description={
+              pendingAction === null
+                ? undefined
+                : pendingAction.kind === 'forget'
+                  ? `Clear expired connection reminders for ${pendingAction.remote}. Connected accounts are not affected.`
+                  : pendingAction.kind === 'remove'
+                    ? `Remove ${pendingAction.email} from ${pendingAction.remote}? This affects this vault only. The saved grant remains available to other vaults and is retired only when no vault uses it.`
+                    : `Disconnect ${pendingAction.email} from ${pendingAction.remote}? This affects this vault only; it does not revoke the Google grant.`
+            }
+            confirmLabel={
+              pendingAction?.kind === 'forget'
+                ? 'Forget'
+                : pendingAction?.kind === 'remove'
+                  ? 'Remove account'
+                  : 'Disconnect'
+            }
+            destructive
+            onConfirm={confirmPendingAction}
+          />
           <OAuthClient
             key={remote}
             {...oauthClient}

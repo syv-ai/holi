@@ -55,6 +55,51 @@ it('keeps vault service bindings independent and separates unlink from removal',
   expect(await accounts.binding(second)).toBeNull()
 })
 
+it('scopes account impact and rejects destructive actions after bindings change', async () => {
+  const accounts = await store()
+  const first = {
+    remote: 'a/vault',
+    provider: 'provider',
+    account: 'same-name',
+    kind: 'mail' as const,
+    resources: {},
+  }
+  const second = { ...first, remote: 'b/vault', kind: 'calendar' as const }
+  const unrelated = { ...first, provider: 'other' }
+  await accounts.register('provider', 'same-name', 'secret')
+  await accounts.register('other', 'same-name', 'secret')
+  await accounts.bind(first)
+  await accounts.bind(second)
+  await accounts.bind(unrelated)
+  const observed = await accounts.accountBindings('provider', 'same-name')
+  expect(observed[0]).not.toHaveProperty('resources')
+  expect(observed.map(({ remote, kind }) => [remote, kind])).toEqual([
+    ['a/vault', 'mail'],
+    ['b/vault', 'calendar'],
+  ])
+  await accounts.bind({ ...first, resources: { folders: ['inbox'] } })
+  await expect(
+    accounts.reconnect(
+      'provider',
+      'same-name',
+      'replacement',
+      undefined,
+      observed.map((b) => b.bindingId),
+    ),
+  ).rejects.toThrow('provider account impact changed')
+  expect((await accounts.secret(first))?.secret).toBe('secret')
+  await expect(
+    accounts.remove(
+      'provider',
+      'same-name',
+      undefined,
+      observed.map(({ bindingId }) => bindingId),
+    ),
+  ).rejects.toThrow('provider account impact changed')
+  expect((await accounts.list('provider'))[0]?.connected).toBe(true)
+  expect((await accounts.secret(unrelated))?.secret).toBe('secret')
+})
+
 it('preserves accounts across restart and fails closed when secure storage is unavailable', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'provider-accounts-'))
   dirs.push(dir)
