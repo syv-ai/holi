@@ -246,7 +246,12 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                       }))
                     }
                   >
-                    {item.provider} · {item.account}
+                    {item.label ?? item.provider + ' · ' + item.account}
+                    {item.label &&
+                      availableContacts.some(
+                        (other) => other !== item && other.label === item.label,
+                      ) &&
+                      ' · ' + item.account.slice(-8)}
                     {selectedContacts?.provider === item.provider &&
                       selectedContacts.account === item.account && (
                         <CheckIcon aria-hidden="true" className="ml-auto size-4" />

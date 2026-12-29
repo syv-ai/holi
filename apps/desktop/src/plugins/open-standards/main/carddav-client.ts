@@ -101,6 +101,7 @@ export function createCarddavClient(home: string, username: string, password: st
       throw new CarddavError('invalid-input')
     for (const propstat of response.children.filter((item) => item.name === `${DAV}|propstat`)) {
       const propStatus = davChild(propstat, DAV, 'status')?.text.trim() ?? ''
+      if (/^HTTP\/\S+\s+403(?:\s|$)/i.test(propStatus)) continue
       if (!/^HTTP\/\S+\s+(?:2\d\d|404)(?:\s|$)/i.test(propStatus))
         throw new CarddavError('invalid-input')
     }

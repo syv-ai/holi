@@ -4,12 +4,15 @@ import type { ProviderService } from '@holi/shared'
 import type { ServiceProps } from '../renderer/service-cap'
 import { MailView } from '../renderer/mail-view'
 
-const { execute } = vi.hoisted(() => ({ execute: vi.fn() }))
+const { execute, contactSuggestions } = vi.hoisted(() => ({
+  execute: vi.fn(),
+  contactSuggestions: vi.fn<typeof import('../renderer/service-cap').contactSuggestions>(),
+}))
 
 vi.mock('../renderer/service-cap', () => ({
   execute,
   createTask: vi.fn(),
-  contactSuggestions: vi.fn(async () => []),
+  contactSuggestions,
 }))
 
 vi.mock('@/plugin-api', () => ({
@@ -64,7 +67,10 @@ function props(provider: string): ServiceProps<'mail'> {
   return { service, remote: 'vault' }
 }
 
-beforeEach(() => execute.mockReset())
+beforeEach(() => {
+  execute.mockReset()
+  contactSuggestions.mockReset().mockResolvedValue([])
+})
 
 describe('MailView', () => {
   it.each(['google', 'limited'])('reads mail from the %s service binding', async (provider) => {
@@ -83,6 +89,38 @@ describe('MailView', () => {
       }),
     )
   })
+})
+
+it('aborts contact suggestions when the account changes', async () => {
+  const binding = props('limited')
+  binding.service = { ...binding.service, operations: [...binding.service.operations, 'send'] }
+  binding.contacts = {
+    kind: 'contacts',
+    provider: 'dav',
+    account: 'contacts-a',
+    operations: ['addressBooks', 'contacts'],
+  }
+  contactSuggestions.mockResolvedValueOnce([{ name: 'Ada', address: 'ada@example.test' }])
+  const view = render(<MailView {...binding} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Compose' }))
+  fireEvent.change(screen.getByRole('combobox', { name: 'To' }), { target: { value: 'ada' } })
+  await waitFor(() =>
+    expect(
+      view.container.ownerDocument.querySelector('option[value="ada@example.test"]'),
+    ).not.toBeNull(),
+  )
+  const signal = contactSuggestions.mock.calls.at(-1)?.[3]
+  expect(signal?.aborted).toBe(false)
+
+  const next = {
+    ...binding,
+    contacts: { ...binding.contacts, account: 'contacts-b' },
+  }
+  view.rerender(<MailView {...next} />)
+
+  expect(signal?.aborted).toBe(true)
+  expect(view.container.ownerDocument.querySelector('option[value="ada@example.test"]')).toBeNull()
+  expect(screen.getByRole('combobox', { name: 'To' })).toHaveValue('ada')
 })
 
 it('forwards the selected attachment references without changing their message identity', async () => {

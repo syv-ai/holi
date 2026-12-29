@@ -74,15 +74,21 @@ export async function contactSuggestions(
   remote: string,
   contacts: ProviderService<'contacts'>,
   query: string,
+  signal?: AbortSignal,
 ): Promise<ResourceContactAddress[]> {
   const term = query.trim().toLowerCase()
-  if (!term) return []
+  if (!term || signal?.aborted) return []
   const found = new Map<string, ResourceContactAddress>()
-  for (const addressBookId of await execute(remote, contacts, 'addressBooks', {})) {
+  const addressBooks = await execute(remote, contacts, 'addressBooks', {})
+  if (signal?.aborted) return []
+  for (const addressBookId of addressBooks) {
+    if (signal?.aborted) return []
     let cursor: string | undefined
     const seen = new Set<string>()
     do {
+      if (signal?.aborted) return []
       const page = await execute(remote, contacts, 'contacts', { addressBookId, cursor })
+      if (signal?.aborted) return []
       for (const person of page.items)
         for (const item of person.addresses) {
           const name = item.name || person.name

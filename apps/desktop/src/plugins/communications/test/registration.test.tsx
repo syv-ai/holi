@@ -46,7 +46,8 @@ test('mail uses only the explicitly selected independent contacts account', asyn
     },
     {
       kind: 'contacts',
-      account: 'contacts@example.com',
+      account: 'opaque-id',
+      label: 'CardDAV — ada · contacts.example.com',
       provider: 'carddav',
       operations: ['addressBooks', 'contacts'],
     },
@@ -70,7 +71,7 @@ test('mail uses only the explicitly selected independent contacts account', asyn
   const user = userEvent.setup()
   expect(screen.getByRole('button', { name: 'Choose contacts account' })).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Choose contacts account' }))
-  expect(await screen.findByText('carddav · contacts@example.com')).toBeInTheDocument()
+  expect(await screen.findByText('CardDAV — ada · contacts.example.com')).toBeInTheDocument()
   view.unmount()
   stop()
 })

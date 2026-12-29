@@ -91,7 +91,11 @@ export function registerStandardsProviders(ctx: PluginCtx) {
                 return false
               },
             })
-            const dispose = ctx.registerContactProvider({ account: binding.account, operations })
+            const dispose = ctx.registerContactProvider({
+              account: binding.account,
+              label: stored.label + ' · ' + new URL(stored.endpoint).host,
+              operations,
+            })
             const registered = { revision: grant.revision, bindingId: binding.bindingId, dispose }
             registrations.set(binding.account, registered)
             live.set(binding.account, registered)

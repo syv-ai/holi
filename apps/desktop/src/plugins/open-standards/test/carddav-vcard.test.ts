@@ -32,6 +32,15 @@ describe('CardDAV vCard mapping', () => {
   })
 
   it('ignores malformed or unusable cards', () => {
+    expect(readVCard('', scope, 'book-a', 'empty-input')).toBeNull()
+    expect(
+      readVCard(
+        'BEGIN:VCARD\r\nVERSION:4.0\r\nFN:First\r\nEMAIL:first@example.test\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:4.0\r\nFN:Second\r\nEMAIL:second@example.test\r\nEND:VCARD',
+        scope,
+        'book-a',
+        'multiple',
+      ),
+    ).toBeNull()
     expect(readVCard('not a card', scope, 'book-a', 'broken')).toBeNull()
     expect(
       readVCard(

@@ -1,0 +1,58 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { contactSuggestions } from '../renderer/service-cap'
+
+const { execute } = vi.hoisted(() => ({ execute: vi.fn() }))
+
+vi.mock('@/plugin-api', () => ({
+  capClient: () => ({
+    execute: (...args: unknown[]) =>
+      execute(...args).then((value: unknown) => ({ ok: true, value })),
+  }),
+  toast: { success: vi.fn(), error: vi.fn() },
+}))
+
+const contacts = {
+  kind: 'contacts' as const,
+  provider: 'dav',
+  account: 'account-a',
+  operations: ['addressBooks', 'contacts'] as const,
+}
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+afterEach(() => execute.mockReset())
+
+describe('contactSuggestions', () => {
+  it('does not request another address book after cancellation while listing books', async () => {
+    const books = deferred<string[]>()
+    execute.mockReturnValueOnce(books.promise)
+    const controller = new AbortController()
+    const pending = contactSuggestions('vault', contacts, 'ada', controller.signal)
+
+    controller.abort()
+    books.resolve(['book-a'])
+
+    expect(await pending).toEqual([])
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not request another page after cancellation while a page is in flight', async () => {
+    const page = deferred<{ items: []; nextCursor: string }>()
+    execute.mockResolvedValueOnce(['book-a', 'book-b']).mockReturnValueOnce(page.promise)
+    const controller = new AbortController()
+    const pending = contactSuggestions('vault', contacts, 'ada', controller.signal)
+
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(2))
+    controller.abort()
+    page.resolve({ items: [], nextCursor: 'next' })
+
+    expect(await pending).toEqual([])
+    expect(execute).toHaveBeenCalledTimes(2)
+  })
+})

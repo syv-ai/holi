@@ -66,6 +66,7 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
       kind: ProviderServiceKind
       provider: string
       account: string
+      label?: string
       activation: AbortSignal
       controller: AbortController
       handlers: Map<string, unknown>
@@ -91,6 +92,7 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
         kind,
         provider,
         account,
+        label: registration.label,
         handlers,
         active,
         activation,
@@ -116,7 +118,7 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
             (await connected(entry.kind, entry.provider, entry.account)),
         ),
       )
-      return entries.flatMap(({ provider, account, handlers }, index) =>
+      return entries.flatMap(({ provider, account, label, handlers }, index) =>
         available[index] &&
         callerActive() &&
         entries[index]?.active() &&
@@ -126,6 +128,7 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
                 kind,
                 provider,
                 account,
+                ...(label ? { label } : {}),
                 operations: [...handlers.keys()] as ProviderOperation<typeof kind>[],
               },
             ]

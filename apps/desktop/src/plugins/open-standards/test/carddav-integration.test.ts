@@ -104,13 +104,17 @@ function harness() {
       signal: AbortSignal,
     ) => {
       const previous = snapshots.get(binding.account) ?? { value: null, cursor: null }
-      const refreshed = await adapter.refresh({
-        previous: previous.value,
-        cursor: previous.cursor,
-        signal,
-      })
-      snapshots.set(binding.account, refreshed)
-      return refreshed.value
+      try {
+        const refreshed = await adapter.refresh({
+          previous: previous.value,
+          cursor: previous.cursor,
+          signal,
+        })
+        snapshots.set(binding.account, refreshed)
+        return refreshed.value
+      } catch {
+        return null
+      }
     },
   } as unknown as PluginCtx
   const stop = (openStandardsMain as MainPlugin).activate?.(ctx)
@@ -165,10 +169,12 @@ it('registers address-book-only accounts, preserves vCards, scopes contacts, and
           multistatus(
             books
               .map((book, index) =>
-                response(
-                  book,
-                  `<d:resourcetype><d:collection/><c:addressbook/></d:resourcetype><d:sync-token>${token}</d:sync-token>${index === 2 ? '' : `<d:current-user-privilege-set><d:privilege><d:read/></d:privilege>${index ? '' : '<d:privilege><d:write/></d:privilege>'}</d:current-user-privilege-set>`}`,
-                ),
+                index === 1
+                  ? `<d:response><d:href>${book}</d:href><d:propstat><d:prop><d:sync-token/></d:prop><d:status>HTTP/1.1 403 Forbidden</d:status></d:propstat><d:propstat><d:prop><d:resourcetype><d:collection/><c:addressbook/></d:resourcetype><d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`
+                  : response(
+                      book,
+                      `<d:resourcetype><d:collection/><c:addressbook/></d:resourcetype><d:sync-token>${token}</d:sync-token>${index === 2 ? '' : '<d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege></d:current-user-privilege-set>'}`,
+                    ),
               )
               .join(''),
           ),

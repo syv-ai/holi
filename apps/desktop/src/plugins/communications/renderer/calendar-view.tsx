@@ -331,24 +331,19 @@ export function CalendarView({
     return true
   }
   const firstWritable = calendars.some((calendar) => calendar.writable && can('createEvent'))
+  const editing = draft !== null
   useEffect(() => {
-    let active = true
     setSuggestions([])
-    if (!contacts || attendeeQuery.trim() === '') {
-      setSuggestions([])
-      return
-    }
-    void contactSuggestions(remote, contacts, attendeeQuery)
+    if (!editing) setAttendeeQuery('')
+    if (!editing || !contacts || !attendeeQuery.trim()) return
+    const controller = new AbortController()
+    void contactSuggestions(remote, contacts, attendeeQuery, controller.signal)
       .then((values) => {
-        if (active) setSuggestions(values)
+        if (!controller.signal.aborted) setSuggestions(values)
       })
-      .catch(() => {
-        if (active) setSuggestions([])
-      })
-    return () => {
-      active = false
-    }
-  }, [contacts, remote, attendeeQuery])
+      .catch(() => {})
+    return () => controller.abort()
+  }, [contacts, remote, attendeeQuery, editing])
   const addAttendee = (address: string, name?: string) => {
     if (!draft || draft.attendees.some((attendee) => attendee.address === address)) return
     setDraft({ ...draft, attendees: [...draft.attendees, { address, ...(name ? { name } : {}) }] })

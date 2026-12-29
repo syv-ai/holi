@@ -24,12 +24,22 @@ export function carddavOperations(input: {
     return !resources?.length || resources.includes(href) || resources.includes(addressBookId(href))
   }
   const snapshot = async (signal: AbortSignal) => {
+    let refreshFailure: unknown
     const state = (await input.ctx.refreshProviderSync(
       { kind: 'contacts', account: input.scope.account, bindingId: input.binding.bindingId },
-      carddavSync({ client: input.client, selected: input.binding.resources.contacts ?? [] }),
+      carddavSync({
+        client: input.client,
+        selected: input.binding.resources.contacts ?? [],
+        onFailure: (error) => {
+          refreshFailure = error
+        },
+      }),
       signal,
     )) as CarddavSnapshot | null
-    if (!state) throw new CarddavError('unavailable')
+    if (!state) {
+      if (refreshFailure instanceof CarddavError) throw refreshFailure
+      throw new CarddavError('unavailable')
+    }
     return state
   }
   const operation = <K extends 'contacts' | 'addressBooks'>(
