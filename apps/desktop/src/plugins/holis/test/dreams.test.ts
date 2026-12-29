@@ -125,6 +125,73 @@ describe('daily memory review proposals', () => {
 })
 
 describe('daily memory review reports', () => {
+  it.each(['claude', 'pi'])(
+    'reviews a completed %s report only once after new work',
+    async (provider) => {
+      const root = await mkdtemp(join(tmpdir(), 'holi-dreams-'))
+      roots.push(root)
+      const launches: { prompt: string; model?: string }[] = []
+      let retired = false
+      const { dreams, summary } = await setup(root, 'daily.json', async (cap, args) => {
+        const { id, session } = args as { id?: string; session?: string }
+        if (cap === 'agent.runStatus') {
+          if (id === 'dream')
+            return { kind: 'live', session: { id, state: 'idle', provider, outcome: 'completed' } }
+          if (retired) return { kind: 'gone' }
+          return { kind: 'live', session: { id, state: 'idle', provider } }
+        }
+        if (cap === 'agent.reply') {
+          if (session === 'dream')
+            return { output: JSON.stringify({ archive: [], add: ['Send on Friday'] }) }
+          if (retired || provider === 'claude') throw new Error('No live Pi run')
+          return { output: 'The deadline is Friday.' }
+        }
+        if (cap === 'agent.launch' || cap === 'agent.job') {
+          launches.push(args as { prompt: string; model?: string })
+          return { ok: true, sessionId: 'dream' }
+        }
+        if (cap === 'agent.stop') return { ok: true }
+        throw new Error('Unexpected capability')
+      })
+      summary.provider = provider
+      summary.model = 'sonnet'
+      summary.jobs = ['previous']
+      await dreams.enable('owner/vault', summary.path)
+      await dreams.idle()
+      expect(launches).toHaveLength(0)
+      summary.jobs.unshift('latest')
+      if (provider === 'pi') {
+        await dreams.capturePi(summary.path, 'latest')
+        retired = true
+      } else {
+        const at = '2026-01-03T11:00:00Z'
+        summary.runs.push({
+          jobId: 'latest',
+          provider,
+          at,
+          path: 'report.md',
+          report: { text: 'The deadline is Friday.', at, needsYou: false },
+        })
+      }
+      await dreams.idle()
+      expect(launches).toHaveLength(1)
+      expect(launches[0]?.prompt).toContain('The deadline is Friday.')
+      expect(launches[0]?.model).toBe(provider === 'pi' ? undefined : 'sonnet')
+      const state = await dreams.state('owner/vault', summary.path)
+      expect(state.proposal?.after).toContain('Send on Friday')
+      await dreams.drop('owner/vault', summary.path, state.proposal!.id)
+      await expect(readFile(join(root, summary.dir, 'MEMORY.md'), 'utf8')).rejects.toMatchObject({
+        code: 'ENOENT',
+      })
+      await dreams.stop()
+      const next = await setup(root, 'daily.json')
+      expect((await next.dreams.state('owner/vault', summary.path)).enabled).toBe(true)
+      await next.dreams.disable('owner/vault', summary.path)
+      await expect(readFile(join(root, '.holi', '.dream-owner'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      })
+    },
+  )
   it('keeps available reports when another completed session cannot be read', async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-dreams-'))
     roots.push(root)

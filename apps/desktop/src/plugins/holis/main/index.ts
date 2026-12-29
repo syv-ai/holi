@@ -35,7 +35,11 @@ export const holisMain: MainPlugin = {
     }
     const vaultRun = async (provider: AgentProviderId): Promise<VaultRun | null> =>
       (await ctx.call('agent.vaultRun', { provider })) as VaultRun | null
+    const piHabits = new Map<string, string>()
     const holis = createHolis({
+      piHabitStarted: (path, job) => {
+        piHabits.set(job, path)
+      },
       signApproval: approvalSigner(ctx.userData, ctx.credentials, 'holis'),
       store: holisStore(ctx.userData, ctx.log),
       provider: readDefaultAgent,
@@ -108,7 +112,17 @@ export const holisMain: MainPlugin = {
     const hear = (list: unknown): void => {
       if (ctx.activationSignal.aborted || !Array.isArray(list)) return
       received = true
-      void holis.hearSessions(vault, list as Parameters<typeof holis.hearSessions>[1])
+      const sessions = list as Parameters<typeof holis.hearSessions>[1]
+      for (const [job, path] of piHabits) {
+        const s = sessions.find((row) => row.id === job)
+        if (s && (s.state !== 'idle' || !s.outcome)) continue
+        piHabits.delete(job)
+        if (s?.outcome === 'completed')
+          void dreams
+            .capturePi(path, job)
+            .catch(() => ctx.log('warn', 'Habit report unavailable for daily review.'))
+      }
+      void holis.hearSessions(vault, sessions)
     }
     const unlisten = ctx.events.on((event) => {
       if (event.type === 'schedules-changed') ctx.emit(ctx.remote, 'habits', null)

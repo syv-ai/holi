@@ -61,8 +61,8 @@ export function DocumentActions({
   headingLink = null,
   compact = false,
 }: DocumentActionsProps) {
-  const documentActionPlugins = useAtomValue(runningPluginsAtom).filter(
-    (plugin) => plugin.documentActions !== undefined,
+  const documentActionPlugins = useAtomValue(runningPluginsAtom).flatMap(
+    ({ info, documentActions }) => (documentActions ? [{ info, documentActions }] : []),
   )
   const { copied, copy } = useCopied<CopyFormat>()
   const frontPage = useFrontPageMenu(tabKey({ kind: 'doc', path }))

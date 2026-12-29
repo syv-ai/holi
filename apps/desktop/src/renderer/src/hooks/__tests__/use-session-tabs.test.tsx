@@ -32,19 +32,7 @@ function setup() {
   return { store, hook }
 }
 
-const ONE = { owner: 'agent', id: 'one' }
-
-test('selecting another plugin owner leaves its session out of agent tabs', () => {
-  const { store } = setup()
-  act(() => store.set(agentsSelectionAtom, { owner: 'automations', id: 'run-one' }))
-  expect(allTabs(store.get(shellWorkspaceAtom))).toEqual([])
-  act(() =>
-    store.set(shellWorkspaceAtom, (ws) =>
-      openTab(ws, sessionKey({ owner: 'automations', id: 'run-one' })),
-    ),
-  )
-  expect(store.get(agentsSelectionAtom)).toEqual({ owner: 'automations', id: 'run-one' })
-})
+const ONE = { owner: 'chat', id: 'one' }
 
 test('picking a session opens it as a tab', () => {
   const { store } = setup()
@@ -97,4 +85,11 @@ test('visiting a destination preserves the hidden session selection and workspac
   expect(allTabs(store.get(shellWorkspaceAtom))).toEqual(allTabs(before))
   act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, sessionKey(ONE))))
   expect(focusedView(store.get(shellWorkspaceAtom))).toBe(sessionKey(ONE))
+})
+
+test('new automation opens its editor rather than the agent home', () => {
+  const { store } = setup()
+  const editor = { owner: 'automations', id: 'new' }
+  act(() => store.set(agentsSelectionAtom, editor))
+  expect(focusedTab(store.get(shellWorkspaceAtom))).toBe(sessionKey(editor))
 })

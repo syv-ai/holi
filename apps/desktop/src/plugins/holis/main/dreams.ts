@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { open, unlink, lstat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { memoryDate, type AgentProviderId } from '@holi/shared'
+import { memoryDate, redactSecrets, type AgentProviderId } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 import { jsonFileStore } from '../../../main/plugin-api'
 import type { Holis } from './holis'
@@ -20,6 +20,7 @@ type DreamEntry = {
   enabled: boolean
   lastDay?: string
   lastJob?: string
+  piReports?: Record<string, string>
   proposal?: DreamPreview
 }
 type DreamFile = Record<string, DreamEntry>
@@ -31,12 +32,22 @@ const parse = (raw: unknown): DreamFile => {
       if (typeof value !== 'object' || value === null || Array.isArray(value)) return []
       const entry = value as Record<string, unknown>
       if (typeof entry['owner'] !== 'string' || typeof entry['enabled'] !== 'boolean') return []
+      const reports = entry['piReports']
+      const piReports =
+        reports && typeof reports === 'object'
+          ? Object.fromEntries(
+              Object.entries(reports)
+                .filter(([, v]) => typeof v === 'string')
+                .slice(0, 8),
+            )
+          : undefined
       const proposal = parseDreamPreview(entry['proposal'])
       return [
         [
           key,
           {
             owner: entry['owner'],
+            piReports,
             enabled: entry['enabled'],
             ...(typeof entry['lastDay'] === 'string' ? { lastDay: entry['lastDay'] } : {}),
             ...(typeof entry['lastJob'] === 'string' ? { lastJob: entry['lastJob'] } : {}),
@@ -211,7 +222,10 @@ export function createDreams(input: {
     const key = keyOf(remote, holi)
     const entry = await readEntry(key)
     if (!entry) return { enabled: false, proposal: null, blocked: false }
-    await update(key, (old) => old && { ...old, enabled: false, proposal: undefined })
+    await update(
+      key,
+      (old) => old && { ...old, enabled: false, proposal: undefined, piReports: undefined },
+    )
     if (!(await localEntries()).some(([, other]) => other.owner === entry.owner && other.enabled))
       await removeOwner(input.ctx.root, entry.owner)
     return { enabled: false, proposal: null, blocked: false }
@@ -235,6 +249,9 @@ export function createDreams(input: {
     const key = keyOf(remote, holi)
     const entry = await readEntry(key)
     if (
+      summary.status !== 'approved' ||
+      !summary.folder ||
+      !['pi', 'claude'].includes(summary.provider ?? '') ||
       !entry?.proposal ||
       proposalId(entry.proposal) !== id ||
       !entry.enabled ||
@@ -251,6 +268,7 @@ export function createDreams(input: {
 
   const reconcile = async (): Promise<void> => {
     if (!active()) return
+    if (!(await localEntries()).length) return
     const paths = new Set(
       (await input.holis.list({ remote: input.ctx.remote, root: input.ctx.root })).map(
         (holi) => holi.path,
@@ -274,6 +292,34 @@ export function createDreams(input: {
       if (!Object.values(remaining).some((entry) => entry.enabled && entry.owner === owner))
         await removeOwner(input.ctx.root, owner)
     }
+  }
+
+  const capturePi = async (path: string, job: string): Promise<void> => {
+    const key = keyOf(input.ctx.remote, path)
+    const entry = await readEntry(key)
+    if (
+      !active() ||
+      !entry?.enabled ||
+      entry.piReports?.[job] ||
+      (await diskOwner(input.ctx.root)) !== entry.owner
+    )
+      return
+    const result = (await input.ctx.call('agent.reply', { session: job, firstTurn: true })) as {
+      output: string | null
+    }
+    if (!result.output) return
+    const report = redactSecrets(result.output).slice(0, 4096)
+    await update(key, (old) =>
+      old?.enabled && old.owner === entry.owner
+        ? {
+            ...old,
+            piReports: {
+              [job]: report,
+              ...Object.fromEntries(Object.entries(old.piReports ?? {}).slice(0, 7)),
+            },
+          }
+        : old,
+    )
   }
 
   const idle = async (): Promise<void> => {
@@ -326,7 +372,15 @@ export function createDreams(input: {
               }
             }),
           )
-          if (!active()) return
+          if (
+            !active() ||
+            statuses.some(
+              (status) =>
+                status.kind === 'unknown' ||
+                (status.kind === 'live' && status.session.state !== 'idle'),
+            )
+          )
+            return
           const reports: string[] = []
           for (const [i, id] of jobs.slice(0, boundary < 0 ? jobs.length : boundary).entries()) {
             const status = statuses[i]!
@@ -335,13 +389,17 @@ export function createDreams(input: {
               (status.kind === 'live' && status.session.state !== 'idle') ||
               (status.kind === 'gone'
                 ? status.outcome === 'failed'
-                : status.session.outcome !== 'completed')
+                : status.session.provider !== summary.provider ||
+                  status.session.outcome === 'failed' ||
+                  status.session.outcome === 'aborted')
             )
               continue
             const run = summary.runs.find((r) => r.jobId === id)
             if (run?.failure || run?.stopped) continue
             if (run?.provider !== undefined && run.provider !== summary.provider) continue
             if (run?.report) reports.push(run.report.text)
+            else if (summary.provider === 'pi' && entry.piReports?.[id])
+              reports.push(entry.piReports[id]!)
             else {
               const result = await input.ctx
                 .call('agent.reply', { session: id, firstTurn: true })
@@ -349,7 +407,10 @@ export function createDreams(input: {
                 .catch(() => null)
               if (
                 result?.output &&
-                (result.outcome === 'completed' || (!result.outcome && status.kind === 'live'))
+                (result.outcome === 'completed' ||
+                  (!result.outcome &&
+                    status.kind === 'live' &&
+                    status.session.outcome === 'completed'))
               )
                 reports.push(result.output)
             }
@@ -390,7 +451,10 @@ export function createDreams(input: {
           const reply = await dreamAgent(input.ctx, {
             name: summary.name,
             provider: summary.provider as AgentProviderId,
-            ...(summary.model === undefined ? {} : { model: summary.model }),
+            ...(summary.model === undefined ||
+            (summary.provider === 'pi' && !summary.model.includes('/'))
+              ? {}
+              : { model: summary.model }),
             memory: source.memory,
             archive: source.archive,
             reports,
@@ -427,5 +491,5 @@ export function createDreams(input: {
     await idleWork
   }
 
-  return { state, enable, disable, apply, drop, idle, reconcile, stop }
+  return { state, enable, disable, apply, drop, idle, reconcile, capturePi, stop }
 }

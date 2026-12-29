@@ -75,6 +75,9 @@ function DreamReview({
       if (request === generation.current) setBusy(false)
     }
   }
+  const eligible =
+    holi.status === 'approved' && (holi.provider === 'pi' || holi.provider === 'claude')
+  if (!eligible && !dream?.enabled) return null
   const proposal = dream?.proposal
   return (
     <section
@@ -131,7 +134,7 @@ function DreamReview({
             </div>
           )}
           <div className="flex gap-2">
-            <Button size="xs" disabled={busy} onClick={() => void act('dreamApply')}>
+            <Button size="xs" disabled={busy || !eligible} onClick={() => void act('dreamApply')}>
               Apply proposal
             </Button>
             <Button
@@ -203,11 +206,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
       {error && <ReadError retry={retry} />}
       {files.memoryIssue && <FileIssue issue={files.memoryIssue} retry={retry} />}
       {files.topicsIssue && <FileIssue issue={files.topicsIssue} retry={retry} />}
-      {holi.folder &&
-        holi.status === 'approved' &&
-        (holi.provider === 'pi' || holi.provider === 'claude') && (
-          <DreamReview holi={holi} remote={remote} onError={onError} />
-        )}
+      {holi.folder && <DreamReview holi={holi} remote={remote} onError={onError} />}
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 type-caption" role={words.readOnly ? 'note' : undefined}>
           {words.page}
