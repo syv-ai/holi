@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { PluginCtx } from '../../../main/plugin-api'
 import { createDreams } from '../main/dreams'
-import { previewDream } from '../main/dream-memory'
+
 import type { HoliSummary, Holis } from '../main/holis'
 
 const roots: string[] = []
@@ -26,7 +26,7 @@ async function setup(
     id: 'ada',
     name: 'Ada',
     status: 'approved',
-    local: true,
+    local: false,
     folder: true,
     provider: 'claude',
     runs: [],
@@ -65,7 +65,7 @@ describe('daily memory review ownership', () => {
     const marker = await readFile(join(first.root, '.holi', '.dream-owner'), 'utf8')
     expect(marker.trim()).not.toBe('')
     await expect(second.dreams.enable('owner/vault', '.holi/holis/ada/holi.yaml')).rejects.toThrow(
-      'Another machine owns this Holi’s daily memory review.',
+      'Another machine owns this vault’s daily memory review.',
     )
     expect((await second.dreams.state('owner/vault', '.holi/holis/ada/holi.yaml')).blocked).toBe(
       true,
@@ -77,24 +77,36 @@ describe('daily memory review proposals', () => {
   it('applies the reviewed addition and archive once, then refuses a stale id', async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-dreams-'))
     roots.push(root)
-    const { dreams, dir } = await setup(root, 'proposal.json')
+    const { dreams, dir, summary } = await setup(root, 'proposal.json', async (cap, params) => {
+      if (cap === 'agent.runStatus')
+        return {
+          kind: 'live',
+          session: {
+            id: (params as { id: string }).id,
+            provider: 'claude',
+            state: 'idle',
+            outcome: 'completed',
+          },
+        }
+      if (cap === 'agent.reply')
+        return {
+          output:
+            (params as { session: string }).session === 'dream'
+              ? JSON.stringify({ archive: [0], add: ['use dark mode'] })
+              : 'Prefer dark mode',
+          outcome: 'completed',
+        }
+      if (cap === 'agent.job') return { ok: true, sessionId: 'dream' }
+      if (cap === 'agent.stop') return { ok: true }
+      throw new Error('Unexpected capability')
+    })
     const holi = '.holi/holis/ada/holi.yaml'
     await dreams.enable('owner/vault', holi)
     const memory = '- 2026-01-02 · old choice\n'
-    const proposal = previewDream(
-      memory,
-      JSON.stringify({ archive: [0], add: ['use dark mode'] }),
-      '2026-01-03',
-    )
-    if (!proposal) throw new Error('Expected a valid memory proposal.')
-    await mkdir(join(root, dir, 'memory'), { recursive: true })
     await writeFile(join(root, dir, 'MEMORY.md'), memory)
-    const settings = join(root, 'proposal.json')
-    const saved = JSON.parse(await readFile(settings, 'utf8')) as Record<string, { owner: string }>
-    const key = 'owner/vault\0' + holi
-    saved[key] = { ...saved[key], enabled: true, proposal } as never
-    await writeFile(settings, JSON.stringify(saved))
-
+    summary.jobs = ['automation-job']
+    await dreams.idle()
+    expect(await readFile(join(root, dir, 'MEMORY.md'), 'utf8')).toBe(memory)
     const state = await dreams.state('owner/vault', holi)
     expect(state.proposal?.id).toBeTruthy()
     const id = state.proposal!.id
@@ -126,23 +138,16 @@ describe('daily memory review admission', () => {
       }
       return { ok: true }
     })
+    await dreams.enable('owner/vault', summary.path)
     summary.runs.push({
       jobId: 'job-1',
       at: '2026-01-03T11:00:00Z',
       path: summary.path,
       report: { text: 'Finished the task.', at: '2026-01-03T11:00:00Z', needsYou: false },
     })
-    await dreams.enable('owner/vault', summary.path)
-
     await dreams.idle()
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      if (paidCalls > 0) break
-      await new Promise((resolveWait) => setTimeout(resolveWait, 5))
-    }
+    summary.jobs = ['next-job', 'job-1']
     await dreams.idle()
-    for (let attempt = 0; attempt < 100 && paidCalls === 0; attempt += 1)
-      await new Promise((resolveWait) => setTimeout(resolveWait, 5))
-
     expect(paidCalls).toBe(1)
     await dreams.stop()
   })

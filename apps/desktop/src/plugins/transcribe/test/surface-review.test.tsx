@@ -118,7 +118,7 @@ function show(
   return store
 }
 
-test('an approved Holi stays out of Meetings Send, including a stale selected target', async () => {
+test('Meetings sends to the previously selected approved Holi', async () => {
   caps.add('holis.send')
   show([], done, { kind: 'holi', id: 'existing' })
   await userEvent.click(
@@ -128,13 +128,10 @@ test('an approved Holi stays out of Meetings Send, including a stale selected ta
   )
   const panel = await screen.findByRole('dialog', { name: 'Export to CSV' })
 
-  expect(within(panel).queryByRole('button', { name: 'Choose who it goes to' })).toBeNull()
-  expect(within(panel).queryByText('Approved Holi')).toBeNull()
-  expect(within(panel).queryByRole('button', { name: 'Send to Approved Holi' })).toBeNull()
-  await userEvent.click(within(panel).getByRole('button', { name: SEND_TO_AGENT }))
+  await userEvent.click(await within(panel).findByRole('button', { name: 'Send to Approved Holi' }))
   await waitFor(() =>
     expect(calls('meeting.build')).toEqual([
-      { meetingId: 'm1', cardId: 'export', target: { kind: 'agent' } },
+      { meetingId: 'm1', cardId: 'export', target: { kind: 'holi', id: 'existing' } },
     ]),
   )
 }, 15_000)

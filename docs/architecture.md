@@ -966,9 +966,9 @@ Codex run reaches no Holi command. See [agent memory](features/agent-memory.md),
 [ADR 0071](adr/0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
 
 Daily Holi memory review is an optional local opt-in per Holi. A synced owner
-marker keeps another machine from reviewing the same Holi at the same time;
+marker (`.holi/.dream-owner`) designates one computer for the vault;
 consent and proposal state stay local. Automations emits idle signals after ten
-minutes of machine inactivity while the vault is open. The Holis plugin uses
+minutes of machine inactivity for registered vaults. The Holis plugin uses
 eligible completed Claude Code and Pi reports, not Codex runs, and asks a
 no-tools agent to propose a memory diff. The input is that Holi's memory,
 archive and recent reports, not the vault-wide `.holi/memory/`. A person sees

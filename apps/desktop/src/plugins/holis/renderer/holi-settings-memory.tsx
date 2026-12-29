@@ -39,6 +39,7 @@ function DreamReview({
   useEffect(() => {
     const request = ++generation.current
     let current = true
+    setBusy(false)
     setDream(null)
     if (remote !== null) {
       void holiCap.dreamState(remote, { holi: holi.path }).then(
@@ -84,8 +85,9 @@ function DreamReview({
         <div className="min-w-0 flex-1">
           <p className="type-label">Daily memory review</p>
           <p className="type-caption">
-            Optional, on this machine only. It reads approved Holi memory and uses Claude or Pi;
-            usage may cost. Idle reviews require Automations.
+            Automations sends memory, archive and recent reports to{' '}
+            {holi.provider === 'pi' ? 'Pi' : 'Claude Code'} when idle. Usage may cost. You approve
+            each edit.
           </p>
         </div>
         {dream?.enabled ? (
@@ -110,7 +112,7 @@ function DreamReview({
       </div>
       {dream?.blocked && (
         <p className="type-caption">
-          This Holi is designated on another machine. Turn it off there before enabling it here.
+          Daily reviews run on another computer. Turn them off there to switch.
         </p>
       )}
       {proposal && (
@@ -201,7 +203,11 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
       {error && <ReadError retry={retry} />}
       {files.memoryIssue && <FileIssue issue={files.memoryIssue} retry={retry} />}
       {files.topicsIssue && <FileIssue issue={files.topicsIssue} retry={retry} />}
-      <DreamReview holi={holi} remote={remote} onError={onError} />
+      {holi.folder &&
+        holi.status === 'approved' &&
+        (holi.provider === 'pi' || holi.provider === 'claude') && (
+          <DreamReview holi={holi} remote={remote} onError={onError} />
+        )}
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 type-caption" role={words.readOnly ? 'note' : undefined}>
           {words.page}

@@ -226,9 +226,7 @@ change. Nothing else the agent could find itself. See [agent-config](features/ag
 
 ### Automation
 
-A machine-approved prompt with time or event triggers that starts an agent session while its
-vault is open. Its definition is shared in `.holi/schedules/`; approval and run history are
-local. See [automations](features/automations.md).
+A machine-approved prompt with time or event triggers that starts an agent session while Holi runs. Its `.holi/schedules/*.local.md` definition, approval and history are local. See [automations](features/automations.md).
 
 ### Holi
 

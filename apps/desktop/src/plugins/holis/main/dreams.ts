@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile, open, unlink, lstat } from 'node:fs/promises'
+import { open, unlink, lstat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { memoryDate, type AgentProviderId } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 import { jsonFileStore } from '../../../main/plugin-api'
-import type { HoliRun, Holis } from './holis'
+import type { Holis } from './holis'
 import {
   dreamInput,
   previewDream,
@@ -100,8 +100,7 @@ async function createOwner(root: string, owner: string): Promise<boolean> {
 async function removeOwner(root: string, expected: string): Promise<boolean> {
   const exact = await exactPath(root, ownerPath)
   if (exact === null) return false
-  const text = await readFile(exact, 'utf8').catch(() => '')
-  if (text.trim() !== expected) return false
+  if ((await diskOwner(root)) !== expected) return false
   await unlink(exact)
   return true
 }
@@ -120,7 +119,9 @@ export function createDreams(input: {
 }) {
   const store = jsonFileStore<DreamFile>(resolve(input.file), parse, { mode: 0o600 })
   const signal = input.ctx.activationSignal
-  const running = new Set<string>()
+  const prefix = input.ctx.remote + '\0'
+  const localEntries = async () =>
+    Object.entries(await store.read()).filter(([key]) => key.startsWith(prefix))
   const controllers = new Map<string, AbortController>()
   let idleWork: Promise<void> | null = null
   const proposalId = (preview: DreamPreview): string =>
@@ -148,13 +149,15 @@ export function createDreams(input: {
     if (!summary) throw new Error('This Holi is no longer here.')
     const entry = await readEntry(keyOf(remote, holi))
     const owner = await diskOwner(input.ctx.root)
-    if (!entry) return { enabled: false, proposal: null, blocked: owner !== null }
-    const owned = owner !== null && owner === entry.owner
+    const owned = owner !== null && entry?.owner === owner && entry.enabled
+    const blocked =
+      owner !== null &&
+      !(await localEntries()).some(([, other]) => other.owner === owner && other.enabled)
     return {
-      enabled: entry.enabled && owned,
+      enabled: owned,
       proposal:
-        owned && entry.proposal ? { ...entry.proposal, id: proposalId(entry.proposal) } : null,
-      blocked: owner !== null && !owned,
+        owned && entry?.proposal ? { ...entry.proposal, id: proposalId(entry.proposal) } : null,
+      blocked,
     }
   }
 
@@ -165,31 +168,35 @@ export function createDreams(input: {
       .then((all) => all.find((h) => h.path === holi))
     if (!summary) throw new Error('This Holi is no longer here.')
     const key = keyOf(remote, holi)
+    if (
+      !summary.folder ||
+      summary.status !== 'approved' ||
+      !['pi', 'claude'].includes(summary.provider ?? '')
+    )
+      throw new Error('Approve a folder Holi using Claude Code or Pi first.')
     const prior = await readEntry(key)
     const existing = await diskOwner(input.ctx.root)
-    const localOwner = Object.values(await store.read()).find(
-      (entry) => entry.owner === existing,
-    )?.owner
-    if (prior && prior.owner === existing) {
-      await update(key, (old) => old && { ...old, enabled: true })
-      return state(remote, holi)
-    }
-    if (existing !== null && localOwner !== existing)
-      throw new Error('Another machine owns this Holi’s daily memory review.')
-    const latest = summary.runs.find((run) => run.report && run.failure === undefined)
-    const owner = existing ?? prior?.owner ?? randomUUID()
+    if (
+      existing !== null &&
+      !(await localEntries()).some(([, entry]) => entry.enabled && entry.owner === existing)
+    )
+      throw new Error('Another machine owns this vault’s daily memory review.')
+    if (prior?.enabled && prior.owner === existing) return state(remote, holi)
+    const latest = summary.jobs?.[0] ?? summary.runs[0]?.jobId
+    const owner = existing ?? randomUUID()
     if (existing === null && !(await createOwner(input.ctx.root, owner)))
-      throw new Error('Another machine claimed this Holi. Review its settings before trying again.')
+      throw new Error(
+        'Another machine claimed this vault. Review its settings before trying again.',
+      )
     try {
       await update(key, () => ({
         owner,
         enabled: true,
         ...(prior?.lastDay ? { lastDay: prior.lastDay } : {}),
-        ...(prior?.lastJob ? { lastJob: prior.lastJob } : latest ? { lastJob: latest.jobId } : {}),
-        ...(prior?.proposal ? { proposal: prior.proposal } : {}),
+        ...(latest ? { lastJob: latest } : {}),
       }))
     } catch (error) {
-      await removeOwner(input.ctx.root, owner).catch(() => false)
+      if (existing === null) await removeOwner(input.ctx.root, owner).catch(() => false)
       throw error
     }
     return state(remote, holi)
@@ -204,10 +211,8 @@ export function createDreams(input: {
     const key = keyOf(remote, holi)
     const entry = await readEntry(key)
     if (!entry) return { enabled: false, proposal: null, blocked: false }
-    await update(key, (old) => old && { ...old, enabled: false })
-    if (entry.proposal) await update(key, (old) => old && { ...old, proposal: undefined })
-    const remaining = await store.read()
-    if (!Object.values(remaining).some((other) => other.owner === entry.owner && other.enabled))
+    await update(key, (old) => old && { ...old, enabled: false, proposal: undefined })
+    if (!(await localEntries()).some(([, other]) => other.owner === entry.owner && other.enabled))
       await removeOwner(input.ctx.root, entry.owner)
     return { enabled: false, proposal: null, blocked: false }
   }
@@ -255,9 +260,9 @@ export function createDreams(input: {
       const path = key.slice(key.indexOf('\0') + 1)
       if (!paths.has(path)) controller.abort()
     }
-    const entries = await store.read()
+    const entries = await localEntries()
     const owners = new Set<string>()
-    for (const [key, entry] of Object.entries(entries)) {
+    for (const [key, entry] of entries) {
       const path = key.slice(key.indexOf('\0') + 1)
       if (!paths.has(path)) {
         owners.add(entry.owner)
@@ -283,8 +288,7 @@ export function createDreams(input: {
 
   const runIdle = async (): Promise<void> => {
     if (!active()) return
-    const vaultEntries = await store.read()
-    if (!Object.values(vaultEntries).some((entry) => entry.enabled)) return
+    if (!(await localEntries()).some(([, entry]) => entry.enabled)) return
     const day = memoryDate(input.now?.() ?? new Date())
     for (const summary of await input.holis.list({
       remote: input.ctx.remote,
@@ -293,69 +297,63 @@ export function createDreams(input: {
       if (
         !active() ||
         summary.status !== 'approved' ||
-        !summary.local ||
         !summary.folder ||
         !summary.provider ||
         !['pi', 'claude'].includes(summary.provider)
       )
         continue
       const key = keyOf(input.ctx.remote, summary.path)
-      if (running.has(key)) continue
       const entry = await readEntry(key)
       if (!entry?.enabled || entry.lastDay === day || entry.proposal) continue
-      let owner = await diskOwner(input.ctx.root)
-      if (owner === null && (await createOwner(input.ctx.root, entry.owner))) owner = entry.owner
-      if (owner !== entry.owner) continue
-      const run = [...summary.runs]
-        .filter((r: HoliRun) => r.jobId !== entry.lastJob && r.report && r.failure === undefined)
-        .sort((a: HoliRun, b: HoliRun) => b.at.localeCompare(a.at))[0]
-      if (!run?.report) continue
-      running.add(key)
+      if ((await diskOwner(input.ctx.root)) !== entry.owner) continue
+      const jobs = [...new Set([...(summary.jobs ?? []), ...summary.runs.map((r) => r.jobId)])]
+      const boundary = entry.lastJob ? jobs.indexOf(entry.lastJob) : -1
+      if (!jobs.length || boundary === 0) continue
       const controller = new AbortController()
       controllers.set(key, controller)
-      void (async () => {
+      await (async () => {
         const cancel = () => controller.abort()
         signal.addEventListener('abort', cancel, { once: true })
         try {
           const statuses = (await Promise.all(
-            (summary.jobs ?? []).map((id) => input.ctx.call('agent.runStatus', { id })),
+            jobs.map((id) => input.ctx.call('agent.runStatus', { id })),
           )) as import('../../../main/plugin-api').AgentRunStatus[]
           if (
+            !active() ||
             statuses.some(
               (status) =>
                 status.kind === 'unknown' ||
-                (status.kind === 'live' &&
-                  !(status.session.state === 'idle' && status.session.outcome === 'completed')),
+                (status.kind === 'live' && status.session.state !== 'idle'),
             )
           )
             return
-          const status = (await input.ctx.call('agent.runStatus', {
-            id: run.jobId,
-          })) as import('../../../main/plugin-api').AgentRunStatus
-          if (
-            !active() ||
-            (status.kind !== 'gone' &&
-              !(
-                status.kind === 'live' &&
-                status.session.state === 'idle' &&
-                status.session.outcome === 'completed'
-              ))
-          )
-            return
-          const result = (await input.ctx.call('agent.reply', {
-            session: run.jobId,
-            firstTurn: true,
-          })) as { output: string | null; outcome?: 'completed' | 'failed'; error?: string }
-          if (
-            result.outcome !== 'completed' &&
-            !(status.kind === 'gone' && result.outcome === undefined && run.report) &&
-            !(
-              status.kind === 'live' &&
-              result.outcome === undefined &&
-              status.session.outcome === 'completed'
+          const reports: string[] = []
+          for (const [i, id] of jobs.slice(0, boundary < 0 ? jobs.length : boundary).entries()) {
+            const status = statuses[i]!
+            if (
+              status.kind === 'unknown' ||
+              (status.kind === 'gone'
+                ? status.outcome === 'failed'
+                : status.session.outcome !== 'completed')
             )
-          )
-            return
+              continue
+            const run = summary.runs.find((r) => r.jobId === id)
+            if (run?.failure || run?.stopped) continue
+            if (run?.report) reports.push(run.report.text)
+            else {
+              const result = (await input.ctx.call('agent.reply', {
+                session: id,
+                firstTurn: true,
+              })) as { output: string | null; outcome?: string }
+              if (
+                result.output &&
+                (result.outcome === 'completed' || (!result.outcome && status.kind === 'live'))
+              )
+                reports.push(result.output)
+            }
+            if (reports.length === 8) break
+          }
+          if (!reports.length || !active() || controller.signal.aborted) return
           const current = await readEntry(key)
           if (
             !current?.enabled ||
@@ -365,21 +363,26 @@ export function createDreams(input: {
           )
             return
           const source = await dreamInput(input.ctx.root, summary.dir)
-          const reports = summary.runs
-            .filter((r: HoliRun) => r.report && r.failure === undefined)
-            .slice(0, 8)
-            .map((r: HoliRun) =>
-              r.jobId === run.jobId ? (result.output ?? r.report!.text) : r.report!.text,
-            )
+          const fresh = (
+            await input.holis.list({ remote: input.ctx.remote, root: input.ctx.root })
+          ).find((h) => h.path === summary.path)
+          if (
+            fresh?.status !== 'approved' ||
+            fresh.fingerprint !== summary.fingerprint ||
+            fresh.provider !== summary.provider ||
+            fresh.jobs?.[0] !== summary.jobs?.[0] ||
+            (await diskOwner(input.ctx.root)) !== entry.owner
+          )
+            return
           const admitted = await update(key, (old) =>
             old && old.enabled && old.owner === entry.owner && old.lastDay !== day && !old.proposal
-              ? { ...old, lastDay: day, lastJob: run.jobId }
+              ? { ...old, lastDay: day, lastJob: jobs[0] }
               : old,
           )
           if (
             admitted[key]?.owner !== entry.owner ||
             admitted[key]?.lastDay !== day ||
-            admitted[key]?.lastJob !== run.jobId
+            admitted[key]?.lastJob !== jobs[0]
           )
             return
           const reply = await dreamAgent(input.ctx, {
@@ -411,7 +414,6 @@ export function createDreams(input: {
         } finally {
           signal.removeEventListener('abort', cancel)
           if (controllers.get(key) === controller) controllers.delete(key)
-          running.delete(key)
         }
       })()
     }
@@ -420,10 +422,7 @@ export function createDreams(input: {
   const stop = async (): Promise<void> => {
     stopped = true
     for (const controller of controllers.values()) controller.abort()
-    while (running.size) await new Promise((resolveWait) => setTimeout(resolveWait, 10))
-    const entries = await store.read()
-    const owners = new Set(Object.values(entries).map((entry) => entry.owner))
-    for (const owner of owners) await removeOwner(input.ctx.root, owner).catch(() => false)
+    await idleWork
   }
 
   return { state, enable, disable, apply, drop, idle, reconcile, stop }

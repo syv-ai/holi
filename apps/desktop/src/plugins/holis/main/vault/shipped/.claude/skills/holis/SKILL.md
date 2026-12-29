@@ -8,7 +8,10 @@ description: Create or change Holis, agents of this vault with a soul and a memo
 A Holi is **a folder** in `.holi/holis/`: an agent with a name and a face, a
 soul and a memory. The user sends it a document from the menu beside a
 document's **Agent** button, or gives it an automation to carry out on a
-schedule. Either way it runs in this vault using the provider selected for the vault (Claude Code, Codex, Pi or a configured CLI harness). The provider must be configured and signed in on this machine; its native permission prompts remain in force.
+schedule. Both use a supported provider selected for this vault.
+Approval covers the provider as well as the Holi. Claude Code uses permission
+rules, Codex runs in a sandbox without Holi CLI access and reports via its last
+message, and Pi can act without asking. Do not promise prompts or isolation.
 
 ```
 .holi/holis/proposal/
@@ -39,10 +42,9 @@ allow:
 | `description` | Optional: one line on what it is for.                                                                                                    |
 | `model`       | Optional: `sonnet`, `opus`, `haiku` or a full model id.                                                                                  |
 | `accepts`     | Optional: vault paths it can be sent, as globs (`kunder/**/*.md`). Omitted: any document.                                                |
-| `allow`       | Optional: Claude Code permission rules a run may use **without asking**. Everything else asks the user.                                  |
+| `allow`       | Optional: Claude Code permission rules a run may use **without asking**. Other providers differ.                                  |
 
-There is no key for a permission mode or a schedule: a run always keeps Claude
-Code's prompts, and a Holi on a clock is an automation that names it. Any key
+There is no key for a permission mode or a schedule: a Holi on a clock is an automation that names it. Any key
 Holi does not know is kept and ignored.
 
 **Allow writing only where it writes.** Name each folder as an `Edit` rule:
@@ -65,7 +67,7 @@ the task is the document it is sent, or the automation's prompt.
 - Prices come from Prices.md; never invent one.
 ```
 
-**The user approves it, per machine.** Before a Holi first runs on this machine, and again after its soul, `model`, `allow` or `accepts` change, Holi asks the user to review and approve the changes. You cannot approve one. The approval is for this Holi and machine; it does not replace the selected provider account or its native permission prompts. After writing or
+**The user approves it, per machine.** Before a Holi first runs on this machine, and again after its soul, `model`, `allow` or `accepts` change or the provider changes, Holi asks the user to review and approve the changes. You cannot approve one. The approval is for this Holi and machine; it does not replace the selected provider account or its permission model. After writing or
 changing a Holi, tell the user, and say what it may do without asking.
 
 ## Memory

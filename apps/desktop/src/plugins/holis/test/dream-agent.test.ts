@@ -40,7 +40,7 @@ it('returns a completed memory review and stops only its run without tools', asy
       provider: 'claude',
       scope: { read: [], write: [] },
       tools: 'none',
-      prompt: expect.stringContaining('zero-based indices of original memory lines'),
+      prompt: expect.stringMatching(/zero-based indices of original .*memory lines/),
     }),
   ])
   expect(calls).toContainEqual(['agent.stop', { id: 'dream-run' }])

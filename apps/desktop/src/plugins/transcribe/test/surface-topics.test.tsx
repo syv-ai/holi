@@ -443,7 +443,7 @@ test('Send names the vault’s agent, and a retry after a failed send uses the f
   expect(made[1]).toMatchObject({ prompt: 'Ask finance for the quote', cardId: 'c9' })
 }, 15_000)
 
-test('Send on a topic needs an ask, re-asks related lines, and hides unfinished Holis', async () => {
+test('Send on a topic needs an ask, re-asks related lines, and offers a Holi target', async () => {
   caps.add('holis.send')
   show()
   await userEvent.click(within(topicNamed('Budget')).getByRole('button', { name: 'Send topic' }))
@@ -459,8 +459,7 @@ test('Send on a topic needs an ask, re-asks related lines, and hides unfinished 
     'Draft the licence request Budget budget licences',
   )
   await userEvent.click(within(panel).getByRole('radio', { name: 'To-do' }))
-  expect(within(panel).queryByRole('button', { name: 'Choose who it goes to' })).toBeNull()
-  expect(screen.queryByText('Proposal')).toBeNull()
+  expect(await within(panel).findByRole('button', { name: 'Choose who it goes to' })).toBeEnabled()
   await userEvent.click(within(panel).getByRole('button', { name: SEND_TO_AGENT }))
   await waitFor(() => expect(calls('meeting.build')).toHaveLength(1))
   expect(calls('meeting.task.create')).toEqual([

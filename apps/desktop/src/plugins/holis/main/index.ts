@@ -20,13 +20,6 @@ export const holisMain: MainPlugin = {
   seed: holisSeed,
   async activate(ctx) {
     let lastScan: VaultSnapshot | null = null
-    let holisChanged = false
-    ctx.onSnapshot((snapshot) => {
-      const before = lastScan
-      lastScan = snapshot
-      holisChanged = before !== null && filesDiffer(before, snapshot, HOLIS_DIR)
-      if (holisChanged) ctx.emit(ctx.remote, 'holis', null)
-    })
     let draining = false
     let beginDrain!: () => void
     const drainStarted = new Promise<void>((resolve) => {
@@ -95,14 +88,22 @@ export const holisMain: MainPlugin = {
       holis,
       file: join(ctx.userData, 'holis-dreams.json'),
     })
-    ctx.hear('automations', 'idle', () => void dreams.idle())
-    ctx.onSnapshot(() => {
-      if (holisChanged)
+    ctx.hear(
+      'automations',
+      'idle',
+      () => void dreams.idle().catch(() => ctx.log('warn', 'Daily review unavailable.')),
+    )
+    ctx.onSnapshot((snapshot) => {
+      const before = lastScan
+      lastScan = snapshot
+      if (before !== null && filesDiffer(before, snapshot, HOLIS_DIR)) {
+        ctx.emit(ctx.remote, 'holis', null)
         void dreams
           .reconcile()
           .catch((error: unknown) =>
             ctx.log('warn', `Could not reconcile daily memory reviews: ${String(error)}`),
           )
+      }
     })
     let received = false
     const hear = (list: unknown): void => {
