@@ -914,7 +914,10 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     expect(await one.preferences()).toEqual({ enabledOrder: ['red-star', 'blue-question'] })
     expect(await r.call(B, 'agenda', WINDOW)).toEqual([expect.objectContaining({ title: 'two' })])
 
+    const ctx = r.contexts.get(B)!
+    expect(await ctx.providerAccounts()).toContainEqual({ account: subB, connected: true })
     await manager.removeAccount(B, subB)
+    expect(await ctx.providerAccounts()).toEqual([{ account: subA, connected: true }])
     expect(await createMailMarkerStore(dir, subB).read(['thread-1'])).toEqual({ 'thread-1': null })
     expect(await createMailMarkerStore(dir, subB).preferences()).toEqual({
       enabledOrder: ['yellow-star'],
