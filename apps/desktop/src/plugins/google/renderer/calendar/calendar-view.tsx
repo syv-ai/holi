@@ -185,6 +185,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const {
     account,
     accounts,
+    missingScopes,
     currentSub,
     loading: accountLoading,
     readError: accountReadError,
@@ -204,7 +205,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       ? calendarNavigation.expectedBindingRevision
       : undefined,
   )
-  const currentContext = JSON.stringify([remote, accountIdentity])
+  const canWrite = !missingScopes.some((scope) => scope.split('/').at(-1) === 'calendar.events')
+  const currentContext = JSON.stringify([remote, accountIdentity, canWrite])
   useEffect(() => {
     if (contextIdentity.current !== currentContext) {
       contextIdentity.current = currentContext
@@ -319,7 +321,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     }
   }, [visible])
 
-  const ownCalendarId = account?.email ?? null
+  const ownCalendarId = canWrite ? (account?.email ?? null) : null
   const ownCalendar = calendar.calendars.find((c) => c.id === ownCalendarId)
 
   const seenLocations = useMemo(
@@ -382,7 +384,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       anchor?: EventCardAnchor | null,
       guests: MailAddress[] = [],
     ) => {
-      if (pending.current || !accountReady || card !== null) return false
+      if (!canWrite || pending.current || !accountReady || card !== null) return false
       cardIdentity.current += 1
       cardMeetingDraft.current = { guests, meet: false }
       setCardAnchor(anchor ? { ...anchor, fallback: newEventTrigger.current } : null)
@@ -416,7 +418,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       })
       return true
     },
-    [ownCalendar, account, accountReady, card],
+    [ownCalendar, account, accountReady, card, canWrite],
   )
 
   const consumeCalendarNavigation = useSetAtom(consumeCalendarNavigationAtom)
@@ -943,22 +945,24 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           <EmptyTitle>Nothing scheduled</EmptyTitle>
           <EmptyDescription>Events from the calendars you show appear here.</EmptyDescription>
         </EmptyHeader>
-        <EmptyContent>
-          <Button
-            onClick={(event) =>
-              openCreate(quickAddStart(date), false, undefined, {
-                rect: event.currentTarget.getBoundingClientRect(),
-                element: event.currentTarget,
-              })
-            }
-          >
-            <PlusIcon className="size-4" aria-hidden="true" />
-            New event
-          </Button>
-        </EmptyContent>
+        {canWrite && (
+          <EmptyContent>
+            <Button
+              onClick={(event) =>
+                openCreate(quickAddStart(date), false, undefined, {
+                  rect: event.currentTarget.getBoundingClientRect(),
+                  element: event.currentTarget,
+                })
+              }
+            >
+              <PlusIcon className="size-4" aria-hidden="true" />
+              New event
+            </Button>
+          </EmptyContent>
+        )}
       </Empty>
     ),
-    [openCreate, date],
+    [openCreate, date, canWrite],
   )
 
   const loadError = !account
@@ -1071,36 +1075,43 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           snapDuration={15}
           scrollMode="contained"
           scrollbars="custom"
-          showDayAddButton
+          showDayAddButton={canWrite}
           offDays
           onRangeChange={(info) => calendar.showRange(info.range)}
           selection={selection}
           onSelectionChange={(next) => setSelectedEvents(next.eventKeys)}
           onEventClick={(occurrence, event) => openView(occurrence, event)}
-          onSlotClick={(slot: EventCalendarSlotInfo, event) =>
-            openCreate(slot.date, slot.allDay, slot.end, {
-              rect:
-                event.clientX !== 0 || event.clientY !== 0
-                  ? new DOMRect(event.clientX, event.clientY, 1, 1)
-                  : event.currentTarget.getBoundingClientRect(),
-              element: event.currentTarget as HTMLElement,
-            })
+          onSlotClick={
+            !canWrite
+              ? undefined
+              : (slot: EventCalendarSlotInfo, event) =>
+                  openCreate(slot.date, slot.allDay, slot.end, {
+                    rect:
+                      event.clientX !== 0 || event.clientY !== 0
+                        ? new DOMRect(event.clientX, event.clientY, 1, 1)
+                        : event.currentTarget.getBoundingClientRect(),
+                    element: event.currentTarget as HTMLElement,
+                  })
           }
-          onSelectSlot={(slot: EventCalendarSlotDraft, event) => {
-            const target = event?.target instanceof HTMLElement ? event.target : null
-            const rect = event ? new DOMRect(event.clientX, event.clientY, 1, 1) : null
-            const root = target?.closest<HTMLElement>('[data-slot="event-calendar"]')
-            const fallback =
-              root?.querySelector<HTMLElement>('[data-slot="event-calendar-more"]') ??
-              root?.querySelector<HTMLElement>('button') ??
-              null
-            openCreate(
-              slot.start,
-              slot.allDay,
-              slot.end,
-              rect ? { rect, element: target, fallback } : null,
-            )
-          }}
+          onSelectSlot={
+            !canWrite
+              ? undefined
+              : (slot: EventCalendarSlotDraft, event) => {
+                  const target = event?.target instanceof HTMLElement ? event.target : null
+                  const rect = event ? new DOMRect(event.clientX, event.clientY, 1, 1) : null
+                  const root = target?.closest<HTMLElement>('[data-slot="event-calendar"]')
+                  const fallback =
+                    root?.querySelector<HTMLElement>('[data-slot="event-calendar-more"]') ??
+                    root?.querySelector<HTMLElement>('button') ??
+                    null
+                  openCreate(
+                    slot.start,
+                    slot.allDay,
+                    slot.end,
+                    rect ? { rect, element: target, fallback } : null,
+                  )
+                }
+          }
           onEventUpdate={handleEventUpdate}
           onDragBlocked={handleDragBlocked}
           canDropEvent={canDropEvent}
@@ -1171,26 +1182,28 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
                   aria-hidden="true"
                 />
               </IconButton>
-              <Button
-                ref={newEventTrigger}
-                className="flex-1 @min-[48rem]/calendar:flex-none"
-                onClick={(event) => {
-                  const resumesRequest =
-                    newEventRequest !== null && pausedRequestId.current === newEventRequest.id
-                  pausedRequestId.current = null
-                  if (resumesRequest) {
-                    setRequestResume((revision) => revision + 1)
-                    return
-                  }
-                  openCreate(quickAddStart(date), false, undefined, {
-                    rect: event.currentTarget.getBoundingClientRect(),
-                    element: event.currentTarget,
-                  })
-                }}
-              >
-                <PlusIcon className="size-4" aria-hidden="true" />
-                New event
-              </Button>
+              {canWrite && (
+                <Button
+                  ref={newEventTrigger}
+                  className="flex-1 @min-[48rem]/calendar:flex-none"
+                  onClick={(event) => {
+                    const resumesRequest =
+                      newEventRequest !== null && pausedRequestId.current === newEventRequest.id
+                    pausedRequestId.current = null
+                    if (resumesRequest) {
+                      setRequestResume((revision) => revision + 1)
+                      return
+                    }
+                    openCreate(quickAddStart(date), false, undefined, {
+                      rect: event.currentTarget.getBoundingClientRect(),
+                      element: event.currentTarget,
+                    })
+                  }}
+                >
+                  <PlusIcon className="size-4" aria-hidden="true" />
+                  New event
+                </Button>
+              )}
             </EventCalendarToolbar>
           </div>
           <CalendarViewShortcuts />
@@ -1220,7 +1233,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           onSave={saveDraft}
           onDraftChange={updateDraft}
           onDelete={deleteDraft}
-          onRespond={respondToInvitation}
+          onRespond={canWrite ? respondToInvitation : undefined}
           onCreateTask={createTask}
           onOpenExternal={(url) => openExternal(url)}
         />

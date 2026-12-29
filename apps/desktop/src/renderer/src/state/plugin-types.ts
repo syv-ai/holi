@@ -347,7 +347,7 @@ export interface RendererPlugin {
   arcadeCast?: Atom<readonly ArcadeCastMember[]>
   agentsSlot?: AgentsSlot
   documentSession?: DocumentSessionSlot
-  documentActions?: ComponentType<{ path: string }>
+  documentActions?: ComponentType<{ path: string; afterClose: (action: () => void) => void }>
   sidebarSection?: ComponentType
   drawers?: readonly ComponentType[]
   statusItems?: readonly StatusItem[]

@@ -474,6 +474,19 @@ describe('the calendar view', () => {
     expect(card.queryByRole('group', { name: 'Your response' })).not.toBeInTheDocument()
   })
 
+  test('a read-only calendar grant offers no event creation or editing', async () => {
+    statusMock.mockResolvedValue(
+      statusResult(ME, '1', ['https://www.googleapis.com/auth/calendar.events']),
+    )
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Focus block'))[0]!)
+    const dialog = await screen.findByRole('dialog', { name: 'Focus block' })
+    expect(screen.queryByRole('button', { name: 'New event' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Edit' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Delete' })).toBeNull()
+  })
+
   test('reopens the linked event when the same task is followed twice', async () => {
     const user = userEvent.setup()
     agendaMock.mockResolvedValue([FOCUS])

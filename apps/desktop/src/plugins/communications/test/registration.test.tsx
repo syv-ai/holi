@@ -86,6 +86,7 @@ test('a linked thread with a colliding id opens in the source account only', asy
   const stop = plugin.vault(remote, store)
   await waitFor(() => expect(store.get(plugin.sidebarApps)).toHaveLength(1))
   const Mail = store.get(plugin.sidebarApps)[0]!.render
+  let pending: (() => void) | undefined
   const Action = plugin.documentActions
   const user = userEvent.setup()
   const view = render(
@@ -94,8 +95,13 @@ test('a linked thread with a colliding id opens in the source account only', asy
         <DropdownMenuTrigger asChild>
           <Button>Actions</Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <Action path={task.path} />
+        <DropdownMenuContent onCloseAutoFocus={() => pending?.()}>
+          <Action
+            path={task.path}
+            afterClose={(action) => {
+              pending = action
+            }}
+          />
         </DropdownMenuContent>
       </DropdownMenu>
       <Mail visible />

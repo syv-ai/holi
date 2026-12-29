@@ -97,7 +97,13 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       store.set(services, [])
     }
   }
-  function TaskAction({ path }: { path: string }) {
+  function TaskAction({
+    path,
+    afterClose,
+  }: {
+    path: string
+    afterClose: (action: () => void) => void
+  }) {
     const source = useAtomValue(tasksAtom).get(path)?.source
     const remote = useAtomValue(activeRemoteAtom)
     const items = useAtomValue(services)
@@ -107,27 +113,30 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       return null
     return (
       <DropdownMenuItem
-        onSelect={async () => {
+        onSelect={() => {
           const request = store.get(requestId) + 1
           store.set(requestId, request)
           const current = () =>
             store.get(requestId) === request &&
             store.get(active)?.remote === remote &&
             store.get(services).some((item) => matches(item, source))
-          const extension = extensions.find((e) => e.provider === source.provider)
-          const kind = kindOf(source)
-          if (extension && !(await extension.navigateSource(store, source, current))) {
-            if (current()) toast.error('Could not open this account.')
-            return
-          }
-          if (!current()) return
-          store.set(choices, (old) => ({
-            ...old,
-            [kind]: extension
-              ? { provider: source.provider }
-              : { provider: source.provider, account: source.account, source, request },
-          }))
-          open({ kind: 'app', id: kind })
+          afterClose(async () => {
+            if (!current()) return
+            const extension = extensions.find((e) => e.provider === source.provider)
+            const kind = kindOf(source)
+            if (extension && !(await extension.navigateSource(store, source, current))) {
+              if (current()) toast.error('Could not open this account.')
+              return
+            }
+            if (!current()) return
+            store.set(choices, (old) => ({
+              ...old,
+              [kind]: extension
+                ? { provider: source.provider }
+                : { provider: source.provider, account: source.account, source, request },
+            }))
+            open({ kind: 'app', id: kind })
+          })
         }}
       >
         Open source
