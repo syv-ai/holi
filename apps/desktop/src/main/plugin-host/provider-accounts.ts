@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { randomUUID } from 'node:crypto'
 import { renameSync } from 'node:fs'
 import { guardCredentialFile } from '../credential-file'
@@ -8,6 +9,7 @@ import type { ProviderServiceKind } from '@holi/shared'
 
 interface ProviderAccountBinding {
   bindingId: string
+  lineage: string
   remote: string
   kind: ProviderServiceKind
   provider: string
@@ -21,18 +23,26 @@ interface ProviderAccountSummary {
 }
 
 export interface ProviderAccounts {
+  access(
+    request: Omit<ProviderAccountBinding, 'resources' | 'bindingId' | 'lineage'>,
+  ): Promise<{ bindingId: string; lineage: string; signal: AbortSignal } | null>
   register(plugin: string, account: string, secret: string, active?: () => boolean): Promise<void>
   reconnect(plugin: string, account: string, secret: string, active?: () => boolean): Promise<void>
   revoke(plugin: string, account: string, revision: string, active?: () => boolean): Promise<void>
   list(plugin: string): Promise<ProviderAccountSummary[]>
   bindings(remote: string, plugin: string): Promise<ProviderAccountBinding[]>
-  secret(binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId'>): Promise<Grant | null>
-  bind(binding: Omit<ProviderAccountBinding, 'bindingId'>, active?: () => boolean): Promise<void>
+  secret(
+    binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId' | 'lineage'>,
+  ): Promise<Grant | null>
+  bind(
+    binding: Omit<ProviderAccountBinding, 'bindingId' | 'lineage'>,
+    active?: () => boolean,
+  ): Promise<void>
   binding(
-    binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId'>,
+    binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId' | 'lineage'>,
   ): Promise<ProviderAccountBinding | null>
   unlink(
-    binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId'>,
+    binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId' | 'lineage'>,
     active?: () => boolean,
   ): Promise<void>
   remove(plugin: string, account: string, active?: () => boolean): Promise<void>
@@ -50,7 +60,12 @@ interface Data {
 
 const VERSION = 1
 
-export function createProviderAccounts(file: string, storage: SafeStorageLike): ProviderAccounts {
+export function createProviderAccounts(
+  file: string,
+  storage: SafeStorageLike,
+  discard?: (binding: ProviderAccountBinding) => Promise<void>,
+): ProviderAccounts {
+  const leases = new Map<string, AbortController>()
   let queue = Promise.resolve()
   const key = (plugin: string, account: string) => JSON.stringify([plugin, account])
   const bindingKey = (
@@ -86,6 +101,7 @@ export function createProviderAccounts(file: string, storage: SafeStorageLike): 
     return data.bindings.every(
       (b) =>
         typeof b.bindingId === 'string' &&
+        typeof b.lineage === 'string' &&
         typeof b.remote === 'string' &&
         ['mail', 'calendar', 'contacts'].includes(b.kind) &&
         Object.hasOwn(data.accounts, key(b.provider, b.account)) &&
@@ -105,6 +121,10 @@ export function createProviderAccounts(file: string, storage: SafeStorageLike): 
         const envelope = JSON.parse(text)
         if (envelope.v !== VERSION || typeof envelope.data !== 'string') return false
         data = JSON.parse(storage.decryptString(Buffer.from(envelope.data, 'base64')))
+        for (const binding of data.bindings) {
+          if (binding.bindingId === undefined) binding.bindingId = 'legacy:' + bindingKey(binding)
+        }
+        for (const binding of data.bindings) binding.lineage ??= binding.bindingId
         return validData(data)
       })
       if (!unchanged()) throw new Error()
@@ -126,6 +146,10 @@ export function createProviderAccounts(file: string, storage: SafeStorageLike): 
     enqueue(async () => {
       if (active && !active()) throw new Error('plugin activation was cancelled')
       const { data, unchanged } = await snapshot()
+      const prior = data.bindings.map((binding) => ({
+        binding,
+        revision: data.accounts[key(binding.provider, binding.account)]?.revision,
+      }))
       fn(data)
       requireStorage()
       const temp = file + '.' + randomUUID() + '.tmp'
@@ -144,8 +168,29 @@ export function createProviderAccounts(file: string, storage: SafeStorageLike): 
         await rm(temp, { force: true }).catch(() => undefined)
         throw new Error('provider account registry unavailable')
       }
+      const retained = new Set(data.bindings.map((b) => b.bindingId))
+      const dropped = []
+      for (const { binding, revision } of prior) {
+        const grant = data.accounts[key(binding.provider, binding.account)]
+        if (!retained.has(binding.bindingId)) {
+          if (!data.bindings.some((b) => b.lineage === binding.lineage)) dropped.push(binding)
+        } else if (grant?.secret && grant.revision === revision) continue
+        leases.get(binding.bindingId)?.abort()
+        leases.delete(binding.bindingId)
+      }
+      if (discard) await Promise.all(dropped.map(discard))
     })
   return {
+    access: (request) =>
+      enqueue(async () => {
+        const { data } = await snapshot()
+        const found = data.bindings.find((b) => bindingKey(b) === bindingKey(request))
+        if (!found || !data.accounts[key(request.provider, request.account)]?.secret) return null
+        const { bindingId } = found
+        const lease = leases.get(bindingId) ?? new AbortController()
+        leases.set(bindingId, lease)
+        return { bindingId, lineage: found.lineage, signal: lease.signal }
+      }),
     register: (plugin, account, secret, active) =>
       transact(active, (data) => {
         const id = key(plugin, account)
@@ -189,13 +234,18 @@ export function createProviderAccounts(file: string, storage: SafeStorageLike): 
       return grant?.secret ? grant : null
     },
     bind: (input, active) => {
-      const binding: ProviderAccountBinding = { ...structuredClone(input), bindingId: '' }
+      const binding: ProviderAccountBinding = {
+        ...structuredClone(input),
+        bindingId: '',
+        lineage: '',
+      }
       return transact(active, (data) => {
         if (!Object.hasOwn(data.accounts, key(binding.provider, binding.account)))
           throw new Error('provider account is not registered')
         const id = bindingKey(binding)
         const previous = data.bindings.find((item) => bindingKey(item) === id)
-        if (previous && JSON.stringify(previous.resources) === JSON.stringify(binding.resources))
+        binding.lineage = previous?.lineage ?? randomUUID()
+        if (previous && isDeepStrictEqual(previous.resources, binding.resources))
           binding.bindingId = previous.bindingId
         else binding.bindingId = randomUUID()
         data.bindings = data.bindings.filter((item) => bindingKey(item) !== id)

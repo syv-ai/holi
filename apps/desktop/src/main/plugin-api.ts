@@ -196,9 +196,9 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     account: string,
   ): Promise<{ value: unknown; cursor: string | null } | null>
   refreshProviderSync(
-    kind: ProviderServiceKind,
-    account: string,
+    binding: { kind: ProviderServiceKind; account: string; bindingId: string },
     adapter: ProviderSyncAdapter<unknown>,
+    signal?: AbortSignal,
   ): Promise<unknown | null>
   providerSyncPending(kind: ProviderServiceKind, account: string): Promise<unknown[]>
   setProviderSyncPending(
@@ -218,6 +218,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     accountId: string,
     operation: O,
     request: ProviderRequest<K, O>,
+    signal?: AbortSignal,
   ): Promise<ProviderResult<ProviderValue<K, O>>>
   emit(remote: string, name: string, payload: unknown, guard?: () => boolean): void
   on(

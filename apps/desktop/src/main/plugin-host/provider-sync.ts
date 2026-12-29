@@ -1,12 +1,16 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { renameSync } from 'node:fs'
+import type { SafeStorageLike } from '../plugin-api'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
-export interface ProviderSyncScope {
+interface ProviderSyncScope {
   remote: string
   kind: string
   provider: string
   account: string
   bindingId?: string
+  lineage?: string
 }
 
 export interface ProviderSyncAdapter<T> {
@@ -15,12 +19,6 @@ export interface ProviderSyncAdapter<T> {
     previous: T | null
     signal: AbortSignal
   }): Promise<{ value: T; cursor: string | null; expired?: boolean }>
-}
-
-export interface ProviderSyncStorage {
-  isEncryptionAvailable(): boolean
-  encryptString(value: string): Buffer
-  decryptString(value: Buffer): string
 }
 
 export interface ProviderSyncCache<T> {
@@ -32,6 +30,7 @@ export interface ProviderSyncCache<T> {
     scope: ProviderSyncScope,
     adapter: ProviderSyncAdapter<T>,
     valid?: () => boolean,
+    signal?: AbortSignal,
   ): Promise<T | null>
   invalidate(scope: ProviderSyncScope): Promise<void>
   cancel(scope: ProviderSyncScope): void
@@ -42,14 +41,17 @@ export interface ProviderSyncCache<T> {
 
 export function createProviderSyncCache<T>(
   file: string,
-  storage: ProviderSyncStorage,
+  storage: SafeStorageLike,
 ): ProviderSyncCache<T> {
-  type Entry = { value: T; cursor: string | null; pending?: unknown[] }
+  type Entry = { bindingId?: string; value: T | null; cursor: string | null; pending?: unknown[] }
   let entries: Record<string, Entry> = {}
   let loaded = false
   let loading: Promise<void> | null = null
   let writing = Promise.resolve()
-  const active = new Map<string, { controller: AbortController; promise: Promise<T | null> }>()
+  const active = new Map<
+    string,
+    { controller: AbortController; users: number; promise: Promise<T | null> }
+  >()
   const generations = new Map<string, number>()
   const key = (scope: ProviderSyncScope) =>
     JSON.stringify([
@@ -57,10 +59,11 @@ export function createProviderSyncCache<T>(
       scope.kind,
       scope.provider,
       scope.account,
-      scope.bindingId ?? null,
+      scope.lineage ?? scope.bindingId ?? null,
     ])
   const available = () => {
-    if (!storage.isEncryptionAvailable()) throw new Error('Provider sync storage unavailable')
+    if (!storage.isEncryptionAvailable() || storage.getSelectedStorageBackend?.() === 'basic_text')
+      throw new Error('Provider sync storage unavailable')
   }
   const load = async () => {
     if (loaded) return
@@ -100,11 +103,18 @@ export function createProviderSyncCache<T>(
         available()
         const snapshot = typeof next === 'function' ? next(entries) : next
         await mkdir(dirname(file), { recursive: true })
-        const temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
-        await writeFile(temp, storage.encryptString(JSON.stringify(snapshot)), { mode: 0o600 })
-        if (!check()) return false
-        await rename(temp, file)
-        entries = snapshot
+        const temp = file + '.' + randomUUID() + '.tmp'
+        try {
+          await writeFile(temp, storage.encryptString(JSON.stringify(snapshot)), {
+            mode: 0o600,
+            flag: 'wx',
+          })
+          if (!check()) return false
+          renameSync(temp, file)
+          entries = snapshot
+        } finally {
+          await rm(temp, { force: true }).catch(() => undefined)
+        }
         return true
       })
     writing = operation.then(
@@ -116,7 +126,29 @@ export function createProviderSyncCache<T>(
   const valid = (check?: () => boolean) => check?.() !== false
   const abort = (id: string) => {
     generations.set(id, (generations.get(id) ?? 0) + 1)
-    active.get(id)?.controller.abort()
+    const flight = active.get(id)
+    active.delete(id)
+    flight?.controller.abort()
+  }
+  const join = async (
+    id: string,
+    flight: { controller: AbortController; users: number; promise: Promise<T | null> },
+    check?: () => boolean,
+    signal?: AbortSignal,
+  ) => {
+    flight.users++
+    const leave = () => {
+      if (--flight.users === 0 && active.get(id) === flight) abort(id)
+    }
+    signal?.addEventListener('abort', leave, { once: true })
+    try {
+      const value = await flight.promise
+      return !signal?.aborted && !flight.controller.signal.aborted && valid(check)
+        ? structuredClone(value)
+        : null
+    } finally {
+      signal?.removeEventListener('abort', leave)
+    }
   }
   return {
     async read(scope, check) {
@@ -124,13 +156,16 @@ export function createProviderSyncCache<T>(
       await load()
       if (!valid(check)) return null
       const entry = entries[key(scope)]
-      return entry ? { value: structuredClone(entry.value), cursor: entry.cursor } : null
+      return entry && entry.bindingId === scope.bindingId && entry.value != null
+        ? { value: structuredClone(entry.value), cursor: entry.cursor }
+        : null
     },
-    async refresh(scope, adapter, check) {
+    async refresh(scope, adapter, check, signal) {
+      if (signal?.aborted) return null
       if (!valid(check)) return null
       const id = key(scope)
       const prior = active.get(id)
-      if (prior) return prior.promise.then((value) => (valid(check) ? value : null))
+      if (prior) return join(id, prior, check, signal)
       const generation = generations.get(id) ?? 0
       const controller = new AbortController()
       const promise = (async () => {
@@ -142,13 +177,14 @@ export function createProviderSyncCache<T>(
             (generations.get(id) ?? 0) !== generation
           )
             return null
-          const previous = entries[id]
+          const previous = entries[id]?.bindingId === scope.bindingId ? entries[id] : undefined
           let result = await adapter.refresh({
             cursor: previous?.cursor ?? null,
             previous: previous ? structuredClone(previous.value) : null,
             signal: controller.signal,
           })
-          if (result.expired && previous?.cursor && !controller.signal.aborted) {
+          if (result.expired) {
+            if (previous?.cursor == null || controller.signal.aborted || !valid(check)) return null
             result = await adapter.refresh({
               cursor: null,
               previous: null,
@@ -166,7 +202,8 @@ export function createProviderSyncCache<T>(
             (current) => ({
               ...current,
               [id]: {
-                value: result.value,
+                bindingId: scope.bindingId,
+                value: structuredClone(result.value),
                 cursor: result.cursor,
                 pending: current[id]?.pending ?? [],
               },
@@ -181,9 +218,10 @@ export function createProviderSyncCache<T>(
           return null
         }
       })()
-      active.set(id, { controller, promise })
+      const flight = { controller, promise, users: 0 }
+      active.set(id, flight)
       try {
-        return await promise
+        return await join(id, flight, check, signal)
       } finally {
         if (active.get(id)?.promise === promise) active.delete(id)
       }
@@ -192,24 +230,28 @@ export function createProviderSyncCache<T>(
       const id = key(scope)
       abort(id)
       await load()
-      const next = { ...entries }
-      delete next[id]
-      await persist(next)
+      await persist((current) => {
+        const next = { ...current }
+        delete next[id]
+        return next
+      })
     },
     cancel(scope) {
       abort(key(scope))
     },
     async removeAccount(provider, account) {
       await load()
-      const next = { ...entries }
-      for (const id of new Set([...Object.keys(entries), ...active.keys()])) {
-        const parsed = JSON.parse(id) as (string | null)[]
-        if (parsed[2] === provider && parsed[3] === account) {
-          abort(id)
-          delete next[id]
+      await persist((current) => {
+        const next = { ...current }
+        for (const id of new Set([...Object.keys(current), ...active.keys()])) {
+          const parsed = JSON.parse(id) as (string | null)[]
+          if (parsed[2] === provider && parsed[3] === account) {
+            abort(id)
+            delete next[id]
+          }
         }
-      }
-      await persist(next)
+        return next
+      })
     },
     async pending(scope, check) {
       if (!valid(check)) return []
@@ -218,18 +260,18 @@ export function createProviderSyncCache<T>(
       return structuredClone(entries[key(scope)]?.pending ?? [])
     },
     async setPending(scope, items, check) {
-      if (!valid(check)) return
+      if (!valid(check)) throw new Error('Provider binding unavailable')
       await load()
-      if (!valid(check)) return
+      if (!valid(check)) throw new Error('Provider binding unavailable')
       const id = key(scope)
-      const current = entries[id]
-      await persist(
+      const committed = await persist(
         (latest) => {
-          const existing = latest[id] ?? current
+          const existing = latest[id]
           return {
             ...latest,
             [id]: {
-              value: existing?.value as T,
+              bindingId: existing?.bindingId,
+              value: existing?.value ?? null,
               cursor: existing?.cursor ?? null,
               pending: structuredClone(items),
             },
@@ -237,6 +279,7 @@ export function createProviderSyncCache<T>(
         },
         () => valid(check),
       )
+      if (!committed) throw new Error('Provider binding unavailable')
     },
   }
 }

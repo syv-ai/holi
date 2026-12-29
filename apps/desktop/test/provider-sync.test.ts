@@ -151,3 +151,12 @@ it('rebuilds an expired cursor and preserves the previous snapshot when rebuildi
   expect(result).toBeNull()
   await expect(cache.read(scope)).resolves.toEqual({ value: { rows: ['kept'] }, cursor: 'old' })
 })
+
+it('rejects a pending write cancelled before the cache opens', async () => {
+  const cache = createProviderSyncCache(join(await directory(), 'cache.enc'), storage)
+  let active = true
+  const saving = cache.setPending(scope, ['draft'], () => active)
+  active = false
+  await expect(saving).rejects.toThrow()
+  expect(await cache.pending(scope)).toEqual([])
+})
