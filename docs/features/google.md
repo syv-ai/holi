@@ -2,6 +2,16 @@
 
 A vault can connect a Google account to read and triage Gmail, read its calendar, block out the user's own time, compose mail, and turn a thread or event into a task. Mail and Calendar open from the sidebar as full-width destinations (`renderer/mail/`, `renderer/calendar/`), preserving notes, sessions and splits in the regular workspace; the agent gets the same surface through `holi google <verb>`. Google is a data connector, not identity: without it Holi works fully.
 
+## Shared provider operations
+
+The default-on Google plugin registers Gmail, Calendar and People for each active vault connection with the matching grants. The provider account is the vault connection ID, not an email address. The registry stores a reference to that connection; only the Google session handles OAuth tokens. Disabling Google withdraws the operations. With Google disabled in every vault, its background work does not start. Drive remains separate.
+
+- Gmail exposes folders and user labels separately, paged threads, messages, draft creation, sending and reversible triage. Take a history checkpoint before listing mail. Follow history pages from that checkpoint, re-read changed threads, and advance the checkpoint only after the final page. An expired checkpoint calls for a fresh listing. A deleted message alone does not mean the whole thread disappeared.
+- Calendar exposes paged occurrences and reports writability from both the grant and the calendar role. The shared write operations are for personal events. Guest invitations and changes to individual recurring exceptions are not supported through this adapter.
+- People exposes saved contacts and other contacts as separate address books according to the granted scopes.
+
+The desktop views and Google commands still use their existing paths.
+
 ## How it works
 
 The mail-state and send-consent decisions are recorded in

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer, type ServerResponse } from 'node:http'
 import { writeFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -826,61 +826,92 @@ export interface GoogleStandIn {
   close(): Promise<void>
 }
 
-export async function startGoogleStandIn(accounts: DemoAccount[]): Promise<GoogleStandIn> {
+export function createGoogleStandInFetch(accounts: DemoAccount[]): typeof fetch {
   const boxes = new Map(
     accounts.map((account) => [account.accessToken, new Mailbox(account)] as const),
   )
-  const server = createServer((req, res) => {
-    void answer(req, res).catch((error: unknown) => {
+  return async (input, init) => {
+    const request = new Request(input, init)
+    const url = new URL(request.url)
+    const [host, ...path] = url.pathname.split('/').filter(Boolean)
+    const text = await request.text()
+    try {
+      if (host === 'oauth2.googleapis.com' && path[0] === 'token') {
+        const refresh = new URLSearchParams(text).get('refresh_token')
+        const account = accounts.find((a) => refreshTokenOf(a) === refresh)
+        return account
+          ? Response.json({ access_token: account.accessToken, expires_in: 3600 })
+          : Response.json({ error: 'invalid_grant' }, { status: 400 })
+      }
+      if (host === 'oauth2.googleapis.com') return Response.json({})
+      const token = (request.headers.get('authorization') ?? '').replace(/^Bearer /, '')
+      const box = boxes.get(token)
+      if (!box)
+        return Response.json(
+          { error: { code: 401, message: 'Invalid Credentials' } },
+          { status: 401 },
+        )
+      const body = (
+        text && (request.headers.get('content-type') ?? '').includes('json') ? JSON.parse(text) : {}
+      ) as Json
+      const found =
+        host === 'gmail.googleapis.com' && path.slice(0, 4).join('/') === 'gmail/v1/users/me'
+          ? gmailRoutes(box, request.method, path.slice(4), url, body)
+          : host === 'www.googleapis.com' && path[0] === 'calendar'
+            ? calendarRoutes(
+                box,
+                request.method,
+                path.slice(2),
+                url,
+                body,
+                request.headers.get('if-match') ?? undefined,
+              )
+            : host === 'people.googleapis.com'
+              ? peopleRoutes(box, path.slice(1))
+              : undefined
+      if (found === undefined)
+        throw new Status(404, `Unhandled ${request.method} ${host}/${path.join('/')}`)
+      return found === null ? new Response(null, { status: 204 }) : Response.json(found)
+    } catch (error) {
       const status = error instanceof Status ? error.status : 500
-      if (status === 500) console.error('[google stand-in]', error)
-      reply(res, status, {
-        error: {
-          code: status,
-          message: String((error as Error).message),
-          errors: [{ reason: REASONS[status] ?? 'backendError' }],
+      return Response.json(
+        {
+          error: {
+            code: status,
+            message: String((error as Error).message),
+            errors: [{ reason: REASONS[status] ?? 'backendError' }],
+          },
         },
-      })
+        { status },
+      )
+    }
+  }
+}
+
+export async function startGoogleStandIn(accounts: DemoAccount[]): Promise<GoogleStandIn> {
+  const fetchStandIn = createGoogleStandInFetch(accounts)
+  const server = createServer((req, res) => {
+    void (async () => {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(Buffer.from(chunk))
+      const url = new URL(req.url ?? '/', 'http://stand-in')
+      const headers = new Headers()
+      for (const [name, value] of Object.entries(req.headers))
+        if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value)
+      const response = await fetchStandIn(
+        new Request(url, {
+          method: req.method,
+          headers,
+          body: ['GET', 'HEAD'].includes(req.method ?? '') ? undefined : Buffer.concat(chunks),
+        }),
+      )
+      res.writeHead(response.status, Object.fromEntries(response.headers.entries()))
+      res.end(Buffer.from(await response.arrayBuffer()))
+    })().catch((error: unknown) => {
+      console.error('[google stand-in]', error)
+      reply(res, 500, { error: { code: 500, message: String(error), errors: [] } })
     })
   })
-  const answer = async (req: IncomingMessage, res: ServerResponse) => {
-    const method = req.method ?? 'GET'
-    const url = new URL(req.url ?? '/', 'http://stand-in')
-    const [host, ...path] = url.pathname.split('/').filter(Boolean)
-    const text = await new Promise<string>((done) => {
-      const chunks: Buffer[] = []
-      req.on('data', (chunk: Buffer) => chunks.push(chunk))
-      req.on('end', () => done(Buffer.concat(chunks).toString('utf8')))
-    })
-    if (host === 'oauth2.googleapis.com' && path[0] === 'token') {
-      const refresh = new URLSearchParams(text).get('refresh_token')
-      const account = accounts.find((a) => refreshTokenOf(a) === refresh)
-      return account
-        ? reply(res, 200, { access_token: account.accessToken, expires_in: 3600 })
-        : reply(res, 400, { error: 'invalid_grant' })
-    }
-    if (host === 'oauth2.googleapis.com') return reply(res, 200, {})
-    const token = (req.headers.authorization ?? '').replace(/^Bearer /, '')
-    const box = boxes.get(token)
-    if (!box) return reply(res, 401, { error: { code: 401, message: 'Invalid Credentials' } })
-    const body = (
-      text && (req.headers['content-type'] ?? '').includes('json') ? JSON.parse(text) : {}
-    ) as Json
-    const ifMatch = req.headers['if-match'] as string | undefined
-    const found =
-      host === 'gmail.googleapis.com' && path.slice(0, 4).join('/') === 'gmail/v1/users/me'
-        ? gmailRoutes(box, method, path.slice(4), url, body)
-        : host === 'www.googleapis.com' && path[0] === 'calendar'
-          ? calendarRoutes(box, method, path.slice(2), url, body, ifMatch)
-          : host === 'people.googleapis.com'
-            ? peopleRoutes(box, path.slice(1))
-            : undefined
-    if (found === undefined) {
-      console.warn(`[google stand-in] unhandled ${method} ${host}/${path.join('/')}`)
-      throw new Status(404, 'Not Found')
-    }
-    return found === null ? reply(res, 204) : reply(res, 200, found)
-  }
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
   const { port } = server.address() as AddressInfo
   return {

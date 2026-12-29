@@ -255,13 +255,19 @@ export class GoogleApi {
     await untilGoogleAbort(signal, () => res.text()).catch(() => '')
   }
 
-  async patch(
+  async patch<T = unknown>(
     url: string,
     body: unknown,
     options?: Partial<GoogleDispatchGate> & GoogleRequestOptions,
-  ): Promise<void> {
+  ): Promise<T | undefined> {
     const { res, signal } = await this.#write('PATCH', url, body, options?.validate, options)
-    await untilGoogleAbort(signal, () => res.text()).catch(() => '')
+    const text = await untilGoogleAbort(signal, () => res.text()).catch(() => '')
+    if (!text) return undefined
+    try {
+      return JSON.parse(text) as T
+    } catch {
+      return undefined
+    }
   }
 
   async del(url: string): Promise<void> {

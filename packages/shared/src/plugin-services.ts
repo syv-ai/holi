@@ -55,6 +55,25 @@ export interface MailOperations {
     request: { draft: DraftInput; draftId?: never } | { draftId: string; draft?: never }
     result: void
   }
+  triage: {
+    request: {
+      threadId: string
+      action: 'archive' | 'restore' | 'trash' | 'untrash' | 'read' | 'unread' | 'star' | 'unstar'
+    }
+    result: void
+  }
+  historyCheckpoint: { request: Record<string, never>; result: string }
+  historyChanges: {
+    request: { checkpoint: string; cursor?: string }
+    result: {
+      checkpoint: string
+      changes: { threadId: string }[]
+      deletedThreadIds: string[]
+      labelChanges: { threadId: string; added: string[]; removed: string[] }[]
+      nextCursor: string | null
+      expired: boolean
+    }
+  }
 }
 
 export interface CalendarOperations {

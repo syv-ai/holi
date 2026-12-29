@@ -78,13 +78,17 @@ interface MailMessage {
   bcc: MailAddress[]
   date: string
   attachments: MailAttachment[]
+  labelIds: string[]
   hasCalendarPayload: boolean
   body: string
   html: string | null
   inlineImages: Record<string, { mimeType: string; data: string }>
 }
 
-type AgentMailMessage = Omit<MailMessage, 'html' | 'hasCalendarPayload' | 'inlineImages'>
+type AgentMailMessage = Omit<
+  MailMessage,
+  'html' | 'hasCalendarPayload' | 'inlineImages' | 'labelIds'
+>
 
 export interface AgentMailThread {
   id: string
@@ -213,6 +217,7 @@ export interface ListThreadsOptions {
   category?: MailCategory
   unread?: boolean
   mailbox?: MailboxName
+  labelIds?: string[]
   needsReply?: boolean
   includeCc?: boolean
   includeAutomated?: boolean
@@ -287,7 +292,11 @@ export async function listThreadIds(
     `${BASE}/threads`,
     {
       q: description.listQuery,
-      labelIds: description.mailboxLabel ? [description.mailboxLabel] : undefined,
+      includeSpamTrash: options.labelIds?.some((id) => id === 'TRASH' || id === 'SPAM')
+        ? 'true'
+        : undefined,
+      labelIds:
+        options.labelIds ?? (description.mailboxLabel ? [description.mailboxLabel] : undefined),
       maxResults: String(options.limit ?? 25),
       pageToken: options.pageToken,
     },
@@ -925,6 +934,7 @@ export async function readThread(
       html: htmlText || null,
       inlineImages,
       attachments,
+      labelIds: message.labelIds ?? [],
       hasCalendarPayload: !message.labelIds?.includes('DRAFT') && hasCalendarPayload,
     })
   }
@@ -979,7 +989,13 @@ export function textOnly(
     subject: thread.subject,
     webUrl: thread.webUrl,
     messages: thread.messages.map(
-      ({ html: _html, hasCalendarPayload: _calendar, inlineImages: _images, ...message }) => ({
+      ({
+        html: _html,
+        hasCalendarPayload: _calendar,
+        inlineImages: _images,
+        labelIds: _labels,
+        ...message
+      }) => ({
         ...message,
         body: full
           ? message.body
@@ -1479,6 +1495,7 @@ function threadIdOf(message: RawMessage | undefined): string | null {
 }
 
 interface AttachmentRef {
+  path: string
   filename: string
   mimeType: string
   attachmentId?: string
@@ -1489,7 +1506,7 @@ interface AttachmentRef {
 
 function attachmentRefsOf(part: RawPart | undefined): AttachmentRef[] {
   const refs: AttachmentRef[] = []
-  createMimeWalk()(part, (part) => {
+  createMimeWalk()(part, (part, location) => {
     const body = part.body
     const disposition = headerOf(part, 'Content-Disposition')
     const contentId = headerOf(part, 'Content-ID')
@@ -1505,6 +1522,7 @@ function attachmentRefsOf(part: RawPart | undefined): AttachmentRef[] {
       (body.attachmentId !== undefined || body.data !== undefined || body.size === 0)
     )
       refs.push({
+        path: location.path,
         filename: part.filename ?? '',
         mimeType: part.mimeType ?? 'application/octet-stream',
         ...(body.attachmentId === undefined ? {} : { attachmentId: body.attachmentId }),
@@ -1570,6 +1588,7 @@ export async function fetchMessageAttachments(
     refs.map(async (ref) => {
       if (ref.data !== undefined) {
         return {
+          attachmentId: ref.attachmentId ?? `${messageId}:part:${ref.path}`,
           filename: ref.filename,
           mimeType: ref.mimeType,
           data: Buffer.from(ref.data, 'base64url').toString('base64'),
@@ -1581,6 +1600,7 @@ export async function fetchMessageAttachments(
         throw new Error('Gmail message attachment is missing its content')
       }
       return {
+        attachmentId: ref.attachmentId,
         ...(await fetchAttachment(api, messageId, ref.attachmentId, {
           filename: ref.filename,
           mimeType: ref.mimeType,
