@@ -315,23 +315,24 @@ export function createDreams(input: {
         const cancel = () => controller.abort()
         signal.addEventListener('abort', cancel, { once: true })
         try {
-          const statuses = (await Promise.all(
-            jobs.map((id) => input.ctx.call('agent.runStatus', { id })),
-          )) as import('../../../main/plugin-api').AgentRunStatus[]
-          if (
-            !active() ||
-            statuses.some(
-              (status) =>
-                status.kind === 'unknown' ||
-                (status.kind === 'live' && status.session.state !== 'idle'),
-            )
+          const statuses = await Promise.all(
+            jobs.map(async (id) => {
+              try {
+                return (await input.ctx.call('agent.runStatus', {
+                  id,
+                })) as import('../../../main/plugin-api').AgentRunStatus
+              } catch {
+                return { kind: 'unknown' as const }
+              }
+            }),
           )
-            return
+          if (!active()) return
           const reports: string[] = []
           for (const [i, id] of jobs.slice(0, boundary < 0 ? jobs.length : boundary).entries()) {
             const status = statuses[i]!
             if (
               status.kind === 'unknown' ||
+              (status.kind === 'live' && status.session.state !== 'idle') ||
               (status.kind === 'gone'
                 ? status.outcome === 'failed'
                 : status.session.outcome !== 'completed')
@@ -339,14 +340,15 @@ export function createDreams(input: {
               continue
             const run = summary.runs.find((r) => r.jobId === id)
             if (run?.failure || run?.stopped) continue
+            if (run?.provider !== undefined && run.provider !== summary.provider) continue
             if (run?.report) reports.push(run.report.text)
             else {
-              const result = (await input.ctx.call('agent.reply', {
-                session: id,
-                firstTurn: true,
-              })) as { output: string | null; outcome?: string }
+              const result = await input.ctx
+                .call('agent.reply', { session: id, firstTurn: true })
+                .then((value) => value as { output: string | null; outcome?: string })
+                .catch(() => null)
               if (
-                result.output &&
+                result?.output &&
                 (result.outcome === 'completed' || (!result.outcome && status.kind === 'live'))
               )
                 reports.push(result.output)

@@ -124,6 +124,52 @@ describe('daily memory review proposals', () => {
   })
 })
 
+describe('daily memory review reports', () => {
+  it('keeps available reports when another completed session cannot be read', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-dreams-'))
+    roots.push(root)
+    let paidInput = ''
+    const { dreams, summary } = await setup(root, 'reports.json', async (capability, params) => {
+      if (capability === 'agent.runStatus')
+        return {
+          kind: 'gone',
+          outcome: 'completed',
+        }
+      if (capability === 'agent.reply') {
+        if ((params as { session: string }).session === 'job-1')
+          throw new Error('Session is no longer available.')
+        return { output: 'The available run finished.', outcome: 'completed' }
+      }
+      if (capability === 'agent.job') {
+        paidInput = String((params as { prompt: string }).prompt)
+        return { ok: true, sessionId: 'dream' }
+      }
+      if (capability === 'agent.stop') return { ok: true }
+      throw new Error('Unexpected capability')
+    })
+    await dreams.enable('owner/vault', summary.path)
+    summary.jobs = ['job-2', 'job-1']
+    summary.runs.push(
+      {
+        jobId: 'job-2',
+        at: '2026-01-03T11:00:00Z',
+        path: summary.path,
+        provider: 'claude',
+      },
+      {
+        jobId: 'job-1',
+        at: '2026-01-03T10:00:00Z',
+        path: summary.path,
+        provider: 'claude',
+      },
+    )
+    await writeFile(join(root, summary.dir, 'MEMORY.md'), '')
+    await dreams.idle()
+    expect(paidInput).toContain('The available run finished.')
+    await dreams.stop()
+  })
+})
+
 describe('daily memory review admission', () => {
   it('does not make a second paid review for the same vault day after failure', async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-dreams-'))

@@ -71,6 +71,7 @@ export interface HoliRun {
   jobId: string
   at: string
   path: string
+  provider?: AgentProviderId
   lastMessage?: 'awaited' | 'settled'
   report?: RunReport
   failure?: RunFailure
@@ -1142,6 +1143,7 @@ export function createHolis(deps: HolisDeps): Holis {
           jobId: res.sessionId,
           at: now().toISOString(),
           path,
+          provider,
           ...(awaited ? { lastMessage: 'awaited' } : {}),
         }
         try {
