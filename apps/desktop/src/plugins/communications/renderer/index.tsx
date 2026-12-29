@@ -52,7 +52,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
   const choices = atom<Partial<Record<Kind, Choice>>>({})
   const contactKey = (service: Services[number]) =>
     JSON.stringify([service.kind, service.provider, service.account])
-  const contactChoice = atom<Partial<Record<string, Choice>>>({})
+  const contactChoice = atom<Record<string, Choice>>({})
   const requestId = atom(0)
   const recovery = atom((get) =>
     extensions
@@ -109,7 +109,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       generation++
       store.set(active, null)
       store.set(choices, {})
-      store.set(contactChoice, null)
+      store.set(contactChoice, {})
       store.set(requestId, (n) => n + 1)
       store.set(services, [])
     }
