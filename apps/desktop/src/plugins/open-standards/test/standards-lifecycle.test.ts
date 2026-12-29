@@ -63,6 +63,10 @@ function harness(displayed = () => true) {
         calendar = undefined
       }
     },
+    registerContactProvider: ({ account }: ProviderRegistration<'contacts'>) => {
+      services.add(account)
+      return () => services.delete(account)
+    },
     registerMailProvider: ({ account }: { account: string }) => {
       services.add(account)
       return () => services.delete(account)
@@ -249,6 +253,9 @@ it('isolates same-host mail endpoints and replaces only the verified grant acros
       }) as Promise<Overview>
     const first = await connect('/first')
     expect(first.connections.map((c) => c.origin).sort()).toEqual([mail, contacts].sort())
+    expect(app.services.has(first.connections.find((c) => c.kind === 'contacts')!.account)).toBe(
+      true,
+    )
     const account = first.connections.find((c) => c.kind === 'mail')!.account
     const previous = app.grants.get(account)
     expect((await connect('/second')).connections).toHaveLength(3)

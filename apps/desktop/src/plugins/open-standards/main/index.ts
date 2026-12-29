@@ -147,7 +147,7 @@ export const openStandardsMain: MainPlugin = {
           label: account.label,
           origin: new URL(account.endpoint).origin,
         })
-        if (account.kind !== 'contacts') await reconcileStandardsAccount(key)
+        await reconcileStandardsAccount(key)
       }
       await providers.reconcile()
       return overview(found.failures)
@@ -204,7 +204,7 @@ export const openStandardsMain: MainPlugin = {
         origin: new URL(match.endpoint).origin,
       })
       await providers.reconcile()
-      if (current.kind !== 'contacts') await reconcileStandardsAccount(account)
+      await reconcileStandardsAccount(account)
       return overview(failures)
     }
 

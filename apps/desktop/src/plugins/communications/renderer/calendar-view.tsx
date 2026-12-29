@@ -493,7 +493,7 @@ export function CalendarView({
                         size="sm"
                         onClick={() => addAttendee(contact.address, contact.name)}
                       >
-                        {contact.name ?? contact.address}
+                        {contact.name ? contact.name + ' · ' + contact.address : contact.address}
                       </Button>
                     ))}
                 </>

@@ -21,6 +21,7 @@ vi.mock('../main/discovery', async (original) => ({
 }))
 
 import { openStandardsMain } from '../main'
+import { addressBookId } from '../main/carddav-sync'
 
 const cert = readFileSync(new URL('./fixtures/server.crt', import.meta.url))
 const key = readFileSync(new URL('./fixtures/server.key', import.meta.url))
@@ -103,7 +104,11 @@ function harness() {
       signal: AbortSignal,
     ) => {
       const previous = snapshots.get(binding.account) ?? { value: null, cursor: null }
-      const refreshed = await adapter.refresh({ ...previous, signal })
+      const refreshed = await adapter.refresh({
+        previous: previous.value,
+        cursor: previous.cursor,
+        signal,
+      })
       snapshots.set(binding.account, refreshed)
       return refreshed.value
     },
@@ -137,7 +142,7 @@ afterEach(async () => {
 
 it('registers address-book-only accounts, preserves vCards, scopes contacts, and withdraws on disable', async () => {
   https.globalAgent.options.ca = cert
-  const books = ['/dav/one/', '/dav/two/']
+  const books = ['/dav/one/', '/dav/two/', '/dav/secret/']
   const cards = new Map([
     ['/dav/one/a.vcf', vcard('Zoë Example', ['zoe@example.test', 'z@example.test'])],
     ['/dav/one/b.vcf', vcard('Zoë Example', ['second@example.test'])],
@@ -146,10 +151,13 @@ it('registers address-book-only accounts, preserves vCards, scopes contacts, and
   let token = 'one'
   let reports = 0
   let invalidToken = true
+  let offline = false
+  let deniedSync = false
   const requests: string[] = []
   const origin = await serve((request, result) => {
     const path = new URL(request.url!, 'https://localhost').pathname
     requests.push(`${request.method} ${path}`)
+    if (offline) return result.writeHead(503).end()
     if (request.method === 'PROPFIND' && path === '/dav/') {
       return result
         .writeHead(207)
@@ -159,7 +167,7 @@ it('registers address-book-only accounts, preserves vCards, scopes contacts, and
               .map((book, index) =>
                 response(
                   book,
-                  `<d:resourcetype><d:collection/><c:addressbook/></d:resourcetype><d:displayname>Book ${index + 1}</d:displayname><d:sync-token>${token}</d:sync-token><d:current-user-privilege-set><d:privilege><d:${index ? 'read' : 'write'}/></d:privilege></d:current-user-privilege-set>`,
+                  `<d:resourcetype><d:collection/><c:addressbook/></d:resourcetype><d:sync-token>${token}</d:sync-token>${index === 2 ? '' : `<d:current-user-privilege-set><d:privilege><d:read/></d:privilege>${index ? '' : '<d:privilege><d:write/></d:privilege>'}</d:current-user-privilege-set>`}`,
                 ),
               )
               .join(''),
@@ -178,18 +186,20 @@ it('registers address-book-only accounts, preserves vCards, scopes contacts, and
     }
     if (request.method === 'REPORT') {
       reports++
+      if (deniedSync)
+        return result.writeHead(403).end('<d:error xmlns:d="DAV:"><d:need-privileges/></d:error>')
       if (invalidToken) {
         invalidToken = false
         return result.writeHead(403).end('<d:error xmlns:d="DAV:"><d:valid-sync-token/></d:error>')
       }
       token = 'two'
+      const changes =
+        path === '/dav/one/'
+          ? `${response('/dav/one/a.vcf', '<d:getetag>"edited"</d:getetag>')}<d:response><d:href>/dav/one/b.vcf</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>`
+          : response('/dav/two/c.vcf', '<d:getetag>"other"</d:getetag>')
       return result
         .writeHead(207)
-        .end(
-          multistatus(
-            `<d:sync-token>${token}</d:sync-token>${response('/dav/one/a.vcf', `<d:getetag>"edited"</d:getetag>`)}<d:response><d:href>/dav/one/b.vcf</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>`,
-          ),
-        )
+        .end(multistatus(`<d:sync-token>${token}</d:sync-token>${changes}`))
     }
     if (request.method === 'GET') {
       const body = cards.get(path)
@@ -225,7 +235,8 @@ it('registers address-book-only accounts, preserves vCards, scopes contacts, and
   const listedBooks = await operations.addressBooks!({}, signal)
   expect(listedBooks).toMatchObject({ ok: true, value: expect.any(Array) })
   if (!listedBooks.ok) throw new Error('address-book discovery failed')
-  const bookId = listedBooks.value[0]!
+  const bookId = addressBookId(`${origin}/dav/one/`)
+  expect(listedBooks.value).toContain(bookId)
   const first = await operations.contacts!({ addressBookId: bookId }, signal)
   expect(first).toMatchObject({
     ok: true,
@@ -251,9 +262,41 @@ it('registers address-book-only accounts, preserves vCards, scopes contacts, and
   expect(
     otherContacts.ok && otherContacts.value.items.every((item) => item.account === otherAccount),
   ).toBe(true)
+  expect(listedBooks.value).toHaveLength(2)
+  expect(requests.some((entry) => entry.includes('/dav/secret/'))).toBe(false)
   const readonlyBook = listedBooks.value[1]!
   const readonlyContacts = await operations.contacts!({ addressBookId: readonlyBook }, signal)
-  expect(readonlyContacts).toMatchObject({ ok: true, value: { items: expect.any(Array) } })
+  expect(
+    readonlyContacts,
+    `${JSON.stringify(readonlyContacts)} ${JSON.stringify(requests)}`,
+  ).toMatchObject({
+    ok: true,
+    value: { items: expect.any(Array) },
+  })
+  expect(Object.keys(operations).sort()).toEqual(['addressBooks', 'contacts'])
+  expect(reports).toBeGreaterThan(0)
+  cards.set('/dav/one/a.vcf', vcard('Updated Zoë', ['updated@example.test']))
+  const refreshed = await operations.contacts!({ addressBookId: bookId }, signal)
+  expect(refreshed).toMatchObject({ ok: true, value: { items: expect.any(Array) } })
+  if (!refreshed.ok) throw new Error('contact refresh failed')
+  expect(refreshed.value.items).toHaveLength(1)
+  expect(refreshed.value.items[0]).toMatchObject({
+    name: 'Updated Zoë',
+    addresses: [{ address: 'updated@example.test' }],
+  })
+  offline = true
+  expect(await operations.contacts!({ addressBookId: bookId }, signal)).toMatchObject({
+    ok: false,
+    error: { code: 'unavailable' },
+  })
+  offline = false
+  const recovered = await operations.contacts!({ addressBookId: bookId }, signal)
+  expect(recovered).toMatchObject({ ok: true, value: { items: expect.any(Array) } })
+  deniedSync = true
+  expect(await operations.contacts!({ addressBookId: bookId }, signal)).toMatchObject({
+    ok: false,
+    error: { code: 'permission-denied' },
+  })
   await app.disable()
   const count = requests.length
   expect(await operations.contacts!({ addressBookId: bookId }, signal)).toMatchObject({ ok: false })

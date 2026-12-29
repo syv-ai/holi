@@ -75,8 +75,17 @@ export function registerStandardsProviders(ctx: PluginCtx) {
               ctx,
               current: async () => {
                 if (closed || ctx.activationSignal.aborted) return false
-                const current = await ctx.providerAccountSecret('contacts', binding.account)
-                if (current?.revision === grant.revision)
+                const [current, bindings] = await Promise.all([
+                  ctx.providerAccountSecret('contacts', binding.account),
+                  ctx.providerBindings(),
+                ])
+                const live = bindings.some(
+                  (item) =>
+                    item.kind === 'contacts' &&
+                    item.account === binding.account &&
+                    item.bindingId === binding.bindingId,
+                )
+                if (current?.revision === grant.revision && live)
                   return !closed && !ctx.activationSignal.aborted
                 void reconcile()
                 return false

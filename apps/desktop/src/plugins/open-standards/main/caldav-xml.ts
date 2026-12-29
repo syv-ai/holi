@@ -2,7 +2,10 @@ import { SaxesParser } from 'saxes'
 
 export type DavElement = { component?: string; name: string; text: string; children: DavElement[] }
 
-export function parseDav(xml: string): DavElement {
+export function parseDav(
+  xml: string,
+  rootName: 'multistatus' | 'error' = 'multistatus',
+): DavElement {
   const parser = new SaxesParser({ xmlns: true })
   const root: DavElement = { name: '', text: '', children: [] }
   const stack = [root]
@@ -28,7 +31,7 @@ export function parseDav(xml: string): DavElement {
   } catch {
     throw new Error('Invalid DAV response')
   }
-  if (root.children[0]?.name !== 'DAV:|multistatus') throw new Error('Invalid DAV response')
+  if (root.children[0]?.name !== `DAV:|${rootName}`) throw new Error('Invalid DAV response')
   return root.children[0]
 }
 

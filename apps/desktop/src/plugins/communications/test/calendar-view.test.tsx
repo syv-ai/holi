@@ -18,8 +18,8 @@ vi.mock('../renderer/service-cap', () => ({
                 title: 'Planning',
                 time: {
                   kind: 'timed',
-                  start: new Date().toISOString(),
-                  end: new Date(Date.now() + 60 * 60_000).toISOString(),
+                  start: new Date(new Date().setHours(10, 0, 0, 0)).toISOString(),
+                  end: new Date(new Date().setHours(11, 0, 0, 0)).toISOString(),
                   timeZone: 'UTC',
                 },
                 attendees: [],

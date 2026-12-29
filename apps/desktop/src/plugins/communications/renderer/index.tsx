@@ -1,5 +1,5 @@
 import { atom, useAtomValue, useSetAtom, useStore, type Atom } from 'jotai'
-import { CalendarDays, CheckIcon, Mail, Users } from 'lucide-react'
+import { CalendarDays, CheckIcon, Mail, Users, ContactRound } from 'lucide-react'
 import type { TaskSource, ProviderService } from '@holi/shared'
 import { IconButton } from '@/composites/icon-button'
 import {
@@ -50,7 +50,9 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
   const active = atom<{ remote: string; refresh: () => void } | null>(null)
   type Choice = { provider: string; account?: string; source?: TaskSource; request?: number }
   const choices = atom<Partial<Record<Kind, Choice>>>({})
-  const contactChoice = atom<Partial<Record<Kind, Choice>>>({})
+  const contactKey = (service: Services[number]) =>
+    JSON.stringify([service.kind, service.provider, service.account])
+  const contactChoice = atom<Partial<Record<string, Choice>>>({})
   const requestId = atom(0)
   const recovery = atom((get) =>
     extensions
@@ -81,7 +83,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                     item.kind === 'contacts' &&
                     item.provider === choice.provider &&
                     item.account === choice.account &&
-                    available.some((service) => service.kind === kind),
+                    available.some((service) => contactKey(service) === kind),
                 ),
               ),
             ),
@@ -192,12 +194,15 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       const value = useAtomValue(binding)
       const choose = useSetAtom(choices)
       const chooseContacts = useSetAtom(contactChoice)
-      const selectedContacts = useAtomValue(contactChoice)[kind]
+      const selections = useAtomValue(contactChoice)
       const allServices = useAtomValue(services)
       const held = useAtomValue(recovery)
       if (!remote) return null
       if (!value) return mail && held ? <held.render {...props} /> : null
       const { service, source, rich, options, request } = value
+      const key = JSON.stringify([remote, service, request])
+      const target = contactKey(service)
+      const selectedContacts = selections[target]
       const availableContacts = allServices.filter(
         (item): item is ProviderService<'contacts'> => item.kind === 'contacts',
       )
@@ -207,9 +212,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
               item.provider === selectedContacts.provider &&
               item.account === selectedContacts.account,
           )
-        : availableContacts.find(
-            (item) => item.provider === service.provider && item.account === service.account,
-          )
+        : value.contacts
       const common = { ...props, contacts, source, remote }
       return (
         <div className="flex h-full min-h-0 flex-col">
@@ -217,7 +220,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <IconButton label="Choose contacts account">
-                  <Users />
+                  <ContactRound />
                 </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent>
@@ -225,7 +228,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                   onSelect={() =>
                     chooseContacts((previous) => {
                       const next = { ...previous }
-                      delete next[kind]
+                      delete next[target]
                       return next
                     })
                   }
@@ -239,14 +242,15 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                     onSelect={() =>
                       chooseContacts((previous) => ({
                         ...previous,
-                        [kind]: { provider: item.provider, account: item.account },
+                        [target]: { provider: item.provider, account: item.account },
                       }))
                     }
                   >
                     {item.provider} · {item.account}
-                    {contacts?.provider === item.provider && contacts.account === item.account && (
-                      <CheckIcon aria-hidden="true" className="ml-auto size-4" />
-                    )}
+                    {selectedContacts?.provider === item.provider &&
+                      selectedContacts.account === item.account && (
+                        <CheckIcon aria-hidden="true" className="ml-auto size-4" />
+                      )}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -283,9 +287,9 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
             {rich ? (
               <rich.render {...props} />
             ) : service.kind === 'mail' ? (
-              <MailView {...common} service={service} />
+              <MailView key={key} {...common} service={service} />
             ) : (
-              <CalendarView {...common} service={service} />
+              <CalendarView key={key} {...common} service={service} />
             )}
           </div>
         </div>
