@@ -2,7 +2,7 @@ import type { TextView } from './secrets'
 
 export const UNTRUSTED_TAG = 'untrusted'
 
-export type UntrustedSource = 'mail' | 'calendar' | 'web'
+export type UntrustedSource = 'mail' | 'calendar' | 'contacts' | 'web'
 
 const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 

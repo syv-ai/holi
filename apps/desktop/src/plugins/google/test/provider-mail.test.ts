@@ -56,6 +56,45 @@ describe('Google mail provider', () => {
     ])
   })
 
+  it('routes provider draft sends through the scheduled-send leave guard', async () => {
+    const requests: string[] = []
+    const api = new GoogleApi({
+      accessToken: async () => 'opaque-token',
+      fetch: async (input) => {
+        requests.push(String(input))
+        return Response.json({ id: 'sent-3' })
+      },
+    })
+    const leaving: { account: string; draft: string; how: string; mayHaveGone: boolean }[] = []
+    const scheduledSends = {
+      leaving: async (
+        account: string,
+        draft: string,
+        how: string,
+        work: () => Promise<unknown>,
+        options: { mayHaveGone?: boolean },
+      ) => {
+        leaving.push({ account, draft, how, mayHaveGone: options.mayHaveGone === true })
+        return work()
+      },
+    }
+    const operations = mailOperations(
+      { scope, api: () => api },
+      { scheduledSends: scheduledSends as never, accountSub: 'google-sub' },
+    )
+
+    expect(await operations.send!({ draftId: 'draft-3' }, new AbortController().signal)).toEqual({
+      ok: true,
+      value: undefined,
+    })
+    expect(leaving).toEqual([
+      { account: 'google-sub', draft: 'draft-3', how: 'send', mayHaveGone: false },
+    ])
+    expect(requests.map((request) => new URL(request).pathname)).toEqual([
+      '/gmail/v1/users/me/drafts/send',
+    ])
+  })
+
   it('keeps inline attachment references usable when creating a provider draft', async () => {
     const api = new GoogleApi({
       accessToken: async () => 'opaque-token',

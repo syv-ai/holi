@@ -1,3 +1,4 @@
+import { validRequest } from './capabilities'
 import { fenceUntrusted, type UntrustedSource } from '@holi/shared'
 import {
   cap,
@@ -6,7 +7,7 @@ import {
   type CapabilityContext,
   type PluginCtx,
 } from '../../../main/plugin-api'
-import type { ProviderServiceKind } from '@holi/shared'
+import type { ProviderOperation, ProviderRequest, ProviderServiceKind } from '@holi/shared'
 
 export type AskBeforeSend = (
   ctx: Pick<CapabilityContext, 'caller'>,
@@ -14,7 +15,6 @@ export type AskBeforeSend = (
 ) => Promise<void>
 
 type Kind = ProviderServiceKind
-
 type CliOperation = {
   kind: Kind
   operation: string
@@ -22,10 +22,12 @@ type CliOperation = {
   cli: {
     args: readonly string[]
     values: readonly string[]
+    many?: readonly string[]
     flags?: readonly string[]
     summary: string
     stdin?: string
     stdinOnDash?: true
+    stdinUnless?: string
   }
   request(params: Record<string, unknown>): Record<string, unknown>
   outgoing?: true
@@ -34,20 +36,43 @@ type CliOperation = {
 const source: Record<Kind, UntrustedSource> = {
   mail: 'mail',
   calendar: 'calendar',
-  contacts: 'mail',
+  contacts: 'contacts',
 }
 
+const selector = ['provider', 'account']
 const operations: readonly CliOperation[] = [
   {
     kind: 'mail',
+    operation: 'accounts',
+    cli: { args: [], values: [], summary: 'list connected mail accounts' },
+    request: () => ({}),
+  },
+  {
+    kind: 'calendar',
+    operation: 'accounts',
+    cli: { args: [], values: [], summary: 'list connected calendar accounts' },
+    request: () => ({}),
+  },
+  {
+    kind: 'contacts',
+    operation: 'accounts',
+    cli: { args: [], values: [], summary: 'list connected contact accounts' },
+    request: () => ({}),
+  },
+  {
+    kind: 'mail',
     operation: 'folders',
-    cli: { args: [], values: ['provider', 'account'], summary: 'list mail folders' },
+    cli: {
+      args: [],
+      values: selector,
+      summary: 'list mail folders; use holi mail accounts to discover accounts',
+    },
     request: () => ({}),
   },
   {
     kind: 'mail',
     operation: 'labels',
-    cli: { args: [], values: ['provider', 'account'], summary: 'list mail labels' },
+    cli: { args: [], values: selector, summary: 'list mail labels' },
     request: () => ({}),
   },
   {
@@ -56,7 +81,7 @@ const operations: readonly CliOperation[] = [
     verb: 'search',
     cli: {
       args: [],
-      values: ['provider', 'account', 'folder', 'query', 'cursor', 'limit'],
+      values: [...selector, 'folder', 'query', 'cursor', 'limit'],
       summary: 'search or list mail threads',
     },
     request: (p) => ({
@@ -70,7 +95,7 @@ const operations: readonly CliOperation[] = [
     kind: 'mail',
     operation: 'messages',
     verb: 'read',
-    cli: { args: ['thread'], values: ['provider', 'account'], summary: 'read a mail thread' },
+    cli: { args: ['thread'], values: selector, summary: 'read a mail thread' },
     request: (p) => ({ threadId: p.thread }),
   },
   {
@@ -79,23 +104,34 @@ const operations: readonly CliOperation[] = [
     verb: 'draft',
     cli: {
       args: [],
-      values: ['provider', 'account'],
-      summary: 'create a mail draft from a JSON draft on stdin',
+      values: [...selector, 'subject'],
+      many: ['to', 'cc', 'bcc'],
+      summary: 'create a mail draft; provide the plain-text body on stdin',
       stdin: 'body',
     },
-    request: (p) => ({ draft: parseJson(p.body, 'draft') }),
+    request: (p) => ({ draft: draftFrom(p) }),
   },
   {
     kind: 'mail',
     operation: 'send',
     cli: {
       args: [],
-      values: ['provider', 'account'],
-      flags: ['draft'],
-      summary: 'send the JSON draft on stdin, with the person’s existing consent',
+      values: [...selector, 'subject', 'draft'],
+      many: ['to', 'cc', 'bcc'],
+      summary:
+        'send a mail using --to, --cc, --bcc, --subject and plain-text body on stdin; holi mail send --draft <id> sends an existing draft only',
       stdin: 'body',
+      stdinUnless: 'draft',
     },
-    request: (p) => ({ draft: parseJson(p.body, 'draft') }),
+    request: (p) => {
+      if (p.draft === undefined) return { draft: draftFrom(p) }
+      if (['body', 'subject', 'to', 'cc', 'bcc'].some((key) => p[key] !== undefined))
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          '--draft cannot be combined with message content or recipients',
+        )
+      return { draftId: required(p, 'draft') }
+    },
     outgoing: true,
   },
   {
@@ -103,7 +139,7 @@ const operations: readonly CliOperation[] = [
     operation: 'triage',
     cli: {
       args: ['thread', 'action'],
-      values: ['provider', 'account'],
+      values: selector,
       summary: 'change a thread: archive, restore, trash, untrash, read, unread, star or unstar',
     },
     request: (p) => ({ threadId: p.thread, action: p.action }),
@@ -111,7 +147,11 @@ const operations: readonly CliOperation[] = [
   {
     kind: 'calendar',
     operation: 'calendars',
-    cli: { args: [], values: ['provider', 'account'], summary: 'list calendars' },
+    cli: {
+      args: [],
+      values: selector,
+      summary: 'list calendars; use holi calendar accounts to discover accounts',
+    },
     request: () => ({}),
   },
   {
@@ -120,7 +160,7 @@ const operations: readonly CliOperation[] = [
     verb: 'agenda',
     cli: {
       args: ['calendar'],
-      values: ['provider', 'account', 'from', 'to', 'cursor', 'limit'],
+      values: [...selector, 'from', 'to', 'cursor', 'limit'],
       summary: 'list calendar events in an ISO date range',
     },
     request: (p) => ({
@@ -134,7 +174,12 @@ const operations: readonly CliOperation[] = [
   {
     kind: 'contacts',
     operation: 'addressBooks',
-    cli: { args: [], values: ['provider', 'account'], summary: 'list contact address books' },
+    verb: 'address-books',
+    cli: {
+      args: [],
+      values: selector,
+      summary: 'list contact address books; use holi contacts accounts to discover accounts',
+    },
     request: () => ({}),
   },
   {
@@ -143,8 +188,8 @@ const operations: readonly CliOperation[] = [
     verb: 'list',
     cli: {
       args: ['address-book'],
-      values: ['provider', 'account', 'cursor', 'limit'],
-      summary: 'list contacts in an address book',
+      values: [...selector, 'cursor', 'limit'],
+      summary: 'list contacts in a discoverable address book',
     },
     request: (p) => ({
       addressBookId: p['address-book'],
@@ -154,41 +199,60 @@ const operations: readonly CliOperation[] = [
   },
 ]
 
-function parseJson(value: unknown, name: string): unknown {
-  if (typeof value !== 'string') throw new CapabilityError('BAD_REQUEST', `${name} is required`)
-  try {
-    return JSON.parse(value)
-  } catch {
-    throw new CapabilityError('BAD_REQUEST', `${name} must be valid JSON`)
+function draftFrom(p: Record<string, unknown>) {
+  const subject = required(p, 'subject')
+  const bodyText = required(p, 'body')
+  const addresses = (name: string) =>
+    values(p[name]).map((address) => {
+      if (!address.trim() || address.startsWith('--') || /[\r\n]/.test(address))
+        throw new CapabilityError('BAD_REQUEST', 'Invalid recipient')
+      return { address }
+    })
+  const to = addresses('to')
+  const cc = addresses('cc')
+  const bcc = addresses('bcc')
+  if (to.length + cc.length + bcc.length === 0) {
+    throw new CapabilityError('BAD_REQUEST', 'at least one of --to, --cc or --bcc is required')
   }
+  return { to, cc, bcc, subject, bodyText, attachments: [] }
 }
 
-function fence(value: unknown, kind: Kind): unknown {
-  if (Array.isArray(value)) return value.map((item) => fence(item, kind))
+function values(value: unknown): string[] {
+  return value === undefined
+    ? []
+    : Array.isArray(value)
+      ? value.filter((v): v is string => typeof v === 'string')
+      : typeof value === 'string'
+        ? [value]
+        : []
+}
+
+function required(params: Record<string, unknown>, key: string): string {
+  const value = params[key]
+  if (typeof value !== 'string' || value.length === 0)
+    throw new CapabilityError('BAD_REQUEST', `--${key} is required`)
+  return value
+}
+
+const textFields = new Set([
+  'name',
+  'title',
+  'subject',
+  'bodyText',
+  'filename',
+  'phoneNumbers',
+  'address',
+  'recurrence',
+  'mediaType',
+  'contentId',
+])
+
+function fence(value: unknown, kind: Kind, field = ''): unknown {
+  if (Array.isArray(value)) return value.map((item) => fence(item, kind, field))
+  if (typeof value === 'string' && textFields.has(field)) return fenceUntrusted(value, source[kind])
   if (value === null || typeof value !== 'object') return value
-  const textFields = new Set([
-    'name',
-    'title',
-    'subject',
-    'body',
-    'bodyText',
-    'text',
-    'snippet',
-    'description',
-    'summary',
-    'from',
-    'to',
-    'email',
-    'displayName',
-    'location',
-  ])
   return Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [
-      key,
-      typeof child === 'string' && textFields.has(key)
-        ? fenceUntrusted(child, source[kind])
-        : fence(child, kind),
-    ]),
+    Object.entries(value).map(([key, child]) => [key, fence(child, kind, key)]),
   )
 }
 
@@ -221,6 +285,11 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
           cli: entry.cli,
           params: (raw) => paramsObject(raw),
           run: async (ctx, params) => {
+            if (entry.operation === 'accounts')
+              return (await listFor(host, entry.kind)).map(({ provider, account }) => ({
+                provider,
+                account,
+              }))
             const selector = providerSelector(params)
             const services = await listFor(host, entry.kind)
             const matches = services.filter(
@@ -228,48 +297,142 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
                 (selector.provider === undefined || service.provider === selector.provider) &&
                 (selector.account === undefined || service.account === selector.account),
             )
-            if (matches.length === 0) {
+            if (matches.length === 0)
               throw new CapabilityError(
                 'UNAVAILABLE',
                 `No connected ${entry.kind} provider matches this selection; connect or select an account explicitly`,
               )
-            }
-            if (matches.length !== 1) {
+            if (matches.length !== 1)
               throw new CapabilityError(
                 'BAD_REQUEST',
                 `More than one ${entry.kind} account matches; pass --provider and --account`,
               )
-            }
             const service = matches[0]!
-            const drafting = entry.outgoing === true && params.draft === 'true'
-            const operation = drafting ? 'createDraft' : entry.operation
-            if (!service.operations.includes(operation as never)) {
+            const operation = entry.operation
+            if (!service.operations.includes(operation as ProviderOperation<Kind>))
               throw new CapabilityError(
                 'UNAVAILABLE',
                 `${operation} is unavailable for the selected ${entry.kind} account`,
               )
-            }
-            if (entry.outgoing && !drafting) await askBeforeSend(ctx, 'mail.send')
             const request = entry.request(params)
-            const result = await host.executeProvider(
+            if (!validRequest(entry.kind, operation, request))
+              throw new CapabilityError('BAD_REQUEST', 'Invalid arguments for ' + name)
+            if (entry.outgoing) await askBeforeSend(ctx, 'mail.send')
+            const result = await execute(
+              host,
               entry.kind,
               service.provider,
               service.account,
-              operation as never,
-              request as never,
+              operation,
+              request,
             )
-            if (result.ok) return { ...result, value: fence(result.value, entry.kind) }
-            return {
-              ...result,
-              error: {
-                ...result.error,
-                message: fenceUntrusted(result.error.message, source[entry.kind]),
-              },
-            }
+            if (!result.ok)
+              throw new CapabilityError(
+                'UNAVAILABLE',
+                'The selected provider could not complete this operation',
+              )
+            return { ...result, value: fence(result.value, entry.kind) }
           },
           text: (result) => JSON.stringify(result, null, 2),
         }),
       ]
     }),
   )
+}
+
+async function execute(
+  host: PluginCtx,
+  kind: Kind,
+  provider: string,
+  account: string,
+  operation: string,
+  request: Record<string, unknown>,
+) {
+  if (kind === 'mail') {
+    if (operation === 'folders' || operation === 'labels')
+      return host.executeProvider(
+        'mail',
+        provider,
+        account,
+        operation,
+        request as ProviderRequest<'mail', 'folders' | 'labels'>,
+      )
+    if (operation === 'threads')
+      return host.executeProvider(
+        'mail',
+        provider,
+        account,
+        'threads',
+        request as ProviderRequest<'mail', 'threads'>,
+      )
+    if (operation === 'messages')
+      return host.executeProvider(
+        'mail',
+        provider,
+        account,
+        'messages',
+        request as ProviderRequest<'mail', 'messages'>,
+      )
+    if (operation === 'createDraft')
+      return host.executeProvider(
+        'mail',
+        provider,
+        account,
+        'createDraft',
+        request as ProviderRequest<'mail', 'createDraft'>,
+      )
+    if (operation === 'send')
+      return host.executeProvider(
+        'mail',
+        provider,
+        account,
+        'send',
+        request as ProviderRequest<'mail', 'send'>,
+      )
+    if (operation === 'triage')
+      return host.executeProvider(
+        'mail',
+        provider,
+        account,
+        'triage',
+        request as ProviderRequest<'mail', 'triage'>,
+      )
+  }
+  if (kind === 'calendar') {
+    if (operation === 'calendars')
+      return host.executeProvider(
+        'calendar',
+        provider,
+        account,
+        'calendars',
+        request as ProviderRequest<'calendar', 'calendars'>,
+      )
+    if (operation === 'events')
+      return host.executeProvider(
+        'calendar',
+        provider,
+        account,
+        'events',
+        request as ProviderRequest<'calendar', 'events'>,
+      )
+  }
+  if (kind === 'contacts') {
+    if (operation === 'addressBooks')
+      return host.executeProvider(
+        'contacts',
+        provider,
+        account,
+        'addressBooks',
+        request as ProviderRequest<'contacts', 'addressBooks'>,
+      )
+    if (operation === 'contacts')
+      return host.executeProvider(
+        'contacts',
+        provider,
+        account,
+        'contacts',
+        request as ProviderRequest<'contacts', 'contacts'>,
+      )
+  }
+  throw new CapabilityError('BAD_REQUEST', 'Unsupported operation')
 }

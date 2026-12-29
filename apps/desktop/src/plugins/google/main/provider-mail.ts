@@ -20,6 +20,7 @@ import {
   sendMessage,
 } from './gmail'
 import type { GoogleProvider } from './provider'
+import type { ScheduledSends } from './scheduled-send'
 import { googleOperation } from './provider'
 
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me'
@@ -33,6 +34,7 @@ const folders = [
 
 export function mailOperations(
   provider: GoogleProvider,
+  scheduled?: { scheduledSends: ScheduledSends; accountSub: string | null },
 ): ProviderRegistration<'mail'>['operations'] {
   const scoped = <T extends { id: string }>(resource: T) => ({ ...provider.scope, ...resource })
   const fromMail = (draft: Pick<MailDraft, 'to' | 'cc' | 'bcc' | 'subject' | 'bodyText'>) => ({
@@ -148,8 +150,15 @@ export function mailOperations(
       return { ...request.draft, id: saved.id, ...provider.scope }
     }),
     send: googleOperation(provider, async (api, request) => {
-      if (typeof request.draftId === 'string') await sendDraft(api, request.draftId)
-      else {
+      if (typeof request.draftId === 'string') {
+        const draftId = request.draftId
+        const work = () => sendDraft(api, draftId)
+        if (scheduled?.accountSub) {
+          await scheduled.scheduledSends.leaving(scheduled.accountSub, draftId, 'send', work, {
+            mayHaveGone: false,
+          })
+        } else await work()
+      } else {
         const mail = fromMail(request.draft)
         const attachments = await attachmentsFor(api, request.draft)
         const outgoing = { ...mail, attachments }

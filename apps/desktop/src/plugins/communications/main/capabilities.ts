@@ -79,7 +79,11 @@ function validEventTarget(request: Request): boolean {
   )
 }
 
-function validRequest(kind: ProviderServiceKind, operation: string, value: unknown): boolean {
+export function validRequest(
+  kind: ProviderServiceKind,
+  operation: string,
+  value: unknown,
+): boolean {
   if (!object(value)) return false
   if (kind === 'mail') {
     switch (operation) {

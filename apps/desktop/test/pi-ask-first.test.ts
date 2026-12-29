@@ -11,7 +11,7 @@ import { createVaultCliInstallations } from '../src/main/bridge/vault-cli'
 import type { CommandCaller } from '../src/main/capabilities/registry'
 import type { ToolGate } from '../src/main/plugin-api'
 import { askFirstFor } from '../src/plugins/agent/main/pi/ask-first'
-import { googleToolGates } from '../src/plugins/google/main/seed'
+import { agentToolGates } from '../src/plugins/agent/main/claude/seed'
 
 interface ToolCall {
   toolName: string
@@ -43,7 +43,7 @@ const codeIn = (text: string) => /\b\d{4}\b(?! lines)(?=[^\d]*$)/.exec(text)![0]
 beforeEach(async () => {
   dir = await realpath(await mkdtemp(join(tmpdir(), "holi pi ask's first-")))
   callers = []
-  gates = googleToolGates
+  gates = agentToolGates
   sessionIsOpen = true
   accepted = []
   server = createBridgeServer({
@@ -99,7 +99,7 @@ async function load(): Promise<Handler> {
 
 const person = (more = {}) => ({ hasUI: true, mode: 'tui', ui: { input }, ...more })
 const bash = (command: string): ToolCall => ({ toolName: 'bash', input: { command } })
-const gateSaying = (script: string): ToolGate[] => [{ ...googleToolGates[0]!, script }]
+const gateSaying = (script: string): ToolGate[] => [{ ...agentToolGates[0]!, script }]
 const asked = () => input.mock.lastCall![0]
 
 async function run({ input: { command } }: ToolCall): Promise<boolean> {
