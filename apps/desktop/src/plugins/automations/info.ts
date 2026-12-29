@@ -11,5 +11,3 @@ export const AUTOMATIONS_INFO: PluginInfo = {
   whenOff:
     'Nothing runs on a schedule, and automations leave the Agents view. Their files stay in .holi/schedules/, and what each was approved for here stays too.',
 }
-
-export const AUTOMATIONS_READY: boolean = false

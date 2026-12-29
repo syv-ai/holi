@@ -1,7 +1,5 @@
 import type { PluginInfo } from '@holi/shared'
 
-export { HOLIS_READY } from '@holi/shared'
-
 export const HOLIS_INFO: PluginInfo = {
   id: 'holis',
   label: 'Holis',

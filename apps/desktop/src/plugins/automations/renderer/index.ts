@@ -1,5 +1,5 @@
 import type { RendererPlugin } from '@/plugin-api'
-import { AUTOMATIONS_INFO, AUTOMATIONS_READY } from '../info'
+import { AUTOMATIONS_INFO } from '../info'
 import { AutomationsSection, AutomationWaits } from './automations-section'
 import { AutomationsView } from './automations-view'
 import { automationMenuEntriesAtom, runAutomationMenuEntryAtom } from './command-menu'
@@ -17,7 +17,7 @@ export const automationsRenderer: RendererPlugin = {
   sidebarSection: AutomationWaits,
   agentsSlot: {
     order: 10,
-    ...(AUTOMATIONS_READY ? { nav: AutomationsSection } : {}),
+    nav: AutomationsSection,
     main: AutomationsView,
     sessions: {
       items: automationSessionItemsAtom,
@@ -26,7 +26,5 @@ export const automationsRenderer: RendererPlugin = {
     },
   },
   vault: automationsVault,
-  ...(AUTOMATIONS_READY
-    ? { commandMenu: { entries: automationMenuEntriesAtom, run: runAutomationMenuEntryAtom } }
-    : {}),
+  commandMenu: { entries: automationMenuEntriesAtom, run: runAutomationMenuEntryAtom },
 }
