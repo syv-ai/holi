@@ -323,6 +323,7 @@ export async function createGoogleAccounts(
     if (session === undefined) {
       session = new GoogleSession({
         account: refFor(sub),
+        canPersist: () => deps.store.isEncryptionAvailable(),
         client: () => grantClient(accounts[sub]!),
         fetch: deps.fetch,
         now: deps.now,

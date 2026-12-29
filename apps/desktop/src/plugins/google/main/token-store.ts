@@ -7,6 +7,7 @@ export interface SafeStorageLike {
   isEncryptionAvailable(): boolean
   encryptString(plain: string): Buffer
   decryptString(encrypted: Buffer): string
+  getSelectedStorageBackend?(): string
 }
 
 export interface StoredGoogleAuth {
@@ -51,7 +52,10 @@ export class GoogleTokenStore {
   }
 
   isEncryptionAvailable(): boolean {
-    return this.#storage.isEncryptionAvailable()
+    return (
+      this.#storage.isEncryptionAvailable() &&
+      this.#storage.getSelectedStorageBackend?.() !== 'basic_text'
+    )
   }
 
   async read(): Promise<GoogleAccounts> {
@@ -74,7 +78,8 @@ export class GoogleTokenStore {
 
       const valid: GoogleAccounts = {}
       for (const [sub, auth] of Object.entries(accounts as Record<string, unknown>)) {
-        if (isStoredGoogleAuth(auth)) valid[sub] = auth
+        if (!isStoredGoogleAuth(auth)) continue
+        valid[sub] = auth
       }
       return valid
     } catch {
@@ -125,19 +130,32 @@ function isEnvelope(value: unknown): value is Envelope {
   return typeof e.v === 'number' && typeof e.data === 'string'
 }
 
-function isStoredGoogleClient(value: unknown): boolean {
+function isStoredGoogleClient(value: unknown): value is NonNullable<StoredGoogleAuth['client']> {
   if (value === null || typeof value !== 'object') return false
   const client = value as Record<string, unknown>
   return (
     typeof client.id === 'string' &&
+    client.id.trim() !== '' &&
     (client.secret === undefined || typeof client.secret === 'string') &&
-    ['own', 'environment', 'shipped'].includes(String(client.source))
+    typeof client.source === 'string' &&
+    ['own', 'environment', 'shipped'].includes(client.source)
   )
 }
 
 function isStoredGoogleAuth(value: unknown): value is StoredGoogleAuth {
   if (value === null || typeof value !== 'object') return false
   const a = value as Record<string, unknown>
+  const { client, issuingClients } = a
+  if (client !== undefined && !isStoredGoogleClient(client))
+    throw new Error('Invalid issuing client')
+  if (issuingClients !== undefined) {
+    if (!issuingClients || typeof issuingClients !== 'object' || Array.isArray(issuingClients))
+      throw new Error('Invalid issuing clients')
+    for (const issuer of Object.values(issuingClients)) {
+      if (!isStoredGoogleClient(issuer) || (client && issuer.id !== client.id))
+        throw new Error('Invalid issuing client')
+    }
+  }
   return (
     typeof a.sub === 'string' &&
     typeof a.email === 'string' &&
@@ -147,24 +165,6 @@ function isStoredGoogleAuth(value: unknown): value is StoredGoogleAuth {
     (a.legacyVaults === undefined ||
       (Array.isArray(a.legacyVaults) &&
         a.legacyVaults.every((remote) => typeof remote === 'string'))) &&
-    (a.issuingClients === undefined ||
-      (a.issuingClients !== null &&
-        typeof a.issuingClients === 'object' &&
-        !Array.isArray(a.issuingClients) &&
-        Object.values(a.issuingClients).every(
-          (client) =>
-            isStoredGoogleClient(client) &&
-            (a.client === undefined || client.id === (a.client as Record<string, unknown>).id),
-        ))) &&
-    (a.client === undefined ||
-      (a.client !== null &&
-        typeof a.client === 'object' &&
-        typeof (a.client as Record<string, unknown>).id === 'string' &&
-        ((a.client as Record<string, unknown>).secret === undefined ||
-          typeof (a.client as Record<string, unknown>).secret === 'string') &&
-        ['own', 'environment', 'shipped'].includes(
-          String((a.client as Record<string, unknown>).source),
-        ))) &&
     Array.isArray(a.scopes) &&
     a.scopes.every((s) => typeof s === 'string') &&
     (a.pendingConsent === undefined || a.pendingConsent === true)

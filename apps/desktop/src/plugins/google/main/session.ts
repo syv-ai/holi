@@ -1,6 +1,6 @@
 import { post, TOKEN_URL } from './loopback-flow'
 import { resolveClient, type GoogleClient } from './credentials'
-import type { StoredGoogleAuth } from './token-store'
+import { EncryptionUnavailableError, type StoredGoogleAuth } from './token-store'
 
 export const GOOGLE_CALENDAR_READ_SCOPE = 'https://www.googleapis.com/auth/calendar.readonly'
 export const GOOGLE_CALENDAR_WRITE_SCOPE = 'https://www.googleapis.com/auth/calendar.events'
@@ -47,6 +47,7 @@ export interface AccountRef {
 
 export interface GoogleSessionDeps {
   account: AccountRef
+  canPersist?: () => boolean
   client?: () => GoogleClient
   fetch?: typeof globalThis.fetch
   now?: () => number
@@ -138,6 +139,7 @@ export class GoogleSession {
     generation: number,
     selectedClient?: GoogleClient,
   ): Promise<string> {
+    if (this.#deps.canPersist?.() === false) throw new EncryptionUnavailableError()
     let body: Record<string, unknown>
     const client = selectedClient ?? auth.client ?? this.#client()
     try {

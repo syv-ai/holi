@@ -65,6 +65,16 @@ describe('it never writes plaintext', () => {
     await expect(readFile(file, 'utf8')).rejects.toThrow()
   })
 
+  it('refuses Electron basic_text even when it reports encryption available', async () => {
+    const store = new GoogleTokenStore(file, {
+      ...storage,
+      getSelectedStorageBackend: () => 'basic_text',
+    })
+
+    await expect(store.write({ 'sub-1': AUTH })).rejects.toBeInstanceOf(EncryptionUnavailableError)
+    await expect(readFile(file, 'utf8')).rejects.toThrow()
+  })
+
   it('leaves no refresh token greppable in the file it does write', async () => {
     const store = new GoogleTokenStore(file, storage)
     await store.write({ 'sub-1': AUTH })
@@ -130,6 +140,21 @@ describe('an unreadable file is unavailable, not disconnected', () => {
     expect(String(error)).not.toContain(secret)
   })
 
+  it.each([
+    { client: { secret: 'invalid' } },
+    { issuingClients: { 'owner/vault': { secret: 'invalid' } } },
+  ])('refuses to reassign a grant with malformed issuer %j', async (issuer) => {
+    await writeFile(
+      file,
+      JSON.stringify({
+        v: 1,
+        data: Buffer.from(JSON.stringify({ 'sub-1': { ...AUTH, ...issuer } })).toString('base64'),
+      }),
+    )
+
+    await expect(new GoogleTokenStore(file, storage).read()).rejects.toThrow(/token store/)
+  })
+
   it('drops only the malformed entry, keeping a readable one beside it', async () => {
     const store = new GoogleTokenStore(file, storage)
     await store.write({
@@ -162,6 +187,22 @@ describe("the person's own client, kept the same way", () => {
     await expect(readFile(file, 'utf8')).rejects.toThrow()
     await expect(clients.write(null)).resolves.toBeUndefined()
   })
+
+  it.each([1, 2])(
+    'rejects a malformed legacy client in version %i instead of falling back',
+    async (v) => {
+      const legacy = { secret: 'private' }
+      const payload = v === 1 ? legacy : { legacy, vaults: {} }
+      await writeFile(
+        file,
+        JSON.stringify({
+          v,
+          data: storage.encryptString(JSON.stringify(payload)).toString('base64'),
+        }),
+      )
+      await expect(createClientStore(file, storage).read()).rejects.toThrow(/client store/)
+    },
+  )
 
   it('reads a legacy envelope and migrates its client alongside vault-owned clients', async () => {
     await writeFile(

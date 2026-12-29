@@ -96,7 +96,11 @@ it('preserves a legacy grant when the own-client store is temporarily unreadable
       data: storage.encryptString(JSON.stringify(ownClient)).toString('base64'),
     }),
   )
-  const tokens = new GoogleTokenStore(tokenPath, storage)
+  let backend = 'keychain'
+  const tokens = new GoogleTokenStore(tokenPath, {
+    ...storage,
+    getSelectedStorageBackend: () => backend,
+  })
   await tokens.write({
     grant: {
       sub: subject,
@@ -122,11 +126,11 @@ it('preserves a legacy grant when the own-client store is temporarily unreadable
   }
   const clients = createClientStore(clientPath, recoveringStorage)
   const requests: Array<{ client_id: string | null; refresh_token: string | null }> = []
-  const create = () =>
+  const create = (clientStore = clients) =>
     createGoogleAccounts({
       store: tokens,
       vaults,
-      clients,
+      clients: clientStore,
       env: {},
       now: () => 10_000,
       listen: async (): Promise<LoopbackServer> => ({
@@ -173,6 +177,16 @@ it('preserves a legacy grant when the own-client store is temporarily unreadable
     refreshToken: 'legacy-refresh',
     accessToken: 'expired-access',
   })
+  const second = 'synthetic/other'
+  await vaults.link(second, subject)
+  const blocked = createClientStore(clientPath, {
+    ...storage,
+    getSelectedStorageBackend: () => 'basic_text',
+  })
+  await expect(create(blocked)).rejects.toThrow(/keychain/)
+  expect(await readFile(clientPath, 'utf8')).toBe(before[0])
+  expect(await vaults.subFor(remote)).not.toBe(subject)
+  expect(await vaults.subFor(second)).toBe(subject)
   const reopened = await create()
   expect(await reopened.overview(remote)).toMatchObject({
     state: 'connected',
@@ -182,7 +196,17 @@ it('preserves a legacy grant when the own-client store is temporarily unreadable
   const listed = reopened.list(remote)
   expect(listed).toHaveLength(1)
   const session = await reopened.sessionFor(remote, listed[0]!.sub)
+  backend = 'basic_text'
+  await expect(session!.getAccessToken()).rejects.toThrow(/keychain/)
+  expect(requests).toEqual([])
+  backend = 'keychain'
   expect(await session!.getAccessToken()).toBe('recovered-access')
+  const restarted = await create()
+  expect(restarted.list(remote)).toEqual(listed)
+  expect(restarted.list(second)).toHaveLength(1)
+  expect(restarted.list(second)[0]!.sub).not.toBe(listed[0]!.sub)
+  expect(await (await restarted.sessionFor(second))!.getAccessToken()).toBe('recovered-access')
+  expect(await clients.readVault(second)).toEqual(ownClient)
   expect(requests).toEqual([{ client_id: ownClient.id, refresh_token: 'legacy-refresh' }])
   expect(Object.values(await tokens.read())).toMatchObject([
     { client: ownClient, refreshToken: 'recovered-refresh' },
