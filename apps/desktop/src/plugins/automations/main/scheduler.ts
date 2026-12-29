@@ -324,7 +324,6 @@ export interface SchedulerDeps {
   note?: (msg: string) => void
   log?: (msg: string) => void
   warn?: (msg: string) => void
-  idleTick?: () => void
   onPowerChange(listener: (state: 'suspend' | 'resume') => void): () => void
 }
 
@@ -1436,7 +1435,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
 
   async function tickNow(): Promise<void> {
-    deps.idleTick?.()
     const vault = attached
     const epoch = activation
     if (vault === null || !valid(epoch)) return

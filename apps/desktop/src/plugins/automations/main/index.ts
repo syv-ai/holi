@@ -91,11 +91,6 @@ export const automationsMain: MainPlugin = {
       },
       tell: (event) => ctx.events.emit(event),
       onPowerChange: (listener) => onAutomationPowerChange(powerMonitor, listener),
-      idleTick: () => {
-        try {
-          if (powerMonitor.getSystemIdleTime() >= 10 * 60) ctx.events.emit({ type: 'idle' })
-        } catch {}
-      },
       lastTurn: (jobId) => readLastTurn((name, params) => ctx.call(name, params), jobId),
     })
     ctx.register(SCHEDULE_NAMESPACES, scheduleCapabilities({ scheduler }))

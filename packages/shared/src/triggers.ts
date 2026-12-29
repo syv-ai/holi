@@ -150,7 +150,6 @@ export function matchesGlob(glob: string, path: string): boolean {
 }
 
 export type VaultEvent =
-  | { type: 'idle' }
   | { type: 'schedules-changed' }
   | { type: 'editor-saved'; path: string; kind: 'added' | 'changed'; version: string }
   | { type: 'happened'; source: 'file'; kind: 'added' | 'changed'; id: string; version: string }

@@ -1,7 +1,6 @@
-import { useAtomValue } from 'jotai'
 import { Pencil, Plus, StickyNote, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { cn, DiffView } from '@/plugin-api'
+import { useState } from 'react'
+import { cn } from '@/plugin-api'
 import {
   MEMORY_MAX_BYTES,
   MEMORY_MAX_LINES,
@@ -20,137 +19,6 @@ import { IconButton } from '@/composites/icon-button'
 import { Input } from '@/components/ui/input'
 import { useFiles } from './use-holi-files'
 import { FileIssue, Loading, ReadError } from './holi-settings-parts'
-import { holisEpochAtom } from './state'
-import type { DreamState } from './holis-cap'
-
-function DreamReview({
-  holi,
-  remote,
-  onError,
-}: {
-  holi: HoliSummary
-  remote: string | null
-  onError: (message: string) => void
-}) {
-  const epoch = useAtomValue(holisEpochAtom)
-  const [dream, setDream] = useState<DreamState | null>(null)
-  const [busy, setBusy] = useState(false)
-  const generation = useRef(0)
-  useEffect(() => {
-    const request = ++generation.current
-    let current = true
-    setBusy(false)
-    setDream(null)
-    if (remote !== null) {
-      void holiCap.dreamState(remote, { holi: holi.path }).then(
-        (next) => {
-          if (current && request === generation.current) setDream(next)
-        },
-        (error: unknown) => {
-          if (current && request === generation.current) onError(failed(error).message)
-        },
-      )
-    }
-    return () => {
-      current = false
-    }
-  }, [holi.path, remote, epoch, onError])
-  const act = async (action: 'dreamEnable' | 'dreamDisable' | 'dreamApply' | 'dreamDrop') => {
-    if (remote === null) return
-    const request = generation.current
-    const selected = proposal?.id
-    setBusy(true)
-    try {
-      if (action === 'dreamApply' || action === 'dreamDrop') {
-        if (selected === undefined) return
-        const next = await holiCap[action](remote, { holi: holi.path, id: selected })
-        if (request === generation.current) setDream(next)
-      } else {
-        const next = await holiCap[action](remote, { holi: holi.path })
-        if (request === generation.current) setDream(next)
-      }
-    } catch (error) {
-      onError(failed(error).message)
-    } finally {
-      if (request === generation.current) setBusy(false)
-    }
-  }
-  const eligible =
-    holi.status === 'approved' && (holi.provider === 'pi' || holi.provider === 'claude')
-  if (!eligible && !dream?.enabled) return null
-  const proposal = dream?.proposal
-  return (
-    <section
-      className="flex flex-col gap-2 rounded-lg border border-border/60 p-3"
-      aria-label="Daily memory review"
-    >
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <p className="type-label">Daily memory review</p>
-          <p className="type-caption">
-            Automations sends memory, archive and recent reports to{' '}
-            {holi.provider === 'pi' ? 'Pi' : 'Claude Code'} when idle. Usage may cost. You approve
-            each edit.
-          </p>
-        </div>
-        {dream?.enabled ? (
-          <Button
-            size="xs"
-            variant="secondary"
-            disabled={busy}
-            onClick={() => void act('dreamDisable')}
-          >
-            Turn off
-          </Button>
-        ) : (
-          <Button
-            size="xs"
-            variant="secondary"
-            disabled={busy || dream === null || dream.blocked}
-            onClick={() => void act('dreamEnable')}
-          >
-            Turn on
-          </Button>
-        )}
-      </div>
-      {dream?.blocked && (
-        <p className="type-caption">
-          Daily reviews run on another computer. Turn them off there to switch.
-        </p>
-      )}
-      {proposal && (
-        <>
-          <div className="h-40 min-w-0 overflow-auto rounded-md border border-border/60">
-            <DiffView before={proposal.before} after={proposal.after} />
-          </div>
-          {proposal.archived.length > 0 && (
-            <div className="max-h-20 overflow-auto rounded-md bg-muted/40 p-2 type-caption">
-              <p>Archived lines</p>
-              <ul className="list-inside list-disc">
-                {proposal.archived.map((line, index) => (
-                  <li key={`${index}-${line}`}>{line}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <div className="flex gap-2">
-            <Button size="xs" disabled={busy || !eligible} onClick={() => void act('dreamApply')}>
-              Apply proposal
-            </Button>
-            <Button
-              size="xs"
-              variant="secondary"
-              disabled={busy}
-              onClick={() => void act('dreamDrop')}
-            >
-              Drop proposal
-            </Button>
-          </div>
-        </>
-      )}
-    </section>
-  )
-}
 
 export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
   const { files, error, retry, remote } = useFiles(holi)
@@ -206,7 +74,6 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
       {error && <ReadError retry={retry} />}
       {files.memoryIssue && <FileIssue issue={files.memoryIssue} retry={retry} />}
       {files.topicsIssue && <FileIssue issue={files.topicsIssue} retry={retry} />}
-      {holi.folder && <DreamReview holi={holi} remote={remote} onError={onError} />}
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 type-caption" role={words.readOnly ? 'note' : undefined}>
           {words.page}

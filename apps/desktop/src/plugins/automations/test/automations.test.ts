@@ -106,7 +106,6 @@ let lastTurn: LastTurn | null
 let workLog: string[]
 let ownedAccounts: Set<string>
 let powerChange: ((state: 'suspend' | 'resume') => void) | null
-let idleTicks: number
 
 const vault = () => ({ remote: REMOTE, root })
 
@@ -179,9 +178,6 @@ function make(
       },
     },
     lastTurn: async () => lastTurn,
-    idleTick: () => {
-      idleTicks++
-    },
     onPowerChange(listener) {
       powerChange = listener
       return () => {
@@ -228,7 +224,6 @@ beforeEach(async () => {
   workLog = []
   ownedAccounts = new Set(['a', 'b'])
   powerChange = null
-  idleTicks = 0
   scheduler = make()
   scheduler.attach(vault())
 })
@@ -255,13 +250,6 @@ const runNowThrough = (door: Door, schedule: string) =>
     { door, remote: REMOTE, root } as CapabilityContext,
     { schedule },
   )
-
-it('runs the idle hook once per scheduler tick', async () => {
-  expect(idleTicks).toBe(0)
-  await scheduler.tick()
-  await scheduler.tick()
-  expect(idleTicks).toBe(2)
-})
 
 it.each([false, true])(
   'explains an event automation waiting on an unreadable prior run and clears on recovery (finished: %s)',

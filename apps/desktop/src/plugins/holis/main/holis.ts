@@ -71,7 +71,6 @@ export interface HoliRun {
   jobId: string
   at: string
   path: string
-  provider?: AgentProviderId
   lastMessage?: 'awaited' | 'settled'
   report?: RunReport
   failure?: RunFailure
@@ -214,7 +213,6 @@ export interface HolisDeps {
   stopRuns(ids: readonly string[], holi: string): Promise<EndedRuns>
   stopWaitMs?: number
   note?(message: string): void
-  piHabitStarted?(path: string, job: string): void
   launch(args: {
     name: string
     prompt: string
@@ -1144,7 +1142,6 @@ export function createHolis(deps: HolisDeps): Holis {
           jobId: res.sessionId,
           at: now().toISOString(),
           path,
-          provider,
           ...(awaited ? { lastMessage: 'awaited' } : {}),
         }
         try {
@@ -1217,7 +1214,6 @@ export function createHolis(deps: HolisDeps): Holis {
             : `The run could not be recorded as the Holi ${def.id}'s and could not be stopped; session ${res.sessionId} is still running: ${why}`,
         }
       }
-      if (args.provider === 'pi') deps.piHabitStarted?.(entry.path, res.sessionId)
       changed(vault.remote)
       return res
     },

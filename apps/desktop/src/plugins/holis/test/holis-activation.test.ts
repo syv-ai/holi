@@ -41,10 +41,7 @@ it('settles a run that ended while Holis was off, from the first session list al
     activationSignal: new AbortController().signal,
     log: () => {},
     emit: () => settle(),
-    hear: (from: string) => {
-      if (from !== 'agent') throw new Error(`unsupported plugin channel: ${from}`)
-      return () => {}
-    },
+    hear: () => () => {},
     events: { on: () => () => {}, emit: () => {} },
     onSnapshot: () => () => {},
     register: vi.fn(),
@@ -52,7 +49,6 @@ it('settles a run that ended while Holis was off, from the first session list al
   }
   const stop = await holisMain.activate!(ctx as PluginCtx)
   await settled
-  expect(ctx.register).toHaveBeenCalled()
   const file = parseHolisFile(JSON.parse(await readFile(join(userData, 'holis.json'), 'utf8')))
   expect(file[REMOTE]![HOLI]!.runs).toMatchObject([
     { jobId: 'j1', report: { text: 'Draft in tilbud/note.md.' } },

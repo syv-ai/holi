@@ -686,19 +686,7 @@ export function holiMemory(files: HoliFileAccess = diskFiles) {
     })
   }
 
-  return {
-    memoryTopics,
-    remember,
-    revise,
-    forget,
-    recall,
-    search,
-    readFiles,
-    saveFile,
-    archiveMoved,
-    withSerial: <T>(root: string, dir: string, work: () => Promise<T>) =>
-      serial(`${root}/${dir}`, work),
-  }
+  return { memoryTopics, remember, revise, forget, recall, search, readFiles, saveFile }
 }
 
 export const { remember, revise, forget, recall, search, readFiles, saveFile } = holiMemory()
