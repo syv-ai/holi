@@ -158,6 +158,7 @@ const CONNECTIONS: RendererPlugin = {
       label: 'Connections',
       headings: [],
       files: [],
+      within: 'connections',
       Component: ConnectionsSettings,
     },
     {
@@ -169,6 +170,24 @@ const CONNECTIONS: RendererPlugin = {
       Component: ConnectionsSettings,
     },
   ],
+}
+
+const OPTIONAL_CONNECTION: RendererPlugin = {
+  info: { id: 'optional', label: 'Optional', default: false },
+  settingsSections: [
+    {
+      id: 'optional-connections',
+      label: 'Optional Connections',
+      headings: [],
+      files: [],
+      within: 'connections',
+      Component: OptionalSettings,
+    },
+  ],
+}
+
+function OptionalSettings() {
+  return <p>Optional settings mounted</p>
 }
 
 const AGENT_PLUGIN = {
@@ -186,7 +205,7 @@ function ConnectionsSettings() {
   )
 }
 
-function mount({ agent = false }: { agent?: boolean } = {}) {
+function mount({ agent = false, optional = false }: { agent?: boolean; optional?: boolean } = {}) {
   const store = createStore()
   store.set(activeRemoteAtom, 'mara/notes')
   store.set(openedRemoteAtom, 'mara/notes')
@@ -199,7 +218,11 @@ function mount({ agent = false }: { agent?: boolean } = {}) {
     },
   ] as never)
   store.set(snapshotAtom, emptyVaultSnapshot())
-  store.set(installedPluginsAtom, agent ? [CONNECTIONS, AGENT_PLUGIN] : [CONNECTIONS])
+  store.set(installedPluginsAtom, [
+    CONNECTIONS,
+    ...(optional ? [OPTIONAL_CONNECTION] : []),
+    ...(agent ? [AGENT_PLUGIN] : []),
+  ])
   store.set(vaultSettingsAtom, { remote: 'mara/notes', settings: SETTINGS })
   render(
     <Provider store={store}>
@@ -432,9 +455,9 @@ test('every page in the nav opens to its own heading', async () => {
     'Editor',
     'Commits',
     'Plugins',
-    'Connections',
     'Appearance',
     'Updates',
+    'Connections',
     'GitHub',
   ])
   for (const row of rows) {
@@ -548,6 +571,50 @@ test('an Add agent draft survives hiding Settings and reopening Add', async () =
   const reopened = await screen.findByRole('dialog', { name: 'Add an agent' })
   expect(within(reopened).getByLabelText('Name')).toHaveValue('Draft agent')
   expect(within(reopened).getByLabelText('Program')).toHaveValue('draft-bin')
+})
+
+test('Connections groups installed provider settings separately from Plugins', async () => {
+  const store = mount()
+  act(() => store.set(openSettingsSectionAtom, 'connections'))
+
+  expect(await screen.findByRole('heading', { name: 'Connections' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Google' })).toBeTruthy()
+  expect(screen.getByLabelText('Connection draft')).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Plugin draft' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Connections' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+})
+
+test('local plugin overrides keep providers off in Connections without disabling the vault setting', async () => {
+  const store = mount()
+  act(() =>
+    store.set(vaultSettingsAtom, {
+      remote: 'mara/notes',
+      settings: {
+        ...SETTINGS,
+        plugins: { vault: { google: true }, localOff: ['google'] },
+      },
+    }),
+  )
+  act(() => store.set(openSettingsSectionAtom, 'connections'))
+
+  expect(await screen.findByRole('heading', { name: 'Google' })).toBeVisible()
+  expect(screen.getByText('Off')).toBeVisible()
+  expect(screen.queryByLabelText('Connection draft')).toBeNull()
+})
+
+test('disabled installed providers stay visible without mounting their settings', async () => {
+  const store = mount({ optional: true })
+  act(() => store.set(openSettingsSectionAtom, 'connections'))
+
+  expect(await screen.findByRole('heading', { name: 'Optional' })).toBeVisible()
+  expect(screen.getByText('Off')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Manage plugins' })).toBeEnabled()
+  expect(screen.queryByText('Optional settings mounted')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Manage plugins' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Plugins' })).toBeVisible()
 })
 
 test('the current settings page keeps its draft across tab switches', async () => {
@@ -748,7 +815,7 @@ test('leaving a vault disposes its plugin settings draft', async () => {
   expect(await screen.findByLabelText('Connection draft')).toHaveValue('')
 })
 
-test('disabling a plugin releases its settings page and falls back to General', async () => {
+test('disabling a plugin keeps Connections open and reports it off', async () => {
   const store = mount()
   act(() => store.set(openSettingsSectionAtom, 'connections'))
   expect(await screen.findByLabelText('Connection draft')).toBeTruthy()
@@ -764,6 +831,7 @@ test('disabling a plugin releases its settings page and falls back to General', 
       },
     }),
   )
-  expect(await screen.findByRole('heading', { level: 1, name: 'General' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Connections' })).toBeTruthy()
   expect(screen.queryByLabelText('Connection draft')).toBeNull()
+  expect(screen.getByText('Off')).toBeVisible()
 })

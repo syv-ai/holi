@@ -31,6 +31,7 @@ export interface ProviderAccounts {
   revoke(plugin: string, account: string, revision: string, active?: () => boolean): Promise<void>
   list(plugin: string): Promise<ProviderAccountSummary[]>
   bindings(remote: string, plugin: string): Promise<ProviderAccountBinding[]>
+  accountBindings(plugin: string, account: string): Promise<ProviderAccountBinding[]>
   secret(
     binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId' | 'lineage'>,
   ): Promise<Grant | null>
@@ -44,8 +45,14 @@ export interface ProviderAccounts {
   unlink(
     binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId' | 'lineage'>,
     active?: () => boolean,
+    expectedBindingId?: string,
   ): Promise<void>
-  remove(plugin: string, account: string, active?: () => boolean): Promise<void>
+  remove(
+    plugin: string,
+    account: string,
+    active?: () => boolean,
+    expectedBindingIds?: readonly string[],
+  ): Promise<void>
 }
 
 interface Grant {
@@ -227,6 +234,12 @@ export function createProviderAccounts(
         .filter((binding) => binding.remote === remote && binding.provider === plugin)
         .map((binding) => structuredClone(binding))
     },
+    accountBindings: async (plugin, account) => {
+      const data = await read()
+      return data.bindings
+        .filter((binding) => binding.provider === plugin && binding.account === account)
+        .map((binding) => structuredClone(binding))
+    },
     secret: async (request) => {
       const data = await read()
       if (!data.bindings.some((binding) => bindingKey(binding) === bindingKey(request))) return null
@@ -256,12 +269,26 @@ export function createProviderAccounts(
       const found = (await read()).bindings.find((item) => bindingKey(item) === bindingKey(request))
       return found ? structuredClone(found) : null
     },
-    unlink: (request, active) =>
+    unlink: (request, active, expectedBindingId) =>
       transact(active, (data) => {
+        const existing = data.bindings.find((item) => bindingKey(item) === bindingKey(request))
+        if (expectedBindingId !== undefined && existing?.bindingId !== expectedBindingId)
+          throw new Error('provider account impact changed')
         data.bindings = data.bindings.filter((item) => bindingKey(item) !== bindingKey(request))
       }),
-    remove: (plugin, account, active) =>
+    remove: (plugin, account, active, expectedBindingIds) =>
       transact(active, (data) => {
+        if (expectedBindingIds !== undefined) {
+          const actual = data.bindings
+            .filter((item) => item.provider === plugin && item.account === account)
+            .map((item) => item.bindingId)
+            .sort()
+          if (
+            actual.length !== expectedBindingIds.length ||
+            actual.some((id, index) => id !== [...expectedBindingIds].sort()[index])
+          )
+            throw new Error('provider account impact changed')
+        }
         delete data.accounts[key(plugin, account)]
         data.bindings = data.bindings.filter(
           (item) => item.provider !== plugin || item.account !== account,

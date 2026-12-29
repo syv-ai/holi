@@ -30,6 +30,7 @@ type Connection = {
   kind: ProviderServiceKind
   label: string
   origin: string
+  bindingId: string
 }
 
 const kinds = ['mail', 'calendar', 'contacts'] as const
@@ -40,7 +41,7 @@ export const openStandardsMain: MainPlugin = {
   activate(ctx) {
     const connections = new Map<string, Connection>()
     const overview = async (failures: Discovery['failures'] = {}): Promise<Overview> => ({
-      connections: [...connections].map(([account, value]) => ({
+      connections: [...connections].map(([account, { bindingId: _bindingId, ...value }]) => ({
         account,
         ...value,
         connected: true,
@@ -60,6 +61,7 @@ export const openStandardsMain: MainPlugin = {
             kind: stored.kind,
             label: stored.label,
             origin: new URL(stored.endpoint).origin,
+            bindingId: binding.bindingId,
           })
         } catch {
           continue
@@ -93,7 +95,7 @@ export const openStandardsMain: MainPlugin = {
           await loadConnections()
           const account = stringParam(raw, 'account')
           const item = connections.get(account)
-          if (item) await ctx.unlinkProviderAccount(item.kind, account)
+          if (item) await ctx.unlinkProviderAccount(item.kind, account, item.bindingId)
           connections.delete(account)
           await providers.reconcile()
           return overview()
@@ -146,6 +148,10 @@ export const openStandardsMain: MainPlugin = {
           kind: account.kind,
           label: account.label,
           origin: new URL(account.endpoint).origin,
+          bindingId:
+            (await ctx.providerBindings()).find(
+              (binding) => binding.account === key && binding.kind === account.kind,
+            )?.bindingId ?? '',
         })
         await reconcileStandardsAccount(key)
       }
@@ -202,6 +208,10 @@ export const openStandardsMain: MainPlugin = {
         kind: match.kind,
         label: match.label,
         origin: new URL(match.endpoint).origin,
+        bindingId:
+          (await ctx.providerBindings()).find(
+            (binding) => binding.account === account && binding.kind === match.kind,
+          )?.bindingId ?? '',
       })
       await providers.reconcile()
       await reconcileStandardsAccount(account)

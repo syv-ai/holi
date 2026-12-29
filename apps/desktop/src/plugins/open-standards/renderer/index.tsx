@@ -8,6 +8,7 @@ export const openStandardsRenderer: RendererPlugin = {
   settingsSections: [
     {
       id: 'services',
+      within: 'connections',
       label: 'Services',
       icon: Cable,
       description: 'Connect independently hosted mail and directory services.',

@@ -603,6 +603,11 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         const result = await providerAccounts.list(id)
         return valid() ? result : []
       },
+      providerAccountBindings: async (account) => {
+        if (!valid()) return []
+        const result = await providerAccounts.accountBindings(id, account)
+        return valid() ? result : []
+      },
       providerBindings: async () => {
         if (!valid()) return []
         const result = await providerAccounts.bindings(remote, id)
@@ -618,12 +623,18 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         await providerAccounts.bind({ remote, kind, provider: id, account, resources }, valid)
         if (valid()) notifyServicesChanged()
       },
-      unlinkProviderAccount: async (kind, account) => {
-        await providerAccounts.unlink({ remote, kind, provider: id, account }, valid)
+      unlinkProviderAccount: async (kind, account, expectedBindingId) => {
+        await providerAccounts.unlink(
+          { remote, kind, provider: id, account },
+          valid,
+          expectedBindingId,
+        )
         if (valid()) notifyServicesChanged()
       },
-      removeProviderAccount: async (account) => {
-        await changeGrant(account, () => providerAccounts.remove(id, account, valid))
+      removeProviderAccount: async (account, expectedBindingIds) => {
+        await changeGrant(account, () =>
+          providerAccounts.remove(id, account, valid, expectedBindingIds),
+        )
       },
       providerSyncRead: async (kind, account) => {
         const lease = await access(kind, id, account)

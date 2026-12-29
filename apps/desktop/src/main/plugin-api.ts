@@ -172,6 +172,14 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   reconnectProviderAccount(account: string, secret: string): Promise<void>
   revokeProviderAccount(account: string, revision: string): Promise<void>
   providerAccounts(): Promise<readonly { account: string; connected: boolean }[]>
+  providerAccountBindings(account: string): Promise<
+    readonly {
+      remote: string
+      kind: ProviderServiceKind
+      bindingId: string
+      resources: Record<string, string[]>
+    }[]
+  >
   providerBindings(): Promise<
     readonly {
       kind: ProviderServiceKind
@@ -189,8 +197,12 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     account: string,
     resources?: Record<string, string[]>,
   ): Promise<void>
-  unlinkProviderAccount(kind: ProviderServiceKind, account: string): Promise<void>
-  removeProviderAccount(account: string): Promise<void>
+  unlinkProviderAccount(
+    kind: ProviderServiceKind,
+    account: string,
+    expectedBindingId?: string,
+  ): Promise<void>
+  removeProviderAccount(account: string, expectedBindingIds?: readonly string[]): Promise<void>
   providerSyncRead(
     kind: ProviderServiceKind,
     account: string,
