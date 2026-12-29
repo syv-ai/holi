@@ -135,6 +135,7 @@ export type ProviderHandler<K extends ProviderServiceKind, O extends ProviderOpe
 
 export interface ProviderRegistration<K extends ProviderServiceKind> {
   account: string
+  label?: string
   operations: Partial<{ [O in ProviderOperation<K>]: ProviderHandler<K, O> }>
 }
 
@@ -142,5 +143,6 @@ export interface ProviderService<K extends ProviderServiceKind> {
   kind: K
   provider: string
   account: string
+  label?: string
   operations: readonly ProviderOperation<K>[]
 }

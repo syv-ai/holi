@@ -1,5 +1,5 @@
 import { atom, useAtomValue, useSetAtom, useStore, type Atom } from 'jotai'
-import { CalendarDays, Mail, Users } from 'lucide-react'
+import { CalendarDays, CheckIcon, Mail, Users, ContactRound } from 'lucide-react'
 import type { TaskSource, ProviderService } from '@holi/shared'
 import { IconButton } from '@/composites/icon-button'
 import {
@@ -50,6 +50,9 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
   const active = atom<{ remote: string; refresh: () => void } | null>(null)
   type Choice = { provider: string; account?: string; source?: TaskSource; request?: number }
   const choices = atom<Partial<Record<Kind, Choice>>>({})
+  const contactKey = (service: Services[number]) =>
+    JSON.stringify([service.kind, service.provider, service.account])
+  const contactChoice = atom<Record<string, Choice>>({})
   const requestId = atom(0)
   const recovery = atom((get) =>
     extensions
@@ -72,6 +75,19 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                 ? item.operations.includes('events') && item.operations.includes('calendars')
                 : item.operations.includes('addressBooks') && item.operations.includes('contacts'),
           )
+          store.set(contactChoice, (previous) =>
+            Object.fromEntries(
+              Object.entries(previous).filter(([kind, choice]) =>
+                available.some(
+                  (item) =>
+                    item.kind === 'contacts' &&
+                    item.provider === choice.provider &&
+                    item.account === choice.account &&
+                    available.some((service) => contactKey(service) === kind),
+                ),
+              ),
+            ),
+          )
           store.set(choices, (previous) =>
             Object.fromEntries(
               Object.entries(previous).filter(([kind, choice]) =>
@@ -93,6 +109,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       generation++
       store.set(active, null)
       store.set(choices, {})
+      store.set(contactChoice, {})
       store.set(requestId, (n) => n + 1)
       store.set(services, [])
     }
@@ -176,14 +193,74 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       const remote = useAtomValue(activeRemoteAtom)
       const value = useAtomValue(binding)
       const choose = useSetAtom(choices)
+      const chooseContacts = useSetAtom(contactChoice)
+      const selections = useAtomValue(contactChoice)
+      const allServices = useAtomValue(services)
       const held = useAtomValue(recovery)
       if (!remote) return null
       if (!value) return mail && held ? <held.render {...props} /> : null
-      const { service, contacts, source, rich, options, request } = value
+      const { service, source, rich, options, request } = value
       const key = JSON.stringify([remote, service, request])
+      const target = contactKey(service)
+      const selectedContacts = selections[target]
+      const availableContacts = allServices.filter(
+        (item): item is ProviderService<'contacts'> => item.kind === 'contacts',
+      )
+      const contacts = selectedContacts
+        ? availableContacts.find(
+            (item) =>
+              item.provider === selectedContacts.provider &&
+              item.account === selectedContacts.account,
+          )
+        : value.contacts
       const common = { ...props, contacts, source, remote }
       return (
         <div className="flex h-full min-h-0 flex-col">
+          {!rich && availableContacts.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton label="Choose contacts account">
+                  <ContactRound />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem
+                  onSelect={() =>
+                    chooseContacts((previous) => {
+                      const next = { ...previous }
+                      delete next[target]
+                      return next
+                    })
+                  }
+                >
+                  Use matching account
+                  {!selectedContacts && <CheckIcon aria-hidden="true" className="ml-auto size-4" />}
+                </DropdownMenuItem>
+                {availableContacts.map((item) => (
+                  <DropdownMenuItem
+                    key={JSON.stringify([item.provider, item.account])}
+                    onSelect={() =>
+                      chooseContacts((previous) => ({
+                        ...previous,
+                        [target]: { provider: item.provider, account: item.account },
+                      }))
+                    }
+                  >
+                    {item.label ?? item.provider + ' · ' + item.account}
+                    {item.label &&
+                      availableContacts.some(
+                        (other) => other !== item && other.label === item.label,
+                      ) &&
+                      ' · ' + item.account.slice(-8)}
+                    {selectedContacts?.provider === item.provider &&
+                      selectedContacts.account === item.account && (
+                        <CheckIcon aria-hidden="true" className="ml-auto size-4" />
+                      )}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {options.length > 1 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -203,6 +280,9 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                     }
                   >
                     {item.provider} · {item.account}
+                    {service.provider === item.provider && service.account === item.account && (
+                      <CheckIcon aria-hidden="true" className="ml-auto size-4" />
+                    )}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>

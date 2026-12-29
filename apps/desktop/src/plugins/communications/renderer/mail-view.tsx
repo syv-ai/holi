@@ -31,6 +31,7 @@ export function MailView(props: ServiceProps<'mail'>) {
   const [reply, setReply] = useState<string>()
   const listRequest = useRef(0)
   const suggestionsRequest = useRef(0)
+  const suggestionsController = useRef<AbortController | null>(null)
   const [threads, setThreads] = useState<MailThread[]>([])
   const [folders, setFolders] = useState<{ id: string; name: string; role?: string }[]>([])
   const [selected, setSelected] = useState<MailThread | null>(null)
@@ -42,7 +43,9 @@ export function MailView(props: ServiceProps<'mail'>) {
   const [to, setTo] = useState('')
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
-  const [suggestions, setSuggestions] = useState<string[]>([])
+  const [suggestions, setSuggestions] = useState<import('@holi/shared').ResourceContactAddress[]>(
+    [],
+  )
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
   const messageRequest = useRef(0)
@@ -191,16 +194,44 @@ export function MailView(props: ServiceProps<'mail'>) {
     }
   }
 
+  useEffect(() => {
+    const request = suggestionsRequest
+    request.current++
+    suggestionsController.current?.abort()
+    suggestionsController.current = null
+    setSuggestions([])
+    return () => {
+      request.current++
+      suggestionsController.current?.abort()
+      suggestionsController.current = null
+    }
+  }, [props.contacts, remote, service.account, service.provider])
+
   const suggest = async (value: string) => {
+    suggestionsController.current?.abort()
+    const controller = new AbortController()
+    suggestionsController.current = controller
     const request = ++suggestionsRequest.current
+    setSuggestions([])
     setTo(value)
-    if (!props.contacts || value.trim() === '') return setSuggestions([])
+    if (!props.contacts || value.trim() === '') {
+      setSuggestions([])
+      return
+    }
     try {
-      const found = await contactSuggestions(remote, props.contacts, value)
-      if (request === suggestionsRequest.current) setSuggestions(found.map((item) => item.address))
+      const found = await contactSuggestions(remote, props.contacts, value, controller.signal)
+      if (request === suggestionsRequest.current && !controller.signal.aborted)
+        setSuggestions(found)
     } catch {
       if (request === suggestionsRequest.current) setSuggestions([])
     }
+  }
+
+  const cancelSuggestions = () => {
+    suggestionsRequest.current++
+    suggestionsController.current?.abort()
+    suggestionsController.current = null
+    setSuggestions([])
   }
 
   const handleCreateTask = () => {
@@ -366,7 +397,7 @@ export function MailView(props: ServiceProps<'mail'>) {
         open={compose}
         onOpenChange={(open) => {
           if (!submitting) {
-            suggestionsRequest.current++
+            if (!open) cancelSuggestions()
             setCompose(open)
           }
         }}
@@ -384,8 +415,8 @@ export function MailView(props: ServiceProps<'mail'>) {
                 list="mail-contact-suggestions"
               />
               <datalist id="mail-contact-suggestions">
-                {suggestions.map((value) => (
-                  <option key={value} value={value} />
+                {suggestions.map((item) => (
+                  <option key={item.address} value={item.address} label={item.name} />
                 ))}
               </datalist>
               <Input
@@ -420,7 +451,14 @@ export function MailView(props: ServiceProps<'mail'>) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="outline" disabled={submitting} onClick={() => setCompose(false)}>
+            <Button
+              variant="outline"
+              disabled={submitting}
+              onClick={() => {
+                cancelSuggestions()
+                setCompose(false)
+              }}
+            >
               Cancel
             </Button>
             {has('createDraft') && (

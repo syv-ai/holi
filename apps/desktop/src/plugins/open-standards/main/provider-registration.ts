@@ -8,6 +8,8 @@ import { writeOperations } from './jmap-write'
 import { readOperations } from './jmap-read'
 import { createCaldavClient } from './caldav-client'
 import { caldavOperations } from './caldav'
+import { createCarddavClient } from './carddav-client'
+import { carddavOperations } from './carddav'
 
 const activeReconciliations = new Map<string, Set<() => void | Promise<void>>>()
 
@@ -28,7 +30,7 @@ export function registerStandardsProviders(ctx: PluginCtx) {
       .then(async () => {
         if (closed || ctx.activationSignal.aborted) return
         const bindings = (await ctx.providerBindings()).filter(
-          (item) => item.kind === 'mail' || item.kind === 'calendar',
+          (item) => item.kind === 'mail' || item.kind === 'calendar' || item.kind === 'contacts',
         )
         const live = new Map<string, { revision: string; dispose: () => void }>()
         for (const binding of bindings) {
@@ -49,6 +51,56 @@ export function registerStandardsProviders(ctx: PluginCtx) {
             continue
           }
           if (stored.kind !== binding.kind || !stored.endpoint || !stored.config.username) continue
+          if (binding.kind === 'contacts') {
+            const existing = registrations.get(binding.account)
+            if (existing?.revision === grant.revision && existing.bindingId === binding.bindingId) {
+              live.set(binding.account, existing)
+              continue
+            }
+            existing?.dispose()
+            if (!configOrigins(stored.config).includes(new URL(stored.endpoint).origin)) continue
+            const client = createCarddavClient(
+              stored.endpoint,
+              stored.config.username,
+              stored.password,
+            )
+            const operations = carddavOperations({
+              scope: {
+                vault: ctx.remote,
+                provider: OPEN_STANDARDS_INFO.id,
+                account: binding.account,
+              },
+              binding,
+              client,
+              ctx,
+              current: async () => {
+                if (closed || ctx.activationSignal.aborted) return false
+                const [current, bindings] = await Promise.all([
+                  ctx.providerAccountSecret('contacts', binding.account),
+                  ctx.providerBindings(),
+                ])
+                const live = bindings.some(
+                  (item) =>
+                    item.kind === 'contacts' &&
+                    item.account === binding.account &&
+                    item.bindingId === binding.bindingId,
+                )
+                if (current?.revision === grant.revision && live)
+                  return !closed && !ctx.activationSignal.aborted
+                void reconcile()
+                return false
+              },
+            })
+            const dispose = ctx.registerContactProvider({
+              account: binding.account,
+              label: stored.label + ' · ' + new URL(stored.endpoint).host,
+              operations,
+            })
+            const registered = { revision: grant.revision, bindingId: binding.bindingId, dispose }
+            registrations.set(binding.account, registered)
+            live.set(binding.account, registered)
+            continue
+          }
           if (binding.kind === 'calendar') {
             const existing = registrations.get(binding.account)
             if (existing?.revision === grant.revision && existing.bindingId === binding.bindingId) {
