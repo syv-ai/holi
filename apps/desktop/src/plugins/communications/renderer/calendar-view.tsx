@@ -44,15 +44,17 @@ interface EventData {
   writable: boolean
 }
 
-type ViewEvent = EventCalendarOccurrence<EventData>['event']
+type ViewEvent = EventCalendarOccurrence<EventData>
 
 type Draft = {
   calendarId: string
   eventId?: string
+  recurrenceId?: string
   title: string
   start: Date
   end: Date
   allDay: boolean
+  description: string
   attendees: CalendarEvent['attendees']
 }
 
@@ -88,31 +90,57 @@ export function CalendarView({
     [],
   )
   const openedSource = useRef<string | null>(null)
+  const loadGeneration = useRef(0)
   const can = (operation: 'createEvent' | 'updateEvent' | 'deleteEvent') =>
     service.operations.includes(operation)
   const load = useCallback(async () => {
+    const generation = ++loadGeneration.current
     try {
       const available = await run(remote, service, 'calendars', {})
+      if (generation !== loadGeneration.current) return
       setCalendars(available)
-      const from = range?.from ?? new Date(date.getFullYear(), date.getMonth() - 1, 1)
-      const to = range?.to ?? new Date(date.getFullYear(), date.getMonth() + 2, 1)
+      const sourceDate = source?.kind === 'calendar-event' ? new Date(source.start) : undefined
+      const from =
+        sourceDate && !range
+          ? new Date(sourceDate.getFullYear(), sourceDate.getMonth() - 1, 1)
+          : (range?.from ?? new Date(date.getFullYear(), date.getMonth() - 1, 1))
+      const to =
+        sourceDate && !range
+          ? new Date(sourceDate.getFullYear(), sourceDate.getMonth() + 2, 1)
+          : (range?.to ?? new Date(date.getFullYear(), date.getMonth() + 2, 1))
       const pages = await Promise.all(
         available.map(async (calendar) => {
-          const page = await run(remote, service, 'events', {
-            calendarId: calendar.id,
-            from: from.toISOString(),
-            to: to.toISOString(),
-          })
-          return page.items
+          const items: CalendarEvent[] = []
+          const seen = new Set<string>()
+          let cursor: string | undefined
+          do {
+            const page = await run(remote, service, 'events', {
+              calendarId: calendar.id,
+              from: from.toISOString(),
+              to: to.toISOString(),
+              cursor,
+            })
+            items.push(...page.items)
+            if (!page.nextCursor || seen.has(page.nextCursor)) break
+            cursor = page.nextCursor
+            seen.add(cursor)
+          } while (cursor)
+          return items
         }),
       )
+      if (generation !== loadGeneration.current) return
       setEvents(pages.flat())
+      if (sourceDate) setDate(sourceDate)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not load calendar events.')
+      if (generation === loadGeneration.current)
+        toast.error(error instanceof Error ? error.message : 'Could not load calendar events.')
     }
-  }, [remote, service, date, range])
+  }, [remote, service, date, range, source])
   useEffect(() => {
     void load()
+    return () => {
+      loadGeneration.current += 1
+    }
   }, [load])
   const items = useMemo(
     () =>
@@ -132,11 +160,14 @@ export function CalendarView({
     [events, calendars],
   )
   useEffect(() => {
-    if (!source || source.kind !== 'calendar-event' || events.length === 0) return
-    const key = `${source.provider}:${source.account}:${source.id}:${source.calendarId}`
+    if (!source || source.kind !== 'calendar-event') return
+    const key = `${source.provider}:${source.account}:${source.id}:${source.calendarId}:${source.recurrenceId ?? ''}`
     if (openedSource.current === key) return
     const event = events.find(
-      (item) => item.id === source.id && item.calendarId === source.calendarId,
+      (item) =>
+        item.id === source.id &&
+        item.calendarId === source.calendarId &&
+        (!source.recurrenceId || item.recurrenceId === source.recurrenceId),
     )
     if (!event) return
     openedSource.current = key
@@ -145,6 +176,7 @@ export function CalendarView({
     setDraft({
       calendarId: event.calendarId,
       eventId: event.id,
+      ...(event.recurrenceId ? { recurrenceId: event.recurrenceId } : {}),
       title: event.title,
       ...times,
       description: '',
@@ -161,15 +193,17 @@ export function CalendarView({
       end: new Date(start.getTime() + 30 * 60_000),
       allDay: false,
       attendees: [],
+      description: '',
     })
   }
   const openEvent = (item: ViewEvent) => {
-    const event = item.data?.resource
+    const event = item.event.data?.resource
     if (!event) return
     const times = eventTimes(event)
     setDraft({
       calendarId: event.calendarId,
       eventId: event.id,
+      ...(event.recurrenceId ? { recurrenceId: event.recurrenceId } : {}),
       title: event.title,
       ...times,
       description: '',
@@ -307,14 +341,14 @@ export function CalendarView({
   }
   return (
     <div className="flex h-full min-w-0 flex-col">
-      {items.length === 0 && !firstWritable ? (
+      {calendars.length === 0 ? (
         <Empty className="h-full">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <CalendarDaysIcon />
             </EmptyMedia>
             <EmptyTitle>No calendars available</EmptyTitle>
-            <EmptyDescription>Connect a calendar service to see events.</EmptyDescription>
+            <EmptyDescription>No calendar service is available in this vault.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
@@ -343,10 +377,12 @@ export function CalendarView({
           <div className="flex min-h-14 flex-wrap items-center gap-2">
             <EventCalendarNav className="min-w-0 flex-1" />
             <EventCalendarToolbar>
-              <Button disabled={!firstWritable} onClick={() => openNew()}>
-                <PlusIcon aria-hidden="true" />
-                New event
-              </Button>
+              {firstWritable && (
+                <Button onClick={() => openNew()}>
+                  <PlusIcon aria-hidden="true" />
+                  New event
+                </Button>
+              )}
             </EventCalendarToolbar>
           </div>
           <EventCalendarContent />
@@ -398,22 +434,22 @@ export function CalendarView({
                 value={draft.description}
                 onChange={(event) => setDraft({ ...draft, description: event.target.value })}
               />
-              {contacts ? (
-                <>
-                  <Label htmlFor="calendar-event-attendee">Guests</Label>
-                  <Input
-                    id="calendar-event-attendee"
-                    value={attendeeQuery}
-                    onChange={(event) => setAttendeeQuery(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' && attendeeQuery.includes('@')) {
-                        event.preventDefault()
-                        addAttendee(attendeeQuery.trim())
-                      }
-                    }}
-                    placeholder="Name or email"
-                  />
-                  {suggestions.map((contact) => (
+              <>
+                <Label htmlFor="calendar-event-attendee">Guests</Label>
+                <Input
+                  id="calendar-event-attendee"
+                  value={attendeeQuery}
+                  onChange={(event) => setAttendeeQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && attendeeQuery.includes('@')) {
+                      event.preventDefault()
+                      addAttendee(attendeeQuery.trim())
+                    }
+                  }}
+                  placeholder="Name or email"
+                />
+                {contacts &&
+                  suggestions.map((contact) => (
                     <Button
                       key={contact.address}
                       variant="quiet"
@@ -423,13 +459,12 @@ export function CalendarView({
                       {contact.name ?? contact.address}
                     </Button>
                   ))}
-                  {draft.attendees.map((attendee) => (
-                    <span key={attendee.address} className="type-caption">
-                      {attendee.name ?? attendee.address}
-                    </span>
-                  ))}
-                </>
-              ) : null}
+                {draft.attendees.map((attendee) => (
+                  <span key={attendee.address} className="type-caption">
+                    {attendee.name ?? attendee.address}
+                  </span>
+                ))}
+              </>
             </div>
           )}
           <DialogFooter>
