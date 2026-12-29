@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { renameSync } from 'node:fs'
+import { guardCredentialFile } from '../credential-file'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { SafeStorageLike } from '../plugin-api'
 import type { ProviderServiceKind } from '@holi/shared'
@@ -12,19 +14,33 @@ export interface ProviderAccountBinding {
   resources: Record<string, string[]>
 }
 
+export interface ProviderAccountSummary {
+  account: string
+  connected: boolean
+}
+
 export interface ProviderAccounts {
-  register(plugin: string, account: string, secret: string): Promise<void>
-  secret(plugin: string, account: string): Promise<string | null>
-  bind(binding: ProviderAccountBinding): Promise<void>
+  register(plugin: string, account: string, secret: string, active?: () => boolean): Promise<void>
+  reconnect(plugin: string, account: string, secret: string, active?: () => boolean): Promise<void>
+  revoke(plugin: string, account: string, revision: string, active?: () => boolean): Promise<void>
+  list(plugin: string): Promise<ProviderAccountSummary[]>
+  bindings(remote: string, plugin: string): Promise<ProviderAccountBinding[]>
+  secret(binding: Omit<ProviderAccountBinding, 'resources'>): Promise<Grant | null>
+  bind(binding: ProviderAccountBinding, active?: () => boolean): Promise<void>
   binding(
     binding: Omit<ProviderAccountBinding, 'resources'>,
   ): Promise<ProviderAccountBinding | null>
-  unlink(binding: Omit<ProviderAccountBinding, 'resources'>): Promise<void>
-  remove(plugin: string, account: string): Promise<void>
+  unlink(binding: Omit<ProviderAccountBinding, 'resources'>, active?: () => boolean): Promise<void>
+  remove(plugin: string, account: string, active?: () => boolean): Promise<void>
+}
+
+interface Grant {
+  secret: string
+  revision: string
 }
 
 interface Data {
-  accounts: Record<string, { secret: string }>
+  accounts: Record<string, Grant>
   bindings: ProviderAccountBinding[]
 }
 
@@ -36,84 +52,156 @@ export function createProviderAccounts(file: string, storage: SafeStorageLike): 
   const bindingKey = (b: Omit<ProviderAccountBinding, 'resources'>) =>
     JSON.stringify([b.remote, b.kind, b.provider, b.account])
   const empty = (): Data => ({ accounts: {}, bindings: [] })
-  const read = async (): Promise<Data> => {
-    if (!storage.isEncryptionAvailable()) throw new Error('secure storage unavailable')
-    let text: string
+  const requireStorage = () => {
     try {
-      text = await readFile(file, 'utf8')
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return empty()
-      throw new Error('provider account registry unavailable')
+      if (storage.isEncryptionAvailable() && storage.getSelectedStorageBackend?.() !== 'basic_text')
+        return
+    } catch {}
+    throw new Error('secure storage unavailable')
+  }
+  const validData = (data: Data) => {
+    if (
+      !data.accounts ||
+      typeof data.accounts !== 'object' ||
+      Array.isArray(data.accounts) ||
+      !Array.isArray(data.bindings)
+    )
+      return false
+    for (const [id, value] of Object.entries(data.accounts)) {
+      const [provider, account] = JSON.parse(id)
+      if (
+        typeof provider !== 'string' ||
+        typeof account !== 'string' ||
+        key(provider, account) !== id ||
+        typeof value.secret !== 'string' ||
+        typeof value.revision !== 'string'
+      )
+        return false
     }
+    return data.bindings.every(
+      (b) =>
+        typeof b.remote === 'string' &&
+        ['mail', 'calendar', 'contacts'].includes(b.kind) &&
+        Object.hasOwn(data.accounts, key(b.provider, b.account)) &&
+        b.resources &&
+        typeof b.resources === 'object' &&
+        !Array.isArray(b.resources) &&
+        Object.values(b.resources).every(
+          (ids) => Array.isArray(ids) && ids.every((id) => typeof id === 'string'),
+        ),
+    )
+  }
+  const snapshot = async () => {
+    requireStorage()
+    let data = empty()
     try {
-      const envelope = JSON.parse(text) as { v?: unknown; data?: unknown }
-      if (envelope.v !== VERSION || typeof envelope.data !== 'string') throw new Error()
-      const parsed = JSON.parse(storage.decryptString(Buffer.from(envelope.data, 'base64'))) as Data
-      if (!parsed || typeof parsed.accounts !== 'object' || !Array.isArray(parsed.bindings))
-        throw new Error()
-      return parsed
+      const unchanged = await guardCredentialFile(file, (text) => {
+        const envelope = JSON.parse(text)
+        if (envelope.v !== VERSION || typeof envelope.data !== 'string') return false
+        data = JSON.parse(storage.decryptString(Buffer.from(envelope.data, 'base64')))
+        return validData(data)
+      })
+      if (!unchanged()) throw new Error()
+      return { data, unchanged }
     } catch {
       throw new Error('provider account registry unavailable')
     }
   }
-  const write = async (data: Data): Promise<void> => {
-    if (!storage.isEncryptionAvailable()) throw new Error('secure storage unavailable')
-    const envelope = JSON.stringify({
-      v: VERSION,
-      data: storage.encryptString(JSON.stringify(data)).toString('base64'),
-    })
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-    const temp = `${file}.${randomUUID()}.tmp`
-    await writeFile(temp, envelope, { mode: 0o600, flag: 'wx' })
-    await rename(temp, file)
-  }
-  const transact = <T>(fn: (data: Data) => T | Promise<T>): Promise<T> => {
-    const run = queue.then(async () => {
-      if (!storage.isEncryptionAvailable()) throw new Error('secure storage unavailable')
-      const data = await read()
-      const result = await fn(data)
-      await write(data)
-      return result
-    })
+  const enqueue = <T>(task: () => Promise<T>) => {
+    const run = queue.then(task)
     queue = run.then(
       () => undefined,
       () => undefined,
     )
     return run
   }
+  const read = () => enqueue(async () => (await snapshot()).data)
+  const transact = (active: (() => boolean) | undefined, fn: (data: Data) => void) =>
+    enqueue(async () => {
+      if (active && !active()) throw new Error('plugin activation was cancelled')
+      const { data, unchanged } = await snapshot()
+      fn(data)
+      requireStorage()
+      const temp = file + '.' + randomUUID() + '.tmp'
+      try {
+        const serialized = JSON.stringify(data)
+        if (!validData(JSON.parse(serialized))) throw new Error()
+        const encrypted = storage.encryptString(serialized)
+        await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+        await writeFile(temp, JSON.stringify({ v: VERSION, data: encrypted.toString('base64') }), {
+          mode: 0o600,
+          flag: 'wx',
+        })
+        if (!unchanged() || (active && !active())) throw new Error()
+        renameSync(temp, file)
+      } catch {
+        await rm(temp, { force: true }).catch(() => undefined)
+        throw new Error('provider account registry unavailable')
+      }
+    })
   return {
-    register: (plugin, account, secret) =>
-      transact((data) => {
-        data.accounts[key(plugin, account)] = { secret }
+    register: (plugin, account, secret, active) =>
+      transact(active, (data) => {
+        const id = key(plugin, account)
+        if (Object.hasOwn(data.accounts, id))
+          throw new Error('provider account is already registered')
+        if (!account || !secret) throw new Error('invalid provider account')
+        data.accounts[id] = { secret, revision: randomUUID() }
       }),
-    secret: async (plugin, account) => {
-      await queue
+    reconnect: (plugin, account, secret, active) =>
+      transact(active, (data) => {
+        const id = key(plugin, account)
+        if (!Object.hasOwn(data.accounts, id)) throw new Error('provider account is not registered')
+        if (!account || !secret) throw new Error('invalid provider account')
+        data.accounts[id] = { secret, revision: randomUUID() }
+      }),
+    revoke: (plugin, account, revision, active) =>
+      transact(active, (data) => {
+        const id = key(plugin, account)
+        const grant = data.accounts[id]
+        if (grant && grant.revision === revision) grant.secret = ''
+      }),
+    list: async (plugin) => {
       const data = await read()
-      if (
-        !data.bindings.some((binding) => binding.provider === plugin && binding.account === account)
-      )
-        return null
-      return data.accounts[key(plugin, account)]?.secret ?? null
+      return Object.entries(data.accounts).flatMap(([id, value]) => {
+        const parsed = JSON.parse(id) as [string, string]
+        return parsed[0] === plugin
+          ? [{ account: parsed[1], connected: value.secret.length > 0 }]
+          : []
+      })
     },
-    bind: (binding) =>
-      transact((data) => {
+    bindings: async (remote, plugin) => {
+      const data = await read()
+      return data.bindings
+        .filter((binding) => binding.remote === remote && binding.provider === plugin)
+        .map((binding) => structuredClone(binding))
+    },
+    secret: async (request) => {
+      const data = await read()
+      if (!data.bindings.some((binding) => bindingKey(binding) === bindingKey(request))) return null
+      const grant = data.accounts[key(request.provider, request.account)]
+      return grant?.secret ? grant : null
+    },
+    bind: (input, active) => {
+      const binding = structuredClone(input)
+      return transact(active, (data) => {
         if (!Object.hasOwn(data.accounts, key(binding.provider, binding.account)))
           throw new Error('provider account is not registered')
         const id = bindingKey(binding)
         data.bindings = data.bindings.filter((item) => bindingKey(item) !== id)
-        data.bindings.push({ ...binding, resources: structuredClone(binding.resources) })
-      }),
+        data.bindings.push(binding)
+      })
+    },
     binding: async (request) => {
-      await queue
       const found = (await read()).bindings.find((item) => bindingKey(item) === bindingKey(request))
       return found ? structuredClone(found) : null
     },
-    unlink: (request) =>
-      transact((data) => {
+    unlink: (request, active) =>
+      transact(active, (data) => {
         data.bindings = data.bindings.filter((item) => bindingKey(item) !== bindingKey(request))
       }),
-    remove: (plugin, account) =>
-      transact((data) => {
+    remove: (plugin, account, active) =>
+      transact(active, (data) => {
         delete data.accounts[key(plugin, account)]
         data.bindings = data.bindings.filter(
           (item) => item.provider !== plugin || item.account !== account,

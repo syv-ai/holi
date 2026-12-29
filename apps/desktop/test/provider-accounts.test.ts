@@ -32,16 +32,25 @@ afterEach(async () => {
 it('keeps vault service bindings independent and separates unlink from removal', async () => {
   const accounts = await store()
   await accounts.register('google', 'identity', 'secret')
-  expect(await accounts.secret('google', 'identity')).toBeNull()
+  await expect(accounts.register('google', 'identity', 'replacement')).rejects.toThrow(
+    'provider account is already registered',
+  )
   const first = { remote: 'a/repo', kind: 'mail' as const, provider: 'google', account: 'identity' }
   const second = { ...first, remote: 'b/repo' }
+  expect(await accounts.secret(first)).toBeNull()
   await accounts.bind({ ...first, resources: { folders: ['inbox-a'] } })
-  expect(await accounts.secret('google', 'identity')).toBe('secret')
   await accounts.bind({ ...second, resources: { folders: ['inbox-b'] } })
+  expect((await accounts.secret(first))?.secret).toBe('secret')
   await accounts.unlink(first)
   expect(await accounts.binding(first)).toBeNull()
   expect(await accounts.binding(second)).toMatchObject({ resources: { folders: ['inbox-b'] } })
-  expect(await accounts.secret('google', 'identity')).toBe('secret')
+  expect(await accounts.secret(first)).toBeNull()
+  expect((await accounts.secret(second))?.secret).toBe('secret')
+  await accounts.revoke('google', 'identity', (await accounts.secret(second))!.revision)
+  expect(await accounts.list('google')).toEqual([{ account: 'identity', connected: false }])
+  expect(await accounts.binding(second)).not.toBeNull()
+  await accounts.reconnect('google', 'identity', 'new-secret')
+  expect((await accounts.secret(second))?.secret).toBe('new-secret')
   await accounts.remove('google', 'identity')
   expect(await accounts.binding(second)).toBeNull()
 })
@@ -52,17 +61,88 @@ it('preserves accounts across restart and fails closed when secure storage is un
   const file = join(dir, 'accounts.enc')
   const initial = createProviderAccounts(file, storage)
   await initial.register('google', 'identity', 'secret')
-  await initial.bind({
+  const binding = {
     remote: 'a/repo',
-    kind: 'calendar',
+    kind: 'calendar' as const,
     provider: 'google',
     account: 'identity',
-    resources: {},
-  })
+  }
+  await initial.bind({ ...binding, resources: {} })
   const restarted = createProviderAccounts(file, storage)
-  expect(await restarted.secret('google', 'identity')).toBe('secret')
+  expect((await restarted.secret(binding))?.secret).toBe('secret')
   storage.available = false
   await expect(initial.register('google', 'other', 'secret')).rejects.toThrow(
     'secure storage unavailable',
   )
+})
+
+it('refuses insecure storage and prevents backend errors from disclosing grants', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'provider-accounts-'))
+  dirs.push(dir)
+  const file = join(dir, 'accounts.enc')
+  const insecure = createProviderAccounts(file, {
+    ...storage,
+    getSelectedStorageBackend: () => 'basic_text',
+  })
+  await expect(insecure.register('provider', 'a', 'private')).rejects.toThrow(
+    'secure storage unavailable',
+  )
+  const broken = createProviderAccounts(file, {
+    ...storage,
+    encryptString(value) {
+      throw new Error(value)
+    },
+  })
+  await expect(broken.register('provider', 'a', 'private')).rejects.toThrow(
+    /^provider account registry unavailable$/,
+  )
+  expect(await createProviderAccounts(file, storage).list('provider')).toEqual([])
+})
+
+it('does not publish an account change after activation ends', async () => {
+  const accounts = await store()
+  await accounts.register('provider', 'a', 'grant')
+  let active = true
+  const pending = accounts.remove('provider', 'a', () => active)
+  active = false
+  await expect(pending).rejects.toThrow()
+  expect(await accounts.list('provider')).toEqual([{ account: 'a', connected: true }])
+})
+
+it('keeps a replacement grant when another vault reports a delayed rejection', async () => {
+  const accounts = await store()
+  const first = {
+    remote: 'a/vault',
+    provider: 'other',
+    account: 'me',
+    kind: 'mail' as const,
+    resources: {},
+  }
+  const second = { ...first, remote: 'b/vault' }
+  await accounts.register('other', 'me', 'old')
+  await accounts.bind(first)
+  await accounts.bind(second)
+  const observed = await accounts.secret(first)
+  await accounts.reconnect('other', 'me', 'replacement')
+  await accounts.revoke('other', 'me', observed!.revision)
+  expect((await accounts.secret(second))?.secret).toBe('replacement')
+})
+
+it('takes selections at bind time and rejects unreadable replacements', async () => {
+  const accounts = await store()
+  await accounts.register('other', 'me', 'grant')
+  const binding = {
+    remote: 'a/vault',
+    provider: 'other',
+    account: 'me',
+    kind: 'mail' as const,
+    resources: { folders: ['inbox'] },
+  }
+  const saving = accounts.bind(binding)
+  binding.resources.folders[0] = 'sent'
+  await saving
+  expect((await accounts.binding(binding))?.resources.folders).toEqual(['inbox'])
+  binding.resources.folders.length = 3
+  await expect(accounts.bind(binding)).rejects.toThrow()
+  expect((await accounts.binding(binding))?.resources.folders).toEqual(['inbox'])
 })

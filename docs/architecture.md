@@ -689,7 +689,10 @@ kind, and are withdrawn by their disposer or plugin deactivation. Unsupported
 operations return a structured error without calling an adapter. The main-only
 `PluginCtx` also provides a host-owned encrypted account registry for account secrets,
 explicit per-vault service bindings, independent unlink, and account removal. Secret
-reads require a binding and activation remains guarded across storage awaits. See
+reads require a live plugin and a connected binding. Discovery and dispatch also require
+registered operations for the same vault, account and service. Disabling a plugin
+preserves selections. Revoking a grant suspends access across vaults until that identity
+reconnects. See
 [ADR 0113](adr/0113-guarded-provider-operations.md) and
 [ADR 0114](adr/0114-host-owned-provider-account-registry.md).
 A built-in part may require only other built-in parts, which

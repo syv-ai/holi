@@ -24,7 +24,15 @@ Electron safe storage and an atomic serialized update. The main-only `PluginCtx`
 account operations to the owning plugin and vault. Account secrets are returned only
 when that account has a service binding for the calling vault. Unlink removes only that
 binding; account removal removes all bindings for the account. Storage unavailable or
-invalid fails closed.
+invalid fails closed. The registry rejects the plaintext fallback and checks the file
+revision and activation before replacing the encrypted document.
+
+Discovery and execution check the exact binding and current grant, independently of
+handler registration. Disabling a plugin withdraws its operations only in that vault.
+Revocation clears the secret but preserves selections. It must name the observed grant
+revision so a delayed rejection cannot clear a replacement grant. Providers verify the authenticated
+identity before reconnecting its existing record; neither restarting nor re-enabling a
+plugin chooses an alternative account.
 
 ## Consequences
 
