@@ -7,6 +7,7 @@ import {
   MEMORY_FILE,
   MEMORY_TOPICS_DIR,
   redactAddedLines,
+  redactSecrets,
 } from '@holi/shared'
 import { diskFiles, FILE_MAX } from './files'
 import { holiMemory } from './memory'
@@ -43,9 +44,10 @@ export function previewDream(memory: string, reply: string, date: string): Dream
   } catch {
     return null
   }
+  const safeReply = redactSecrets(reply)
   let parsed: unknown
   try {
-    parsed = JSON.parse(reply)
+    parsed = JSON.parse(safeReply)
   } catch {
     return null
   }
@@ -66,7 +68,12 @@ export function previewDream(memory: string, reply: string, date: string): Dream
     result.archive.some((index) => !Number.isInteger(index))
   )
     return null
-  const original = memory.trimEnd() === '' ? [] : memory.trimEnd().split('\n')
+  const original =
+    memory === ''
+      ? []
+      : memory.endsWith('\n')
+        ? memory.slice(0, -1).split('\n')
+        : memory.split('\n')
   const selected = result.archive as number[]
   if (
     selected.some(
@@ -81,8 +88,10 @@ export function previewDream(memory: string, reply: string, date: string): Dream
   } catch {
     return null
   }
-  const archived = selected.map((index) => original[index]!)
+  const redactedOriginal = redactAddedLines(memory, '', true).split('\n')
+  const archived = selected.map((index) => redactedOriginal[index]!)
   const removed = new Set(selected)
+  if (selected.length === 0 && additions.length === 0) return null
   const after = [...original.filter((_, index) => !removed.has(index)), ...additions]
   const text = after.length === 0 ? '' : `${after.join('\n')}\n`
   const redacted = redactAddedLines(text, memory, memoryOverBudget(text))
@@ -93,7 +102,7 @@ export function previewDream(memory: string, reply: string, date: string): Dream
     before: memory,
     after: normalized,
     archived: [...archived, ...fitted.moved],
-    reply,
+    reply: safeReply,
     date,
   }
 }
@@ -120,7 +129,10 @@ export function parseDreamPreview(raw: unknown): DreamPreview | undefined {
     raw === null ||
     typeof raw !== 'object' ||
     Array.isArray(raw) ||
-    Object.keys(raw).sort().join(',') !== 'after,archived,before,date,reply'
+    Object.keys(raw).some(
+      (key) => !['after', 'archived', 'before', 'date', 'id', 'reply'].includes(key),
+    ) ||
+    !['after', 'archived', 'before', 'date', 'reply'].every((key) => key in raw)
   )
     return undefined
   const value = raw as Partial<DreamPreview>

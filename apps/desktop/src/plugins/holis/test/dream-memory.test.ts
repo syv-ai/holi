@@ -19,6 +19,35 @@ describe('dream memory', () => {
     })
   })
 
+  it('preserves human-authored whitespace and skips an empty proposal', () => {
+    const memory = '- keep this personal note  \n'
+
+    expect(previewDream(memory, '{"archive":[],"add":[]}', '2026-01-03')).toBeNull()
+    expect(
+      previewDream(memory, '{"archive":[],"add":["new preference"]}', '2026-01-03')?.after,
+    ).toBe('- keep this personal note  \n- 2026-01-03 · new preference\n')
+  })
+
+  it('does not retain an unredacted secret in the preview reply', () => {
+    const preview = previewDream(
+      '',
+      '{"archive":[],"add":["token ghp_123456789012345678901234567890123456"]}',
+      '2026-01-03',
+    )
+
+    expect(preview?.reply).not.toContain('ghp_123456789012345678901234567890123456')
+  })
+
+  it('accepts a preview identifier from its caller', () => {
+    const preview = previewDream(
+      '- 2026-01-02 · old choice\n',
+      '{"archive":[],"add":["new preference"]}',
+      '2026-01-03',
+    )!
+
+    expect(parseDreamPreview({ ...preview, id: 'preview-1' })).toEqual(preview)
+  })
+
   it('rejects invalid archive indices and forged previews', () => {
     const memory = '- 2026-01-02 · old choice\n'
 
