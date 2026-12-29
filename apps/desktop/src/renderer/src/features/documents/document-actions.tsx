@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import type { Editor } from '@tiptap/react'
 import { useAtomValue } from 'jotai'
 import { MoreHorizontalIcon } from 'lucide-react'
@@ -61,6 +62,7 @@ export function DocumentActions({
   headingLink = null,
   compact = false,
 }: DocumentActionsProps) {
+  const pendingAction = useRef<(() => void) | null>(null)
   const documentActionPlugins = useAtomValue(runningPluginsAtom).flatMap(
     ({ info, documentActions }) => (documentActions ? [{ info, documentActions }] : []),
   )
@@ -84,7 +86,18 @@ export function DocumentActions({
           <MoreHorizontalIcon aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
+      <DropdownMenuContent
+        align="end"
+        className="w-56"
+        onCloseAutoFocus={(event) => {
+          const action = pendingAction.current
+          pendingAction.current = null
+          if (action) {
+            event.preventDefault()
+            action()
+          }
+        }}
+      >
         <DropdownMenuGroup>
           <DropdownMenuCheckboxItem
             checked={fullWidth}
@@ -171,7 +184,13 @@ export function DocumentActions({
           <>
             <DropdownMenuSeparator />
             {documentActionPlugins.map(({ info, documentActions: Actions }) => (
-              <Actions key={info.id} path={path} />
+              <Actions
+                key={info.id}
+                path={path}
+                afterClose={(action) => {
+                  pendingAction.current = action
+                }}
+              />
             ))}
           </>
         ) : null}

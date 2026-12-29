@@ -155,7 +155,7 @@ export {
   showAgentSessionAtom,
   useAgentService,
 } from '@/state/agent-service'
-export { surfacesAtom } from '@/state/plugins'
+export { enabledPluginsAtom, surfacesAtom } from '@/state/plugins'
 export { byRecency, recentsAtom } from '@/state/recents'
 export { FileHistoryDialog } from '@/features/history/file-history-button'
 export {
@@ -193,3 +193,5 @@ export { DiffView } from '@/composites/diff-view'
 export { plainMarkdownExtensions } from '@/editor/extensions'
 
 export { claimShortcutKeyAtom, dispatchNativeSplitFocusAtom } from '@/state/shortcuts'
+
+export { tasksAtom } from '@/state/tasks'

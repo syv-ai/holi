@@ -30,3 +30,10 @@ export const requestMailNavigationAtom = atom(
 export const consumeMailNavigationAtom = atom(null, (get, set, id: number): void => {
   if (get(mailNavigationRequestAtom)?.id === id) set(mailNavigationRequestAtom, null)
 })
+
+export const taskThreadAtom = atom<{
+  remote: string
+  account: string
+  id: string
+  revision: number
+} | null>(null)

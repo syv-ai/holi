@@ -1,0 +1,525 @@
+import { format } from 'date-fns'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { EventCalendar } from '@/components/ui/event-calendar/event-calendar'
+import { EventCalendarContent } from '@/components/ui/event-calendar/event-calendar-content'
+import {
+  EventCalendarNav,
+  EventCalendarToolbar,
+} from '@/components/ui/event-calendar/event-calendar-nav'
+import type {
+  EventCalendarOccurrence,
+  EventCalendarProposedUpdate,
+  EventCalendarSlotInfo,
+} from '@/components/ui/event-calendar/event-calendar-types'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { CalendarDaysIcon, PlusIcon } from 'lucide-react'
+import {
+  localDate,
+  type CalendarEvent,
+  type CalendarResource,
+  type ProviderOperation,
+  type ProviderRequest,
+  type ProviderService,
+} from '@holi/shared'
+import { toast, useHasCapability } from '@/plugin-api'
+import {
+  contactSuggestions,
+  createTask as createTaskFromEvent,
+  execute,
+  type ServiceProps,
+} from './service-cap'
+
+interface EventData {
+  resource: CalendarEvent
+  writable: boolean
+}
+
+type ViewEvent = EventCalendarOccurrence<EventData>
+
+type Draft = {
+  calendarId: string
+  eventId?: string
+  recurrenceId?: string
+  title: string
+  start: Date
+  end: Date
+  allDay: boolean
+  attendees: CalendarEvent['attendees']
+}
+
+const dateValue = (value: string) => new Date(`${value.slice(0, 10)}T00:00:00`)
+const eventTimes = (event: CalendarEvent) =>
+  event.time.kind === 'all-day'
+    ? { start: dateValue(event.time.startDate), end: dateValue(event.time.endDate), allDay: true }
+    : { start: new Date(event.time.start), end: new Date(event.time.end), allDay: false }
+
+const run = <O extends ProviderOperation<'calendar'>>(
+  remote: string,
+  service: ProviderService<'calendar'>,
+  operation: O,
+  request: ProviderRequest<'calendar', O>,
+) => execute(remote, service, operation, request)
+
+export function CalendarView({
+  remote,
+  service,
+  visible = true,
+  contacts,
+  source,
+}: ServiceProps<'calendar'>): React.JSX.Element {
+  const canCreateTask = useHasCapability('tasks.create')
+  const [calendars, setCalendars] = useState<CalendarResource[]>([])
+  const [events, setEvents] = useState<CalendarEvent[]>([])
+  const [date, setDate] = useState(() =>
+    source?.kind === 'calendar-event'
+      ? source.allDay
+        ? dateValue(source.start)
+        : new Date(source.start)
+      : new Date(),
+  )
+  const [range, setRange] = useState<{ from: Date; to: Date } | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [attendeeQuery, setAttendeeQuery] = useState('')
+  const [suggestions, setSuggestions] = useState<import('@holi/shared').ResourceContactAddress[]>(
+    [],
+  )
+  const openedSource = useRef<string | null>(null)
+  const loadGeneration = useRef(0)
+  const can = (operation: 'createEvent' | 'updateEvent' | 'deleteEvent') =>
+    service.operations.includes(operation)
+  const load = useCallback(async () => {
+    const generation = ++loadGeneration.current
+    try {
+      const available = await run(remote, service, 'calendars', {})
+      if (generation !== loadGeneration.current) return
+      setCalendars(available)
+      const from = range?.from ?? new Date(date.getFullYear(), date.getMonth() - 1, 1)
+      const to = range?.to ?? new Date(date.getFullYear(), date.getMonth() + 2, 1)
+      const pages = await Promise.all(
+        available.map(async (calendar) => {
+          const items: CalendarEvent[] = []
+          const seen = new Set<string>()
+          let cursor: string | undefined
+          do {
+            const page = await run(remote, service, 'events', {
+              calendarId: calendar.id,
+              from: from.toISOString(),
+              to: to.toISOString(),
+              cursor,
+            })
+            items.push(...page.items)
+            if (!page.nextCursor || seen.has(page.nextCursor)) break
+            cursor = page.nextCursor
+            seen.add(cursor)
+          } while (cursor)
+          return items
+        }),
+      )
+      if (generation !== loadGeneration.current) return
+      setEvents(pages.flat())
+    } catch (error) {
+      if (generation === loadGeneration.current)
+        toast.error(error instanceof Error ? error.message : 'Could not load calendar events.')
+    }
+  }, [remote, service, date, range])
+  useEffect(() => {
+    void load()
+    return () => {
+      loadGeneration.current += 1
+    }
+  }, [load])
+  const items = useMemo(
+    () =>
+      events.map((event) => {
+        const calendar = calendars.find((entry) => entry.id === event.calendarId)
+        const times = eventTimes(event)
+        return {
+          id: `${event.calendarId}:${event.id}:${event.recurrenceId ?? ''}`,
+          title: event.title,
+          start: times.start,
+          end: times.end,
+          allDay: times.allDay,
+          readOnly: !calendar?.writable || !service.operations.includes('updateEvent'),
+          color: 'var(--primary)',
+          data: { resource: event, writable: calendar?.writable === true },
+        }
+      }),
+    [events, calendars, service],
+  )
+  useEffect(() => {
+    if (!source || source.kind !== 'calendar-event') return
+    const key = `${source.provider}:${source.account}:${source.id}:${source.calendarId}:${source.recurrenceId ?? ''}`
+    if (openedSource.current === key) return
+    const event = events.find(
+      (item) =>
+        item.id === source.id &&
+        item.calendarId === source.calendarId &&
+        (!source.recurrenceId || item.recurrenceId === source.recurrenceId),
+    )
+    if (!event) return
+    openedSource.current = key
+    const times = eventTimes(event)
+    setDraft({
+      calendarId: event.calendarId,
+      eventId: event.id,
+      ...(event.recurrenceId ? { recurrenceId: event.recurrenceId } : {}),
+      title: event.title,
+      ...times,
+      attendees: event.attendees,
+    })
+  }, [source, events])
+  const openNew = (start = new Date()) => {
+    const calendar = calendars.find((entry) => entry.writable)
+    if (!calendar || !can('createEvent')) return
+    setDraft({
+      calendarId: calendar.id,
+      title: '',
+      start,
+      end: new Date(start.getTime() + 30 * 60_000),
+      allDay: false,
+      attendees: [],
+    })
+  }
+  const openEvent = (item: ViewEvent) => {
+    const event = item.event.data?.resource
+    if (!event) return
+    const times = eventTimes(event)
+    setDraft({
+      calendarId: event.calendarId,
+      eventId: event.id,
+      ...(event.recurrenceId ? { recurrenceId: event.recurrenceId } : {}),
+      title: event.title,
+      ...times,
+      attendees: event.attendees,
+    })
+  }
+  const writable = calendars.some((item) => item.id === draft?.calendarId && item.writable)
+  const editable = writable && (draft?.eventId ? can('updateEvent') : can('createEvent'))
+  const save = async () => {
+    if (!draft || saving) return
+    const calendar = calendars.find((entry) => entry.id === draft.calendarId)
+    if (!calendar?.writable || !draft.title.trim() || draft.end <= draft.start) return
+    const event = {
+      title: draft.title.trim(),
+      status: 'confirmed' as const,
+      attendees: draft.attendees,
+      time: draft.allDay
+        ? {
+            kind: 'all-day' as const,
+            startDate: localDate(draft.start),
+            endDate: localDate(draft.end),
+          }
+        : {
+            kind: 'timed' as const,
+            start: draft.start.toISOString(),
+            end: draft.end.toISOString(),
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+    }
+    setSaving(true)
+    try {
+      if (draft.eventId && can('updateEvent'))
+        await run(remote, service, 'updateEvent', {
+          calendarId: draft.calendarId,
+          eventId: draft.eventId,
+          recurrenceId: draft.recurrenceId,
+          event,
+        })
+      else if (!draft.eventId && can('createEvent'))
+        await run(remote, service, 'createEvent', { calendarId: draft.calendarId, event })
+      else return
+      setDraft(null)
+      await load()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save event.')
+    } finally {
+      setSaving(false)
+    }
+  }
+  const remove = async () => {
+    if (!draft?.eventId || !writable || !can('deleteEvent') || saving) return
+    setSaving(true)
+    try {
+      await run(remote, service, 'deleteEvent', {
+        calendarId: draft.calendarId,
+        eventId: draft.eventId,
+        recurrenceId: draft.recurrenceId,
+      })
+      setDraft(null)
+      await load()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not delete event.')
+    } finally {
+      setSaving(false)
+    }
+  }
+  const createTask = async () => {
+    if (!draft?.eventId || !canCreateTask) return
+    try {
+      await createTaskFromEvent(remote, draft.title, {
+        provider: service.provider,
+        account: service.account,
+        vault: remote,
+        recurrenceId: draft.recurrenceId,
+        kind: 'calendar-event',
+        id: draft.eventId,
+        calendarId: draft.calendarId,
+        start: draft.allDay ? localDate(draft.start) : draft.start.toISOString(),
+        allDay: draft.allDay,
+      })
+      setDraft(null)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not make a task.')
+    }
+  }
+  const onDrop = (update: EventCalendarProposedUpdate<EventData>) => {
+    const event = update.event.data?.resource
+    if (!event || !update.event.data?.writable || !can('updateEvent')) return false
+    const moved = {
+      title: event.title,
+      attendees: event.attendees,
+      time: update.allDay
+        ? {
+            kind: 'all-day' as const,
+            startDate: localDate(update.start),
+            endDate: localDate(update.end),
+          }
+        : {
+            kind: 'timed' as const,
+            start: update.start.toISOString(),
+            end: update.end.toISOString(),
+            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+    }
+    void run(remote, service, 'updateEvent', {
+      calendarId: event.calendarId,
+      eventId: event.id,
+      recurrenceId: event.recurrenceId,
+      event: moved,
+    })
+      .then(load)
+      .catch((error: unknown) =>
+        toast.error(error instanceof Error ? error.message : 'Could not move event.'),
+      )
+    return true
+  }
+  const firstWritable = calendars.some((calendar) => calendar.writable && can('createEvent'))
+  useEffect(() => {
+    let active = true
+    if (!contacts || attendeeQuery.trim() === '') {
+      setSuggestions([])
+      return
+    }
+    void contactSuggestions(remote, contacts, attendeeQuery)
+      .then((values) => {
+        if (active) setSuggestions(values)
+      })
+      .catch(() => {
+        if (active) setSuggestions([])
+      })
+    return () => {
+      active = false
+    }
+  }, [contacts, remote, attendeeQuery])
+  const addAttendee = (address: string, name?: string) => {
+    if (!draft || draft.attendees.some((attendee) => attendee.address === address)) return
+    setDraft({ ...draft, attendees: [...draft.attendees, { address, ...(name ? { name } : {}) }] })
+    setAttendeeQuery('')
+  }
+  return (
+    <div className="flex h-full min-w-0 flex-col">
+      {calendars.length === 0 ? (
+        <Empty className="h-full">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <CalendarDaysIcon />
+            </EmptyMedia>
+            <EmptyTitle>No calendars available</EmptyTitle>
+            <EmptyDescription>No calendar service is available in this vault.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <EventCalendar
+          visible={visible}
+          events={items}
+          date={date}
+          onDateChange={setDate}
+          defaultView="week"
+          views={['day', 'week', 'month', 'agenda']}
+          weekStartsOn={1}
+          loading={false}
+          onEventClick={(event) => openEvent(event)}
+          onSlotClick={
+            firstWritable ? (slot: EventCalendarSlotInfo) => openNew(slot.date) : undefined
+          }
+          onEventUpdate={can('updateEvent') ? onDrop : undefined}
+          onRangeChange={(info) =>
+            setRange((current) =>
+              current?.from.getTime() === info.range.start.getTime() &&
+              current.to.getTime() === info.range.end.getTime()
+                ? current
+                : { from: info.range.start, to: info.range.end },
+            )
+          }
+          className="min-w-0 flex-1"
+        >
+          <div className="flex min-h-14 flex-wrap items-center gap-2">
+            <EventCalendarNav className="min-w-0 flex-1" />
+            <EventCalendarToolbar>
+              {firstWritable && (
+                <Button onClick={() => openNew()}>
+                  <PlusIcon aria-hidden="true" />
+                  New event
+                </Button>
+              )}
+            </EventCalendarToolbar>
+          </div>
+          <EventCalendarContent />
+        </EventCalendar>
+      )}
+      <Dialog
+        open={draft !== null}
+        onOpenChange={(open) => {
+          if (!open && !saving) setDraft(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {draft?.eventId ? (editable ? 'Edit event' : 'Event') : 'New event'}
+            </DialogTitle>
+          </DialogHeader>
+          {draft && (
+            <div className="grid gap-3">
+              <Label htmlFor="calendar-event-title">Title</Label>
+              <Input
+                disabled={!editable || saving}
+                id="calendar-event-title"
+                value={draft.title}
+                onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+              />
+              <Label htmlFor="calendar-event-start">Start</Label>
+              <Input
+                disabled={!editable || saving}
+                id="calendar-event-start"
+                type="datetime-local"
+                value={format(draft.start, "yyyy-MM-dd'T'HH:mm")}
+                onChange={(event) => {
+                  if (event.target.value)
+                    setDraft({ ...draft, start: new Date(event.target.value) })
+                }}
+              />
+              <Label htmlFor="calendar-event-end">End</Label>
+              <Input
+                disabled={!editable || saving}
+                id="calendar-event-end"
+                type="datetime-local"
+                value={format(draft.end, "yyyy-MM-dd'T'HH:mm")}
+                onChange={(event) => {
+                  if (event.target.value) setDraft({ ...draft, end: new Date(event.target.value) })
+                }}
+              />
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  disabled={!editable || saving}
+                  id="calendar-event-all-day"
+                  checked={draft.allDay}
+                  onCheckedChange={(checked) =>
+                    setDraft({
+                      ...draft,
+                      allDay: checked === true,
+                      end:
+                        checked && localDate(draft.start) === localDate(draft.end)
+                          ? new Date(
+                              draft.end.getFullYear(),
+                              draft.end.getMonth(),
+                              draft.end.getDate() + 1,
+                            )
+                          : draft.end,
+                    })
+                  }
+                />
+                <Label htmlFor="calendar-event-all-day">All day</Label>
+              </div>
+              {editable && (
+                <>
+                  <Label htmlFor="calendar-event-attendee">Guests</Label>
+                  <Input
+                    disabled={!editable || saving}
+                    id="calendar-event-attendee"
+                    value={attendeeQuery}
+                    onChange={(event) => setAttendeeQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && attendeeQuery.includes('@')) {
+                        event.preventDefault()
+                        addAttendee(attendeeQuery.trim())
+                      }
+                    }}
+                    placeholder="Name or email"
+                  />
+                  {contacts &&
+                    suggestions.map((contact) => (
+                      <Button
+                        key={contact.address}
+                        variant="quiet"
+                        size="sm"
+                        onClick={() => addAttendee(contact.address, contact.name)}
+                      >
+                        {contact.name ?? contact.address}
+                      </Button>
+                    ))}
+                </>
+              )}
+              {draft.attendees.map((attendee) => (
+                <span key={attendee.address} className="type-caption">
+                  {attendee.name ?? attendee.address}
+                </span>
+              ))}
+            </div>
+          )}
+          <DialogFooter>
+            {draft?.eventId && writable && can('deleteEvent') && (
+              <Button variant="ghost-destructive" disabled={saving} onClick={() => void remove()}>
+                Delete
+              </Button>
+            )}
+            {canCreateTask && draft?.eventId && (
+              <Button
+                variant="outline"
+                disabled={saving || !draft?.title}
+                onClick={() => void createTask()}
+              >
+                Create task
+              </Button>
+            )}
+            {editable && (
+              <Button
+                disabled={
+                  saving ||
+                  !draft?.title.trim() ||
+                  draft.end <= draft.start ||
+                  (draft.eventId ? !can('updateEvent') : !can('createEvent'))
+                }
+                onClick={() => void save()}
+              >
+                Save
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

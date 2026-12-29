@@ -1,11 +1,13 @@
 import { vaultWorkflow } from '@/test/vault-workflow'
-import { emptyVaultSnapshot } from '@holi/shared'
+import { documentActionsHost } from '@/test/document-actions-host'
+import { communicationsRenderer } from '../../communications/renderer'
+import { emptyVaultSnapshot, parseTaskFile, serializeTaskFile, TASKS_CLAIM } from '@holi/shared'
 import { act, fireEvent, render as renderUi, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { createStore, Provider } from 'jotai'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { localDate } from '@holi/shared'
-import { activeRemoteAtom } from '@/plugin-api'
+import { activeRemoteAtom, snapshotAtom } from '@/plugin-api'
 import { ShellShortcutHost } from '@/test/shell-shortcut-host'
 import { Toaster } from '@/components/ui/sonner'
 import { CalendarView } from '../renderer/calendar/calendar-view'
@@ -171,6 +173,9 @@ const cancelLocalEventFileMock = vi.fn()
 const finishConsentMock = vi.fn()
 
 const google: Record<string, (params: Record<string, unknown>, remote: string) => unknown> = {
+  'communications.list': () => [
+    { kind: 'calendar', provider: 'google', account: '1', operations: ['events', 'calendars'] },
+  ],
   'google.status': (_p, remote) => statusMock(remote),
   'google.useAccount': (p, remote) => chooseAccountMock(remote, p),
   'google.allAccounts': (_p, remote) => allAccountsMock(remote),
@@ -472,6 +477,78 @@ describe('the calendar view', () => {
     await user.click((await screen.findAllByText(event.title))[0]!)
     const card = within(await screen.findByRole('dialog', { name: event.title }))
     expect(card.queryByRole('group', { name: 'Your response' })).not.toBeInTheDocument()
+  })
+
+  test('a read-only calendar grant offers no event creation or editing', async () => {
+    statusMock.mockResolvedValue(
+      statusResult(ME, '1', ['https://www.googleapis.com/auth/calendar.events']),
+    )
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Focus block'))[0]!)
+    const dialog = await screen.findByRole('dialog', { name: 'Focus block' })
+    expect(screen.queryByRole('button', { name: 'New event' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Edit' })).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Delete' })).toBeNull()
+  })
+
+  test('reopens the linked event when the same task is followed twice', async () => {
+    const user = userEvent.setup()
+    agendaMock.mockResolvedValue([FOCUS])
+    const plugin = communicationsRenderer([
+      {
+        provider: 'google',
+        apps: googleRenderer.sidebarApps,
+        account: googleRenderer.serviceAccount,
+        recovery: googleRenderer.recovery,
+        navigateSource: googleRenderer.navigateSource,
+      },
+    ])
+    const task = parseTaskFile(
+      serializeTaskFile({
+        status: 'todo',
+        tags: [],
+        assignees: [],
+        description: 'Check',
+        source: {
+          vault: NOTES,
+          account: '1',
+          provider: 'google',
+          kind: 'calendar-event',
+          id: FOCUS.id,
+          calendarId: ME,
+          start: FOCUS.start,
+          allDay: false,
+        },
+      }),
+      'task.check.md',
+    )
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      claimed: { [TASKS_CLAIM]: { items: [task], broken: [] } },
+    })
+    const stop = plugin.vault(NOTES, store)
+    await waitFor(() => expect(store.get(plugin.sidebarApps)).toHaveLength(1))
+    const { Workspace, openDocument } = documentActionsHost(
+      store,
+      plugin,
+      task.path,
+      store.get(plugin.sidebarApps)[0]!,
+    )
+    const view = render(<Workspace />)
+    for (let i = 0; i < 2; i++) {
+      await user.click(screen.getByRole('button', { name: 'Document actions' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Open source' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Focus block' })
+      await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement))
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      act(() => {
+        openDocument()
+      })
+    }
+    view.unmount()
+    stop()
   })
 
   test('opens a connected notification account when the selected account is disconnected', async () => {
@@ -1357,6 +1434,16 @@ describe('the calendar view', () => {
     expect(taskMock).toHaveBeenCalledTimes(2)
     expect(taskMock).toHaveBeenLastCalledWith({
       title: 'Focus block',
+      source: {
+        kind: 'calendar-event',
+        id: FOCUS.id,
+        calendarId: ME,
+        provider: 'google',
+        account: '1',
+        vault: NOTES,
+        start: FOCUS.start,
+        allDay: false,
+      },
       folder: '',
       description: '',
     })
