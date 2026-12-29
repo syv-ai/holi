@@ -35,7 +35,26 @@ export type {
   Surface,
   SurfaceTabLook,
 } from './types'
-export type { /** @public */ PluginInfo } from '@holi/shared'
+export type {
+  /** @public */ CalendarEvent,
+  /** @public */ CalendarResource,
+  /** @public */ MailAttachment,
+  /** @public */ MailDraft,
+  /** @public */ MailFolder,
+  /** @public */ MailLabel,
+  /** @public */ MailMessage,
+  /** @public */ MailThread,
+  /** @public */ ResourceAccount,
+  /** @public */ ResourceContact,
+  /** @public */ ResourceContactAddress,
+  /** @public */ ResourceEventTime,
+  /** @public */ ResourceIdentity,
+  /** @public */ ResourceKind,
+  /** @public */ ResourceScope,
+  /** @public */ ScopedResource,
+  /** @public */ PluginInfo,
+} from '@holi/shared'
+export { /** @public */ resourceKey } from '@holi/shared'
 
 export { trpc } from '@/lib/trpc'
 export {

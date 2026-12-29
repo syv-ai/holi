@@ -24,13 +24,17 @@ model.
 
 `@holi/shared` defines provider-neutral records for accounts, mail folders,
 labels, threads, messages, drafts, attachments, calendars, event occurrences
-and contacts. Resources carry vault, provider and account scope; child resources
-can carry a parent ID. Folder membership and labels are separate. Timed event
-instants retain an IANA zone, all-day events retain date-only bounds, and
-recurring instances can retain their recurrence identity and original start.
-The main plugin API re-exports these types. Provider adapters remain responsible
-for mapping their own data; the model contains neither transport payloads nor
-credentials.
+and contacts. `resourceKey` encodes vault, provider, account, kind, parent,
+resource ID and recurrence exception ID as a JSON tuple, so delimiter-bearing
+IDs cannot collide. Attachments require their containing message as parent,
+contacts require their address book, and events require their calendar. A
+recurrence exception key uses its calendar and recurrence identity, independent
+of its moved start time. Folder membership and labels remain separate on both
+threads and messages, since messages in a thread can differ. Timed event
+instants retain an IANA zone; all-day events retain date-only start and
+exclusive end bounds. Both plugin API seams expose the resource types and key
+helper. Provider adapters remain responsible for mapping their own data; the
+model contains neither transport payloads nor credentials.
 
 ## Consequences
 
