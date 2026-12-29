@@ -60,6 +60,8 @@ beforeEach(() => {
   run.mockImplementation(
     async ({ name, paramsJson, remote }: { name: string; paramsJson?: string; remote: string }) => {
       if (name === 'holis.list') return []
+      if (name === 'agent.vaultRun')
+        return { holiCommands: true, beyondRules: 'asks', reports: 'command' }
       if (name === 'google.status') return status(remote)
       if (name === 'schedules.save')
         return {
@@ -321,6 +323,73 @@ test('creating an active schedule approves its saved fingerprint', async () => {
   )
 })
 
+test('an active schedule exposes provider limits before it can be enabled', async () => {
+  const user = userEvent.setup()
+  const store = createStore()
+  store.set(activeRemoteAtom, 'syv/vault')
+  run.mockImplementation(async ({ name, paramsJson }: { name: string; paramsJson?: string }) => {
+    if (name === 'holis.list') return []
+    if (name === 'agent.vaultRun')
+      return { holiCommands: false, beyondRules: 'unchecked', reports: 'last-message' }
+    if (name === 'schedules.save')
+      return {
+        ...SUMMARY,
+        ...JSON.parse(paramsJson!).draft,
+        status: 'changed',
+        fingerprint: 'saved-fingerprint',
+      }
+    return { ok: true }
+  })
+  const draft = { ...draftOf(SUMMARY), active: true }
+  render(
+    <Provider store={store}>
+      <AutomationEditor summary={undefined} initial={draft} />
+    </Provider>,
+  )
+  expect(await screen.findByRole('note')).toHaveTextContent(
+    'does not ask and does not enforce configured rules',
+  )
+  const create = screen.getByRole('button', { name: 'Create' })
+  expect(create).toBeEnabled()
+  await user.click(create)
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.enable' })),
+  )
+})
+
+test('an existing schedule cannot be enabled before its execution limits resolve', async () => {
+  const user = userEvent.setup()
+  const store = createStore()
+  store.set(activeRemoteAtom, 'syv/vault')
+  let resolve!: (value: unknown) => void
+  const capability = new Promise((answer) => (resolve = answer))
+  run.mockImplementation(async ({ name }: { name: string }) => {
+    if (name === 'holis.list') return []
+    if (name === 'agent.vaultRun') return capability
+    return { ok: true }
+  })
+  render(
+    <Provider store={store}>
+      <AutomationEditor
+        summary={{ ...SUMMARY, status: 'off' }}
+        initial={{ ...draftOf(SUMMARY), active: false }}
+      />
+    </Provider>,
+  )
+  const active = screen.getByRole('switch', { name: 'Active on this machine' })
+  expect(active).toBeDisabled()
+  await user.click(active)
+  expect(run).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.enable' }))
+  await act(async () =>
+    resolve({ holiCommands: false, beyondRules: 'refused', reports: 'command' }),
+  )
+  await screen.findByText(/does not ask; writes are limited by the configured rules/)
+  await user.click(active)
+  await vi.waitFor(() =>
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ name: 'schedules.enable' })),
+  )
+})
+
 test('typing a second permission keeps the line break and spaces in the rule', async () => {
   const user = userEvent.setup()
   setup()
@@ -361,7 +430,9 @@ test('a refresh updates untouched fields while preserving edits and optional cle
   await user.clear(screen.getByRole('textbox', { name: 'Automation name' }))
   await user.type(screen.getByRole('textbox', { name: 'Automation name' }), 'My inbox')
   await user.click(screen.getByRole('button', { name: 'Carried out by writer' }))
-  await user.click(await screen.findByRole('option', { name: /Claude Code as it is/ }))
+  await user.click(
+    await screen.findByRole('option', { name: /Uses this machine’s configured agent/ }),
+  )
   const updated = {
     ...SUMMARY,
     holi: 'other',
