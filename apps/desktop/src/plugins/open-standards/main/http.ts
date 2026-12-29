@@ -8,6 +8,16 @@ export type Response = {
   url: URL
 }
 
+export function requestJson(
+  url: URL,
+  username: string,
+  password: string,
+  signal: AbortSignal,
+  body: string,
+): Promise<Response> {
+  return request(url, username, password, signal, 'POST', body, 0, url.origin, 'application/json')
+}
+
 export class DiscoveryError extends Error {
   constructor(
     readonly failure:
@@ -30,6 +40,7 @@ export async function request(
   body?: string,
   redirects = REDIRECTS,
   origin = url.origin,
+  contentType = 'application/xml',
 ): Promise<Response> {
   if (url.protocol !== 'https:' || url.origin !== origin || url.username || url.password)
     throw new DiscoveryError('unsafe-redirect')
@@ -45,7 +56,12 @@ export async function request(
           method,
           headers: {
             authorization,
-            ...(body ? { 'content-type': 'application/xml', depth: '0' } : {}),
+            ...(body
+              ? {
+                  'content-type': contentType,
+                  ...(contentType === 'application/xml' ? { depth: '0' } : {}),
+                }
+              : {}),
           },
           rejectUnauthorized: true,
           signal,
@@ -109,7 +125,17 @@ export async function request(
     }
     if (next.origin !== origin || next.protocol !== 'https:' || next.username || next.password)
       throw new DiscoveryError('unsafe-redirect')
-    return request(next, username, password, signal, method, body, redirects - 1, origin)
+    return request(
+      next,
+      username,
+      password,
+      signal,
+      method,
+      body,
+      redirects - 1,
+      origin,
+      contentType,
+    )
   }
   if (response.status === 401 || response.status === 403) throw new DiscoveryError('credentials')
   if (response.status === 404 || response.status === 410) throw new DiscoveryError('missing')

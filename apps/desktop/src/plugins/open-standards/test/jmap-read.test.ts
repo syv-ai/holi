@@ -1,0 +1,86 @@
+import { expect, it, vi } from 'vitest'
+import type { JmapProvider } from '../main/jmap'
+import { readOperations } from '../main/jmap-read'
+
+it('pages collapsed threads with query-scoped cursors and refreshes the account snapshot', async () => {
+  const calls: { method: string; args: Record<string, unknown> }[] = []
+  const client = {
+    maxObjectsInGet: 50,
+    maxObjectsInSet: 50,
+    call: vi.fn(async (method: string, args: Record<string, unknown>) => {
+      calls.push({ method, args })
+      if (method === 'Email/query')
+        return {
+          ids: ['thread-a', 'thread-b', 'thread-c'].slice(
+            Number(args.position),
+            Number(args.position) + Number(args.limit),
+          ),
+          total: 3,
+        }
+      if (method === 'Thread/get')
+        return { list: (args.ids as string[]).map((id) => ({ id, emailIds: [id + '-message'] })) }
+      return { list: [] }
+    }),
+  }
+  const ctx = {
+    refreshProviderSync: vi.fn(async (_binding, _adapter, _signal) => ({
+      emails: [
+        {
+          id: 'thread-a-message',
+          threadId: 'thread-a',
+          mailboxIds: { inbox: true, work: true },
+          keywords: { $seen: true },
+          subject: 'A',
+        },
+        {
+          id: 'thread-b-message',
+          threadId: 'thread-b',
+          mailboxIds: { inbox: true },
+          keywords: {},
+          subject: 'B',
+        },
+        {
+          id: 'thread-c-message',
+          threadId: 'thread-c',
+          mailboxIds: { work: true },
+          keywords: { $seen: true },
+          subject: 'C',
+        },
+      ],
+    })),
+    providerSyncRead: vi.fn(async () => null),
+  }
+  const provider = {
+    scope: { vault: 'vault', provider: 'open-standards', account: 'account' },
+    bindingId: 'binding',
+    ctx,
+    client,
+    writable: true,
+    submission: false,
+  } as unknown as JmapProvider
+  const operations = readOperations(provider)
+  const first = await operations.threads(
+    { folderId: 'inbox', query: 'hello', limit: 2 },
+    new AbortController().signal,
+  )
+  expect(first).toMatchObject({
+    ok: true,
+    value: {
+      items: [
+        { id: 'thread-a', folderIds: ['inbox', 'work'], unread: false },
+        { id: 'thread-b', folderIds: ['inbox'], unread: true },
+      ],
+    },
+  })
+  if (!first.ok) throw new Error('thread query failed')
+  const cursor = first.value.nextCursor
+  expect(cursor).toBeTruthy()
+  await operations.threads(
+    { folderId: 'work', query: 'hello', cursor, limit: 2 },
+    new AbortController().signal,
+  )
+  expect(
+    calls.filter(({ method }) => method === 'Email/query').map(({ args }) => args.position),
+  ).toEqual([0, 0])
+  expect(ctx.refreshProviderSync).toHaveBeenCalledTimes(2)
+})
