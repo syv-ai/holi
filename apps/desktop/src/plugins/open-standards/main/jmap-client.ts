@@ -3,7 +3,7 @@ import { JmapError, type JmapClient } from './jmap'
 
 export const jmapMethodResponses = Symbol('jmapMethodResponses')
 
-export type JmapClientOptions = {
+type JmapClientOptions = {
   endpoint: string
   username: string
   password: string
