@@ -274,6 +274,8 @@ it('rebuilds expired snapshots then applies a deletion without fetching the dele
     client: createCaldavClient(origin + homePath, 'ada', 'secret'),
     writable: true,
     ctx: {
+      providerSyncPending: async () => [],
+      setProviderSyncPending: async () => undefined,
       providerSyncRead: async () => null,
       refreshProviderSync: async (_, adapter) => {
         const result = await adapter.refresh({ cursor, previous, signal })

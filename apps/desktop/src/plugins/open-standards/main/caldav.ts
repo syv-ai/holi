@@ -21,11 +21,12 @@ export function caldavOperations(input: {
   client: CaldavClient
   ctx: Pick<
     import('../../../main/plugin-api').PluginCtx,
-    'providerSyncRead' | 'refreshProviderSync'
+    'providerSyncRead' | 'refreshProviderSync' | 'providerSyncPending' | 'setProviderSyncPending'
   >
   current?: () => Promise<boolean>
   writable: boolean
 }): ProviderRegistration<'calendar'>['operations'] {
+  let creating = false
   const collections = async (signal: AbortSignal) => {
     const discovered = await input.client.collections(signal)
     return discovered.filter((item) => {
@@ -95,7 +96,8 @@ export function caldavOperations(input: {
       })),
     ),
     events: operation<'events'>(async ({ calendarId, from, to, limit = 250, cursor }, signal) => {
-      const offset = Number(cursor ?? 0)
+      const [page, stamp] = cursor?.split(':') ?? ['0']
+      const offset = Number(page)
       if (!Number.isSafeInteger(offset) || offset < 0 || !(Date.parse(from) < Date.parse(to)))
         throw new CaldavError('invalid-input')
       const state = await snapshot(signal)
@@ -103,6 +105,18 @@ export function caldavOperations(input: {
         ([href]) => eventId(href) === calendarId,
       )?.[1]
       if (!collection) throw new CaldavError('not-found')
+      const version = eventId(
+        JSON.stringify([
+          calendarId,
+          from,
+          to,
+          Object.entries(collection.events)
+            .map(([href, data]) => [href, data.etag])
+            .sort(),
+        ]),
+      )
+      if (cursor && stamp !== version)
+        throw new CaldavError('conflict', 'Calendar changed. Refresh and try again.')
       const values = Object.entries(collection.events).flatMap(([href, resource]) =>
         occurrences(
           resource.ics,
@@ -122,22 +136,61 @@ export function caldavOperations(input: {
       const end = offset + Math.max(1, Math.min(limit, 1000))
       return {
         items: values.slice(offset, end),
-        nextCursor: end < values.length ? String(end) : null,
+        nextCursor: end < values.length ? end + ':' + version : null,
       }
     }),
     createEvent: operation<'createEvent'>(async ({ calendarId, event }, signal) => {
       const found = await writable(calendarId, signal)
-      const uid = randomUUID()
-      const href = `${found.href}${uid}.ics`
-      const body = createIcs(uid, event)
-      await input.client.put(href, body, null, signal)
-      const saved = await input.client.get(href, signal)
-      return readEvent(saved.ics, {
-        ...input.scope,
-        calendarId,
-        id: eventId(href),
-        revision: revision(href, saved.etag),
-      })
+      if (creating) throw new CaldavError('conflict', 'Another event is being saved.')
+      creating = true
+      try {
+        const account = input.scope.account
+        const pending = await input.ctx.providerSyncPending('calendar', account)
+        const key = eventId(
+          JSON.stringify([calendarId, event.title, event.time, event.recurrence, event.status]),
+        )
+        const existing = pending.find(
+          (value): value is { key: string; uid: string } =>
+            !!value &&
+            typeof value === 'object' &&
+            'key' in value &&
+            value.key === key &&
+            'uid' in value &&
+            typeof value.uid === 'string' &&
+            /^[a-f0-9-]{36}$/.test(value.uid),
+        )
+        const uid = existing?.uid ?? randomUUID()
+        const href = found.href + uid + '.ics'
+        const body = createIcs(uid, event)
+        const base = { ...input.scope, calendarId, id: eventId(href) }
+        const submitted = readEvent(body, base)
+        const clear = () =>
+          input.ctx.setProviderSyncPending(
+            'calendar',
+            account,
+            pending.filter((item) => item !== existing),
+          )
+        if (existing) {
+          const remote = await input.client.get(href, signal).catch((error) => {
+            if (error instanceof CaldavError && error.code === 'not-found') return null
+            throw error
+          })
+          if (remote) {
+            const recovered = readEvent(remote.ics, {
+              ...base,
+              revision: revision(href, remote.etag),
+            })
+            await clear()
+            return recovered
+          }
+        } else
+          await input.ctx.setProviderSyncPending('calendar', account, [...pending, { key, uid }])
+        await input.client.put(href, body, null, signal)
+        await clear()
+        return submitted
+      } finally {
+        creating = false
+      }
     }),
     updateEvent: operation<'updateEvent'>(async (req, signal) => {
       const resource = await target(req, signal)

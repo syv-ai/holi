@@ -15,10 +15,15 @@ function setup(etag = '"v1"') {
     list: vi.fn(async () => [{ href, etag }]),
     get: vi.fn(async () => ({ ics, etag })),
     sync: vi.fn(async () => 'unsupported' as const),
-    put: vi.fn(async () => undefined),
+    put: vi.fn(async (_href: string, _body: string) => undefined),
     remove: vi.fn(async () => undefined),
   }
+  let pending: unknown[] = []
   const ctx = {
+    providerSyncPending: async () => structuredClone(pending),
+    setProviderSyncPending: async (_kind: string, _account: string, items: unknown[]) => {
+      pending = structuredClone(items)
+    },
     refreshProviderSync: vi.fn(
       async (_binding, adapter) =>
         (
@@ -73,4 +78,66 @@ describe('CalDAV provider', () => {
     expect(result.ok && result.value.items).toMatchObject([{ title: 'Lunch', id: eventId(href) }])
     expect(client.list).toHaveBeenCalledOnce()
   })
+})
+
+it('recognizes a successful creation even if the following GET fails', async () => {
+  const { operations, client } = setup()
+  client.get.mockRejectedValueOnce(new Error('offline'))
+  const created = await operations.createEvent!(
+    {
+      calendarId: eventId('https://dav.example/cal/'),
+      event: {
+        title: 'Lunch',
+        time: { kind: 'all-day', startDate: '2027-01-01', endDate: '2027-01-02' },
+        attendees: [],
+      },
+    },
+    new AbortController().signal,
+  )
+  expect(created).toMatchObject({ ok: true, value: { title: 'Lunch' } })
+  expect(client.put).toHaveBeenCalledOnce()
+})
+it('refuses to apply an old page offset to a changed collection', async () => {
+  const { operations, client } = setup()
+  const signal = new AbortController().signal
+  client.list.mockResolvedValue([
+    { href, etag: '"a"' },
+    { href: href + '2', etag: '"a"' },
+  ])
+  const query = {
+    calendarId: eventId('https://dav.example/cal/'),
+    from: '2027-01-01T00:00:00Z',
+    to: '2027-01-02T00:00:00Z',
+    limit: 1,
+  }
+  const first = await operations.events!(query, signal)
+  if (!first.ok || !first.value.nextCursor) throw Error('Missing continuation')
+  client.list.mockResolvedValue([{ href, etag: '"a"' }])
+  expect(
+    await operations.events!({ ...query, cursor: first.value.nextCursor }, signal),
+  ).toMatchObject({ ok: false, error: { code: 'conflict' } })
+})
+it('reconciles an interrupted creation on explicit retry without a duplicate PUT', async () => {
+  const { operations, client } = setup()
+  const signal = new AbortController().signal
+  let saved = ''
+  client.put.mockImplementationOnce(async (_href, body) => {
+    saved = body
+    throw new Error('dropped response')
+  })
+  const query = {
+    calendarId: eventId('https://dav.example/cal/'),
+    event: {
+      title: 'Lunch',
+      time: { kind: 'all-day' as const, startDate: '2027-01-01', endDate: '2027-01-02' },
+      attendees: [],
+    },
+  }
+  expect(await operations.createEvent!(query, signal)).toMatchObject({ ok: false })
+  client.get.mockResolvedValue({ ics: saved, etag: '"a"' })
+  expect(await operations.createEvent!(query, signal)).toMatchObject({
+    ok: true,
+    value: { title: 'Lunch' },
+  })
+  expect(client.put).toHaveBeenCalledOnce()
 })

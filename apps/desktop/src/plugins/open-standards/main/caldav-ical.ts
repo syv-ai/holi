@@ -1,4 +1,5 @@
 import { TZDate } from '@date-fns/tz'
+import { getVtimezoneComponent } from '@touch4it/ical-timezones'
 import ICAL from 'ical.js'
 import type { CalendarEvent } from '@holi/shared'
 import type { ProviderRequest } from '@holi/shared'
@@ -105,6 +106,26 @@ function setZone(component: ICAL.Component, name: string, zone: string) {
     component.getFirstProperty(name)?.setParameter('tzid', zone)
 }
 
+function instanceEnd(event: ICAL.Event, start: ICAL.Time) {
+  const end = start.clone()
+  if (start.isDate || !event.component.hasProperty('dtend')) {
+    end.addDuration(event.duration)
+    return end
+  }
+  const zone = zoneOf(event.component)
+  const elapsed =
+    Date.parse(instant(event.endDate, zoneOf(event.component, 'dtend') || zone)) -
+    Date.parse(instant(event.startDate, zone))
+  const date = new Date(Date.parse(instant(start, zone)) + elapsed)
+  if (start.zone !== ICAL.Timezone.localTimezone)
+    return ICAL.Time.fromJSDate(date, true).convertToZone(start.zone)
+  return isoTime(date.toISOString(), zone || 'floating')
+}
+
+function boundary(date: string) {
+  return Date.parse(date.length === 10 ? date + 'T00:00:00' : date)
+}
+
 function applyInput(component: ICAL.Component, input: Partial<EventInput>): void {
   if (input.attendees?.length) fail()
   const event = new ICAL.Event(component)
@@ -136,6 +157,21 @@ function applyInput(component: ICAL.Component, input: Partial<EventInput>): void
 }
 
 function serialize(root: ICAL.Component): string {
+  const defined = new Set(
+    root.getAllSubcomponents('vtimezone').map((c) => String(c.getFirstPropertyValue('tzid'))),
+  )
+  for (const event of root.getAllSubcomponents('vevent')) {
+    for (const property of event.getAllProperties()) {
+      const zone = String(property.getParameter('tzid') ?? '')
+      if (!zone || defined.has(zone)) continue
+      const text = getVtimezoneComponent(zone)
+      if (!text) fail()
+      const definition = new ICAL.Component(ICAL.parse(text))
+      definition.updatePropertyWithValue('tzid', zone)
+      root.addSubcomponent(definition)
+      defined.add(zone)
+    }
+  }
   return root.toString()
 }
 
@@ -165,6 +201,7 @@ export function changeIcs(
     const components = root.getAllSubcomponents('vevent')
     const master = components.find((component) => !component.hasProperty('recurrence-id'))
     if (!master) fail()
+    if (components.some((e) => e.getFirstProperty('recurrence-id')?.getParameter('range'))) fail()
     if (components.some((e) => e.hasProperty('organizer') || e.hasProperty('attendee'))) fail()
     if (!recurrenceId) {
       if (patch === null) fail()
@@ -202,8 +239,7 @@ export function changeIcs(
       const instance = new ICAL.Event(target)
       instance.recurrenceId = original.clone()
       instance.startDate = original.clone()
-      const end = original.clone()
-      end.addDuration(event.duration)
+      const end = instanceEnd(event, original)
       instance.endDate = end
       for (const field of ['dtstart', 'dtend', 'recurrence-id']) setZone(target, field, zone)
       root.addSubcomponent(target)
@@ -238,16 +274,17 @@ export function occurrences(ics: string, base: Base, from: string, to: string): 
     const root = calendar(ics)
     const components = root.getAllSubcomponents('vevent')
     const masterComponent = components.find((component) => !component.hasProperty('recurrence-id'))
+    if (!components.length) return []
     if (!masterComponent) fail()
     const master = new ICAL.Event(masterComponent)
-    const start = Date.parse(from),
-      finish = Date.parse(to)
+    const start = boundary(from),
+      finish = boundary(to)
     if (!(start < finish)) fail()
     const result: CalendarEvent[] = []
     const add = (event: CalendarEvent) => {
       const t = event.time
-      const a = Date.parse(t.kind === 'all-day' ? t.startDate : t.start)
-      const b = Date.parse(t.kind === 'all-day' ? t.endDate : t.end)
+      const a = boundary(t.kind === 'all-day' ? t.startDate : t.start)
+      const b = boundary(t.kind === 'all-day' ? t.endDate : t.end)
       if (event.status !== 'cancelled' && a < finish && (b > start || (b === a && a >= start)))
         result.push(event)
     }
@@ -256,37 +293,54 @@ export function occurrences(ics: string, base: Base, from: string, to: string): 
       return result
     }
     const exceptions = new Set<string>()
+    let advance = 0
     for (const component of components) {
       const key = component.getFirstPropertyValue('recurrence-id')
       if (!key) continue
       exceptions.add(String(key))
+      if (component.getFirstProperty('recurrence-id')?.getParameter('range')) {
+        const range = new ICAL.Event(component)
+        advance = Math.max(
+          advance,
+          range.recurrenceId.subtractDate(range.startDate).toSeconds() * 1000 + 86400000,
+        )
+      }
       if (component.getFirstPropertyValue('status') !== 'CANCELLED')
         add(eventFrom(component, base, base.id))
     }
     const iterator = master.iterator()
     const zone = zoneOf(masterComponent)
     const template = eventFrom(masterComponent, base)
-    const duration = master.duration
+
     for (let count = 0; count < MAX_OCCURRENCES; count++) {
       const occurrence = iterator.next()
       if (!occurrence) return result
       const key = occurrence.toString()
       const a = occurrence.isDate ? key : instant(occurrence, zone)
-      if (Date.parse(a) >= finish) return result
+      if (boundary(a) >= finish + advance) return result
       if (exceptions.has(key)) continue
-      const end = occurrence.clone()
-      end.addDuration(duration)
+      const details = advance ? master.getOccurrenceDetails(occurrence) : undefined
+      const item = details?.item ?? master
+      const effective = details?.startDate ?? occurrence
+      const current = item === master ? template : eventFrom(item.component, base)
+      const currentZone = zoneOf(item.component)
+      const end = instanceEnd(item, effective)
       const timeZone = template.time.kind === 'timed' ? template.time.timeZone : 'UTC'
       add({
-        ...template,
+        ...current,
         seriesId: base.id,
         recurrenceId: key,
         originalStart: occurrence.isDate
           ? { kind: 'all-day', startDate: key }
           : { kind: 'timed', start: a, timeZone },
         time: occurrence.isDate
-          ? { kind: 'all-day', startDate: key, endDate: end.toString() }
-          : { kind: 'timed', start: a, end: instant(end, zone), timeZone },
+          ? { kind: 'all-day', startDate: effective.toString(), endDate: end.toString() }
+          : {
+              kind: 'timed',
+              start: instant(effective, currentZone),
+              end: instant(end, currentZone),
+              timeZone: current.time.kind === 'timed' ? current.time.timeZone : timeZone,
+            },
       })
     }
     fail()

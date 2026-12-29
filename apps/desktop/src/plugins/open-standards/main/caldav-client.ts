@@ -13,7 +13,11 @@ const prop =
 export class CaldavError extends Error {
   constructor(
     readonly code: ProviderOperationErrorCode,
-    message = 'CalDAV request failed',
+    message = code === 'conflict'
+      ? 'Calendar changed. Refresh before editing.'
+      : code === 'permission-denied'
+        ? 'This event cannot be edited.'
+        : 'CalDAV request failed',
   ) {
     super(message)
   }

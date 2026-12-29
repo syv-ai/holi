@@ -96,3 +96,43 @@ it('keeps moved all-day occurrences in their new range and excludes just that da
   )
   expect(remaining.map((e) => e.recurrenceId)).toEqual(['2025-03-08', '2025-03-10'])
 })
+
+it('preserves elapsed meeting length across the missing spring hour and includes the zone definition', () => {
+  const ics = createIcs('spring', {
+    ...request,
+    time: {
+      kind: 'timed',
+      start: '2025-03-08T06:30:00Z',
+      end: '2025-03-08T08:30:00Z',
+      timeZone: 'America/New_York',
+    },
+    recurrence: ['FREQ=DAILY;COUNT=3'],
+  })
+  const events = occurrences(ics, base, '2025-03-09T05:00:00Z', '2025-03-10T04:00:00Z')
+  expect(events).toMatchObject([
+    { time: { start: '2025-03-09T06:30:00.000Z', end: '2025-03-09T08:30:00.000Z' } },
+  ])
+  expect(ics).toContain('BEGIN:VTIMEZONE')
+  const changed = changeIcs(ics, events[0]!.recurrenceId, { title: 'Later' })
+  expect(readEvent(changed, base, events[0]!.recurrenceId).time).toEqual(events[0]!.time)
+})
+it('does not edit this-and-future overrides as single occurrences', () => {
+  const created = createIcs('daily', { ...request, recurrence: ['FREQ=DAILY;COUNT=3'] })
+  const ranged = changeIcs(created, '2025-03-09', { title: 'Later' }).replace(
+    'RECURRENCE-ID;',
+    'RECURRENCE-ID;RANGE=THISANDFUTURE;',
+  )
+  expect(
+    occurrences(ranged, base, '2025-03-10', '2025-03-13').find(
+      (event) => event.recurrenceId === '2025-03-10',
+    )?.title,
+  ).toBe('Later')
+  expect(() => changeIcs(ranged, '2025-03-09', null)).toThrow()
+})
+it('uses local midnight for date-only events and ignores tasks in mixed collections', () => {
+  const created = createIcs('date', request)
+  const local = (day: number) => new Date(2025, 2, day).toISOString()
+  expect(occurrences(created, base, local(7), local(8))).toEqual([])
+  expect(occurrences(created, base, local(10), local(11))).toEqual([])
+  expect(occurrences(created.replaceAll('VEVENT', 'VTODO'), base, local(8), local(10))).toEqual([])
+})

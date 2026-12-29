@@ -98,6 +98,7 @@
     "@tiptap/react": "^3.32.0",
     "@tiptap/starter-kit": "^3.32.0",
     "@tiptap/suggestion": "^3.32.0",
+    "@touch4it/ical-timezones": "1.9.0",
     "@trpc/client": "^11.18.0",
     "@trpc/server": "^11.18.0",
     "@xterm/addon-fit": "^0.10.0",
