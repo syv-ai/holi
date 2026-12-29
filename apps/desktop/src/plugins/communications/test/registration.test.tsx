@@ -1,11 +1,6 @@
 import { activeRemoteAtom, snapshotAtom } from '@/plugin-api'
 import { emptyVaultSnapshot, parseTaskFile, serializeTaskFile, TASKS_CLAIM } from '@holi/shared'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Button } from '@/components/ui/button'
+import { documentActionsHost } from '@/test/document-actions-host'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { expect, test, vi } from 'vitest'
@@ -85,29 +80,19 @@ test('a linked thread with a colliding id opens in the source account only', asy
   )
   const stop = plugin.vault(remote, store)
   await waitFor(() => expect(store.get(plugin.sidebarApps)).toHaveLength(1))
-  const Mail = store.get(plugin.sidebarApps)[0]!.render
-  let pending: (() => void) | undefined
-  const Action = plugin.documentActions
+  const { Workspace } = documentActionsHost(
+    store,
+    plugin,
+    task.path,
+    store.get(plugin.sidebarApps)[0]!,
+  )
   const user = userEvent.setup()
   const view = render(
     <Provider store={store}>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button>Actions</Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent onCloseAutoFocus={() => pending?.()}>
-          <Action
-            path={task.path}
-            afterClose={(action) => {
-              pending = action
-            }}
-          />
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Mail visible />
+      <Workspace />
     </Provider>,
   )
-  await user.click(screen.getByText('Actions'))
+  await user.click(screen.getByRole('button', { name: 'Document actions' }))
   await user.click(await screen.findByText('Open source'))
   expect(await screen.findByText('Message in two')).toBeInTheDocument()
   expect(screen.queryByText('Message in one')).toBeNull()
