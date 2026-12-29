@@ -46,6 +46,25 @@ it('returns a completed memory review and stops only its run without tools', asy
   expect(calls).toContainEqual(['agent.stop', { id: 'dream-run' }])
 })
 
+it('keeps bounded memory and report input when the archive is large', async () => {
+  const { ctx, calls } = context('claude')
+  const archive = `${'- 2026-01-02 · archived detail\n'.repeat(20_000)}- 2026-01-03 · token ghp_123456789012345678901234567890123456\n- 2026-01-03 · newest archive fact`
+
+  await dreamAgent(ctx, {
+    ...request('claude'),
+    memory: '- 2026-01-03 · current fact',
+    archive,
+    reports: ['Recent report with useful context'],
+  })
+
+  const launch = calls.find(([name]) => name === 'agent.job')
+  const prompt = (launch?.[1] as { prompt: string }).prompt
+  expect(prompt).toContain('- 2026-01-03 · current fact')
+  expect(prompt).toContain('Recent report with useful context')
+  expect(prompt).toContain('- 2026-01-03 · newest archive fact')
+  expect(prompt).not.toContain('ghp_123456789012345678901234567890123456')
+})
+
 it('refuses providers without launching an agent', async () => {
   const { ctx, calls } = context('codex')
   await expect(dreamAgent(ctx, request('codex'))).rejects.toThrow(/cannot review/)

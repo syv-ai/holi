@@ -13,6 +13,7 @@ export type DreamRequest = {
 }
 
 const MAX_INPUT_BYTES = 48 * 1024
+const SOURCE_BYTES = 8 * 1024
 const MAX_REPLY_BYTES = 64 * 1024
 const DEADLINE_MS = 120_000
 const RUNNING = new WeakSet<PluginCtx>()
@@ -56,18 +57,28 @@ function bounded(value: string, remaining: number): string {
   return ''
 }
 
-function prompt(request: DreamRequest): string {
-  let remaining = MAX_INPUT_BYTES
-  const content = (value: string): string => {
-    const result = bounded(value, remaining)
-    remaining -= Buffer.byteLength(result, 'utf8')
-    return result
+function recentLines(value: string, budget: number): string {
+  const kept: string[] = []
+  let remaining = budget
+  for (const line of value.split('\n').reverse()) {
+    const cost = Buffer.byteLength(line) + (kept.length === 0 ? 0 : 1)
+    if (cost > remaining) continue
+    kept.unshift(line)
+    remaining -= cost
   }
-  const memory = content(request.memory)
-  const archive = content(request.archive)
+  return bounded(kept.join('\n'), budget)
+}
+
+function prompt(request: DreamRequest): string {
+  const memory = bounded(request.memory, SOURCE_BYTES)
+  const archive = recentLines(request.archive, SOURCE_BYTES)
+  const reportAllowance = Math.floor(
+    (MAX_INPUT_BYTES - Buffer.byteLength(memory) - Buffer.byteLength(archive)) /
+      Math.max(1, Math.min(request.reports.length, 100)),
+  )
   const reports = request.reports
-    .slice(0, 100)
-    .map((report, index) => `${index + 1}. ${content(report)}`)
+    .slice(-100)
+    .map((report, index) => `${index + 1}. ${bounded(report, reportAllowance)}`)
   return [
     'Review the three bounded sources: current memory, archived memory, and recent reports.',
     'Return only JSON with shape {"archive":[number],"add":[string]}.',

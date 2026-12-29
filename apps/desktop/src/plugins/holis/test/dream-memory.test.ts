@@ -1,5 +1,23 @@
-import { describe, expect, it } from 'vitest'
-import { parseDreamPreview, previewDream } from '../main/dream-memory'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { HOLIS_DIR } from '@holi/shared'
+import { afterEach, describe, expect, it } from 'vitest'
+import { applyDream, parseDreamPreview, previewDream } from '../main/dream-memory'
+
+const roots: string[] = []
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+async function fixture() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'holi-dream-memory-')))
+  roots.push(root)
+  const dir = `${HOLIS_DIR}/test-holi`
+  await mkdir(join(root, dir), { recursive: true })
+  return { root, dir, file: join(root, dir, 'MEMORY.md') }
+}
 
 describe('dream memory', () => {
   it('archives only selected dated facts and appends validated additions', () => {
@@ -46,6 +64,24 @@ describe('dream memory', () => {
     )!
 
     expect(parseDreamPreview({ ...preview, id: 'preview-1' })).toEqual(preview)
+  })
+
+  it('creates a missing memory file from a reviewed proposal', async () => {
+    const { root, dir, file } = await fixture()
+    const preview = previewDream('', '{"archive":[],"add":["new preference"]}', '2026-01-03')!
+
+    await applyDream(root, dir, preview)
+
+    await expect(readFile(file, 'utf8')).resolves.toBe(preview.after)
+  })
+
+  it('does not replace a memory file created after the preview', async () => {
+    const { root, dir, file } = await fixture()
+    const preview = previewDream('', '{"archive":[],"add":["new preference"]}', '2026-01-03')!
+    await writeFile(file, '- 2026-01-03 · another change\n', { flag: 'wx' })
+
+    await expect(applyDream(root, dir, preview)).rejects.toThrow(/changed/)
+    await expect(readFile(file, 'utf8')).resolves.toBe('- 2026-01-03 · another change\n')
   })
 
   it('rejects invalid archive indices and forged previews', () => {

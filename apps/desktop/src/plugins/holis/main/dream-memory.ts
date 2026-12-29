@@ -110,7 +110,8 @@ export function previewDream(memory: string, reply: string, date: string): Dream
 export async function applyDream(root: string, dir: string, preview: DreamPreview): Promise<void> {
   const memory = holiMemory()
   return memory.withSerial(root, dir, async () => {
-    const before = await diskFiles.readText(root, memoryPath(dir))
+    const found = await diskFiles.readFound(root, memoryPath(dir))
+    const before = found ?? ''
     if (before !== preview.before) throw new Error('Holi memory changed; preview it again.')
     const current = previewDream(before, preview.reply, preview.date)
     if (
@@ -120,6 +121,11 @@ export async function applyDream(root: string, dir: string, preview: DreamPrevie
     )
       throw new Error('Holi memory preview is invalid.')
     await memory.archiveMoved(root, dir, preview.archived, preview.date)
+    if (found === null) {
+      if (!(await diskFiles.createText(root, memoryPath(dir), preview.after)))
+        throw new Error('Holi memory changed; preview it again.')
+      return
+    }
     await diskFiles.writeText(root, memoryPath(dir), preview.after, before)
   })
 }
