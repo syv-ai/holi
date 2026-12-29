@@ -34,6 +34,13 @@ export const HOLI_NAMESPACES = ['holis'] as const
 
 export interface HoliCapabilitiesDeps {
   holis: Holis
+  dreams: {
+    state(remote: string, holi: string): Promise<import('./dreams').DreamState>
+    enable(remote: string, holi: string): Promise<import('./dreams').DreamState>
+    disable(remote: string, holi: string): Promise<import('./dreams').DreamState>
+    apply(remote: string, holi: string): Promise<import('./dreams').DreamState>
+    drop(remote: string, holi: string): Promise<import('./dreams').DreamState>
+  }
   vaultRun(provider: AgentProviderId): Promise<VaultRun | null>
   changed(remote: string): void
   now?: () => Date
@@ -265,6 +272,40 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
       run: (ctx, { holi }): Promise<HoliFiles> =>
         deps.holis.reading(vaultOf(ctx), holi, (dir) => readFiles(ctx.root, dir)),
+    }),
+
+    'holis.dreamState': cap({
+      doors: ['ui'],
+      params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
+      run: (ctx, { holi }) => deps.dreams.state(ctx.remote, holi),
+    }),
+
+    'holis.dreamEnable': cap({
+      doors: ['ui'],
+      writes: true,
+      params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
+      run: (ctx, { holi }) => deps.dreams.enable(ctx.remote, holi),
+    }),
+
+    'holis.dreamDisable': cap({
+      doors: ['ui'],
+      writes: true,
+      params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
+      run: (ctx, { holi }) => deps.dreams.disable(ctx.remote, holi),
+    }),
+
+    'holis.dreamApply': cap({
+      doors: ['ui'],
+      writes: true,
+      params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
+      run: (ctx, { holi }) => deps.dreams.apply(ctx.remote, holi),
+    }),
+
+    'holis.dreamDrop': cap({
+      doors: ['ui'],
+      writes: true,
+      params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
+      run: (ctx, { holi }) => deps.dreams.drop(ctx.remote, holi),
     }),
 
     'holis.save': cap({

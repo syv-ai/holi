@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import {
   filesDiffer,
   HOLIS_DIR,
@@ -12,6 +13,7 @@ import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
 import { approvalSigner } from '../../../main/plugin-api'
 import { createHolis, type Launched, type NeedsYou } from './holis'
 import { holisStore } from './store'
+import { createDreams } from './dreams'
 
 export const holisMain: MainPlugin = {
   info: HOLIS_INFO,
@@ -87,6 +89,20 @@ export const holisMain: MainPlugin = {
       activationSignal: ctx.activationSignal,
     })
     const vault = { remote: ctx.remote, root: ctx.root }
+    const dreams = createDreams({
+      ctx,
+      holis,
+      file: join(ctx.userData, 'holis-dreams.json'),
+    })
+    ctx.hear('automations', 'idle', () => void dreams.idle())
+    ctx.onSnapshot((snapshot) => {
+      if (filesDiffer(lastScan ?? snapshot, snapshot, HOLIS_DIR))
+        void dreams
+          .reconcile()
+          .catch((error: unknown) =>
+            ctx.log('warn', `Could not reconcile daily memory reviews: ${String(error)}`),
+          )
+    })
     let received = false
     const hear = (list: unknown): void => {
       if (ctx.activationSignal.aborted || !Array.isArray(list)) return
@@ -103,13 +119,18 @@ export const holisMain: MainPlugin = {
       .catch((error: unknown) => ctx.log('warn', `no agent sessions yet: ${String(error)}`))
     ctx.register(
       HOLI_NAMESPACES,
-      holiCapabilities({ holis, vaultRun, changed: (remote) => ctx.emit(remote, 'holis', null) }),
+      holiCapabilities({
+        holis,
+        dreams,
+        vaultRun,
+        changed: (remote) => ctx.emit(remote, 'holis', null),
+      }),
     )
     return async () => {
       draining = true
       beginDrain()
       unlisten()
-      const [stopped] = await Promise.allSettled([holis.stop(), firstSessions])
+      const [stopped] = await Promise.allSettled([holis.stop(), dreams.stop(), firstSessions])
       if (stopped.status === 'rejected') throw stopped.reason
     }
   },

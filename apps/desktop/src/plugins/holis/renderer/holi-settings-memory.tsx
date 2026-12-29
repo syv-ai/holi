@@ -1,5 +1,6 @@
+import { useAtomValue } from 'jotai'
 import { Pencil, Plus, StickyNote, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { cn } from '@/plugin-api'
 import {
   MEMORY_MAX_BYTES,
@@ -19,6 +20,114 @@ import { IconButton } from '@/composites/icon-button'
 import { Input } from '@/components/ui/input'
 import { useFiles } from './use-holi-files'
 import { FileIssue, Loading, ReadError } from './holi-settings-parts'
+import { holisEpochAtom } from './state'
+import type { DreamState } from './holis-cap'
+
+function DreamReview({
+  holi,
+  remote,
+  onError,
+}: {
+  holi: HoliSummary
+  remote: string | null
+  onError: (message: string) => void
+}) {
+  const epoch = useAtomValue(holisEpochAtom)
+  const [dream, setDream] = useState<DreamState | null>(null)
+  const [busy, setBusy] = useState(false)
+  const refresh = () => {
+    if (remote === null) return
+    void holiCap
+      .dreamState(remote, { holi: holi.path })
+      .then(setDream, (error: unknown) => onError(failed(error).message))
+  }
+  useEffect(refresh, [holi.path, remote, epoch, onError])
+  const act = async (action: 'dreamEnable' | 'dreamDisable' | 'dreamApply' | 'dreamDrop') => {
+    if (remote === null) return
+    setBusy(true)
+    try {
+      setDream(await holiCap[action](remote, { holi: holi.path }))
+    } catch (error) {
+      onError(failed(error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const proposal = dream?.proposal
+  return (
+    <section
+      className="flex flex-col gap-2 rounded-lg border border-border/60 p-3"
+      aria-label="Daily memory review"
+    >
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="type-label">Daily memory review</p>
+          <p className="type-caption">
+            A proposal from recent reports. Nothing changes until you apply it.
+          </p>
+        </div>
+        {dream?.enabled ? (
+          <Button
+            size="xs"
+            variant="secondary"
+            disabled={busy}
+            onClick={() => void act('dreamDisable')}
+          >
+            Turn off
+          </Button>
+        ) : (
+          <Button
+            size="xs"
+            variant="secondary"
+            disabled={busy || dream === null || dream.blocked}
+            onClick={() => void act('dreamEnable')}
+          >
+            Turn on
+          </Button>
+        )}
+      </div>
+      {dream?.blocked && (
+        <p className="type-caption">
+          This Holi is designated on another machine. Turn it off there before enabling it here.
+        </p>
+      )}
+      {proposal && (
+        <>
+          <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+            <div className="min-w-0">
+              <p className="type-caption">Before</p>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-2 text-sm">
+                {proposal.before || 'Empty'}
+              </pre>
+            </div>
+            <div className="min-w-0">
+              <p className="type-caption">Proposed</p>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-2 text-sm">
+                {proposal.after || 'Empty'}
+              </pre>
+            </div>
+          </div>
+          {proposal.archived.length > 0 && (
+            <p className="type-caption">Archive: {proposal.archived.join(' · ')}</p>
+          )}
+          <div className="flex gap-2">
+            <Button size="xs" disabled={busy} onClick={() => void act('dreamApply')}>
+              Apply proposal
+            </Button>
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void act('dreamDrop')}
+            >
+              Drop proposal
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
 
 export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: string) => void }) {
   const { files, error, retry, remote } = useFiles(holi)
@@ -74,6 +183,7 @@ export function Memory({ holi, onError }: { holi: HoliSummary; onError: (m: stri
       {error && <ReadError retry={retry} />}
       {files.memoryIssue && <FileIssue issue={files.memoryIssue} retry={retry} />}
       {files.topicsIssue && <FileIssue issue={files.topicsIssue} retry={retry} />}
+      <DreamReview holi={holi} remote={remote} onError={onError} />
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 type-caption" role={words.readOnly ? 'note' : undefined}>
           {words.page}
