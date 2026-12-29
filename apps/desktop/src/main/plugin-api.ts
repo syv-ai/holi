@@ -17,6 +17,22 @@ import type { Transform } from './vault/hooks/runner'
 import type { ActivityLevel } from './activity/log'
 import type { NativeNotice } from './notifications'
 
+export type {
+  CalendarEvent,
+  MailAttachment,
+  MailDraft,
+  MailFolder,
+  MailLabel,
+  MailMessage,
+  MailThread,
+  ResourceAccount,
+  ResourceContact,
+  ResourceContactAddress,
+  ResourceEventTime,
+  ResourceScope,
+  ScopedResource,
+} from '@holi/shared'
+
 export type Disposer = () => void | Promise<void>
 
 export type AgentRunStatus =
