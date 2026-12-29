@@ -12,6 +12,7 @@ import { pdfMain } from './pdf/main'
 import { readerMain } from './reader/main'
 import { tasksMain } from './tasks/main'
 import { transcribeMain } from './transcribe/main'
+import { openStandardsMain } from './open-standards/main'
 
 export const MAIN_PLUGINS: readonly MainPlugin[] = [
   agentMain,
@@ -27,4 +28,5 @@ export const MAIN_PLUGINS: readonly MainPlugin[] = [
   appsMain,
   communityMain,
   transcribeMain,
+  openStandardsMain,
 ]

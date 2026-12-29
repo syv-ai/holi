@@ -1,0 +1,256 @@
+import {
+  cap,
+  CapabilityError,
+  noParams,
+  paramsObject,
+  stringParam,
+  type MainPlugin,
+  type ProviderServiceKind,
+} from '../../../main/plugin-api'
+import { OPEN_STANDARDS_INFO } from '../info'
+import type { Config, Discovery, Overview } from '../shared/discovery'
+import { createHash } from 'node:crypto'
+import { discover, wellKnown } from './discovery'
+
+type StoredCredential = {
+  kind: ProviderServiceKind
+  identity: string
+  endpoint: string
+  label: string
+  config: Config
+  password: string
+}
+
+type Connection = {
+  kind: ProviderServiceKind
+  label: string
+  origin: string
+}
+
+const kinds = ['mail', 'calendar', 'contacts'] as const
+const namespaces = ['open-standards'] as const
+
+export const openStandardsMain: MainPlugin = {
+  info: OPEN_STANDARDS_INFO,
+  activate(ctx) {
+    const connections = new Map<string, Connection>()
+    const overview = async (failures: Discovery['failures'] = {}): Promise<Overview> => ({
+      connections: [...connections].map(([account, value]) => ({
+        account,
+        ...value,
+        connected: true,
+      })),
+      failures,
+    })
+    const loadConnections = async () => {
+      connections.clear()
+      for (const binding of await ctx.providerBindings()) {
+        if (!kinds.includes(binding.kind)) continue
+        const grant = await ctx.providerAccountSecret(binding.kind, binding.account)
+        if (!grant) continue
+        try {
+          const stored = JSON.parse(grant.secret) as StoredCredential
+          if (stored.kind !== binding.kind || !stored.endpoint) continue
+          connections.set(binding.account, {
+            kind: stored.kind,
+            label: stored.label,
+            origin: new URL(stored.endpoint).origin,
+          })
+        } catch {
+          continue
+        }
+      }
+    }
+    const registered = ctx.register(namespaces, {
+      'open-standards.list': cap({
+        doors: ['ui'],
+        params: noParams,
+        run: async () => {
+          await loadConnections()
+          return overview()
+        },
+      }),
+      'open-standards.connect': cap({
+        doors: ['ui'],
+        params: parseConfig,
+        run: async (_input, config: Config) => connect(config),
+      }),
+      'open-standards.reconnect': cap({
+        doors: ['ui'],
+        params: (raw) => paramsObject(raw),
+        run: async (_input, raw) => reconnect(stringParam(raw, 'account')),
+      }),
+      'open-standards.unlink': cap({
+        doors: ['ui'],
+        params: (raw) => paramsObject(raw),
+        run: async (_input, raw) => {
+          await loadConnections()
+          const account = stringParam(raw, 'account')
+          const item = connections.get(account)
+          if (item) await ctx.unlinkProviderAccount(item.kind, account)
+          connections.delete(account)
+          return overview()
+        },
+      }),
+    })
+
+    const readPassword = async (config: Config): Promise<string | null> => {
+      const current = ctx.presentationLease()
+      const origins = endpointOrigins(config)
+      if (!current() || !(await confirm(origins)) || !current()) return null
+      const { clipboard } = await import('electron')
+      if (!current() || ctx.activationSignal.aborted) return null
+      const password = clipboard.readText()
+      if (!password) throw new Error('Copy the app password before connecting')
+      return password
+    }
+
+    const connect = async (config: Config): Promise<Overview> => {
+      await loadConnections()
+      const password = await readPassword(config)
+      if (!password || ctx.activationSignal.aborted) return overview()
+      const found = await discover(config, password, ctx.activationSignal)
+      if (ctx.activationSignal.aborted) return overview()
+      for (const account of found.accounts) {
+        if (ctx.activationSignal.aborted) return overview(found.failures)
+        const key = accountKey(account.kind, account.endpoint, account.identity, config.username)
+        const start =
+          config.endpoints[account.kind] ?? new URL(wellKnown[account.kind], config.server).href
+        const stored: StoredCredential = {
+          kind: account.kind,
+          identity: account.identity,
+          endpoint: account.endpoint,
+          label: account.label,
+          config: { username: config.username, endpoints: { [account.kind]: start } },
+          password,
+        }
+        const states = await ctx.providerAccounts()
+        const registeredAccount = states.find((item) => item.account === key)
+        if (!registeredAccount) await ctx.registerProviderAccount(key, JSON.stringify(stored))
+        await ctx.bindProviderAccount(account.kind, key)
+        if (registeredAccount) {
+          await ctx.reconnectProviderAccount(key, JSON.stringify(stored))
+        }
+        connections.set(key, {
+          kind: account.kind,
+          label: account.label,
+          origin: new URL(account.endpoint).origin,
+        })
+      }
+      return overview(found.failures)
+    }
+
+    const reconnect = async (account: string): Promise<Overview> => {
+      await loadConnections()
+      const current = connections.get(account)
+      if (!current) return overview()
+      const grant = await ctx.providerAccountSecret(current.kind, account)
+      if (!grant) return overview()
+      let stored: StoredCredential
+      try {
+        stored = JSON.parse(grant.secret) as StoredCredential
+      } catch {
+        return overview({ [current.kind]: 'invalid-response' })
+      }
+      if (
+        stored.kind !== current.kind ||
+        accountKey(stored.kind, stored.endpoint, stored.identity, stored.config.username) !==
+          account
+      )
+        return overview({ [current.kind]: 'invalid-response' })
+      const config = stored.config
+      const password = await readPassword(config)
+      if (!password || ctx.activationSignal.aborted) return overview()
+      const found = await discover(config, password, ctx.activationSignal)
+      const failures = found.failures[current.kind]
+        ? { [current.kind]: found.failures[current.kind] }
+        : {}
+      if (ctx.activationSignal.aborted) return overview(failures)
+      const match = found.accounts.find(
+        (item) =>
+          item.kind === stored.kind &&
+          item.identity === stored.identity &&
+          accountKey(item.kind, item.endpoint, item.identity, config.username) === account,
+      )
+      if (!match)
+        return overview({ [current.kind]: found.failures[current.kind] ?? 'invalid-response' })
+      const replacement: StoredCredential = {
+        ...stored,
+        endpoint: match.endpoint,
+        label: match.label,
+        password,
+      }
+      await ctx.reconnectProviderAccount(account, JSON.stringify(replacement))
+      connections.set(account, {
+        kind: match.kind,
+        label: match.label,
+        origin: new URL(match.endpoint).origin,
+      })
+      return overview(failures)
+    }
+
+    return () => registered()
+  },
+}
+
+function accountKey(
+  kind: ProviderServiceKind,
+  endpoint: string,
+  identity: string,
+  username: string,
+): string {
+  return createHash('sha256')
+    .update(JSON.stringify([kind, new URL(endpoint).href, username, identity]))
+    .digest('hex')
+}
+
+function endpointOrigins(config: Config): string[] {
+  const urls = [config.server, ...Object.values(config.endpoints)].filter(
+    (value): value is string => !!value,
+  )
+  const origins = urls.map((value) => {
+    if (!URL.canParse(value)) throw new CapabilityError('BAD_REQUEST', 'Enter a valid HTTPS URL')
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.username || url.password || url.hash)
+      throw new CapabilityError('BAD_REQUEST', 'HTTPS endpoints are required')
+    return url.origin
+  })
+  return [...new Set(origins)].sort()
+}
+
+async function confirm(origins: string[]): Promise<boolean> {
+  const { dialog } = await import('electron')
+  const result = await dialog.showMessageBox({
+    type: 'warning',
+    buttons: ['Continue', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    title: 'Connect Open Standards services',
+    message: `Holi will read your clipboard app password and send it to: ${origins.join(', ')}`,
+  })
+  return result.response === 0
+}
+
+function parseConfig(raw: unknown): Config {
+  const value = paramsObject(raw)
+  const username = stringParam(value, 'username')
+  if (!username.trim() || username.includes(':'))
+    throw new CapabilityError('BAD_REQUEST', 'Enter a valid username')
+  const server = typeof value.server === 'string' ? value.server : undefined
+  const endpoints = paramsObject(value.endpoints)
+  for (const [kind, endpoint] of Object.entries(endpoints)) {
+    if (
+      !kinds.includes(kind as ProviderServiceKind) ||
+      typeof endpoint !== 'string' ||
+      !endpoint.trim()
+    ) {
+      throw new CapabilityError('BAD_REQUEST', 'Invalid service endpoint')
+    }
+  }
+  if (!server && Object.keys(endpoints).length === 0) {
+    throw new CapabilityError('BAD_REQUEST', 'A server or endpoint is required')
+  }
+  const config = { server, username, endpoints: endpoints as Config['endpoints'] }
+  endpointOrigins(config)
+  return config
+}
