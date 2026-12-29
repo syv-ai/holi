@@ -42,7 +42,9 @@ export function MailView(props: ServiceProps<'mail'>) {
   const [to, setTo] = useState('')
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
-  const [suggestions, setSuggestions] = useState<string[]>([])
+  const [suggestions, setSuggestions] = useState<import('@holi/shared').ResourceContactAddress[]>(
+    [],
+  )
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
   const messageRequest = useRef(0)
@@ -191,13 +193,18 @@ export function MailView(props: ServiceProps<'mail'>) {
     }
   }
 
+  useEffect(() => {
+    suggestionsRequest.current++
+    setSuggestions([])
+  }, [props.contacts])
+
   const suggest = async (value: string) => {
     const request = ++suggestionsRequest.current
     setTo(value)
     if (!props.contacts || value.trim() === '') return setSuggestions([])
     try {
       const found = await contactSuggestions(remote, props.contacts, value)
-      if (request === suggestionsRequest.current) setSuggestions(found.map((item) => item.address))
+      if (request === suggestionsRequest.current) setSuggestions(found)
     } catch {
       if (request === suggestionsRequest.current) setSuggestions([])
     }
@@ -384,8 +391,8 @@ export function MailView(props: ServiceProps<'mail'>) {
                 list="mail-contact-suggestions"
               />
               <datalist id="mail-contact-suggestions">
-                {suggestions.map((value) => (
-                  <option key={value} value={value} />
+                {suggestions.map((item) => (
+                  <option key={item.address} value={item.address} label={item.name} />
                 ))}
               </datalist>
               <Input

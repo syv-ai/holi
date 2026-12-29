@@ -1,5 +1,5 @@
 import { atom, useAtomValue, useSetAtom, useStore, type Atom } from 'jotai'
-import { CalendarDays, Mail, Users } from 'lucide-react'
+import { CalendarDays, CheckIcon, Mail, Users } from 'lucide-react'
 import type { TaskSource, ProviderService } from '@holi/shared'
 import { IconButton } from '@/composites/icon-button'
 import {
@@ -50,7 +50,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
   const active = atom<{ remote: string; refresh: () => void } | null>(null)
   type Choice = { provider: string; account?: string; source?: TaskSource; request?: number }
   const choices = atom<Partial<Record<Kind, Choice>>>({})
-  const contactChoice = atom<Choice | null>(null)
+  const contactChoice = atom<Partial<Record<Kind, Choice>>>({})
   const requestId = atom(0)
   const recovery = atom((get) =>
     extensions
@@ -74,15 +74,17 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                 : item.operations.includes('addressBooks') && item.operations.includes('contacts'),
           )
           store.set(contactChoice, (previous) =>
-            previous &&
-            available.some(
-              (item) =>
-                item.kind === 'contacts' &&
-                item.provider === previous.provider &&
-                item.account === previous.account,
-            )
-              ? previous
-              : null,
+            Object.fromEntries(
+              Object.entries(previous).filter(([kind, choice]) =>
+                available.some(
+                  (item) =>
+                    item.kind === 'contacts' &&
+                    item.provider === choice.provider &&
+                    item.account === choice.account &&
+                    available.some((service) => service.kind === kind),
+                ),
+              ),
+            ),
           )
           store.set(choices, (previous) =>
             Object.fromEntries(
@@ -190,7 +192,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       const value = useAtomValue(binding)
       const choose = useSetAtom(choices)
       const chooseContacts = useSetAtom(contactChoice)
-      const selectedContacts = useAtomValue(contactChoice)
+      const selectedContacts = useAtomValue(contactChoice)[kind]
       const allServices = useAtomValue(services)
       const held = useAtomValue(recovery)
       if (!remote) return null
@@ -199,16 +201,15 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       const availableContacts = allServices.filter(
         (item): item is ProviderService<'contacts'> => item.kind === 'contacts',
       )
-      const contacts =
-        availableContacts.find(
-          (item) =>
-            item.provider === selectedContacts?.provider &&
-            item.account === selectedContacts?.account,
-        ) ??
-        availableContacts.find(
-          (item) => item.provider === service.provider && item.account === service.account,
-        )
-      const key = JSON.stringify([remote, service, contacts, request])
+      const contacts = selectedContacts
+        ? availableContacts.find(
+            (item) =>
+              item.provider === selectedContacts.provider &&
+              item.account === selectedContacts.account,
+          )
+        : availableContacts.find(
+            (item) => item.provider === service.provider && item.account === service.account,
+          )
       const common = { ...props, contacts, source, remote }
       return (
         <div className="flex h-full min-h-0 flex-col">
@@ -220,14 +221,32 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                 </IconButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent>
+                <DropdownMenuItem
+                  onSelect={() =>
+                    chooseContacts((previous) => {
+                      const next = { ...previous }
+                      delete next[kind]
+                      return next
+                    })
+                  }
+                >
+                  Use matching account
+                  {!selectedContacts && <CheckIcon aria-hidden="true" className="ml-auto size-4" />}
+                </DropdownMenuItem>
                 {availableContacts.map((item) => (
                   <DropdownMenuItem
                     key={JSON.stringify([item.provider, item.account])}
                     onSelect={() =>
-                      chooseContacts({ provider: item.provider, account: item.account })
+                      chooseContacts((previous) => ({
+                        ...previous,
+                        [kind]: { provider: item.provider, account: item.account },
+                      }))
                     }
                   >
                     {item.provider} · {item.account}
+                    {contacts?.provider === item.provider && contacts.account === item.account && (
+                      <CheckIcon aria-hidden="true" className="ml-auto size-4" />
+                    )}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -252,6 +271,9 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                     }
                   >
                     {item.provider} · {item.account}
+                    {service.provider === item.provider && service.account === item.account && (
+                      <CheckIcon aria-hidden="true" className="ml-auto size-4" />
+                    )}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -261,9 +283,9 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
             {rich ? (
               <rich.render {...props} />
             ) : service.kind === 'mail' ? (
-              <MailView key={key} {...common} service={service} />
+              <MailView {...common} service={service} />
             ) : (
-              <CalendarView key={key} {...common} service={service} />
+              <CalendarView {...common} service={service} />
             )}
           </div>
         </div>

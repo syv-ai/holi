@@ -333,6 +333,7 @@ export function CalendarView({
   const firstWritable = calendars.some((calendar) => calendar.writable && can('createEvent'))
   useEffect(() => {
     let active = true
+    setSuggestions([])
     if (!contacts || attendeeQuery.trim() === '') {
       setSuggestions([])
       return
