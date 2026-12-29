@@ -88,21 +88,20 @@ export const holisMain: MainPlugin = {
       holis,
       file: join(ctx.userData, 'holis-dreams.json'),
     })
-    ctx.hear(
-      'automations',
-      'idle',
-      () => void dreams.idle().catch(() => ctx.log('warn', 'Daily review unavailable.')),
-    )
+    const reconcileDreams = (): void => {
+      void dreams
+        .reconcile()
+        .catch((error: unknown) =>
+          ctx.log('warn', `Could not reconcile daily memory reviews: ${String(error)}`),
+        )
+    }
+    reconcileDreams()
     ctx.onSnapshot((snapshot) => {
       const before = lastScan
       lastScan = snapshot
       if (before !== null && filesDiffer(before, snapshot, HOLIS_DIR)) {
         ctx.emit(ctx.remote, 'holis', null)
-        void dreams
-          .reconcile()
-          .catch((error: unknown) =>
-            ctx.log('warn', `Could not reconcile daily memory reviews: ${String(error)}`),
-          )
+        reconcileDreams()
       }
     })
     let received = false
@@ -113,6 +112,8 @@ export const holisMain: MainPlugin = {
     }
     const unlisten = ctx.events.on((event) => {
       if (event.type === 'schedules-changed') ctx.emit(ctx.remote, 'habits', null)
+      if (event.type === 'idle')
+        void dreams.idle().catch(() => ctx.log('warn', 'Daily review unavailable.'))
     })
     ctx.hear('agent', 'sessions', hear)
     const firstSessions = ctx
