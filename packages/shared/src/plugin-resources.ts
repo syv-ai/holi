@@ -122,6 +122,7 @@ export type ResourceEventTime =
   | { kind: 'all-day'; startDate: string; endDate: string }
 
 export type CalendarEvent = ScopedResource & {
+  revision?: string
   calendarId: string
   title: string
   time: ResourceEventTime

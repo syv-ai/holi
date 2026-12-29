@@ -35,7 +35,12 @@ export interface ProviderPage<T> {
 
 type DraftInput = Omit<MailDraft, keyof ResourceScope | 'id'>
 type EventInput = Pick<CalendarEvent, 'title' | 'time' | 'recurrence' | 'status' | 'attendees'>
-type EventTarget = { calendarId: string; eventId: string; recurrenceId?: string }
+type EventTarget = {
+  calendarId: string
+  eventId: string
+  recurrenceId?: string
+  expectedRevision?: string
+}
 
 export interface MailOperations {
   folders: { request: Record<string, never>; result: MailFolder[] }
