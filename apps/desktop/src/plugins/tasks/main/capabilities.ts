@@ -13,7 +13,7 @@ import {
   taskSlug,
 } from '@holi/shared'
 import { setFirstHeading, type VaultRelPath, vaultRelPath } from '@holi/shared'
-import { type Task } from '@holi/shared'
+import { type Task, type TaskSource } from '@holi/shared'
 import {
   absPathFor,
   cap,
@@ -54,6 +54,7 @@ export interface CreateTaskInput {
   shared?: boolean
   status?: string
   description?: string
+  source?: TaskSource
   extra?: Record<string, unknown>
 }
 
@@ -189,6 +190,7 @@ export const taskCapabilities = (deps: TaskCapabilitiesDeps) => {
         if (folder !== undefined) input.folder = folder
         if (status !== undefined) input.status = status
         if (description !== undefined) input.description = description
+        if (p.source !== undefined) input.source = p.source as TaskSource
         return input
       },
       run: async (ctx, input): Promise<{ path: string }> => {
@@ -204,7 +206,13 @@ export const taskCapabilities = (deps: TaskCapabilitiesDeps) => {
           tags: patch.tags ?? [],
           assignees: patch.assignees ?? [],
           description: setFirstHeading(input.description ?? '', input.title),
+          ...(input.source === undefined ? {} : { source: input.source }),
         })
+        try {
+          parseTaskFile(text, 'task.source.md')
+        } catch (err) {
+          throw new CapabilityError('BAD_REQUEST', (err as Error).message)
+        }
         const rel = await createTaskFile(
           ctx,
           input.folder ?? '',

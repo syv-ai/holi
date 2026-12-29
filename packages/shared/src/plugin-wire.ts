@@ -1,5 +1,6 @@
 import type { HoliMascot } from './holi'
 import type { ScheduleDraft } from './schedule'
+import type { TaskSource } from './types'
 
 export type HabitDraft = Pick<ScheduleDraft, 'name' | 'crons' | 'prompt'> & { holi: string }
 
@@ -40,4 +41,5 @@ export interface TaskCreateDraft {
   title: string
   folder?: string
   description?: string
+  source?: TaskSource
 }

@@ -52,6 +52,22 @@ export interface Recurrence {
   endDate?: string
 }
 
+export type TaskSource = {
+  provider: string
+  account: string
+  vault: string
+} & (
+  | { kind: 'mail-thread'; id: string }
+  | {
+      kind: 'calendar-event'
+      id: string
+      calendarId: string
+      start: string
+      allDay: boolean
+      recurrenceId?: string
+    }
+)
+
 export interface Task {
   path: string
   title: string
@@ -66,6 +82,7 @@ export interface Task {
   recurrence?: Recurrence
   order?: number
   description: string
+  source?: TaskSource
   extra?: Record<string, unknown>
 }
 

@@ -13,6 +13,7 @@ import type {
   RecurrenceFrequency,
   RecurrenceWeekday,
   Task,
+  TaskSource,
   TaskStatus,
 } from './types'
 
@@ -42,6 +43,7 @@ const KNOWN_KEYS = new Set([
   'reminder',
   'recurrence',
   'order',
+  'source',
 ])
 
 const SLUG_MAX = 60
@@ -110,6 +112,7 @@ export function serializeTaskFile(
   if (task.reminder !== undefined) front.reminder = task.reminder
   if (task.recurrence !== undefined) front.recurrence = compactRecurrence(task.recurrence)
   if (task.order !== undefined) front.order = task.order
+  if (task.source !== undefined) front.source = task.source
   for (const [key, value] of Object.entries(task.extra ?? {})) front[key] = value
 
   const body = task.description.trim()
@@ -168,10 +171,53 @@ export function parseTaskFile(text: string, path: string): Task {
     Object.assign(task, { [key]: PATCH_READERS[key]!(value) })
   }
 
+  if (front.source !== undefined) task.source = readTaskSource(front.source)
+
   const extra = Object.fromEntries(Object.entries(front).filter(([k]) => !KNOWN_KEYS.has(k)))
   if (Object.keys(extra).length > 0) task.extra = extra
 
   return task
+}
+
+function readTaskSource(value: unknown): TaskSource {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TaskFileError('source must be an object')
+  }
+  const source = value as Record<string, unknown>
+  const nonempty = (key: string) => {
+    const item = source[key]
+    if (typeof item !== 'string' || item.trim() === '') {
+      throw new TaskFileError(`source.${key} must be a non-empty string`)
+    }
+    return item
+  }
+  const provider = nonempty('provider')
+  const account = nonempty('account')
+  const vault = nonempty('vault')
+  const id = nonempty('id')
+  if (source.kind === 'mail-thread') return { kind: 'mail-thread', provider, account, vault, id }
+  if (source.kind === 'calendar-event') {
+    const calendarId = nonempty('calendarId')
+    const start = nonempty('start')
+    if (typeof source.allDay !== 'boolean') {
+      throw new TaskFileError('source.allDay must be a boolean')
+    }
+    if (source.recurrenceId !== undefined && typeof source.recurrenceId !== 'string') {
+      throw new TaskFileError('source.recurrenceId must be a string')
+    }
+    return {
+      kind: 'calendar-event',
+      provider,
+      account,
+      vault,
+      id,
+      calendarId,
+      start,
+      allDay: source.allDay,
+      ...(source.recurrenceId === undefined ? {} : { recurrenceId: source.recurrenceId }),
+    }
+  }
+  throw new TaskFileError('source.kind must be mail-thread or calendar-event')
 }
 
 export type TaskPatch = Partial<
