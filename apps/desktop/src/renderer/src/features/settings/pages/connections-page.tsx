@@ -1,5 +1,6 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { SettingsGroup } from '@/features/settings/settings-kit'
 import { settingsSectionAtom } from '@/state/settings-section'
@@ -16,20 +17,31 @@ export function ConnectionsPage({ remote, visible }: { remote: string; visible?:
       .map((section) => ({ plugin, section })),
   )
 
+  const first = providers.find(({ plugin }) => runningIds.has(plugin.info.id)) ?? providers[0]
+  if (!first) return <p className="type-label">No providers installed.</p>
   return (
-    <div className="flex flex-col gap-6">
+    <Tabs key={remote} defaultValue={first.section.id}>
+      <TabsList aria-label="Provider">
+        {providers.map(({ plugin, section }) => (
+          <TabsTrigger key={section.id} value={section.id}>
+            {plugin.info.label}
+            {!runningIds.has(plugin.info.id) && ' · Off'}
+          </TabsTrigger>
+        ))}
+      </TabsList>
       {providers.map(({ plugin, section }) => (
-        <ProviderSection
-          key={`${plugin.info.id}:${section.id}`}
-          remote={remote}
-          visible={visible}
-          section={section}
-          provider={plugin.info.label}
-          enabled={runningIds.has(plugin.info.id)}
-          onManage={() => selectSection('plugins')}
-        />
+        <TabsContent key={section.id} value={section.id}>
+          <ProviderSection
+            remote={remote}
+            visible={visible}
+            section={section}
+            provider={plugin.info.label}
+            enabled={runningIds.has(plugin.info.id)}
+            onManage={() => selectSection('plugins')}
+          />
+        </TabsContent>
       ))}
-    </div>
+    </Tabs>
   )
 }
 

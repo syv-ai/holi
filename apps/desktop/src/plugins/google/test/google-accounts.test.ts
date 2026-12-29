@@ -342,6 +342,12 @@ describe('overview', () => {
     expect(JSON.stringify(overview)).not.toContain('work@syv.ai')
   })
 
+  it('reports other vaults linked to the same Google account', async () => {
+    const accounts = await manager([auth()], undefined, { [VAULT]: 'sub-1', [WORK]: 'sub-1' })
+
+    expect((await accounts.overview(VAULT)).account?.otherVaults).toBe(1)
+  })
+
   it('says which scopes a grant lacks', async () => {
     const accounts = await manager([auth()], undefined, { [VAULT]: 'sub-1' })
     const overview = await accounts.overview(VAULT)

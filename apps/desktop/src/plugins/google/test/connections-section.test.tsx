@@ -46,7 +46,9 @@ function statusResult(value: {
 }
 
 const status = vi.fn()
+const forgetExpired = vi.fn()
 const disconnectVault = vi.fn()
+const removeAccount = vi.fn()
 const chooseAccountMock = vi.fn()
 const client = vi.fn()
 const setClient = vi.fn()
@@ -67,7 +69,9 @@ const google: Record<string, (params: unknown, remote?: string) => unknown> = {
     connectedAccountSubs = result.accounts.map(({ sub }) => sub)
     return result
   },
+  'google.forgetExpired': () => forgetExpired(),
   'google.disconnectVault': (p) => disconnectVault(p),
+  'google.removeAccount': (p) => removeAccount(p),
   'google.useAccount': (p) => chooseAccountMock(p),
   'google.connect': (_p, remote) => connect(remote),
   'google.awaitConnect': (_p, remote) => awaitConnect(remote),
@@ -124,6 +128,7 @@ beforeEach(() => {
   connectedAccountSubs = []
   status.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
   disconnectVault.mockResolvedValue({ ok: true })
+  removeAccount.mockResolvedValue({ ok: true })
   chooseAccountMock.mockReset().mockResolvedValue({ ok: true })
   client.mockResolvedValue({ id: 'holi.apps.googleusercontent.com', source: 'shipped' })
   setClient.mockResolvedValue({ ok: true })
@@ -437,26 +442,45 @@ describe('ConnectionsSection', () => {
     await render()
 
     await userEvent.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
+    const confirmation = screen.getByRole('alertdialog')
+    expect(confirmation).toHaveTextContent('ada@syv.ai')
+    expect(confirmation).toHaveTextContent('syv-ai/vault')
+    expect(disconnectVault).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
+    await waitFor(() => expect(disconnectVault).toHaveBeenCalledWith({ sub: 'sub-1' }))
+  })
 
-    await waitFor(() => expect(disconnectVault).toHaveBeenCalled())
+  it('cancels account removal and removes only after confirming the named account', async () => {
+    status.mockResolvedValue(statusResult({ account: ADA, currentSub: ADA.sub, missingScopes: [] }))
+    await render()
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: 'Remove ada@syv.ai from this vault' }),
+    )
+    const confirmation = screen.getByRole('alertdialog')
+    expect(confirmation).toHaveTextContent('ada@syv.ai')
+    expect(confirmation).toHaveTextContent('syv-ai/vault')
+    expect(confirmation).toHaveTextContent('retired only when no vault uses it')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(removeAccount).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Remove ada@syv.ai from this vault' }))
+    await user.click(screen.getByRole('button', { name: 'Remove account' }))
+    await waitFor(() => expect(removeAccount).toHaveBeenCalledWith({ sub: 'sub-1' }))
   })
 
   it('lets a vault whose grant Google refused forget it', async () => {
     status.mockResolvedValue(
-      statusResult({
-        account: null,
-        currentSub: 'sub-1',
-        missingScopes: [],
-        needsReconnect: true,
-      }),
+      statusResult({ account: null, currentSub: null, missingScopes: [], needsReconnect: true }),
     )
     await render()
 
     await userEvent.click(
       await screen.findByRole('button', { name: "Forget this vault's connection" }),
     )
-
-    await waitFor(() => expect(disconnectVault).toHaveBeenCalled())
+    await userEvent.click(screen.getByRole('button', { name: 'Forget' }))
+    await waitFor(() => expect(forgetExpired).toHaveBeenCalled())
+    expect(disconnectVault).not.toHaveBeenCalled()
   })
 })
 
@@ -656,6 +680,7 @@ it('disconnects just A without promoting B and keeps additive consent accessible
     return { ok: true }
   })
   await userEvent.click(screen.getByRole('button', { name: `Disconnect ${ADA.email}` }))
+  await userEvent.click(screen.getByRole('button', { name: 'Disconnect' }))
   await waitFor(() => expect(disconnectVault).toHaveBeenCalledWith({ sub: ADA.sub }))
   await waitFor(() => expect(screen.queryByText(ADA.email)).not.toBeInTheDocument())
   expect(screen.getByText(WORK.email)).toBeInTheDocument()

@@ -609,6 +609,7 @@ test('disabled installed providers stay visible without mounting their settings'
   const store = mount({ optional: true })
   act(() => store.set(openSettingsSectionAtom, 'connections'))
 
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: /Optional/ }), { button: 0 })
   expect(await screen.findByRole('heading', { name: 'Optional' })).toBeVisible()
   expect(screen.getByText('Off')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Manage plugins' })).toBeEnabled()

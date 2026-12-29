@@ -88,6 +88,10 @@ function harness(displayed = () => true) {
       const secret = grants.get(id)
       return secret ? { secret, revision: 'r1' } : null
     },
+    providerAccountBindings: async (id: string) =>
+      bindings.has(id)
+        ? [{ remote: 'ada/notes', kind: bindings.get(id)!, bindingId: 'binding', resources: {} }]
+        : [],
     providerAccounts: async () => [...grants].map(([id]) => ({ account: id, connected: true })),
     registerProviderAccount: async (id: string, secret: string) => {
       if (grants.has(id)) throw new Error('provider account is already registered')
@@ -102,6 +106,10 @@ function harness(displayed = () => true) {
     },
     unlinkProviderAccount: async (kind: ProviderServiceKind, id: string) => {
       if (bindings.get(id) === kind) bindings.delete(id)
+    },
+    removeProviderAccount: async (id: string) => {
+      grants.delete(id)
+      bindings.delete(id)
     },
   } as unknown as PluginCtx
   const dispose = (openStandardsMain as MainPlugin).activate?.(ctx)
@@ -173,6 +181,7 @@ it('activates, reloads, reconnects without replacing a failed connection, then u
       account,
       kind: 'mail',
       label: 'Ada mail',
+      username: 'ada',
       origin: 'https://mail.example.test',
       connected: true,
     },
@@ -200,7 +209,17 @@ it('activates, reloads, reconnects without replacing a failed connection, then u
     expect.any(AbortSignal),
   )
 
-  await restarted.invoke('open-standards.unlink', { account })
+  const impact = (await restarted.invoke('open-standards.preview', { account })) as {
+    bindings: { bindingId: string; remote: string }[]
+    label: string
+  }
+  expect(impact).toMatchObject({ label: 'Ada mail', bindings: [{ remote: 'ada/notes' }] })
+  await restarted.invoke('open-standards.unlink', { account, bindingId: 'stale-binding' })
+  expect(restarted.bindings.has(account)).toBe(true)
+  await restarted.invoke('open-standards.unlink', {
+    account,
+    bindingId: impact.bindings[0]!.bindingId,
+  })
   expect(restarted.bindings.has(account)).toBe(false)
 })
 

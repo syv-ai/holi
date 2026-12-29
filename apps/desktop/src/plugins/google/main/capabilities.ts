@@ -1359,6 +1359,14 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
+    'google.forgetExpired': cap({
+      doors: ['ui'],
+      params: noParams,
+      run: async (ctx) => {
+        await deps.accounts.forgetExpired(ctx.remote)
+        return ok
+      },
+    }),
     'google.disconnectVault': cap({
       doors: ['ui'],
       params: (raw) => {

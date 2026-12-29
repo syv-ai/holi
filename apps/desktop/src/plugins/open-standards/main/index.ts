@@ -8,7 +8,7 @@ import {
   type ProviderServiceKind,
 } from '../../../main/plugin-api'
 import { OPEN_STANDARDS_INFO } from '../info'
-import type { Config, Discovery, Overview } from '../shared/discovery'
+import type { AccountImpact, Config, Discovery, Overview } from '../shared/discovery'
 import { createHash } from 'node:crypto'
 import { discover, wellKnown } from './discovery'
 import { reconcileStandardsAccount, registerStandardsProviders } from './provider-registration'
@@ -29,6 +29,7 @@ export type StoredCredential = {
 type Connection = {
   kind: ProviderServiceKind
   label: string
+  username: string
   origin: string
   bindingId: string
 }
@@ -60,6 +61,7 @@ export const openStandardsMain: MainPlugin = {
           connections.set(binding.account, {
             kind: stored.kind,
             label: stored.label,
+            username: stored.config.username,
             origin: new URL(stored.endpoint).origin,
             bindingId: binding.bindingId,
           })
@@ -88,15 +90,54 @@ export const openStandardsMain: MainPlugin = {
         params: (raw) => paramsObject(raw),
         run: async (_input, raw) => reconnect(stringParam(raw, 'account')),
       }),
+      'open-standards.preview': cap({
+        doors: ['ui'],
+        params: (raw) => paramsObject(raw),
+        run: async (_input, raw): Promise<AccountImpact> => {
+          const account = stringParam(raw, 'account')
+          await loadConnections()
+          const item = connections.get(account)
+          if (!item) throw new CapabilityError('NOT_FOUND', 'Account is no longer connected')
+          const bindings = await ctx.providerAccountBindings(account)
+          return {
+            account,
+            kind: item.kind,
+            label: item.label,
+            username: item.username,
+            origin: item.origin,
+            bindings: bindings.map(({ remote, kind, bindingId }) => ({ remote, kind, bindingId })),
+          }
+        },
+      }),
       'open-standards.unlink': cap({
         doors: ['ui'],
         params: (raw) => paramsObject(raw),
         run: async (_input, raw) => {
-          await loadConnections()
           const account = stringParam(raw, 'account')
-          const item = connections.get(account)
-          if (item) await ctx.unlinkProviderAccount(item.kind, account, item.bindingId)
-          connections.delete(account)
+          const bindingId = stringParam(raw, 'bindingId')
+          const binding = (await ctx.providerBindings()).find(
+            (item) => item.account === account && item.bindingId === bindingId,
+          )
+          if (binding) await ctx.unlinkProviderAccount(binding.kind, account, bindingId)
+          await loadConnections()
+          await providers.reconcile()
+          return overview()
+        },
+      }),
+      'open-standards.remove': cap({
+        doors: ['ui'],
+        params: (raw) => paramsObject(raw),
+        run: async (_input, raw) => {
+          const account = stringParam(raw, 'account')
+          if (!Array.isArray(raw.expectedBindingIds))
+            throw new CapabilityError('BAD_REQUEST', 'Inspect account bindings before removal')
+          const expectedBindingIds = raw.expectedBindingIds.map((id) => {
+            if (typeof id !== 'string')
+              throw new CapabilityError('BAD_REQUEST', 'Invalid binding selection')
+            return id
+          })
+          await ctx.removeProviderAccount(account, expectedBindingIds)
+          await loadConnections()
           await providers.reconcile()
           return overview()
         },
@@ -147,6 +188,7 @@ export const openStandardsMain: MainPlugin = {
         connections.set(key, {
           kind: account.kind,
           label: account.label,
+          username: config.username,
           origin: new URL(account.endpoint).origin,
           bindingId:
             (await ctx.providerBindings()).find(
@@ -207,6 +249,7 @@ export const openStandardsMain: MainPlugin = {
       connections.set(account, {
         kind: match.kind,
         label: match.label,
+        username: config.username,
         origin: new URL(match.endpoint).origin,
         bindingId:
           (await ctx.providerBindings()).find(
