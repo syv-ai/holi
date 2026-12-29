@@ -9,6 +9,44 @@ export interface ScopedResource extends ResourceScope {
   parentId?: string
 }
 
+export type ResourceKind =
+  | 'account'
+  | 'mail-folder'
+  | 'mail-label'
+  | 'mail-thread'
+  | 'mail-message'
+  | 'mail-draft'
+  | 'mail-attachment'
+  | 'calendar'
+  | 'calendar-event'
+  | 'contact'
+
+export interface ResourceIdentity {
+  scope: ResourceScope
+  kind: ResourceKind
+  id: string
+  parentId?: string
+  recurrenceId?: string
+}
+
+export function resourceKey(identity: ResourceIdentity): string {
+  const { scope, kind, id, parentId, recurrenceId } = identity
+  const parentRequired =
+    kind === 'mail-attachment' || kind === 'contact' || kind === 'calendar-event'
+  if (parentRequired && !parentId) {
+    throw new Error(`${kind} identity requires a parentId`)
+  }
+  return JSON.stringify([
+    scope.vault,
+    scope.provider,
+    scope.account,
+    kind,
+    parentId ?? null,
+    id,
+    recurrenceId ?? null,
+  ])
+}
+
 export interface ResourceAccount extends ResourceScope {
   address?: string
   displayName?: string
@@ -43,6 +81,8 @@ export interface MailMessage extends ScopedResource {
   receivedAt?: string
   bodyText?: string
   attachments: MailAttachment[]
+  folderIds: string[]
+  labelIds: string[]
 }
 
 export interface MailThread extends ScopedResource {

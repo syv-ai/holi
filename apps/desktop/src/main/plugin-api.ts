@@ -19,6 +19,7 @@ import type { NativeNotice } from './notifications'
 
 export type {
   CalendarEvent,
+  CalendarResource,
   MailAttachment,
   MailDraft,
   MailFolder,
@@ -30,8 +31,11 @@ export type {
   ResourceContactAddress,
   ResourceEventTime,
   ResourceScope,
+  ResourceIdentity,
+  ResourceKind,
   ScopedResource,
 } from '@holi/shared'
+export { resourceKey } from '@holi/shared'
 
 export type Disposer = () => void | Promise<void>
 
