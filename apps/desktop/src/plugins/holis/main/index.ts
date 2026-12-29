@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import {
   filesDiffer,
   HOLIS_DIR,
@@ -12,18 +13,13 @@ import { holiCapabilities, HOLI_NAMESPACES } from './capabilities'
 import { approvalSigner } from '../../../main/plugin-api'
 import { createHolis, type Launched, type NeedsYou } from './holis'
 import { holisStore } from './store'
+import { createDreams } from './dreams'
 
 export const holisMain: MainPlugin = {
   info: HOLIS_INFO,
   seed: holisSeed,
   async activate(ctx) {
     let lastScan: VaultSnapshot | null = null
-    ctx.onSnapshot((snapshot) => {
-      const before = lastScan
-      lastScan = snapshot
-      if (before !== null && filesDiffer(before, snapshot, HOLIS_DIR))
-        ctx.emit(ctx.remote, 'holis', null)
-    })
     let draining = false
     let beginDrain!: () => void
     const drainStarted = new Promise<void>((resolve) => {
@@ -39,7 +35,11 @@ export const holisMain: MainPlugin = {
     }
     const vaultRun = async (provider: AgentProviderId): Promise<VaultRun | null> =>
       (await ctx.call('agent.vaultRun', { provider })) as VaultRun | null
+    const piHabits = new Map<string, string>()
     const holis = createHolis({
+      piHabitStarted: (path, job) => {
+        piHabits.set(job, path)
+      },
       signApproval: approvalSigner(ctx.userData, ctx.credentials, 'holis'),
       store: holisStore(ctx.userData, ctx.log),
       provider: readDefaultAgent,
@@ -87,14 +87,47 @@ export const holisMain: MainPlugin = {
       activationSignal: ctx.activationSignal,
     })
     const vault = { remote: ctx.remote, root: ctx.root }
+    const dreams = createDreams({
+      ctx,
+      holis,
+      file: join(ctx.userData, 'holis-dreams.json'),
+    })
+    const reconcileDreams = (): void => {
+      void dreams
+        .reconcile()
+        .catch((error: unknown) =>
+          ctx.log('warn', `Could not reconcile daily memory reviews: ${String(error)}`),
+        )
+    }
+    reconcileDreams()
+    ctx.onSnapshot((snapshot) => {
+      const before = lastScan
+      lastScan = snapshot
+      if (before !== null && filesDiffer(before, snapshot, HOLIS_DIR)) {
+        ctx.emit(ctx.remote, 'holis', null)
+        reconcileDreams()
+      }
+    })
     let received = false
     const hear = (list: unknown): void => {
       if (ctx.activationSignal.aborted || !Array.isArray(list)) return
       received = true
-      void holis.hearSessions(vault, list as Parameters<typeof holis.hearSessions>[1])
+      const sessions = list as Parameters<typeof holis.hearSessions>[1]
+      for (const [job, path] of piHabits) {
+        const s = sessions.find((row) => row.id === job)
+        if (s && (s.state !== 'idle' || !s.outcome)) continue
+        piHabits.delete(job)
+        if (s?.outcome === 'completed')
+          void dreams
+            .capturePi(path, job)
+            .catch(() => ctx.log('warn', 'Habit report unavailable for daily review.'))
+      }
+      void holis.hearSessions(vault, sessions)
     }
     const unlisten = ctx.events.on((event) => {
       if (event.type === 'schedules-changed') ctx.emit(ctx.remote, 'habits', null)
+      if (event.type === 'idle')
+        void dreams.idle().catch(() => ctx.log('warn', 'Daily review unavailable.'))
     })
     ctx.hear('agent', 'sessions', hear)
     const firstSessions = ctx
@@ -103,13 +136,18 @@ export const holisMain: MainPlugin = {
       .catch((error: unknown) => ctx.log('warn', `no agent sessions yet: ${String(error)}`))
     ctx.register(
       HOLI_NAMESPACES,
-      holiCapabilities({ holis, vaultRun, changed: (remote) => ctx.emit(remote, 'holis', null) }),
+      holiCapabilities({
+        holis,
+        dreams,
+        vaultRun,
+        changed: (remote) => ctx.emit(remote, 'holis', null),
+      }),
     )
     return async () => {
       draining = true
       beginDrain()
       unlisten()
-      const [stopped] = await Promise.allSettled([holis.stop(), firstSessions])
+      const [stopped] = await Promise.allSettled([holis.stop(), dreams.stop(), firstSessions])
       if (stopped.status === 'rejected') throw stopped.reason
     }
   },

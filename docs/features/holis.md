@@ -4,7 +4,7 @@ A Holi is a named agent for one vault, with a soul, memory and its own approval.
 receive a document, answer through the Agents view, or carry out an
 [automation](automations.md). The plugin is enabled by default for new vaults and can be
 turned off in Settings. A Holi's definition, soul and memory are vault files under
-`.holi/holis/`; runs and approvals are owned by this machine.
+`.holi/holis/`; runs, approvals and daily-review state are owned by this machine.
 
 ## Where to find a Holi
 
@@ -37,6 +37,38 @@ This is provider-dependent isolation, not a universal sandbox or data-loss-preve
 system. See [agent sessions](agent-sessions.md) and
 [ADR 0061](../adr/0061-a-run-is-told-only-the-commands-its-agent-reaches.md).
 
+## Daily memory review
+
+A Holi's **Daily memory review** is an explicit, per-Holi opt-in in its Memory settings.
+The first computer to enable it creates a synced designation in `.holi/.dream-owner` for
+the entire vault. Turn off all reviews on that computer and let the vault sync before
+switching. Each Holi has its own local consent and proposal. Turning off review drops
+its proposal. The marker is not a distributed lock: disconnected clones may both claim
+it before sync.
+
+While the vault is registered and Holi is open and Automations is enabled, an idle
+signal is emitted when the machine has been idle for ten minutes. The review considers
+completed Claude Code or Pi Holi runs with reports. It does not run for Codex. The
+review agent gets only the Holi's `MEMORY.md`, its archive and recent successful run
+reports. It gets no tools, no file-write scope and cannot modify the vault. The review
+is attempted at most once per local day for an enabled Holi; a failed review call
+consumes that day's attempt too. A changed memory or an existing proposal suppresses
+another attempt until resolved. A proposal remains local and has no effect on synced
+memory until the person applies it.
+
+The Memory settings show a diff and the facts that would move to the archive. **Apply
+proposal** rechecks that memory has not changed and writes the reviewed diff; facts it
+removes are archived, not deleted. **Drop proposal** discards the local proposal without
+changing memory. Either action is for that Holi's current proposal, not a general memory
+edit. If the underlying memory changed, the stale proposal cannot be applied.
+
+The review is a convenience, not an authority: read the diff before applying it. An idle
+computer and a running app are required, so this is not a guaranteed background or
+offline service. Review calls use the configured provider and model and may incur
+provider usage or cost. Turning off Automations prevents new idle review attempts;
+disabling Holis removes the feature from the Agents view. See
+[ADR 0111](../adr/0111-daily-holi-memory-review.md).
+
 ## Skills and updates
 
 Vault skills and hooks are shipped files, not app-global settings. Updates are explicit
@@ -53,6 +85,11 @@ agent-assisted merge. Once-seeded files do not update through this command.
 - Holi definitions, souls, memory and topic notes are shared vault content; never put
   personal or secret facts there. Use the `.local.` convention for machine-local files
   where appropriate.
+- A daily-review proposal is local until explicitly applied. Review input excludes the
+  vault's separate `.holi/memory/` system; it only reads the selected Holi's memory and
+  archive.
+- Memory review never deletes moved facts: applying a proposal puts them in the Holi's
+  archive. The person decides whether the proposed diff is appropriate.
 - A Holi folder is not followed through symbolic links. A linked or unreadable memory
   input refuses that run instead of expanding the files it reads.
 
@@ -71,6 +108,6 @@ agent-assisted merge. Once-seeded files do not update through this command.
 
 ## Code
 
-- `apps/desktop/src/plugins/holis/main/`: Holi runs and memory
+- `apps/desktop/src/plugins/holis/main/`: Holi runs, memory and daily reviews
 - `apps/desktop/src/plugins/holis/renderer/`: Holis view, settings and review
 - `apps/desktop/src/plugins/holis/info.ts`: default enablement and description

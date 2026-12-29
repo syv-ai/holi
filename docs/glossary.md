@@ -233,6 +233,12 @@ A machine-approved prompt with time or event triggers that starts an agent sessi
 A named, per-vault agent with a soul, memory and its own approval. Holi files are shared in
 `.holi/holis/`; runs and approvals are local to the machine. See [Holis](features/holis.md).
 
+### Daily memory review
+
+An optional local review of a Holi's memory after eligible agent work. It saves a proposal
+for a person to apply or drop; it is not the vault-wide `.holi/memory/` system. See
+[Holis](features/holis.md#daily-memory-review).
+
 ### Renderer names
 
 The suffix says what a renderer component is: **Dialog** is a modal, **Sheet** a side panel,

@@ -422,6 +422,20 @@ describe('approval', () => {
     expect(caps['holis.report'].doors).toEqual(['cli'])
     expect(caps['holis.remember'].doors).toEqual(['cli'])
   })
+
+  it('requires the seen proposal id for applying or dropping a daily review', () => {
+    const caps = holiCapabilities({ holis, vaultRun, changed: () => {} })
+    expect(caps['holis.dreamApply'].params({ holi: 'proposal', id: 'seen-id' })).toEqual({
+      holi: 'proposal',
+      id: 'seen-id',
+    })
+    expect(caps['holis.dreamDrop'].params({ holi: 'proposal', id: 'seen-id' })).toEqual({
+      holi: 'proposal',
+      id: 'seen-id',
+    })
+    expect(() => caps['holis.dreamApply'].params({ holi: 'proposal' })).toThrow()
+    expect(() => caps['holis.dreamDrop'].params({ holi: 'proposal' })).toThrow()
+  })
 })
 
 describe('sending a document', () => {
@@ -478,7 +492,7 @@ describe('sending a document', () => {
     expect(run.system).toContain('holi holis report proposal')
     expect(run.system).not.toContain('Proposal`')
     expect((await holis.list(vault()))[0]!.runs).toEqual([
-      { jobId: 'job1', at: today.toISOString(), path: 'kunder/nordlys.md' },
+      { jobId: 'job1', provider: 'claude', at: today.toISOString(), path: 'kunder/nordlys.md' },
     ])
     expect(emitted).toContain('holis')
   })
@@ -2569,6 +2583,7 @@ describe('the last message of a run as its report', () => {
       expect.objectContaining({ jobId: second, lastMessage: 'awaited' }),
       {
         jobId: first,
+        provider: 'codex',
         path: 'kunder/a.md',
         at: today.toISOString(),
         lastMessage: 'settled',
@@ -2670,6 +2685,7 @@ describe('the last message of a run as its report', () => {
     expect(stopped!.report).toBeUndefined()
     expect(quiet).toEqual({
       jobId: silent,
+      provider: 'codex',
       path: 'kunder/b.md',
       at: today.toISOString(),
       lastMessage: 'settled',

@@ -12,6 +12,7 @@ import { holiEvents, holisAtom, holiSettingsAtom, type HoliSummary } from '../re
 
 const cap = vi.hoisted(() => ({
   list: vi.fn(),
+  dreamState: async () => ({ enabled: false, blocked: false, proposal: null }),
   files: vi.fn(),
   update: vi.fn(),
   save: vi.fn(),
