@@ -217,7 +217,7 @@ export const claudeSeed: SeedContribution = {
   },
 }
 
-export const SEND_GATE = { event: 'PreToolUse', matcher: 'Bash', script: 'google-send-gate' }
+const SEND_GATE = { event: 'PreToolUse', matcher: 'Bash', script: 'google-send-gate' }
 
 export const agentToolGates: readonly ToolGate[] = [
   {

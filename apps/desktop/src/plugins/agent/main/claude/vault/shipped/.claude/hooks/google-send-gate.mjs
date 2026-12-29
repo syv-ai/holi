@@ -36,10 +36,10 @@ function readStdin() {
 
 function audienceOf(command, verb) {
   if (/--draft\b/.test(command)) {
-    return (
-      'It sends a draft that already exists in Gmail. The recipients are in the ' +
-      'draft rather than in this command, so open it in Drafts if you want to check them.'
-    )
+    const generic = /(?:^|[\s;&|])holi\s+mail\s+send\b/i.test(command)
+    return generic
+      ? 'It sends a draft that already exists. The recipients are in the draft rather than in this command, so open it in Drafts if you want to check them.'
+      : 'It sends a draft that already exists in Gmail. The recipients are in the draft rather than in this command, so open it in Drafts if you want to check them.'
   }
   if (verb === 'reply') {
     return /--all\b/.test(command)
@@ -48,18 +48,22 @@ function audienceOf(command, verb) {
       : 'It goes to the sender of the thread. Holi works that out from the thread, ' +
           'so the recipient is not visible in this command.'
   }
-  const written = [...command.matchAll(/--(?:to|cc)[= ]+(?:"([^"]+)"|'([^']+)'|(\S+))/g)]
-    .map((m) => m[1] ?? m[2] ?? m[3])
-    .filter(Boolean)
-  const words = asTheShellReads(command.split('<<')[0] ?? '')
-    .split(/[\s|;&()]+/)
-    .map((word) => word.replaceAll('\uE000', ' '))
-  const read = ['to', 'cc', 'bcc'].flatMap((name) => valuesOf(words, name)).filter(Boolean)
-  const recipients = [...new Set([...written, ...read])]
-  if (recipients.length === 0) {
+  const words = asTheShellReads(command.split('<<')[0] ?? '').split(/[\s|;&()]+/).filter(Boolean)
+  const recipients = []
+  for (let i = 0; i < words.length; i++) {
+    const option = /^--(to|cc|bcc)(?:=(.*))?$/.exec(words[i])
+    if (option !== null) {
+      const value = option[2] ?? words[++i] ?? ''
+      if (value) recipients.push(value.replaceAll('\uE000', ' '))
+      continue
+    }
+    if (/^--(?:draft|subject|at|zone|account|provider|body|attach)$/.test(words[i])) i++
+  }
+  const uniqueRecipients = [...new Set(recipients)]
+  if (uniqueRecipients.length === 0) {
     return 'Holi could not read the recipients out of this command, so check it before allowing.'
   }
-  return `It goes to: ${recipients.join(', ')}.`
+  return `It goes to: ${uniqueRecipients.join(', ')}.`
 }
 
 const attachmentsOf = (command) => {
@@ -86,7 +90,7 @@ const UNREADABLE_SCHEDULE =
   'allowed this command before.'
 
 const NOT_PLAIN =
-  ' This is not one plain holi google send command written out in full, so Holi cannot ' +
+  ' This is not one plain Holi send command written out in full, so Holi cannot ' +
   'tell whether it sends the mail now or schedules it for a later time, and what is shown ' +
   'here may not be everything it does.'
 
@@ -102,6 +106,7 @@ const PLAIN_CHAR = /[\p{L}\p{N}@._+:/,=%-]/u
 const HARMLESS_REDIRECT = /^2>(?:&1|\/dev\/null)(?=[ \t\n]|$)/
 const HERE_TAG = /^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|\\([\w.-]+)|([\w.-]+))(?=[ \t\n]|$)/
 const SEND_OPTIONS = {"values":["to","subject","draft","at","zone","account","body"],"many":["attach","cc","bcc"],"flags":["replace"]}
+const MAIL_OPTIONS = { values: ['subject','draft','provider','account','body'], many: ['to','cc'], flags: [] }
 const EVERY_COMMAND = { values: ['vault', 'fields'], flags: ['json'] }
 
 function literalSend(command) {
@@ -153,38 +158,30 @@ function literalSend(command) {
     if (here.expands && /[`$\\]/.test(after)) return null
   }
   if (words[0] !== 'holi' || !((words[1] === 'google' && words[2] === 'send') || (words[1] === 'mail' && words[2] === 'send'))) return null
-  const options = optionsIn(words.slice(3))
+  const options = optionsIn(words.slice(3), words[1] === 'mail')
   return options === null ? null : { options, body: here !== null }
 }
 
-function optionsIn(words) {
+function optionsIn(words, generic) {
+  const table = generic ? MAIL_OPTIONS : SEND_OPTIONS
   const options = {}
   for (let i = 0; i < words.length; i++) {
     const option = /^--([A-Za-z][A-Za-z0-9-]*)(?:=(.*))?$/s.exec(words[i])
     if (option === null) return null
     const [, name, inline] = option
-    const many = SEND_OPTIONS.many.includes(name)
-    if (SEND_OPTIONS.flags.includes(name) || EVERY_COMMAND.flags.includes(name)) {
+    const many = table.many.includes(name)
+    if (table.flags.includes(name) || EVERY_COMMAND.flags.includes(name)) {
       if (inline !== undefined || Object.hasOwn(options, name)) return null
       options[name] = []
       continue
     }
-    if (!many && !SEND_OPTIONS.values.includes(name) && !EVERY_COMMAND.values.includes(name)) return null
+    if (!many && !table.values.includes(name) && !EVERY_COMMAND.values.includes(name)) return null
     if (!many && Object.hasOwn(options, name)) return null
     const value = inline ?? words[++i] ?? ''
     if (value === '' || value.startsWith('-')) return null
     options[name] = [...(options[name] ?? []), value]
   }
   return options
-}
-
-function valuesOf(words, name) {
-  const values = []
-  for (let i = 0; i < words.length; i++) {
-    if (words[i] === `--${name}`) values.push(words[++i] ?? '')
-    else if (words[i].startsWith(`--${name}=`)) values.push(words[i].slice(name.length + 3))
-  }
-  return values
 }
 
 const SCHEDULE_VALUE = /^[A-Za-z0-9@._+:\/,-]+$/
@@ -251,21 +248,33 @@ const SENDS_MAIL = (audience, text = TEXT_ON_STDIN) =>
   'It cannot be recalled, so Holi asks every time — even if you have allowed ' +
   `this command before.${text}`
 
-function plainAudience(options) {
+function plainAudience(options, generic) {
   const attached = options.attach ?? []
   const attachments = attached.length ? ` It attaches: ${attached.join(', ')}.` : ''
   if (Object.hasOwn(options, 'draft')) {
+    const target = [
+      ...(options.provider ?? []).map((value) => `provider ${value}`),
+      ...(options.account ?? []).map((value) => `account ${value}`),
+    ]
     return (
-      'It sends a draft that already exists in Gmail. The recipients are in the ' +
-      'draft rather than in this command, so open it in Drafts if you want to check them.' +
+      (generic
+        ? 'It sends a draft that already exists. The recipients are in the draft rather than in this command, so open it in Drafts if you want to check them.'
+        : 'It sends a draft that already exists in Gmail. The recipients are in the draft rather than in this command, so open it in Drafts if you want to check them.') +
+      (target.length ? ` It uses ${target.join(', ')}.` : '') +
       attachments
     )
   }
   const recipients = ['to', 'cc', 'bcc'].flatMap((name) => options[name] ?? [])
+  const target = [
+    ...(options.provider ?? []).map((value) => `provider ${value}`),
+    ...(options.account ?? []).map((value) => `account ${value}`),
+  ]
   return (
     (recipients.length === 0
       ? 'Holi could not read the recipients out of this command, so check it before allowing.'
-      : `It goes to: ${recipients.join(', ')}.`) + attachments
+      : `It goes to: ${recipients.join(', ')}.`) +
+    (target.length ? ` It uses ${target.join(', ')}.` : '') +
+    attachments
   )
 }
 
@@ -279,11 +288,13 @@ const MAIL_PROMPT = (command, _next, verb) => {
     return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`) + NOT_PLAIN
   }
   const { options } = plain
+  const generic = /(?:^|[\s;&|])holi\s+mail\s+send\b/i.test(command)
   if (['at', 'zone', 'replace'].some((name) => Object.hasOwn(options, name)))
     return schedulePrompt(scheduleIn(plain))
   const drafted = Object.hasOwn(options, 'draft')
   const addresses = (name) => (options[name] ?? []).flatMap((value) => value.split(',')).map((address) => address.trim()).filter(Boolean)
-  if (Object.keys(options).some((name) => !SHOWN.includes(name)) || !(drafted || addresses('to').length > 0)) {
+  const shown = generic ? [...SHOWN, 'provider', 'account'] : SHOWN
+  if (Object.keys(options).some((name) => !shown.includes(name)) || !(drafted || addresses('to').length > 0)) {
     report = { kind: 'send-or-schedule' }
     return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`) + NOT_PLAIN
   }
@@ -292,7 +303,7 @@ const MAIL_PROMPT = (command, _next, verb) => {
     return SENDS_MAIL(DRAFT_AND_MORE, '')
   }
   report = { kind: 'send', draft: options.draft?.[0] ?? null, to: addresses('to'), cc: addresses('cc'), bcc: addresses('bcc'), subject: options.subject?.[0] ?? null, attachments: options.attach ?? [] }
-  return SENDS_MAIL(plainAudience(options), drafted ? TEXT_IN_DRAFT : TEXT_ON_STDIN)
+  return SENDS_MAIL(plainAudience(options, generic), drafted ? TEXT_IN_DRAFT : TEXT_ON_STDIN)
 }
 
 const REACHES_A_HUMAN = {
@@ -381,7 +392,7 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 const RUNNERS = new Set(['env', 'nohup', 'nice', 'sudo', 'xargs', 'timeout', 'gtimeout', 'stdbuf', 'setsid'])
 
 const HIDDEN_VERB =
-  'Part of this holi google command comes from a variable or a substitution, so Holi ' +
+  'Part of this Holi command comes from a variable or a substitution, so Holi ' +
   'cannot tell whether it sends something. Check it before allowing.'
 
 function reasonForWords(group, verb, next, command) {
@@ -401,8 +412,8 @@ function heldInVariables(line) {
   const parts = line.split(/[\s\uE000|;&()]+/)
   const held = { group: false, verb: false, google: false }
   for (let i = 0; i < parts.length; i++) {
-    if (/^[A-Za-z_][A-Za-z0-9_]*=google$/.test(parts[i])) held.google = true
-    if (parts[i] !== 'google' || !/(?:holi|HOLI_BIN|\$[A-Za-z_][A-Za-z0-9_]*)(?:\}|\uE10041\uE101|\$_)?$/i.test(parts[i - 1] ?? '')) continue
+    if (/^[A-Za-z_][A-Za-z0-9_]*=(?:google|mail)$/.test(parts[i])) held.google = true
+    if (!['google', 'mail'].includes(parts[i]) || !/(?:holi|HOLI_BIN|\$[A-Za-z_][A-Za-z0-9_]*)(?:\}|\uE10041\uE101|\$_)?$/i.test(parts[i - 1] ?? '')) continue
     if (!parts.slice(Math.max(0, i - 3), i).some((part) => ASSIGNMENT.test(part))) continue
     held.group = true
     if (couldBeOutgoing(parts[i + 1])) held.verb = true
@@ -413,7 +424,7 @@ function heldInVariables(line) {
 function reasonBehindExpansion(second, third, held) {
   if (held.verb) return HIDDEN_VERB
   if (held.group && couldBeOutgoing(second)) return HIDDEN_VERB
-  if (held.google && EXPANDS.test(second ?? '') && couldBeOutgoing(third)) return HIDDEN_VERB
+  if (held.google && (couldBeOutgoing(second) || (EXPANDS.test(second ?? '') && couldBeOutgoing(third)))) return HIDDEN_VERB
   return null
 }
 
@@ -492,8 +503,8 @@ function reasonInStage(tokens, held, command) {
   const runs = (word, i) =>
     HOLI_WORD.test(word) || (EXPANDS.test(word) && (i === at || RUNNERS.has(first)))
   for (let i = at; i < tokens.length; i++) {
-    if (tokens[i + 1] === 'google' && runs(tokens[i], i)) {
-      const reason = reasonForWords('google', tokens[i + 2], tokens[i + 3], command)
+    if (['google', 'mail'].includes(tokens[i + 1]) && runs(tokens[i], i)) {
+      const reason = reasonForWords(tokens[i + 1], tokens[i + 2], tokens[i + 3], command)
       if (reason !== null) return reason
     }
   }

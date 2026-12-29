@@ -442,6 +442,9 @@ it('generic mail send requires the latest shipped consent gate', async () => {
   await expect(ask({ caller }, 'mail.send')).resolves.toBeUndefined()
   await write(GATE, await readFile(EARLY, 'utf8'))
   await expect(ask({ caller }, 'mail.send')).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  await expect(ask({ caller }, 'mail.send')).rejects.toMatchObject({
+    next: expect.stringContaining('holi mail draft'),
+  })
 })
 
 describe('while the question is not in place', () => {

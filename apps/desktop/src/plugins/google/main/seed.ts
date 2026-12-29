@@ -9,12 +9,14 @@ const folder = seedFolder(
   }),
 )
 
-export const SEND_GATE = { event: 'PreToolUse', matcher: 'Bash', script: 'google-send-gate' }
-
-const CONNECTOR_GATE = { ...SEND_GATE, matcher: 'mcp__.*[Gg]mail.*' }
+const CONNECTOR_GATE = {
+  event: 'PreToolUse',
+  matcher: 'mcp__.*[Gg]mail.*',
+  script: 'google-send-gate',
+}
 
 const SETTINGS: SettingsFragment = {
-  hooks: [SEND_GATE, CONNECTOR_GATE],
+  hooks: [CONNECTOR_GATE],
   permissions: {
     ask: [
       'Bash(holi google send:*)',

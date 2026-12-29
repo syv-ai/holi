@@ -7,7 +7,12 @@ import {
   type CapabilityContext,
   type PluginCtx,
 } from '../../../main/plugin-api'
-import type { ProviderOperation, ProviderRequest, ProviderServiceKind } from '@holi/shared'
+import type {
+  ProviderOperationErrorCode,
+  ProviderOperation,
+  ProviderRequest,
+  ProviderServiceKind,
+} from '@holi/shared'
 
 export type AskBeforeSend = (
   ctx: Pick<CapabilityContext, 'caller'>,
@@ -117,14 +122,18 @@ const operations: readonly CliOperation[] = [
     cli: {
       args: [],
       values: [...selector, 'subject', 'draft'],
-      many: ['to', 'cc', 'bcc'],
+      many: ['to', 'cc'],
       summary:
-        'send a mail using --to, --cc, --bcc, --subject and plain-text body on stdin; holi mail send --draft <id> sends an existing draft only',
+        'send a mail using --to, --cc, --subject and plain-text body on stdin; holi mail send --draft <id> sends an existing draft only',
       stdin: 'body',
       stdinUnless: 'draft',
     },
     request: (p) => {
-      if (p.draft === undefined) return { draft: draftFrom(p) }
+      if (p.draft === undefined) {
+        if (p.bcc !== undefined)
+          throw new CapabilityError('BAD_REQUEST', '--bcc is only available when creating a draft')
+        return { draft: draftFrom(p) }
+      }
       if (['body', 'subject', 'to', 'cc', 'bcc'].some((key) => p[key] !== undefined))
         throw new CapabilityError(
           'BAD_REQUEST',
@@ -203,17 +212,18 @@ function draftFrom(p: Record<string, unknown>) {
   const subject = required(p, 'subject')
   const bodyText = required(p, 'body')
   const addresses = (name: string) =>
-    values(p[name]).map((address) => {
-      if (!address.trim() || address.startsWith('--') || /[\r\n]/.test(address))
-        throw new CapabilityError('BAD_REQUEST', 'Invalid recipient')
-      return { address }
-    })
+    values(p[name])
+      .flatMap((value) => value.split(','))
+      .map((value) => value.trim())
+      .map((address) => {
+        if (!address.trim() || address.startsWith('--') || /[\r\n]/.test(address))
+          throw new CapabilityError('BAD_REQUEST', 'Invalid recipient')
+        return { address }
+      })
   const to = addresses('to')
   const cc = addresses('cc')
   const bcc = addresses('bcc')
-  if (to.length + cc.length + bcc.length === 0) {
-    throw new CapabilityError('BAD_REQUEST', 'at least one of --to, --cc or --bcc is required')
-  }
+  if (to.length === 0) throw new CapabilityError('BAD_REQUEST', '--to is required')
   return { to, cc, bcc, subject, bodyText, attachments: [] }
 }
 
@@ -264,6 +274,27 @@ function providerSelector(params: Record<string, unknown>) {
   if (account !== undefined && (typeof account !== 'string' || account.length === 0))
     throw new CapabilityError('BAD_REQUEST', '--account must be a non-empty value')
   return { provider, account }
+}
+
+function providerFailure(code: ProviderOperationErrorCode = 'unavailable'): CapabilityError {
+  const codes: Record<ProviderOperationErrorCode, CapabilityError['code']> = {
+    'permission-denied': 'UNAUTHORIZED',
+    'not-found': 'NOT_FOUND',
+    conflict: 'CONFLICT',
+    'rate-limited': 'RATE_LIMITED',
+    'invalid-input': 'BAD_REQUEST',
+    unsupported: 'UNAVAILABLE',
+    unavailable: 'UNAVAILABLE',
+  }
+  if (code === 'permission-denied')
+    return new CapabilityError(
+      'UNAUTHORIZED',
+      'Provider access denied; reconnect the selected account or check its permissions',
+    )
+  return new CapabilityError(
+    codes[code] ?? 'UNAVAILABLE',
+    'The selected provider could not complete this operation',
+  )
 }
 
 function listFor(host: PluginCtx, kind: Kind) {
@@ -325,12 +356,10 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
               service.account,
               operation,
               request,
-            )
-            if (!result.ok)
-              throw new CapabilityError(
-                'UNAVAILABLE',
-                'The selected provider could not complete this operation',
-              )
+            ).catch(() => {
+              throw providerFailure()
+            })
+            if (!result.ok) throw providerFailure(result.error.code)
             return { ...result, value: fence(result.value, entry.kind) }
           },
           text: (result) => JSON.stringify(result, null, 2),

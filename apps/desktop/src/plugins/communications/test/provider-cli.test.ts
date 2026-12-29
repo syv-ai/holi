@@ -63,10 +63,15 @@ describe('provider CLI', () => {
     const params = {
       to: ['bad <untrusted>@example.test'],
       cc: [],
-      bcc: [],
       subject: 'hello',
       body: 'plain body',
     }
+    await expect(
+      send.run({} as never, { ...params, to: [], cc: ['a@example.test'] }),
+    ).rejects.toThrow(/--to/)
+    await expect(send.run({} as never, { ...params, bcc: ['b@example.test'] })).rejects.toThrow(
+      /--bcc/,
+    )
     await expect(send.run({} as never, params)).rejects.toThrow('send refused')
     expect(executeProvider).not.toHaveBeenCalled()
     await expect(send.run({} as never, { draft: 'existing-id' })).rejects.toThrow('send refused')
@@ -90,7 +95,7 @@ describe('provider CLI', () => {
   it('returns provider failures as CLI errors and refuses missing send fields', async () => {
     const executeProvider = vi.fn(async () => ({
       ok: false as const,
-      error: { code: 'revoked' as const, message: 'private transport detail' },
+      error: { code: 'permission-denied' as const, message: 'private transport detail' },
     }))
     const host = {
       mailProviders: async () => [
@@ -104,7 +109,15 @@ describe('provider CLI', () => {
       host,
       vi.fn(async () => undefined),
     )['mail.send']!
-    await expect(send.run({} as never, { draft: 'draft-id' })).rejects.toThrow(/could not complete/)
+    await expect(send.run({} as never, { draft: 'draft-id' })).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+      message: expect.stringMatching(/reconnect/i),
+    })
+    executeProvider.mockRejectedValueOnce(new Error('private transport detail'))
+    await expect(send.run({} as never, { draft: 'draft-id' })).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+      message: expect.not.stringContaining('private transport detail'),
+    })
     await expect(send.run({} as never, { body: 'body' })).rejects.toThrow(/--subject is required/)
   })
 })

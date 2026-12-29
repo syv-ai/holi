@@ -112,7 +112,7 @@ describe('generated CLI registry routing', () => {
     await communicationsMain.activate!({
       register: (namespaces, table) =>
         capabilities.register(namespaces, table, 'communications', 'owner/b'),
-      call: async () => ({ wired: false, why: 'not-wired' }),
+      call: async () => ({ wired: false, why: 'not-wired', file: '.claude/settings.json' }),
       mailProviders: async () => [
         { provider: 'example', account: 'work', operations: ['messages', 'send'] },
       ],

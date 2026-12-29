@@ -92,7 +92,6 @@ describe('the agent finds node from a Dock-launched Holi', () => {
   describe('every hook Holi seeds', () => {
     const shipped = [
       join(__dirname, '../main/claude/vault/shipped'),
-      join(__dirname, '../../google/main/vault/shipped'),
       join(__dirname, '../../apps/main/vault/shipped'),
     ]
 
