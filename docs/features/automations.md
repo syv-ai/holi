@@ -21,7 +21,8 @@ can ask a project Holi to review the current week's project notes and report blo
 
 ## Approval and execution
 
-Saving an automation does not approve it. Turning it on approves the prompt, event
+Saving with **Active** on requests approval and activation; save with it off to keep a draft.
+Turning it on approves the prompt, event
 triggers, provider, Holi, model and extra rules on this computer. Changing those
 requires approval again. Renaming or changing only the clock does not. Mail and calendar
 triggers each require an `account:` identifying a connected Google account. The on/off

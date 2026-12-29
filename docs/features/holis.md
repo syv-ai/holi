@@ -8,12 +8,10 @@ turned off in Settings. A Holi's definition, soul and memory are vault files und
 
 ## Where to find a Holi
 
-Open **Agents → Holis** in the sidebar, or use ⌘K to find a Holi or the Holis view. The
-Agents view also lists Holi sessions and reports. Open a Holi to read its recent
-activity, edit its definition and soul, and manage its memory and approval. A Holi can
-be opened from a document action to send that document with a question. For example,
-select a design note and ask a product Holi to identify decisions that need follow-up;
-inspect the resulting session and report in Agents.
+Pick a Holi in the sidebar or search for it with ⌘K. Choose **New Holi** to create one.
+Open a Holi to read its recent activity, edit its definition and soul, and manage its
+memory and approval. Use **Send to Holi** in a document's menu to send the document
+to an agent that accepts it. Its report appears in the Holi's run history.
 
 A Holi has an identifier, name, agent provider, soul and memory. A folder Holi stores
 `holi.yaml`, `SOUL.md`, and `MEMORY.md` with topic notes in `memory/`. A legacy one-file
