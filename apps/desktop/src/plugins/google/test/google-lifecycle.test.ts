@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PLUGINS_LOCAL_FILE, SETTINGS_LOCAL_FILE } from '@holi/shared'
+import { PLUGINS_FILE, PLUGINS_LOCAL_FILE, SETTINGS_LOCAL_FILE } from '@holi/shared'
 import { createCapabilityHost } from '../../../main/capabilities/dispatch'
 import { createCapabilityRegistry } from '../../../main/capabilities/registry'
 import { install } from '../../../main/plugin-host/installed'
@@ -360,6 +360,86 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     expect(createGoogleAccountsManager).not.toHaveBeenCalled()
     expect(r.contexts.has(A)).toBe(false)
     expect(fetcher.mock.calls.some(([url]) => String(url).includes('/token'))).toBe(false)
+  })
+  it('restores pending mail and calendar interests only in the default-enabled vault', async () => {
+    const r = await rig(undefined, true)
+    const shared = join(r.roots[B]!, PLUGINS_FILE)
+    const local = join(r.roots[B]!, PLUGINS_LOCAL_FILE)
+    await mkdir(dirname(local), { recursive: true })
+    const enable = 'plugins:\n  google: true\n'
+    const disable = 'plugins:\n  google: false\n'
+    await writeFile(shared, enable)
+    await writeFile(local, disable)
+    const connectionId = manager.list(A)[0]!.sub
+    const pending = {
+      id: 'future',
+      connectionId,
+      draftId: 'future',
+      fingerprint: 'pending',
+      timeZone: 'UTC',
+      subject: 'Later',
+      createdAt: Date.now(),
+      sendAt: Date.now() + 3600000,
+      origin: 'ui',
+      state: 'scheduled',
+      to: ['ada@example.test'],
+      cc: [],
+      bcc: [],
+    }
+    const interrupted = {
+      ...pending,
+      id: 'interrupted',
+      draftId: 'interrupted',
+      state: 'sending',
+      sendAt: Date.now() - 1000,
+      claimedAt: Date.now() - 1000,
+    }
+    const disabled = { ...interrupted, connectionId: manager.list(B)[0]!.sub }
+    await writeFile(
+      join(dir, 'google-scheduled-sends.json'),
+      JSON.stringify({ version: 1, vaults: { [A]: [pending, interrupted], [B]: [disabled] } }),
+    )
+    await r.host.syncBackground()
+    await r.enter(B)
+    await r.enter(A)
+    const agenda = await r.call(A, 'agenda', WINDOW)
+    const { scheduledSends } = await getGoogleOwner(dir, testCredentials)
+    const restored = await scheduledSends.list(A)
+    expect(restored).toEqual(
+      expect.arrayContaining([
+        pending,
+        expect.objectContaining({ id: 'interrupted', state: 'held', hold: 'unconfirmed' }),
+      ]),
+    )
+    await r.host.stopAll()
+    await r.enter(A)
+    expect(await r.call(A, 'agendaCached', WINDOW)).toEqual(agenda)
+    const events = r.contexts.get(A)!.events
+    const upcoming: VaultEvent[] = []
+    events.on((event) => {
+      if (event.type === 'upcoming') upcoming.push(event)
+    })
+    events.emit({ type: 'interest', interest: { task: false, calendar: [connectionId], mail: [] } })
+    await vi.waitFor(() =>
+      expect(upcoming).toContainEqual(
+        expect.objectContaining({
+          account: connectionId,
+          moments: [expect.objectContaining({ id: 'one' })],
+        }),
+      ),
+    )
+    expect(await scheduledSends.list(A)).toEqual(restored)
+    expect(await scheduledSends.list(B)).toEqual([disabled])
+    expect(r.contexts.has(B)).toBe(false)
+    expect(
+      fetcher.mock.calls.some(
+        ([url, init]) =>
+          String(url).includes('/drafts/send') || String(init?.body).includes('refresh-two'),
+      ),
+    ).toBe(false)
+    expect(await readFile(shared, 'utf8')).toBe(enable)
+    expect(await readFile(local, 'utf8')).toBe(disable)
+    expect(existsSync(join(r.roots[A]!, PLUGINS_LOCAL_FILE))).toBe(false)
   })
   it('registers contacts through the host and maps People results', async () => {
     const r = await rig()
