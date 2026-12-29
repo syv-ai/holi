@@ -422,6 +422,20 @@ describe('approval', () => {
     expect(caps['holis.report'].doors).toEqual(['cli'])
     expect(caps['holis.remember'].doors).toEqual(['cli'])
   })
+
+  it('requires the seen proposal id for applying or dropping a daily review', () => {
+    const caps = holiCapabilities({ holis, vaultRun, changed: () => {} })
+    expect(caps['holis.dreamApply'].params({ holi: 'proposal', id: 'seen-id' })).toEqual({
+      holi: 'proposal',
+      id: 'seen-id',
+    })
+    expect(caps['holis.dreamDrop'].params({ holi: 'proposal', id: 'seen-id' })).toEqual({
+      holi: 'proposal',
+      id: 'seen-id',
+    })
+    expect(() => caps['holis.dreamApply'].params({ holi: 'proposal' })).toThrow()
+    expect(() => caps['holis.dreamDrop'].params({ holi: 'proposal' })).toThrow()
+  })
 })
 
 describe('sending a document', () => {

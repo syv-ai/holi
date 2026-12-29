@@ -34,12 +34,12 @@ export const HOLI_NAMESPACES = ['holis'] as const
 
 export interface HoliCapabilitiesDeps {
   holis: Holis
-  dreams: {
+  dreams?: {
     state(remote: string, holi: string): Promise<import('./dreams').DreamState>
     enable(remote: string, holi: string): Promise<import('./dreams').DreamState>
     disable(remote: string, holi: string): Promise<import('./dreams').DreamState>
-    apply(remote: string, holi: string): Promise<import('./dreams').DreamState>
-    drop(remote: string, holi: string): Promise<import('./dreams').DreamState>
+    apply(remote: string, holi: string, id: string): Promise<import('./dreams').DreamState>
+    drop(remote: string, holi: string, id: string): Promise<import('./dreams').DreamState>
   }
   vaultRun(provider: AgentProviderId): Promise<VaultRun | null>
   changed(remote: string): void
@@ -156,6 +156,12 @@ const memoryWriteLines = ({ said, redacted, more, rephrase, overBudget }: Memory
 
 export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
   const now = deps.now ?? (() => new Date())
+  const dreams = () => {
+    if (deps.dreams === undefined) {
+      throw new CapabilityError('UNAVAILABLE', 'daily memory review is unavailable')
+    }
+    return deps.dreams
+  }
   const runOn = (provider: AgentProviderId | undefined): Promise<Pick<HoliSummary, 'agentRun'>> =>
     provider === undefined
       ? Promise.resolve({})
@@ -277,35 +283,41 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
     'holis.dreamState': cap({
       doors: ['ui'],
       params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
-      run: (ctx, { holi }) => deps.dreams.state(ctx.remote, holi),
+      run: (ctx, { holi }) => dreams().state(ctx.remote, holi),
     }),
 
     'holis.dreamEnable': cap({
       doors: ['ui'],
       writes: true,
       params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
-      run: (ctx, { holi }) => deps.dreams.enable(ctx.remote, holi),
+      run: (ctx, { holi }) => dreams().enable(ctx.remote, holi),
     }),
 
     'holis.dreamDisable': cap({
       doors: ['ui'],
       writes: true,
       params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
-      run: (ctx, { holi }) => deps.dreams.disable(ctx.remote, holi),
+      run: (ctx, { holi }) => dreams().disable(ctx.remote, holi),
     }),
 
     'holis.dreamApply': cap({
       doors: ['ui'],
       writes: true,
-      params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
-      run: (ctx, { holi }) => deps.dreams.apply(ctx.remote, holi),
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { holi: stringParam(p, 'holi'), id: stringParam(p, 'id') }
+      },
+      run: (ctx, { holi, id }) => dreams().apply(ctx.remote, holi, id),
     }),
 
     'holis.dreamDrop': cap({
       doors: ['ui'],
       writes: true,
-      params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
-      run: (ctx, { holi }) => deps.dreams.drop(ctx.remote, holi),
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return { holi: stringParam(p, 'holi'), id: stringParam(p, 'id') }
+      },
+      run: (ctx, { holi, id }) => dreams().drop(ctx.remote, holi, id),
     }),
 
     'holis.save': cap({

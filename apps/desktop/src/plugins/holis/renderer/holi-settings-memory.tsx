@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai'
 import { Pencil, Plus, StickyNote, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { cn } from '@/plugin-api'
+import { useEffect, useRef, useState } from 'react'
+import { cn, DiffView } from '@/plugin-api'
 import {
   MEMORY_MAX_BYTES,
   MEMORY_MAX_LINES,
@@ -35,22 +35,43 @@ function DreamReview({
   const epoch = useAtomValue(holisEpochAtom)
   const [dream, setDream] = useState<DreamState | null>(null)
   const [busy, setBusy] = useState(false)
-  const refresh = () => {
-    if (remote === null) return
-    void holiCap
-      .dreamState(remote, { holi: holi.path })
-      .then(setDream, (error: unknown) => onError(failed(error).message))
-  }
-  useEffect(refresh, [holi.path, remote, epoch, onError])
+  const generation = useRef(0)
+  useEffect(() => {
+    const request = ++generation.current
+    let current = true
+    setDream(null)
+    if (remote !== null) {
+      void holiCap.dreamState(remote, { holi: holi.path }).then(
+        (next) => {
+          if (current && request === generation.current) setDream(next)
+        },
+        (error: unknown) => {
+          if (current && request === generation.current) onError(failed(error).message)
+        },
+      )
+    }
+    return () => {
+      current = false
+    }
+  }, [holi.path, remote, epoch, onError])
   const act = async (action: 'dreamEnable' | 'dreamDisable' | 'dreamApply' | 'dreamDrop') => {
     if (remote === null) return
+    const request = generation.current
+    const selected = proposal?.id
     setBusy(true)
     try {
-      setDream(await holiCap[action](remote, { holi: holi.path }))
+      if (action === 'dreamApply' || action === 'dreamDrop') {
+        if (selected === undefined) return
+        const next = await holiCap[action](remote, { holi: holi.path, id: selected })
+        if (request === generation.current) setDream(next)
+      } else {
+        const next = await holiCap[action](remote, { holi: holi.path })
+        if (request === generation.current) setDream(next)
+      }
     } catch (error) {
       onError(failed(error).message)
     } finally {
-      setBusy(false)
+      if (request === generation.current) setBusy(false)
     }
   }
   const proposal = dream?.proposal
@@ -63,7 +84,8 @@ function DreamReview({
         <div className="min-w-0 flex-1">
           <p className="type-label">Daily memory review</p>
           <p className="type-caption">
-            A proposal from recent reports. Nothing changes until you apply it.
+            Optional, on this machine only. It reads approved Holi memory and uses Claude or Pi;
+            usage may cost. Idle reviews require Automations.
           </p>
         </div>
         {dream?.enabled ? (
@@ -93,22 +115,18 @@ function DreamReview({
       )}
       {proposal && (
         <>
-          <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-            <div className="min-w-0">
-              <p className="type-caption">Before</p>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-2 text-sm">
-                {proposal.before || 'Empty'}
-              </pre>
-            </div>
-            <div className="min-w-0">
-              <p className="type-caption">Proposed</p>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted/40 p-2 text-sm">
-                {proposal.after || 'Empty'}
-              </pre>
-            </div>
+          <div className="h-40 min-w-0 overflow-auto rounded-md border border-border/60">
+            <DiffView before={proposal.before} after={proposal.after} />
           </div>
           {proposal.archived.length > 0 && (
-            <p className="type-caption">Archive: {proposal.archived.join(' · ')}</p>
+            <div className="max-h-20 overflow-auto rounded-md bg-muted/40 p-2 type-caption">
+              <p>Archived lines</p>
+              <ul className="list-inside list-disc">
+                {proposal.archived.map((line, index) => (
+                  <li key={`${index}-${line}`}>{line}</li>
+                ))}
+              </ul>
+            </div>
           )}
           <div className="flex gap-2">
             <Button size="xs" disabled={busy} onClick={() => void act('dreamApply')}>
