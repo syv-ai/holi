@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest'
+import { GoogleApi } from '../main/api'
+import { contactsOperations } from '../main/provider-contacts'
+
+const scope = { vault: 'vault', provider: 'google', account: 'account' }
+
+describe('Google contacts provider', () => {
+  it('maps paginated People connections into scoped contact records', async () => {
+    const calls: string[] = []
+    const api = new GoogleApi({
+      accessToken: async () => 'opaque-token',
+      fetch: async (input) => {
+        calls.push(String(input))
+        const page =
+          calls.length === 1
+            ? {
+                connections: [
+                  {
+                    resourceName: 'people/c1',
+                    names: [{ displayName: 'Ada' }],
+                    emailAddresses: [{ value: 'ada@example.test' }],
+                  },
+                ],
+                nextPageToken: 'next',
+              }
+            : {
+                connections: [
+                  { resourceName: 'people/c2', emailAddresses: [{ value: 'grace@example.test' }] },
+                ],
+              }
+        return new Response(JSON.stringify(page), { status: 200 })
+      },
+    })
+    const operation = contactsOperations({ scope, api: () => api }).contacts!
+    const result = await operation(
+      { addressBookId: 'contacts', limit: 1 },
+      new AbortController().signal,
+    )
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        items: [
+          {
+            ...scope,
+            id: 'people/c1',
+            parentId: 'contacts',
+            name: 'Ada',
+            addresses: [{ address: 'ada@example.test' }],
+          },
+        ],
+        nextCursor: 'next',
+      },
+    })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('returns a safe permission error for an expired Google grant', async () => {
+    const api = new GoogleApi({
+      accessToken: async () => 'opaque-token',
+      fetch: async () =>
+        new Response(JSON.stringify({ error: { status: 'PERMISSION_DENIED' } }), { status: 403 }),
+    })
+    const operation = contactsOperations({ scope, api: () => api }).contacts!
+    const result = await operation({ addressBookId: 'contacts' }, new AbortController().signal)
+    expect(result).toMatchObject({ ok: false, error: { code: 'permission-denied' } })
+  })
+})
