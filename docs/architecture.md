@@ -965,6 +965,19 @@ Codex run reaches no Holi command. See [agent memory](features/agent-memory.md),
 [ADR 0069](adr/0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) and
 [ADR 0071](adr/0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
 
+Daily Holi memory review is an optional local opt-in per Holi. A synced owner
+marker (`.holi/.dream-owner`) designates one computer for the vault;
+consent and proposal state stay local. Automations emits idle signals after ten
+minutes of machine inactivity for registered vaults. The Holis plugin uses
+eligible completed Claude Code and Pi reports, not Codex runs, and asks a
+no-tools agent to propose a memory diff. The input is that Holi's memory,
+archive and recent reports, not the vault-wide `.holi/memory/`. A person sees
+the exact before/after and archive lines and must apply or drop the proposal.
+Application rechecks the source and archives moved facts. Failed review calls
+consume the local day's attempt. See
+[Holis](features/holis.md#daily-memory-review) and
+[ADR 0111](adr/0111-daily-holi-memory-review.md).
+
 Deleting an automation (`schedules.remove`) or removing a Holi (`holis.remove`), both on the UI
 door only, first stops every recorded run without a known end (`agent.stopRuns`), and deletes
 nothing when the agent answers that one may still be live. The scheduler takes a run that is missing

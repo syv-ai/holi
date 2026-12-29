@@ -8,6 +8,7 @@ import { pendingApprovalAtom, type HoliSummary } from '../renderer/state'
 
 vi.mock('../renderer/holis-cap', () => ({
   holiCap: {
+    dreamState: async () => ({ enabled: false, blocked: false, proposal: null }),
     files: async () => ({ soul: '', soulHash: 's', memory: '', memoryHash: 'm', topics: [] }),
   },
 }))
