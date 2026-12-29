@@ -131,7 +131,15 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
           ok: false,
           error: { code: 'unsupported', message: 'Operation unavailable for this account' },
         }
-      return handler(request)
+      const result = await handler(request)
+      return callerActive() &&
+        entry.active() &&
+        registrations.get(key(remote, kind, provider, accountId)) === entry
+        ? result
+        : {
+            ok: false,
+            error: { code: 'unavailable', message: 'Operation no longer available' },
+          }
     },
   }
 }
