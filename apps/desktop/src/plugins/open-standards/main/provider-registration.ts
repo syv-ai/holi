@@ -6,15 +6,20 @@ import { createJmapClient } from './jmap-client'
 import type { JmapProvider, MailHandlers } from './jmap'
 import { writeOperations } from './jmap-write'
 import { readOperations } from './jmap-read'
+import { createCaldavClient } from './caldav-client'
+import { caldavOperations } from './caldav'
 
 const activeReconciliations = new Map<string, Set<() => void | Promise<void>>>()
 
-export async function reconcileJmapAccount(account: string) {
+export async function reconcileStandardsAccount(account: string) {
   await Promise.all([...(activeReconciliations.get(account) ?? [])].map((reconcile) => reconcile()))
 }
 
-export function registerJmapProviders(ctx: PluginCtx) {
-  const registrations = new Map<string, { revision: string; dispose: () => void }>()
+export function registerStandardsProviders(ctx: PluginCtx) {
+  const registrations = new Map<
+    string,
+    { revision: string; bindingId: string; dispose: () => void }
+  >()
   let closed = false
   let queue = Promise.resolve()
   const subscribed = new Set<string>()
@@ -22,7 +27,9 @@ export function registerJmapProviders(ctx: PluginCtx) {
     queue = queue
       .then(async () => {
         if (closed || ctx.activationSignal.aborted) return
-        const bindings = (await ctx.providerBindings()).filter((item) => item.kind === 'mail')
+        const bindings = (await ctx.providerBindings()).filter(
+          (item) => item.kind === 'mail' || item.kind === 'calendar',
+        )
         const live = new Map<string, { revision: string; dispose: () => void }>()
         for (const binding of bindings) {
           if (closed || ctx.activationSignal.aborted) return
@@ -32,7 +39,7 @@ export function registerJmapProviders(ctx: PluginCtx) {
             activeReconciliations.set(binding.account, listeners)
             subscribed.add(binding.account)
           }
-          const grant = await ctx.providerAccountSecret('mail', binding.account)
+          const grant = await ctx.providerAccountSecret(binding.kind, binding.account)
           if (closed || ctx.activationSignal.aborted) return
           if (!grant) continue
           let stored: StoredCredential
@@ -41,15 +48,47 @@ export function registerJmapProviders(ctx: PluginCtx) {
           } catch {
             continue
           }
-          if (
-            stored.kind !== 'mail' ||
-            !stored.endpoint ||
-            !stored.identity ||
-            !stored.config.username
-          )
+          if (stored.kind !== binding.kind || !stored.endpoint || !stored.config.username) continue
+          if (binding.kind === 'calendar') {
+            const existing = registrations.get(binding.account)
+            if (existing?.revision === grant.revision && existing.bindingId === binding.bindingId) {
+              live.set(binding.account, existing)
+              continue
+            }
+            existing?.dispose()
+            if (!configOrigins(stored.config).includes(new URL(stored.endpoint).origin)) continue
+            const client = createCaldavClient(
+              stored.endpoint,
+              stored.config.username,
+              stored.password,
+            )
+            const operations = caldavOperations({
+              scope: {
+                vault: ctx.remote,
+                provider: OPEN_STANDARDS_INFO.id,
+                account: binding.account,
+              },
+              binding,
+              current: async () => {
+                if (closed || ctx.activationSignal.aborted) return false
+                const current = await ctx.providerAccountSecret('calendar', binding.account)
+                if (current?.revision === grant.revision)
+                  return !closed && !ctx.activationSignal.aborted
+                void reconcile()
+                return false
+              },
+              client,
+              ctx,
+              writable: !stored.isReadOnly,
+            })
+            const dispose = ctx.registerCalendarProvider({ account: binding.account, operations })
+            const registered = { revision: grant.revision, bindingId: binding.bindingId, dispose }
+            registrations.set(binding.account, registered)
+            live.set(binding.account, registered)
             continue
+          }
           const existing = registrations.get(binding.account)
-          if (existing?.revision === grant.revision) {
+          if (existing?.revision === grant.revision && existing.bindingId === binding.bindingId) {
             live.set(binding.account, existing)
             continue
           }
@@ -105,7 +144,7 @@ export function registerJmapProviders(ctx: PluginCtx) {
                 request: Parameters<NonNullable<MailHandlers[keyof MailHandlers]>>[0],
                 signal: AbortSignal,
               ) => {
-                const current = await ctx.providerAccountSecret('mail', binding.account)
+                const current = await ctx.providerAccountSecret(binding.kind, binding.account)
                 if (!current || current.revision !== grant.revision) {
                   void reconcile()
                   return {
@@ -118,7 +157,7 @@ export function registerJmapProviders(ctx: PluginCtx) {
             ]),
           ) as MailHandlers
           const dispose = ctx.registerMailProvider({ account: binding.account, operations })
-          const registered = { revision: grant.revision, dispose }
+          const registered = { revision: grant.revision, bindingId: binding.bindingId, dispose }
           registrations.set(binding.account, registered)
           live.set(binding.account, registered)
         }
@@ -136,7 +175,7 @@ export function registerJmapProviders(ctx: PluginCtx) {
         }
       })
       .catch(() => {
-        if (!closed) ctx.log('error', 'JMAP provider registration failed')
+        if (!closed) ctx.log('error', 'Open Standards provider registration failed')
       })
     return queue
   }

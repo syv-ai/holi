@@ -51,6 +51,9 @@ type Draft = {
   calendarId: string
   eventId?: string
   recurrenceId?: string
+  revision?: string
+  timeZone?: string
+  status?: CalendarEvent['status']
   title: string
   start: Date
   end: Date
@@ -175,6 +178,9 @@ export function CalendarView({
       calendarId: event.calendarId,
       eventId: event.id,
       ...(event.recurrenceId ? { recurrenceId: event.recurrenceId } : {}),
+      timeZone: event.time.kind === 'timed' ? event.time.timeZone : undefined,
+      status: event.status,
+      ...(event.revision ? { revision: event.revision } : {}),
       title: event.title,
       ...times,
       attendees: event.attendees,
@@ -200,6 +206,9 @@ export function CalendarView({
       calendarId: event.calendarId,
       eventId: event.id,
       ...(event.recurrenceId ? { recurrenceId: event.recurrenceId } : {}),
+      timeZone: event.time.kind === 'timed' ? event.time.timeZone : undefined,
+      status: event.status,
+      ...(event.revision ? { revision: event.revision } : {}),
       title: event.title,
       ...times,
       attendees: event.attendees,
@@ -213,7 +222,7 @@ export function CalendarView({
     if (!calendar?.writable || !draft.title.trim() || draft.end <= draft.start) return
     const event = {
       title: draft.title.trim(),
-      status: 'confirmed' as const,
+      status: draft.status ?? ('confirmed' as const),
       attendees: draft.attendees,
       time: draft.allDay
         ? {
@@ -225,7 +234,7 @@ export function CalendarView({
             kind: 'timed' as const,
             start: draft.start.toISOString(),
             end: draft.end.toISOString(),
-            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            timeZone: draft.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
           },
     }
     setSaving(true)
@@ -235,6 +244,7 @@ export function CalendarView({
           calendarId: draft.calendarId,
           eventId: draft.eventId,
           recurrenceId: draft.recurrenceId,
+          expectedRevision: draft.revision,
           event,
         })
       else if (!draft.eventId && can('createEvent'))
@@ -256,6 +266,7 @@ export function CalendarView({
         calendarId: draft.calendarId,
         eventId: draft.eventId,
         recurrenceId: draft.recurrenceId,
+        expectedRevision: draft.revision,
       })
       setDraft(null)
       await load()
@@ -300,13 +311,17 @@ export function CalendarView({
             kind: 'timed' as const,
             start: update.start.toISOString(),
             end: update.end.toISOString(),
-            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            timeZone:
+              event.time.kind === 'timed'
+                ? event.time.timeZone
+                : Intl.DateTimeFormat().resolvedOptions().timeZone,
           },
     }
     void run(remote, service, 'updateEvent', {
       calendarId: event.calendarId,
       eventId: event.id,
       recurrenceId: event.recurrenceId,
+      expectedRevision: event.revision,
       event: moved,
     })
       .then(load)

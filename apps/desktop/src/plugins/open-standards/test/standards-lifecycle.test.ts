@@ -2,7 +2,12 @@ import https from 'node:https'
 import { readFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { MainPlugin, PluginCtx, ProviderServiceKind } from '../../../main/plugin-api'
+import type {
+  MainPlugin,
+  PluginCtx,
+  ProviderServiceKind,
+  ProviderRegistration,
+} from '../../../main/plugin-api'
 import type { Config, Discovery, Overview } from '../shared/discovery'
 
 const mocks = vi.hoisted(() => ({
@@ -49,12 +54,20 @@ function harness(displayed = () => true) {
   const grants = new Map<string, string>()
   const bindings = new Map<string, ProviderServiceKind>()
   const services = new Set<string>()
+  const activation = new AbortController()
+  let calendar: ProviderRegistration<'calendar'> | undefined
   const ctx = {
+    registerCalendarProvider: (provider: ProviderRegistration<'calendar'>) => {
+      calendar = provider
+      return () => {
+        calendar = undefined
+      }
+    },
     registerMailProvider: ({ account }: { account: string }) => {
       services.add(account)
       return () => services.delete(account)
     },
-    activationSignal: new AbortController().signal,
+    activationSignal: activation.signal,
     presentationLease: () => displayed,
     register: (_namespaces: readonly string[], entries: Record<string, CapabilityEntry>) => {
       Object.assign(table, entries)
@@ -87,13 +100,24 @@ function harness(displayed = () => true) {
       if (bindings.get(id) === kind) bindings.delete(id)
     },
   } as unknown as PluginCtx
-  ;(openStandardsMain as MainPlugin).activate?.(ctx)
+  const dispose = (openStandardsMain as MainPlugin).activate?.(ctx)
   const invoke = async (name: string, input?: unknown) => {
     const capability = table[name]
     if (!capability) throw new Error(`Missing capability: ${name}`)
     return capability.run({} as never, capability.params(input) as never)
   }
-  return { invoke, grants, bindings, services }
+  return {
+    invoke,
+    grants,
+    bindings,
+    services,
+    calendar: () => calendar,
+    disable: async () => {
+      activation.abort()
+      const stop = await dispose
+      if (stop) await stop()
+    },
+  }
 }
 
 beforeEach(() => {
@@ -242,5 +266,48 @@ it('isolates same-host mail endpoints and replaces only the verified grant acros
   } finally {
     https.globalAgent.options.ca = original
     await Promise.all(servers.map((s) => new Promise<void>((resolve) => s.close(() => resolve()))))
+  }
+})
+
+it('withdraws the only calendar and prevents even retained operations from reaching DAV after disablement', async () => {
+  const instance = harness()
+  const requests: string[] = []
+  const cert = readFileSync(new URL('./fixtures/server.crt', import.meta.url))
+  const key = readFileSync(new URL('./fixtures/server.key', import.meta.url))
+  const server = https.createServer({ cert, key }, (req, res) => {
+    requests.push(req.method!)
+    res
+      .writeHead(207)
+      .end(
+        '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/home/work/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>Work</d:displayname></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>',
+      )
+  })
+  const ca = https.globalAgent.options.ca
+  try {
+    https.globalAgent.options.ca = cert
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const endpoint = 'https://localhost:' + (server.address() as AddressInfo).port + '/home/'
+    mocks.discover.mockResolvedValueOnce({
+      accounts: [{ kind: 'calendar', endpoint, label: 'Work', identity: 'ada' }],
+      failures: {},
+    })
+    await instance.invoke('open-standards.connect', {
+      username: 'ada',
+      endpoints: { calendar: endpoint },
+    })
+    expect(instance.services.size).toBe(0)
+    const operations = instance.calendar()!.operations
+    const signal = new AbortController().signal
+    expect(await operations.calendars!({}, signal)).toMatchObject({
+      ok: true,
+      value: [{ name: 'Work' }],
+    })
+    await instance.disable()
+    expect(instance.calendar()).toBeUndefined()
+    expect(await operations.calendars!({}, signal)).toMatchObject({ ok: false })
+    expect(requests).toEqual(['PROPFIND'])
+  } finally {
+    https.globalAgent.options.ca = ca
+    await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
