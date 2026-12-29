@@ -12,34 +12,33 @@ interface Person {
 
 export function contactsOperations(
   provider: GoogleProvider,
+  books: string[] = ['contacts', 'otherContacts'],
 ): ProviderRegistration<'contacts'>['operations'] {
+  const grantedBooks: string[] = books.filter(
+    (book) => book === 'contacts' || book === 'otherContacts',
+  )
   return {
-    addressBooks: googleOperation(provider, async () => ['contacts', 'otherContacts']),
+    addressBooks: googleOperation(provider, async () => grantedBooks),
     contacts: googleOperation(provider, async (api, request) => {
+      if (!grantedBooks.includes(request.addressBookId))
+        throw new Error('This address book is not available.')
       const address =
         request.addressBookId === 'otherContacts' ? 'otherContacts' : 'people/me/connections'
       const field = address === 'otherContacts' ? 'readMask' : 'personFields'
-      const rows: Person[] = []
-      let pageToken = request.cursor
       const limit = Math.max(1, Math.min(request.limit ?? 100, 1000))
-      for (let pages = 0; pages < 100; pages++) {
-        const page = await api.get<{
-          connections?: Person[]
-          otherContacts?: Person[]
-          nextPageToken?: string
-        }>(`${PEOPLE}/${address}`, {
-          [field]: 'names,emailAddresses,phoneNumbers',
-          pageSize: String(limit),
-          pageToken,
-        })
-        rows.push(...(page.connections ?? page.otherContacts ?? []))
-        pageToken = page.nextPageToken
-        if (!pageToken || rows.length >= limit) break
-      }
-      const items = rows.slice(0, limit).flatMap((person) => {
+      const page = await api.get<{
+        connections?: Person[]
+        otherContacts?: Person[]
+        nextPageToken?: string
+      }>(`${PEOPLE}/${address}`, {
+        [field]: 'names,emailAddresses,phoneNumbers',
+        pageSize: String(limit),
+        pageToken: request.cursor,
+      })
+      const items = (page.connections ?? page.otherContacts ?? []).flatMap((person) => {
         const addresses = (person.emailAddresses ?? []).flatMap((entry) => {
           const email = entry.value?.trim()
-          return email ? [{ address: email, ...(entry.type ? { name: entry.type } : {}) }] : []
+          return email ? [{ address: email }] : []
         })
         if (!person.resourceName || addresses.length === 0) return []
         return [
@@ -55,7 +54,7 @@ export function contactsOperations(
           },
         ]
       })
-      return { items, nextCursor: pageToken ?? null }
+      return { items, nextCursor: page.nextPageToken ?? null }
     }),
   }
 }

@@ -223,14 +223,21 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
       expect(registered).toHaveLength(1)
       return registered
     })
+    const connectionId = manager.list(A)[0]!.sub
     expect(services).toEqual([
-      expect.objectContaining({ kind: 'contacts', provider: 'google', account: 'one' }),
+      expect.objectContaining({ kind: 'contacts', provider: 'google', account: connectionId }),
     ])
+    expect(await context.mailProviders()).toContainEqual(
+      expect.objectContaining({ kind: 'mail', provider: 'google', account: connectionId }),
+    )
+    expect(await context.calendarProviders()).toContainEqual(
+      expect.objectContaining({ kind: 'calendar', provider: 'google', account: connectionId }),
+    )
     const refreshesBeforeOperation = fetcher.mock.calls.filter(([url]) =>
       String(url).includes('/token'),
     ).length
 
-    const result = await context.executeProvider('contacts', 'google', 'one', 'contacts', {
+    const result = await context.executeProvider('contacts', 'google', connectionId, 'contacts', {
       addressBookId: 'contacts',
     })
     expect(result).toEqual({ ok: true, value: { items: [], nextCursor: null } })

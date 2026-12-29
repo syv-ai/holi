@@ -5,6 +5,22 @@ import { mailOperations } from '../main/provider-mail'
 const scope = { vault: 'vault', provider: 'google', account: 'account' }
 
 describe('Google mail provider', () => {
+  it('archives and restores a conversation without deleting it', async () => {
+    const writes: unknown[] = []
+    const api = new GoogleApi({
+      accessToken: async () => 'token',
+      fetch: async (_, init) => {
+        writes.push(JSON.parse(String(init?.body)))
+        return Response.json({})
+      },
+    })
+    const operations = mailOperations({ scope, api: () => api })
+    for (const action of ['archive', 'restore'] as const)
+      expect(
+        await operations.triage!({ threadId: 't1', action }, new AbortController().signal),
+      ).toMatchObject({ ok: true })
+    expect(writes).toEqual([{ removeLabelIds: ['INBOX'] }, { addLabelIds: ['INBOX'] }])
+  })
   it('creates and sends drafts through Gmail', async () => {
     const requests: string[] = []
     const api = new GoogleApi({
@@ -35,6 +51,62 @@ describe('Google mail provider', () => {
       '/gmail/v1/users/me/drafts',
       '/gmail/v1/users/me/drafts/send',
     ])
+  })
+
+  it('uses the selected Gmail folder and does not infer a deleted thread from a deleted message', async () => {
+    const requests: URL[] = []
+    const api = new GoogleApi({
+      accessToken: async () => 'opaque-token',
+      fetch: async (input) => {
+        const url = new URL(String(input))
+        requests.push(url)
+        if (url.pathname.endsWith('/threads'))
+          return Response.json({ threads: [{ id: 't1' }], nextPageToken: 'next' })
+        if (url.pathname.endsWith('/threads/t1'))
+          return Response.json({
+            id: 't1',
+            messages: [
+              {
+                id: 'm1',
+                threadId: 't1',
+                labelIds: ['SENT', 'Label_7'],
+                payload: { headers: [{ name: 'Subject', value: 'Example' }] },
+              },
+            ],
+          })
+        if (url.pathname.endsWith('/labels'))
+          return Response.json({ labels: [{ id: 'Label_7', name: 'Projects', type: 'user' }] })
+        return Response.json({})
+      },
+    })
+    const operations = mailOperations({ scope, api: () => api })
+    expect(
+      await operations.threads!({ folderId: 'Label_7', limit: 10 }, new AbortController().signal),
+    ).toMatchObject({
+      ok: true,
+      value: {
+        items: [{ messageIds: ['m1'], folderIds: ['SENT'], labelIds: ['Label_7'] }],
+        nextCursor: 'next',
+      },
+    })
+    const list = requests.find((url) => url.pathname.endsWith('/threads'))!
+    expect(list.searchParams.getAll('labelIds')).toEqual(['Label_7'])
+
+    const historyApi = new GoogleApi({
+      accessToken: async () => 'opaque-token',
+      fetch: async () =>
+        Response.json({
+          historyId: '9',
+          history: [{ messagesDeleted: [{ message: { threadId: 't1' } }] }],
+        }),
+    })
+    const history = mailOperations({ scope, api: () => historyApi })
+    expect(
+      await history.historyChanges!({ checkpoint: '8' }, new AbortController().signal),
+    ).toMatchObject({
+      ok: true,
+      value: { changes: [{ threadId: 't1' }], deletedThreadIds: [] },
+    })
   })
 
   it('returns incremental Gmail history and reports expired checkpoints', async () => {

@@ -4,6 +4,7 @@ export interface MailPart {
   filename: string
   mimeType: string
   data: string
+  attachmentId?: string
   disposition?: 'attachment' | 'inline'
   contentId?: string
 }

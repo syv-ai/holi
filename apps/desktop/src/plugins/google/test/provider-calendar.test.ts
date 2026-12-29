@@ -74,7 +74,13 @@ describe('Google calendar provider', () => {
         const method = init?.method ?? 'GET'
         if (method !== 'GET') writes.push({ url, method, body: String(init?.body ?? '') })
         if (method === 'GET')
-          return new Response(JSON.stringify({ id: 'event', summary: 'Old', attendees }))
+          return new Response(
+            JSON.stringify(
+              url.includes('/calendarList/')
+                ? { accessRole: 'writer' }
+                : { id: 'event', summary: 'Old', attendees },
+            ),
+          )
         return new Response(
           JSON.stringify({
             id: 'event',
@@ -101,10 +107,17 @@ describe('Google calendar provider', () => {
     }
     expect(await update(input, new AbortController().signal)).toMatchObject({
       ok: false,
-      error: { code: 'unavailable' },
+      error: { code: 'permission-denied' },
     })
     expect(writes).toHaveLength(0)
     attendees = []
+    expect(
+      await update(
+        { ...input, event: { attendees: [{ address: 'guest@example.com' }] } },
+        new AbortController().signal,
+      ),
+    ).toMatchObject({ ok: false, error: { code: 'permission-denied' } })
+    expect(writes).toHaveLength(0)
     expect(await update(input, new AbortController().signal)).toMatchObject({
       ok: true,
       value: { calendarId: 'team/cal', time: { timeZone: 'America/New_York' } },
@@ -114,6 +127,41 @@ describe('Google calendar provider', () => {
       summary: 'Updated',
       start: { timeZone: 'America/New_York' },
     })
+  })
+
+  it('hides writes when disabled and refuses writes to read-only calendars', async () => {
+    const disabled = calendarOperations(
+      {
+        scope,
+        api: () => new GoogleApi({ accessToken: async () => 'opaque-token' }),
+      },
+      false,
+    )
+    expect(disabled.createEvent).toBeUndefined()
+    expect(disabled.updateEvent).toBeUndefined()
+    expect(disabled.deleteEvent).toBeUndefined()
+
+    let writes = 0
+    const api = new GoogleApi({
+      accessToken: async () => 'opaque-token',
+      fetch: async (_input, init) => {
+        if (init?.method && init.method !== 'GET') writes += 1
+        return new Response(JSON.stringify({ accessRole: 'reader' }))
+      },
+    })
+    const result = await calendarOperations({ scope, api: () => api }).createEvent!(
+      {
+        calendarId: 'team',
+        event: {
+          title: 'Review',
+          attendees: [],
+          time: { kind: 'all-day', startDate: '2026-01-01', endDate: '2026-01-02' },
+        },
+      },
+      new AbortController().signal,
+    )
+    expect(result).toMatchObject({ ok: false, error: { code: 'permission-denied' } })
+    expect(writes).toBe(0)
   })
 
   it('maps an expired grant to permission denied', async () => {

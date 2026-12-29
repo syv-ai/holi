@@ -54,6 +54,29 @@ describe('Google contacts provider', () => {
     expect(calls).toHaveLength(1)
   })
 
+  it('limits visible books and rejects reads from an ungranted book', async () => {
+    let requests = 0
+    const api = new GoogleApi({
+      accessToken: async () => 'opaque-token',
+      fetch: async () => {
+        requests += 1
+        return new Response(JSON.stringify({ connections: [] }))
+      },
+    })
+    const operations = contactsOperations({ scope, api: () => api }, ['contacts'])
+    expect(await operations.addressBooks!({}, new AbortController().signal)).toEqual({
+      ok: true,
+      value: ['contacts'],
+    })
+    expect(
+      await operations.contacts!({ addressBookId: 'otherContacts' }, new AbortController().signal),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'unavailable' },
+    })
+    expect(requests).toBe(0)
+  })
+
   it('returns a safe permission error for an expired Google grant', async () => {
     const api = new GoogleApi({
       accessToken: async () => 'opaque-token',

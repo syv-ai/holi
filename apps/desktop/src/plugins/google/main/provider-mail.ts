@@ -1,7 +1,23 @@
+import { headerOf } from './gmail-mime'
 import type { MailDraft } from '@holi/shared'
 import type { ProviderRegistration } from '../../../main/plugin-api'
 import { fetchLabelNamesStrict } from './labels'
-import { createDraft, listThreads, readThread, sendDraft, sendMessage } from './gmail'
+import {
+  archiveThread,
+  unarchiveThread,
+  trashThread,
+  untrashThread,
+  setThreadRead,
+  setThreadStarred,
+  fetchThreadMetadata,
+  fetchMessageAttachments,
+  listThreadIds,
+  readThread,
+  saveDraft,
+  sendDraft,
+  sendInThread,
+  sendMessage,
+} from './gmail'
 import type { GoogleProvider } from './provider'
 import { googleOperation } from './provider'
 
@@ -32,28 +48,31 @@ export function mailOperations(
       return [...names].map(([id, name]) => scoped({ id, name }))
     }),
     threads: googleOperation(provider, async (api, request) => {
-      const page = await listThreads(api, {
-        mailbox: request.folderId === 'SENT' ? 'sent' : 'inbox',
+      const page = await listThreadIds(api, {
+        labelIds: request.folderId ? [request.folderId] : undefined,
         query: request.query,
         pageToken: request.cursor,
         limit: request.limit,
       })
       const names = await fetchLabelNamesStrict(api)
-      const idsByName = new Map([...names].map(([id, name]) => [name, id]))
+      const threads = await fetchThreadMetadata(api, page.ids, new Set(page.ids), {
+        failOnTransient: true,
+      })
       return {
-        items: page.threads.map((thread) => {
-          const labelIds = thread.labels.flatMap((name) => {
-            const id = idsByName.get(name)
-            return id ? [id] : []
-          })
-          return scoped({
-            id: thread.id,
-            subject: thread.subject,
-            messageIds: thread.messageIds ?? [],
-            folderIds: labelIds.filter((id) => folders.some((folder) => folder.id === id)),
-            labelIds: labelIds.filter((id) => names.has(id)),
-            unread: thread.unread,
-          })
+        items: threads.flatMap((thread) => {
+          if (thread.kind === 'not-found') return []
+          if (thread.kind !== 'readable') throw new Error('Unreadable thread metadata')
+          const labelIds = [...new Set(thread.messages.flatMap((m) => m.labelIds ?? []))]
+          return [
+            scoped({
+              id: thread.id,
+              subject: headerOf(thread.messages[0]?.payload, 'Subject') ?? '',
+              messageIds: thread.messages.flatMap((m) => (m.id ? [m.id] : [])),
+              folderIds: labelIds.filter((id) => folders.some((f) => f.id === id)),
+              labelIds: labelIds.filter((id) => names.has(id)),
+              unread: labelIds.includes('UNREAD'),
+            }),
+          ]
         }),
         nextCursor: page.nextPageToken,
       }
@@ -78,9 +97,9 @@ export function mailOperations(
           subject: thread.subject,
           sentAt: message.date,
           bodyText: message.body,
-          attachments: message.attachments.map(({ filename, mimeType, size }) => ({
+          attachments: message.attachments.map(({ id, filename, mimeType, size }) => ({
             ...provider.scope,
-            id: filename,
+            id,
             parentId: message.id,
             filename,
             mediaType: mimeType,
@@ -92,13 +111,59 @@ export function mailOperations(
       )
     }),
     createDraft: googleOperation(provider, async (api, request) => {
-      const saved = await createDraft(api, fromMail(request.draft))
+      const mail = fromMail(request.draft)
+      const attachments = await Promise.all(
+        request.draft.attachments.map(async (reference) => {
+          const parts = await fetchMessageAttachments(api, reference.parentId)
+          const match = parts.find((part) => part.attachmentId === reference.id)
+          if (!match) throw new Error('Google draft attachment reference is unavailable')
+          return match
+        }),
+      )
+      const saved = await saveDraft(
+        api,
+        { ...mail, attachments },
+        {
+          ...(request.draft.threadId ? { threadId: request.draft.threadId } : {}),
+        },
+      )
       if (!saved.id) throw new Error('Google did not return a draft ID')
       return scoped({ ...request.draft, id: saved.id })
     }),
     send: googleOperation(provider, async (api, request) => {
       if (typeof request.draftId === 'string') await sendDraft(api, request.draftId)
-      else await sendMessage(api, fromMail(request.draft))
+      else {
+        const mail = fromMail(request.draft)
+        const attachments = await Promise.all(
+          request.draft.attachments.map(async (reference) => {
+            const parts = await fetchMessageAttachments(api, reference.parentId)
+            const match = parts.find((part) => part.attachmentId === reference.id)
+            if (!match) throw new Error('Google send attachment reference is unavailable')
+            return match
+          }),
+        )
+        const outgoing = { ...mail, attachments }
+        if (request.draft.threadId) await sendInThread(api, request.draft.threadId, outgoing)
+        else await sendMessage(api, outgoing)
+      }
+    }),
+    triage: googleOperation(provider, async (api, { action, threadId }) => {
+      switch (action) {
+        case 'archive':
+          return archiveThread(api, threadId)
+        case 'restore':
+          return unarchiveThread(api, threadId)
+        case 'trash':
+          return trashThread(api, threadId)
+        case 'untrash':
+          return untrashThread(api, threadId)
+        case 'read':
+        case 'unread':
+          return setThreadRead(api, threadId, action === 'read')
+        case 'star':
+        case 'unstar':
+          return setThreadStarred(api, threadId, action === 'star')
+      }
     }),
     historyCheckpoint: googleOperation(provider, async (api) => {
       const profile = await api.get<{ historyId?: string }>(`${BASE}/profile`)
@@ -118,14 +183,13 @@ export function mailOperations(
           nextPageToken?: string
         }>(`${BASE}/history`, { startHistoryId: request.checkpoint, pageToken: request.cursor })
         const changed = new Set<string>()
-        const deleted = new Set<string>()
         const labels: { threadId: string; added: string[]; removed: string[] }[] = []
         for (const record of page.history ?? []) {
           for (const entry of record.messagesAdded ?? []) {
             if (entry.message?.threadId) changed.add(entry.message.threadId)
           }
           for (const entry of record.messagesDeleted ?? []) {
-            if (entry.message?.threadId) deleted.add(entry.message.threadId)
+            if (entry.message?.threadId) changed.add(entry.message.threadId)
           }
           for (const [entries, side] of [
             [record.labelsAdded ?? [], 'added'],
@@ -133,6 +197,7 @@ export function mailOperations(
           ] as const) {
             for (const entry of entries) {
               if (!entry.message?.threadId) continue
+              changed.add(entry.message.threadId)
               const row = labels.find((item) => item.threadId === entry.message!.threadId) ?? {
                 threadId: entry.message.threadId,
                 added: [],
@@ -148,7 +213,7 @@ export function mailOperations(
             ? request.checkpoint
             : (page.historyId ?? request.checkpoint),
           changes: [...changed].map((threadId) => ({ threadId })),
-          deletedThreadIds: [...deleted],
+          deletedThreadIds: [],
           labelChanges: labels,
           nextCursor: page.nextPageToken ?? null,
           expired: false,

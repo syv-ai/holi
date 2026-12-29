@@ -47,7 +47,6 @@ export interface MailThreadSummary {
   unread: boolean
   answered: boolean
   messageCount: number
-  messageIds?: string[]
   webUrl: string
   starred: boolean
   important: boolean
@@ -66,6 +65,7 @@ export interface MailThreadSummary {
 }
 
 interface MailAttachment {
+  id: string
   filename: string
   mimeType: string
   size: number
@@ -218,6 +218,7 @@ export interface ListThreadsOptions {
   category?: MailCategory
   unread?: boolean
   mailbox?: MailboxName
+  labelIds?: string[]
   needsReply?: boolean
   includeCc?: boolean
   includeAutomated?: boolean
@@ -292,7 +293,11 @@ export async function listThreadIds(
     `${BASE}/threads`,
     {
       q: description.listQuery,
-      labelIds: description.mailboxLabel ? [description.mailboxLabel] : undefined,
+      includeSpamTrash: options.labelIds?.some((id) => id === 'TRASH' || id === 'SPAM')
+        ? 'true'
+        : undefined,
+      labelIds:
+        options.labelIds ?? (description.mailboxLabel ? [description.mailboxLabel] : undefined),
       maxResults: String(options.limit ?? 25),
       pageToken: options.pageToken,
     },
@@ -736,7 +741,6 @@ function summarize(
         .find((message) => !message.labelIds?.includes('DRAFT'))
         ?.labelIds?.includes('SENT') === true,
     messageCount: messages.length,
-    messageIds: messages.flatMap(({ id }) => (id ? [id] : [])),
     webUrl: messageUrl(headerOf(first.payload, 'Message-ID'), thread.id),
     starred: allLabels.includes('STARRED'),
     important: allLabels.includes('IMPORTANT'),
@@ -813,6 +817,7 @@ export async function readThread(
       }
       if (isAttachmentPart(part)) {
         attachments.push({
+          id: part.body?.attachmentId ?? `${message.id}:part:${attachments.length}`,
           filename: part.filename,
           mimeType: part.mimeType ?? 'application/octet-stream',
           size: part.body?.size ?? 0,
@@ -986,7 +991,13 @@ export function textOnly(
     subject: thread.subject,
     webUrl: thread.webUrl,
     messages: thread.messages.map(
-      ({ html: _html, hasCalendarPayload: _calendar, inlineImages: _images, ...message }) => ({
+      ({
+        html: _html,
+        hasCalendarPayload: _calendar,
+        inlineImages: _images,
+        labelIds: _labels,
+        ...message
+      }) => ({
         ...message,
         body: full
           ? message.body
@@ -1574,9 +1585,10 @@ export async function fetchMessageAttachments(
   })
   const refs = attachmentRefsOf(message.payload)
   return await Promise.all(
-    refs.map(async (ref) => {
+    refs.map(async (ref, index) => {
       if (ref.data !== undefined) {
         return {
+          attachmentId: ref.attachmentId ?? messageId + ':part:' + index,
           filename: ref.filename,
           mimeType: ref.mimeType,
           data: Buffer.from(ref.data, 'base64url').toString('base64'),
@@ -1588,6 +1600,7 @@ export async function fetchMessageAttachments(
         throw new Error('Gmail message attachment is missing its content')
       }
       return {
+        attachmentId: ref.attachmentId,
         ...(await fetchAttachment(api, messageId, ref.attachmentId, {
           filename: ref.filename,
           mimeType: ref.mimeType,

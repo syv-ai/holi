@@ -1,6 +1,8 @@
+import { GoogleApiError } from './api'
 import type { CalendarEvent, CalendarResource } from '@holi/shared'
 import type { ProviderRegistration } from '../../../main/plugin-api'
 import { googleOperation, type GoogleProvider } from './provider'
+import type { GoogleApi } from './api'
 
 const BASE = 'https://www.googleapis.com/calendar/v3'
 
@@ -81,17 +83,23 @@ function eventBody(event: Partial<CalendarEvent>): Record<string, unknown> {
   }
   if (event.recurrence !== undefined) body.recurrence = event.recurrence
   if (event.status !== undefined) body.status = event.status
-  if (event.attendees !== undefined)
-    body.attendees = event.attendees.map(({ address, name }) => ({
-      email: address,
-      ...(name ? { displayName: name } : {}),
-    }))
+  if (event.attendees?.length)
+    throw new GoogleApiError('scope', 403, 'Guest invitations require confirmation.')
   return body
 }
 
 export function calendarOperations(
   provider: GoogleProvider,
+  canWrite = true,
 ): ProviderRegistration<'calendar'>['operations'] {
+  const writeAccess = async (api: GoogleApi, calendarId: string) => {
+    if (!canWrite) throw new Error('Calendar write access is not available.')
+    const calendar = await api.get<{ accessRole?: string }>(
+      `${BASE}/users/me/calendarList/${encodeURIComponent(calendarId)}`,
+    )
+    if (calendar.accessRole !== 'owner' && calendar.accessRole !== 'writer')
+      throw new GoogleApiError('scope', 403, 'This calendar is read-only.')
+  }
   return {
     calendars: googleOperation(provider, async (api) => {
       const rows = await api.getAll<{
@@ -115,7 +123,8 @@ export function calendarOperations(
                 id: calendar.id,
                 name: calendar.summary ?? calendar.id,
                 ...(calendar.timeZone ? { timeZone: calendar.timeZone } : {}),
-                writable: calendar.accessRole === 'owner' || calendar.accessRole === 'writer',
+                writable:
+                  canWrite && (calendar.accessRole === 'owner' || calendar.accessRole === 'writer'),
               },
             ]
           : [],
@@ -127,7 +136,7 @@ export function calendarOperations(
         {
           timeMin: request.from,
           timeMax: request.to,
-          singleEvents: 'false',
+          singleEvents: 'true',
           maxResults: String(Math.max(1, Math.min(request.limit ?? 250, 2500))),
           pageToken: request.cursor,
         },
@@ -137,43 +146,40 @@ export function calendarOperations(
         nextCursor: page.nextPageToken ?? null,
       }
     }),
-    createEvent: googleOperation(provider, async (api, request) => {
-      const created = await api.postJson<RawEvent>(
-        `${BASE}/calendars/${encodeURIComponent(request.calendarId)}/events`,
-        eventBody(request.event),
-      )
-      if (!created) throw new Error('Google did not return the created event.')
-      return mapEvent(provider.scope, request.calendarId, created)
-    }),
-    updateEvent: googleOperation(provider, async (api, request) => {
-      const base = `${BASE}/calendars/${encodeURIComponent(request.calendarId)}/events/${encodeURIComponent(request.eventId)}`
-      const current = await api.get<RawEvent>(base)
-      if ((current.attendees?.length ?? 0) > 0)
-        throw new Error('Events with attendees cannot be changed.')
-      await api.patch(base, eventBody(request.event))
-      return mapEvent(provider.scope, request.calendarId, {
-        ...current,
-        summary: request.event.title ?? current.summary,
-        start:
-          request.event.time?.kind === 'timed'
-            ? { dateTime: request.event.time.start, timeZone: request.event.time.timeZone }
-            : request.event.time?.kind === 'all-day'
-              ? { date: request.event.time.startDate }
-              : current.start,
-        end:
-          request.event.time?.kind === 'timed'
-            ? { dateTime: request.event.time.end, timeZone: request.event.time.timeZone }
-            : request.event.time?.kind === 'all-day'
-              ? { date: request.event.time.endDate }
-              : current.end,
-      })
-    }),
-    deleteEvent: googleOperation(provider, async (api, request) => {
-      const base = `${BASE}/calendars/${encodeURIComponent(request.calendarId)}/events/${encodeURIComponent(request.eventId)}`
-      const current = await api.get<RawEvent>(base)
-      if ((current.attendees?.length ?? 0) > 0)
-        throw new Error('Events with attendees cannot be deleted.')
-      await api.del(base)
-    }),
+    ...(canWrite
+      ? {
+          createEvent: googleOperation(provider, async (api, request) => {
+            await writeAccess(api, request.calendarId)
+            const created = await api.postJson<RawEvent>(
+              `${BASE}/calendars/${encodeURIComponent(request.calendarId)}/events`,
+              eventBody(request.event),
+            )
+            if (!created) throw new Error('Google did not return the created event.')
+            return mapEvent(provider.scope, request.calendarId, created)
+          }),
+          updateEvent: googleOperation(provider, async (api, request) => {
+            await writeAccess(api, request.calendarId)
+            if (request.recurrenceId)
+              throw new Error('Recurring event exceptions cannot be edited.')
+            const base = `${BASE}/calendars/${encodeURIComponent(request.calendarId)}/events/${encodeURIComponent(request.eventId)}`
+            const current = await api.get<RawEvent>(base)
+            if ((current.attendees?.length ?? 0) > 0)
+              throw new GoogleApiError('scope', 403, 'Events with attendees cannot be changed.')
+            const updated = await api.patch<RawEvent>(base, eventBody(request.event))
+            if (!updated) throw new Error('Google did not return the updated event.')
+            return mapEvent(provider.scope, request.calendarId, updated)
+          }),
+          deleteEvent: googleOperation(provider, async (api, request) => {
+            await writeAccess(api, request.calendarId)
+            if (request.recurrenceId)
+              throw new Error('Recurring event exceptions cannot be deleted.')
+            const base = `${BASE}/calendars/${encodeURIComponent(request.calendarId)}/events/${encodeURIComponent(request.eventId)}`
+            const current = await api.get<RawEvent>(base)
+            if ((current.attendees?.length ?? 0) > 0)
+              throw new GoogleApiError('scope', 403, 'Events with attendees cannot be deleted.')
+            await api.del(base)
+          }),
+        }
+      : {}),
   }
 }
