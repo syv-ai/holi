@@ -20,11 +20,12 @@ export const holisMain: MainPlugin = {
   seed: holisSeed,
   async activate(ctx) {
     let lastScan: VaultSnapshot | null = null
+    let holisChanged = false
     ctx.onSnapshot((snapshot) => {
       const before = lastScan
       lastScan = snapshot
-      if (before !== null && filesDiffer(before, snapshot, HOLIS_DIR))
-        ctx.emit(ctx.remote, 'holis', null)
+      holisChanged = before !== null && filesDiffer(before, snapshot, HOLIS_DIR)
+      if (holisChanged) ctx.emit(ctx.remote, 'holis', null)
     })
     let draining = false
     let beginDrain!: () => void
@@ -95,8 +96,8 @@ export const holisMain: MainPlugin = {
       file: join(ctx.userData, 'holis-dreams.json'),
     })
     ctx.hear('automations', 'idle', () => void dreams.idle())
-    ctx.onSnapshot((snapshot) => {
-      if (filesDiffer(lastScan ?? snapshot, snapshot, HOLIS_DIR))
+    ctx.onSnapshot(() => {
+      if (holisChanged)
         void dreams
           .reconcile()
           .catch((error: unknown) =>
