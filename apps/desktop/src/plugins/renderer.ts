@@ -12,6 +12,7 @@ import { pdfRenderer } from './pdf/renderer'
 import { readerRenderer } from './reader/renderer'
 import { tasksRenderer } from './tasks/renderer'
 import { transcribeRenderer } from './transcribe/renderer'
+import { openStandardsRenderer } from './open-standards/renderer'
 
 const { sidebarApps, ...google } = googleRenderer
 export const RENDERER_PLUGINS: readonly RendererPlugin[] = [
@@ -36,4 +37,5 @@ export const RENDERER_PLUGINS: readonly RendererPlugin[] = [
   appsRenderer,
   communityRenderer,
   transcribeRenderer,
+  openStandardsRenderer,
 ]

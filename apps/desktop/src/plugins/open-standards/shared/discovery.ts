@@ -1,0 +1,33 @@
+import type { ProviderServiceKind } from '@holi/shared'
+
+export type Config = {
+  server?: string
+  endpoints: Partial<Record<ProviderServiceKind, string>>
+  username: string
+}
+
+export type Failure =
+  'missing' | 'credentials' | 'tls' | 'unsafe-redirect' | 'invalid-response' | 'unreachable'
+
+export type Discovery = {
+  accounts: {
+    kind: ProviderServiceKind
+    identity: string
+    label: string
+    endpoint: string
+  }[]
+  failures: Partial<Record<ProviderServiceKind, Failure>>
+}
+
+export type Connection = {
+  account: string
+  kind: ProviderServiceKind
+  label: string
+  origin: string
+  connected: boolean
+}
+
+export type Overview = {
+  connections: Connection[]
+  failures: Discovery['failures']
+}
