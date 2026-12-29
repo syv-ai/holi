@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ProviderService } from '@holi/shared'
-import type { ServiceProps } from '../renderer/service'
+import type { ServiceProps } from '../renderer/service-cap'
 import { MailView } from '../renderer/mail-view'
 
 vi.mock('@/plugin-api', () => ({

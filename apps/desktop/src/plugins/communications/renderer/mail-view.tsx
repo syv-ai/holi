@@ -4,7 +4,7 @@ import type { MailDraft, MailMessage, MailThread } from '@holi/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import type { ServiceProps } from './service'
+import type { ServiceProps } from './service-cap'
 
 type Folder = 'inbox' | 'sent' | 'drafts' | 'starred'
 type DraftInput = Omit<MailDraft, 'vault' | 'provider' | 'account' | 'id'>

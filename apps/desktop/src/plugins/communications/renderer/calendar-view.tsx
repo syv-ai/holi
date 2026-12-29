@@ -37,7 +37,7 @@ import {
   createTask as createTaskFromEvent,
   execute,
   type ServiceProps,
-} from './service'
+} from './service-cap'
 
 interface EventData {
   resource: CalendarEvent

@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { CalendarView } from '../renderer/calendar-view'
 import type { ProviderService } from '@holi/shared'
 
-vi.mock('../renderer/service', () => ({
+vi.mock('../renderer/service-cap', () => ({
   execute: vi.fn(
     async (_remote: string, _service: ProviderService<'calendar'>, operation: string) =>
       operation === 'calendars'
