@@ -1,0 +1,156 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { it, expect, vi } from 'vitest'
+import type {
+  ProviderOperation,
+  ProviderRequest,
+  ProviderServiceKind,
+} from '../src/main/plugin-api'
+import type { Overview } from '../src/plugins/open-standards/shared/discovery'
+import { standardsHost } from './helpers/standards-host'
+import { startStalwart } from './stalwart-server'
+
+const clipboard = vi.hoisted(() => ({ readText: vi.fn<() => string>() }))
+vi.mock('electron', () => ({
+  dialog: { showMessageBox: async () => ({ response: 0 }) },
+  clipboard,
+}))
+
+it.runIf(process.env.HOLI_STALWART_TEST === '1')(
+  'exchanges local mail, events and contacts with isolated Stalwart',
+  async ({ onTestFinished }) => {
+    const root = await mkdtemp(join(tmpdir(), 'holi-interop-'))
+    onTestFinished(() => rm(root, { recursive: true, force: true }))
+    const server = await startStalwart()
+    onTestFinished(server.close)
+    let host = await standardsHost(root)
+    onTestFinished(() => host.close())
+    const connect = async (username: string) =>
+      (await host.invoke('open-standards.connect', {
+        server: server.origin,
+        username,
+        endpoints: {},
+      })) as Overview
+    clipboard.readText.mockReturnValue(server.password)
+    await expect(connect('alice@holi.test')).rejects.toThrow()
+    expect(server.requests()).toBe(0)
+    await host.enable(true)
+    expect(server.requests()).toBe(0)
+    const alice = await connect('alice@holi.test')
+    expect(alice.failures).toEqual({})
+    const both = await connect('bob@holi.test')
+    expect(both.failures).toEqual({})
+    const bob = both.connections.filter(
+      (item) => !alice.connections.some((a) => a.account === item.account),
+    )
+    function user(accounts: Overview['connections']) {
+      expect(accounts.map((x) => x.kind).sort()).toEqual(['calendar', 'contacts', 'mail'])
+      const account = (kind: ProviderServiceKind) =>
+        accounts.find((item) => item.kind === kind)!.account
+      async function run<K extends ProviderServiceKind, O extends ProviderOperation<K>>(
+        kind: K,
+        op: O,
+        request: ProviderRequest<K, O>,
+      ) {
+        const result = await host
+          .ctx()
+          .executeProvider(kind, 'open-standards', account(kind), op, request)
+        if (!result.ok) throw Error(op + ': ' + JSON.stringify(result.error))
+        return result.value
+      }
+      return {
+        account,
+        run,
+        async send(address: string, subject: string) {
+          await run('mail', 'send', {
+            draft: {
+              to: [{ address }],
+              cc: [],
+              bcc: [],
+              subject,
+              bodyText: subject,
+              attachments: [],
+            },
+          })
+        },
+        async inbox() {
+          const folders = await run('mail', 'folders', {})
+          const folderId = folders.find((f) => f.role === 'inbox')!.id
+          return (await run('mail', 'threads', { folderId })).items.map((t) => t.subject)
+        },
+        async contacts() {
+          const books = await run('contacts', 'addressBooks', {})
+          expect(books.length).toBeGreaterThan(0)
+          return (await run('contacts', 'contacts', { addressBookId: books[0]! })).items.map(
+            (c) => c.name,
+          )
+        },
+      }
+    }
+    const a = user(alice.connections),
+      b = user(bob)
+    await a.send('bob@holi.test', 'Local delivery')
+    await vi.waitFor(async () => expect(await b.inbox()).toEqual(['Local delivery']), {
+      timeout: 15000,
+      interval: 400,
+    })
+    expect(await a.inbox()).toEqual([])
+    await b.send('alice@holi.test', 'Acknowledged')
+    await vi.waitFor(async () => expect(await a.inbox()).toEqual(['Acknowledged']), {
+      timeout: 15000,
+      interval: 400,
+    })
+    const calendarId = (await a.run('calendar', 'calendars', {}))[0]!.id
+    const event = await a.run('calendar', 'createEvent', {
+      calendarId,
+      event: {
+        title: 'Original',
+        time: { kind: 'all-day', startDate: '2027-01-05', endDate: '2027-01-06' },
+        attendees: [],
+      },
+    })
+    await a.run('calendar', 'updateEvent', {
+      calendarId,
+      eventId: event.id,
+      expectedRevision: event.revision,
+      event: { title: 'Updated' },
+    })
+    const events = async () =>
+      (
+        await a.run('calendar', 'events', {
+          calendarId,
+          from: '2027-01-01T00:00:00Z',
+          to: '2027-01-10T00:00:00Z',
+        })
+      ).items.map((e) => e.title)
+    expect(await events()).toEqual(['Updated'])
+    await server.putContact('Zoë')
+    expect(await a.contacts()).toEqual(['Zoë'])
+    expect(await b.contacts()).toEqual([])
+    await host.close()
+    await server.restart()
+    await server.putContact('Zoë Li')
+    host = await standardsHost(root)
+    await host.enable(true)
+    expect(await a.contacts()).toEqual(['Zoë Li'])
+    expect(await events()).toEqual(['Updated'])
+    const next = await server.rotateAlice()
+    const reconnect = () => host.invoke('open-standards.reconnect', { account: a.account('mail') })
+    expect(await reconnect()).toMatchObject({ failures: { mail: 'credentials' } })
+    expect(await b.inbox()).toEqual(['Local delivery'])
+    const stale = host.ctx()
+    await host.enable(false)
+    const stopped = server.requests()
+    await expect(reconnect()).rejects.toThrow()
+    expect(
+      (await stale.executeProvider('mail', 'open-standards', a.account('mail'), 'folders', {})).ok,
+    ).toBe(false)
+    expect(server.requests()).toBe(stopped)
+    await host.enable(true)
+    clipboard.readText.mockReturnValue(next)
+    expect(await reconnect()).toMatchObject({ failures: {} })
+    expect(await a.inbox()).toEqual(['Acknowledged'])
+  },
+  120000,
+)
