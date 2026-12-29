@@ -23,6 +23,7 @@ import { createVaultAccounts } from '../main/vault-accounts'
 import { createMailLabelClassifierState } from '../main/mail-label-classifier-state'
 import { createMailLabels } from '../main/mail-labels'
 import { createMailMarkerStore } from '../main/markers'
+import { openGoogleCache } from '../main/cache'
 import type { LoopbackServer } from '../main/loopback-flow'
 import { testCredentials } from '../../../../test/helpers/credentials'
 import { createGoogleStandInFetch } from '../../../../scripts/demo/google'
@@ -218,6 +219,67 @@ async function rig(activation?: AbortSignal, background = false) {
 }
 
 describe('production Google attachments in two explicit vault lifetimes', () => {
+  it('does not connect or discover Google resources on default activation', async () => {
+    manager = await createGoogleAccounts({
+      store: new GoogleTokenStore(join(dir, 'fresh.enc'), storage),
+      vaults: createVaultAccounts(join(dir, 'fresh.json')),
+      clients: createClientStore(join(dir, 'fresh-client.enc'), storage),
+      listen,
+      fetch: fetcher,
+      openBrowser: async () => {
+        throw new Error('unexpected consent')
+      },
+    })
+    vi.mocked(createGoogleAccountsManager).mockResolvedValue(manager)
+    const r = await rig()
+
+    await r.enter(A)
+
+    expect(await r.call(A, 'status')).toMatchObject({ account: null })
+    expect(listen).not.toHaveBeenCalled()
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('preserves a connection-keyed cold cache across first activation', async () => {
+    const r = await rig()
+    const sub = manager.list(A)[0]!.sub
+    const cache = openGoogleCache(join(dir, `google-cache-${sub}.db`))
+    cache.ensureShape()
+    cache.writeAgenda(
+      `${new Date(WINDOW.from).toISOString()}|${new Date(WINDOW.to).toISOString()}|`,
+      [
+        {
+          id: 'cached-before-activation',
+          title: 'Cached event',
+          start: WINDOW.from,
+          end: WINDOW.to,
+          allDay: false,
+          htmlLink: '',
+          calendarId: 'primary',
+          calendarName: 'Calendar',
+          mine: true,
+          color: null,
+          myResponse: null,
+          kind: 'default',
+          busy: true,
+          description: null,
+          attendeeCount: 0,
+          organizer: null,
+          organizerEmail: null,
+          conferenceUrl: null,
+          recurring: false,
+        },
+      ],
+    )
+    cache.close()
+
+    await r.enter(A)
+
+    expect(await r.call(A, 'agendaCached', WINDOW)).toEqual([
+      expect.objectContaining({ id: 'cached-before-activation', title: 'Cached event' }),
+    ])
+  })
+
   it('uses the Google stand-in through the host for real provider operations', async () => {
     const r = await rig()
     const standIn = createGoogleStandInFetch([
