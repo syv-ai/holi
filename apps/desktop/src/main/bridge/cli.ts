@@ -142,7 +142,11 @@ export function resolveArgv(
     return usage('holi: say the command first: holi <namespace> <verb>')
   }
   const command = bare ? standaloneCommand : commands.find((c) => c.name === `${ns}.${verb}`)
-  if (command === undefined) return usage(`holi: no such command: ${ns} ${verb}`)
+  if (command === undefined) {
+    if (ns === 'google' && !commands.some((entry) => entry.name.startsWith('google.')))
+      return { kind: 'usage', text: 'holi: Google is unavailable in this vault' }
+    return usage(`holi: no such command: ${ns} ${verb}`)
+  }
 
   const label = `holi ${ns}${bare ? '' : ` ${verb}`}`
   const wrong = (why: string): CliRequest => ({

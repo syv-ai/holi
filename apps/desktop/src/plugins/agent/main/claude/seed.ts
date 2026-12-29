@@ -5,6 +5,7 @@ import {
   type MergeFile,
   type SeedContribution,
   type SettingsFragment,
+  type ToolGate,
 } from '../../../../main/plugin-api'
 import { hookScript, LOCAL_SETTINGS, mergeClaudeSettings, readSettings, SETTINGS } from './settings'
 import { SCRATCHPAD_GUIDANCE_HOOK } from '../scratchpad-guidance'
@@ -92,9 +93,10 @@ const AGENT_SETTINGS: SettingsFragment = {
     { event: 'SessionStart', script: 'turn-signal', args: ['session'] },
     { event: 'SessionStart', command: SCRATCHPAD_GUIDANCE_HOOK },
     { event: 'PreToolUse', matcher: 'Write|Edit|MultiEdit', script: 'memory-index-guard' },
+    { event: 'PreToolUse', matcher: 'Bash', script: 'google-send-gate' },
   ],
   permissions: {
-    ask: ['Bash(curl:*)', 'Bash(wget:*)'],
+    ask: ['Bash(curl:*)', 'Bash(wget:*)', 'Bash(holi mail send:*)'],
     allow: [
       'Bash(node .claude/skills/memory/lint.mjs:*)',
       'Bash(holi agent notify:*)',
@@ -214,3 +216,14 @@ export const claudeSeed: SeedContribution = {
     },
   },
 }
+
+const SEND_GATE = { event: 'PreToolUse', matcher: 'Bash', script: 'google-send-gate' }
+
+export const agentToolGates: readonly ToolGate[] = [
+  {
+    id: SEND_GATE.script,
+    matchers: [SEND_GATE.matcher, 'mcp__.*[Gg]mail.*'],
+    script: folder.shipped[`.claude/hooks/${SEND_GATE.script}.mjs`]!,
+    instead: "Do not retry it in another form; tell the person, who can send from Holi's Mail.",
+  },
+]

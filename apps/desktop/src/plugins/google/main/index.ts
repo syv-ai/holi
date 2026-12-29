@@ -6,12 +6,12 @@ import {
   readVaultSettings,
   startMachineClock,
   writePluginSettings,
+  sendQuestion,
   type MainPlugin,
 } from '../../../main/plugin-api'
 import { GOOGLE_INFO } from '../info'
 import { disposeGoogleCapabilities, GOOGLE_NAMESPACES, googleCapabilities } from './capabilities'
-import { googleSeed, googleToolGates } from './seed'
-import { sendQuestion } from './send-question'
+import { googleSeed } from './seed'
 import { createMeetingCreation } from './meeting-creation'
 import { createPermissionReceipts } from './permission-receipts'
 import { createLocalEventUploads } from './local-event-uploads'
@@ -37,7 +37,6 @@ export const SCHEDULED_SEND_TICK_MS = 20_000
 export const googleMain: MainPlugin = {
   info: GOOGLE_INFO,
   seed: googleSeed,
-  toolGates: googleToolGates,
   background: {
     async start(ctx) {
       const owner = await getGoogleOwner(ctx.userData, ctx.credentials)
@@ -169,7 +168,7 @@ export const googleMain: MainPlugin = {
       },
     })
     ctx.register(GOOGLE_NAMESPACES, capabilities)
-    const stopProviders = await registerGoogleProviders(ctx, accounts)
+    const stopProviders = await registerGoogleProviders(ctx, accounts, scheduledSends)
 
     const stopTriggers = startGoogleTriggers(ctx, {
       bind: async (connectionId) => {

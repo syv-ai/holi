@@ -6,6 +6,7 @@ import { calendarOperations } from './provider-calendar'
 import { contactsOperations } from './provider-contacts'
 import { mailOperations } from './provider-mail'
 import type { GoogleProvider } from './provider'
+import type { ScheduledSends } from './scheduled-send'
 import { GOOGLE_CALENDAR_READ_SCOPE, GOOGLE_CALENDAR_WRITE_SCOPE } from './session'
 import { GOOGLE_INFO } from '../info'
 
@@ -25,6 +26,7 @@ function hasAnyScope(scopes: readonly string[], missing: ReadonlySet<string>): b
 export async function registerGoogleProviders(
   ctx: PluginCtx,
   accounts: GoogleAccountsManager,
+  scheduledSends: ScheduledSends,
 ): Promise<() => Promise<void>> {
   const disposers = new Map<string, { revision: string; dispose: () => void }>()
   const pending = new Set<Promise<unknown>>()
@@ -58,7 +60,10 @@ export async function registerGoogleProviders(
           register: () =>
             ctx.registerMailProvider({
               account: connectionId,
-              operations: mailOperations(provider),
+              operations: mailOperations(provider, {
+                scheduledSends,
+                accountSub: session.accountSub,
+              }),
             }),
         })
       if (hasAnyScope(CALENDAR_READ_SCOPES, missing)) {

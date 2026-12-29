@@ -28,7 +28,7 @@ import type { GoogleAccountsManager } from '../src/plugins/google/main/accounts'
 import { googleCapabilities, GOOGLE_NAMESPACES } from '../src/plugins/google/main/capabilities'
 import type { GoogleData } from '../src/plugins/google/main/data'
 import type { ScheduledSends } from '../src/plugins/google/main/scheduled-send'
-import { sendQuestion } from '../src/plugins/google/main/send-question'
+import { sendQuestion } from '../src/main/plugin-api'
 import { SEED_CONTRIBUTIONS, seedVault } from './helpers/seed'
 
 const REMOTE = 'owner/repo'
@@ -431,6 +431,20 @@ it('an early shipped hook counts for mail, and an update covers the rest', async
   await refused(API)
   await updateShipped(root, SEED_CONTRIBUTIONS)
   expect((await holi(RESPOND)).body).not.toContain('FORBIDDEN')
+})
+
+it('generic mail send requires the latest shipped consent gate', async () => {
+  const ask = sendQuestion(async (name, params) => {
+    const { value } = await host.dispatch({ door: 'ui', remote: REMOTE, name, params })
+    return value
+  })
+  const caller = { asks: true, inHoliSession: true, cwd: root }
+  await expect(ask({ caller }, 'mail.send')).resolves.toBeUndefined()
+  await write(GATE, await readFile(EARLY, 'utf8'))
+  await expect(ask({ caller }, 'mail.send')).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  await expect(ask({ caller }, 'mail.send')).rejects.toMatchObject({
+    next: expect.stringContaining('holi mail draft'),
+  })
 })
 
 describe('while the question is not in place', () => {
