@@ -32,7 +32,19 @@ function setup() {
   return { store, hook }
 }
 
-const ONE = { owner: 'chat', id: 'one' }
+const ONE = { owner: 'agent', id: 'one' }
+
+test('selecting another plugin owner leaves its session out of agent tabs', () => {
+  const { store } = setup()
+  act(() => store.set(agentsSelectionAtom, { owner: 'automations', id: 'run-one' }))
+  expect(allTabs(store.get(shellWorkspaceAtom))).toEqual([])
+  act(() =>
+    store.set(shellWorkspaceAtom, (ws) =>
+      openTab(ws, sessionKey({ owner: 'automations', id: 'run-one' })),
+    ),
+  )
+  expect(store.get(agentsSelectionAtom)).toEqual({ owner: 'automations', id: 'run-one' })
+})
 
 test('picking a session opens it as a tab', () => {
   const { store } = setup()

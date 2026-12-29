@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/react'
+import { useAtomValue } from 'jotai'
 import { MoreHorizontalIcon } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -18,6 +19,7 @@ import { DropdownMenuActions } from '@/composites/menu-actions'
 import { useFrontPageMenu } from '@/features/shell/use-front-page'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { NOTE_ACTIONS } from '@/state/document-runs'
+import { runningPluginsAtom } from '@/state/plugins'
 import { tabKey } from '@/state/tab-descriptor'
 import { useRichTextSelector } from './rich-text/rich-text-state'
 
@@ -59,6 +61,9 @@ export function DocumentActions({
   headingLink = null,
   compact = false,
 }: DocumentActionsProps) {
+  const documentActionPlugins = useAtomValue(runningPluginsAtom).filter(
+    (plugin) => plugin.documentActions !== undefined,
+  )
   const { copied, copy } = useCopied<CopyFormat>()
   const frontPage = useFrontPageMenu(tabKey({ kind: 'doc', path }))
   const currentHeadingLink = useRichTextSelector(editor, (current) =>
@@ -162,6 +167,14 @@ export function DocumentActions({
         <DropdownMenuItem disabled={onCreateVaultApp === null} onClick={() => onCreateVaultApp?.()}>
           {CREATE_VAULT_APP.label}
         </DropdownMenuItem>
+        {documentActionPlugins.length > 0 ? (
+          <>
+            <DropdownMenuSeparator />
+            {documentActionPlugins.map(({ info, documentActions: Actions }) => (
+              <Actions key={info.id} path={path} />
+            ))}
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   )

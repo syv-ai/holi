@@ -13,7 +13,7 @@ function keyForSelection(selection: AgentsSelection | null): string {
 
 function selectionForKey(key: string | null): AgentsSelection | null {
   const tab = key === null ? null : parseTabKey(key)
-  return tab?.kind === 'session' ? { owner: tab.owner, id: tab.id } : null
+  return tab?.kind === 'session' && tab.owner === 'agent' ? { owner: tab.owner, id: tab.id } : null
 }
 
 function replaceable(key: string): boolean {
@@ -29,6 +29,7 @@ export function useSessionTabs(focusedKey: string | null): void {
   useEffect(() => {
     if (selection === wrote.current) return
     wrote.current = selection
+    if (selection !== null && selection.owner !== 'agent') return
     const key = keyForSelection(selection)
     const beside = openingBeside()
     setWorkspace((ws) => (beside ? openInSplit(ws, key) : openTab(ws, key, replaceable)))
@@ -36,6 +37,8 @@ export function useSessionTabs(focusedKey: string | null): void {
 
   useEffect(() => {
     if (focusedKey !== null && isDestinationKey(focusedKey)) return
+    const focusedTab = focusedKey === null ? null : parseTabKey(focusedKey)
+    if (focusedTab?.kind === 'session' && focusedTab.owner !== 'agent') return
     const next = selectionForKey(focusedKey)
     const current = wrote.current
     const same =
