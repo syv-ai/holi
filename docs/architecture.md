@@ -671,8 +671,12 @@ block, so a pin an older Holi wrote (`agent: false`) is ignored at once and gone
 file's next write, as is a retired part's (`chat`, `RETIRED_PLUGINS`). They stay under
 `src/plugins/` rather than moving into core: the contract is what keeps core free of
 Claude Code, Codex, Pi and custom CLI harnesses, and what lets plugins build on the agent
-(`requires`, `ctx.hear`, its `.claude/` seed) without core knowing them. A built-in part
-may require only other built-in parts, which `checkPluginCatalogue` checks. A plugin
+(`requires`, `ctx.hear`, its `.claude/` seed) without core knowing them. Provider-neutral
+mail, calendar and contact resource types live in browser-safe `@holi/shared` and are
+re-exported by the main plugin API; provider adapters map to them without exposing
+transport payloads or credentials ([ADR 0112](adr/0112-provider-neutral-plugin-resources.md)).
+A built-in part may require only other built-in parts, which
+`checkPluginCatalogue` checks. A plugin
 that only adds to another says so in `PluginInfo.addsTo`: Google, PDF and vault apps add
 skills, hooks and settings fragments to the agent. Unlike `requires`, it runs without
 the other; what it adds waits until that one runs, and the resolver says what each
