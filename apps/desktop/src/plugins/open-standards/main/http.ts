@@ -41,6 +41,7 @@ export async function request(
   redirects = REDIRECTS,
   origin = url.origin,
   contentType = 'application/xml',
+  headers: Record<string, string> = {},
 ): Promise<Response> {
   if (url.protocol !== 'https:' || url.origin !== origin || url.username || url.password)
     throw new DiscoveryError('unsafe-redirect')
@@ -56,12 +57,8 @@ export async function request(
           method,
           headers: {
             authorization,
-            ...(body
-              ? {
-                  'content-type': contentType,
-                  ...(contentType === 'application/xml' ? { depth: '0' } : {}),
-                }
-              : {}),
+            ...headers,
+            ...(body !== undefined ? { 'content-type': contentType } : {}),
           },
           rejectUnauthorized: true,
           signal,
@@ -135,10 +132,14 @@ export async function request(
       redirects - 1,
       origin,
       contentType,
+      headers,
     )
   }
   if (response.status === 401 || response.status === 403) throw new DiscoveryError('credentials')
   if (response.status === 404 || response.status === 410) throw new DiscoveryError('missing')
-  if (response.status < 200 || response.status >= 300) throw new DiscoveryError('invalid-response')
+  if (response.status < 200 || response.status >= 300) {
+    if (response.status === 412 || response.status === 501) return response
+    throw new DiscoveryError('invalid-response')
+  }
   return response
 }
