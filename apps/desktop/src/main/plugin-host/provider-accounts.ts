@@ -7,6 +7,7 @@ import type { SafeStorageLike } from '../plugin-api'
 import type { ProviderServiceKind } from '@holi/shared'
 
 interface ProviderAccountBinding {
+  bindingId: string
   remote: string
   kind: ProviderServiceKind
   provider: string
@@ -25,12 +26,15 @@ export interface ProviderAccounts {
   revoke(plugin: string, account: string, revision: string, active?: () => boolean): Promise<void>
   list(plugin: string): Promise<ProviderAccountSummary[]>
   bindings(remote: string, plugin: string): Promise<ProviderAccountBinding[]>
-  secret(binding: Omit<ProviderAccountBinding, 'resources'>): Promise<Grant | null>
-  bind(binding: ProviderAccountBinding, active?: () => boolean): Promise<void>
+  secret(binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId'>): Promise<Grant | null>
+  bind(binding: Omit<ProviderAccountBinding, 'bindingId'>, active?: () => boolean): Promise<void>
   binding(
-    binding: Omit<ProviderAccountBinding, 'resources'>,
+    binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId'>,
   ): Promise<ProviderAccountBinding | null>
-  unlink(binding: Omit<ProviderAccountBinding, 'resources'>, active?: () => boolean): Promise<void>
+  unlink(
+    binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId'>,
+    active?: () => boolean,
+  ): Promise<void>
   remove(plugin: string, account: string, active?: () => boolean): Promise<void>
 }
 
@@ -49,8 +53,9 @@ const VERSION = 1
 export function createProviderAccounts(file: string, storage: SafeStorageLike): ProviderAccounts {
   let queue = Promise.resolve()
   const key = (plugin: string, account: string) => JSON.stringify([plugin, account])
-  const bindingKey = (b: Omit<ProviderAccountBinding, 'resources'>) =>
-    JSON.stringify([b.remote, b.kind, b.provider, b.account])
+  const bindingKey = (
+    b: Pick<ProviderAccountBinding, 'remote' | 'kind' | 'provider' | 'account'>,
+  ) => JSON.stringify([b.remote, b.kind, b.provider, b.account])
   const empty = (): Data => ({ accounts: {}, bindings: [] })
   const requireStorage = () => {
     try {
@@ -80,6 +85,7 @@ export function createProviderAccounts(file: string, storage: SafeStorageLike): 
     }
     return data.bindings.every(
       (b) =>
+        typeof b.bindingId === 'string' &&
         typeof b.remote === 'string' &&
         ['mail', 'calendar', 'contacts'].includes(b.kind) &&
         Object.hasOwn(data.accounts, key(b.provider, b.account)) &&
@@ -183,11 +189,15 @@ export function createProviderAccounts(file: string, storage: SafeStorageLike): 
       return grant?.secret ? grant : null
     },
     bind: (input, active) => {
-      const binding = structuredClone(input)
+      const binding: ProviderAccountBinding = { ...structuredClone(input), bindingId: '' }
       return transact(active, (data) => {
         if (!Object.hasOwn(data.accounts, key(binding.provider, binding.account)))
           throw new Error('provider account is not registered')
         const id = bindingKey(binding)
+        const previous = data.bindings.find((item) => bindingKey(item) === id)
+        if (previous && JSON.stringify(previous.resources) === JSON.stringify(binding.resources))
+          binding.bindingId = previous.bindingId
+        else binding.bindingId = randomUUID()
         data.bindings = data.bindings.filter((item) => bindingKey(item) !== id)
         data.bindings.push(binding)
       })

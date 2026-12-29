@@ -43,6 +43,7 @@ import type { ActivityWrite } from '../activity/log'
 import { captureRendererDocument } from '../mdx-document-lifetime'
 import { createProviderServiceCatalog } from './provider-services'
 import { createProviderAccounts } from './provider-accounts'
+import { createProviderSyncCache } from './provider-sync'
 
 /** @public */
 export type OpenVault = LiveVault &
@@ -142,6 +143,10 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const providerServices = createProviderServiceCatalog()
   const providerAccounts = createProviderAccounts(
     `${deps.userData}/provider-accounts.enc`,
+    deps.credentials,
+  )
+  const providerSync = createProviderSyncCache<unknown>(
+    `${deps.userData}/provider-sync.enc`,
     deps.credentials,
   )
   const infos = deps.plugins.map((p) => p.info)
@@ -419,6 +424,16 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     let eventsLive = true
     const { remote, root } = vault
     const controller = new AbortController()
+    const syncScopes = new Map<
+      string,
+      {
+        remote: string
+        kind: ProviderServiceKind
+        provider: string
+        account: string
+        bindingId: string
+      }
+    >()
     const lease: Started['lease'] = {
       pluginId: id,
       phase: 'active',
@@ -430,6 +445,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (controller.signal.aborted) return
         if (state.leases.has(lease)) state.invalidated.add(id)
         controller.abort()
+        for (const scope of syncScopes.values()) providerSync.cancel(scope)
         lease.events.cancelPending()
       },
     }
@@ -557,16 +573,19 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       registerProviderAccount: async (account, secret) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         await providerAccounts.register(id, account, secret, valid)
+        await providerSync.removeAccount(id, account)
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
       reconnectProviderAccount: async (account, secret) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         await providerAccounts.reconnect(id, account, secret, valid)
+        await providerSync.removeAccount(id, account)
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
       revokeProviderAccount: async (account, revision) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         await providerAccounts.revoke(id, account, revision, valid)
+        await providerSync.removeAccount(id, account)
       },
       providerAccounts: async () => {
         if (!valid()) return []
@@ -585,16 +604,68 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       },
       bindProviderAccount: async (kind, account, resources = {}) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        const before = await providerAccounts.binding({ remote, kind, provider: id, account })
         await providerAccounts.bind({ remote, kind, provider: id, account, resources }, valid)
+        const after = await providerAccounts.binding({ remote, kind, provider: id, account })
+        if (before?.bindingId !== after?.bindingId && before?.bindingId)
+          await providerSync.invalidate({
+            remote,
+            kind,
+            provider: id,
+            account,
+            bindingId: before.bindingId,
+          })
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
       unlinkProviderAccount: async (kind, account) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        const binding = await providerAccounts.binding({ remote, kind, provider: id, account })
         await providerAccounts.unlink({ remote, kind, provider: id, account }, valid)
+        if (binding?.bindingId)
+          await providerSync.invalidate({
+            remote,
+            kind,
+            provider: id,
+            account,
+            bindingId: binding.bindingId,
+          })
       },
       removeProviderAccount: async (account) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         await providerAccounts.remove(id, account, valid)
+        await providerSync.removeAccount(id, account)
+      },
+      providerSyncRead: async (kind, account) => {
+        if (!valid()) return null
+        const binding = await providerAccounts.binding({ remote, kind, provider: id, account })
+        if (!binding?.bindingId || !valid()) return null
+        const scope = { remote, kind, provider: id, account, bindingId: binding.bindingId }
+        syncScopes.set(JSON.stringify(scope), scope)
+        return providerSync.read(scope, () => valid())
+      },
+      refreshProviderSync: async (kind, account, adapter) => {
+        if (!valid()) return null
+        const binding = await providerAccounts.binding({ remote, kind, provider: id, account })
+        if (!binding?.bindingId || !valid()) return null
+        const scope = { remote, kind, provider: id, account, bindingId: binding.bindingId }
+        syncScopes.set(JSON.stringify(scope), scope)
+        return providerSync.refresh(scope, adapter, () => valid())
+      },
+      providerSyncPending: async (kind, account) => {
+        if (!valid()) return []
+        const binding = await providerAccounts.binding({ remote, kind, provider: id, account })
+        if (!binding?.bindingId || !valid()) return []
+        const scope = { remote, kind, provider: id, account, bindingId: binding.bindingId }
+        syncScopes.set(JSON.stringify(scope), scope)
+        return providerSync.pending(scope, () => valid())
+      },
+      setProviderSyncPending: async (kind, account, items) => {
+        if (!valid()) return
+        const binding = await providerAccounts.binding({ remote, kind, provider: id, account })
+        if (!binding?.bindingId || !valid()) return
+        const scope = { remote, kind, provider: id, account, bindingId: binding.bindingId }
+        syncScopes.set(JSON.stringify(scope), scope)
+        await providerSync.setPending(scope, items, () => valid())
       },
       registerMailProvider: (service) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
