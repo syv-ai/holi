@@ -335,17 +335,11 @@ describe('overview', () => {
     expect(overview).toMatchObject({
       remote: VAULT,
       state: 'connected',
-      account: { sub: session!.accountSub, email: 'ada@syv.ai', missingScopes: [], otherVaults: 0 },
+      account: { sub: session!.accountSub, email: 'ada@syv.ai', missingScopes: [], otherVaults: 1 },
       client: { id: 'client-1', source: 'own' },
     })
     expect(JSON.stringify(overview)).not.toContain(WORK)
     expect(JSON.stringify(overview)).not.toContain('work@syv.ai')
-  })
-
-  it('reports other vaults linked to the same Google account', async () => {
-    const accounts = await manager([auth()], undefined, { [VAULT]: 'sub-1', [WORK]: 'sub-1' })
-
-    expect((await accounts.overview(VAULT)).account?.otherVaults).toBe(1)
   })
 
   it('says which scopes a grant lacks', async () => {
