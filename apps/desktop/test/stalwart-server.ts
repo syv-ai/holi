@@ -22,8 +22,9 @@ export async function startStalwart() {
   const key = await readFile(
     new URL('../src/plugins/open-standards/test/fixtures/server.key', import.meta.url),
   )
-  const password = randomUUID(),
-    admin = randomUUID()
+  const password = randomUUID()
+  const bobPassword = randomUUID()
+  const admin = randomUUID()
   let count = 0
   const container = await docker(
     'create',
@@ -107,7 +108,7 @@ export async function startStalwart() {
     const origin = 'https://localhost:' + address.port
     https.globalAgent.options.ca = cert
     const config = `[server]
-hostname = "mail.holi.test"
+hostname = "mail.example.org"
 [http]
 url = "'${origin}'"
 [server.listener.http]
@@ -167,21 +168,16 @@ secret = "${admin}"
       )
       if (response.status !== 200 || JSON.parse(response.body.toString()).error)
         throw Error(
-          'Provisioning ' +
-            path +
-            ' ' +
-            response.status +
-            ' ' +
-            JSON.parse(response.body.toString()).error,
+          'Stalwart provisioning failed: ' + method + ' ' + path + ' (' + response.status + ')',
         )
     }
-    await manage('POST', '', { type: 'domain', name: 'holi.test' })
-    for (const name of ['alice@holi.test', 'bob@holi.test'])
+    await manage('POST', '', { type: 'domain', name: 'example.org' })
+    for (const name of ['alice@example.org', 'bob@example.org'])
       await manage('POST', '', {
         type: 'individual',
         name,
         emails: [name],
-        secrets: [password],
+        secrets: [name === 'alice@example.org' ? password : bobPassword],
         roles: ['user'],
       })
     const restart = async () => {
@@ -191,12 +187,13 @@ secret = "${admin}"
     return {
       origin,
       password,
+      bobPassword,
       requests: () => count,
       close,
       restart,
       async rotateAlice() {
         const next = randomUUID()
-        await manage('PATCH', '/alice@holi.test', [
+        await manage('PATCH', '/alice@example.org', [
           { action: 'set', field: 'secrets', value: [next] },
         ])
         return next
@@ -208,16 +205,17 @@ secret = "${admin}"
             'VERSION:3.0',
             'UID:test',
             'FN:' + name,
-            'EMAIL:contact@holi.test',
+            'EMAIL:contact@example.org',
             'END:VCARD',
             '',
           ].join('\r\n'),
         )
         const r = await backend(
           'PUT',
-          '/dav/addressbooks/alice@holi.test/default/contact.vcf',
+          '/dav/card/alice%40example.org/default/contact.vcf',
           {
-            authorization: 'Basic ' + Buffer.from('alice@holi.test:' + password).toString('base64'),
+            authorization:
+              'Basic ' + Buffer.from('alice@example.org:' + password).toString('base64'),
             'content-type': 'text/vcard',
             'content-length': body.length,
           },
