@@ -123,8 +123,19 @@ function ConnectionForm({ remote }: { remote: string }) {
     )
   }
 
+  const accountLabel = (item: Overview['connections'][number] | AccountImpact) => {
+    const duplicate = overview.connections.some(
+      (other) =>
+        other.account !== item.account &&
+        other.label === item.label &&
+        other.kind === item.kind &&
+        other.username === item.username &&
+        other.origin === item.origin,
+    )
+    return (item.label || item.kind) + (duplicate ? ' · ' + item.account.slice(0, 10) : '')
+  }
   const actionDescription = pendingAction
-    ? `${pendingAction.impact.kind} · ${pendingAction.impact.label} (${pendingAction.impact.username}) · ${pendingAction.impact.origin}. ${pendingAction.action === 'unlink' ? 'This removes the account connection from this vault only. ' : 'This removes the account connection from every vault. '}Affected vaults: ${
+    ? `${pendingAction.impact.kind} · ${accountLabel(pendingAction.impact)} (${pendingAction.impact.username}) · ${pendingAction.impact.origin}. ${pendingAction.action === 'unlink' ? 'This removes the account connection from this vault only. ' : 'This removes the account connection from every vault. '}Affected vaults: ${
         pendingAction.impact.bindings
           .filter((binding) => pendingAction.action === 'remove' || binding.remote === remote)
           .map((binding) => binding.remote)
@@ -235,7 +246,7 @@ function ConnectionForm({ remote }: { remote: string }) {
           <Item key={`${connection.account}:${connection.kind}:${connection.origin}`}>
             <ItemContent>
               <ItemTitle>
-                {connection.label || connection.kind} · {connection.username}
+                {accountLabel(connection)} · {connection.username}
               </ItemTitle>
               <ItemDescription>
                 {connection.kind} · {connection.origin}
@@ -247,7 +258,7 @@ function ConnectionForm({ remote }: { remote: string }) {
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`Reconnect ${connection.label} (${connection.username}) at ${connection.origin}`}
+                    aria-label={`Reconnect ${accountLabel(connection)} (${connection.username}) at ${connection.origin}`}
                     disabled={busy}
                     onClick={() =>
                       void refresh(() =>
@@ -265,7 +276,7 @@ function ConnectionForm({ remote }: { remote: string }) {
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`Unlink ${connection.label} (${connection.username}) from this vault`}
+                    aria-label={`Unlink ${accountLabel(connection)} (${connection.username}) from this vault`}
                     disabled={busy}
                     onClick={() => void preview(connection.account, 'unlink')}
                   >
@@ -279,7 +290,7 @@ function ConnectionForm({ remote }: { remote: string }) {
                   <Button
                     variant="ghost-destructive"
                     size="icon-sm"
-                    aria-label={`Remove ${connection.label} (${connection.username}) account`}
+                    aria-label={`Remove ${accountLabel(connection)} (${connection.username}) account`}
                     disabled={busy}
                     onClick={() => void preview(connection.account, 'remove')}
                   >

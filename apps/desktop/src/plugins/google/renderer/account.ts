@@ -13,7 +13,7 @@ interface Connection {
   needsReconnect: boolean
   currentSub: string | null
   defaultSub: string | null
-  accounts: Array<GoogleAccount & { sub: string; missingScopes: string[] }>
+  accounts: Array<GoogleAccount & { sub: string; clientId?: string; missingScopes: string[] }>
 }
 
 interface LifecycleState {

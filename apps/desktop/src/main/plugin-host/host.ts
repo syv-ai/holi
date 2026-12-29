@@ -589,9 +589,11 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         await changeGrant(account, () => providerAccounts.register(id, account, secret, valid))
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
-      reconnectProviderAccount: async (account, secret) => {
+      reconnectProviderAccount: async (account, secret, expectedBindingIds) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        await changeGrant(account, () => providerAccounts.reconnect(id, account, secret, valid))
+        await changeGrant(account, () =>
+          providerAccounts.reconnect(id, account, secret, valid, expectedBindingIds),
+        )
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
       revokeProviderAccount: async (account, revision) => {

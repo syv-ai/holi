@@ -72,11 +72,22 @@ it('scopes account impact and rejects destructive actions after bindings change'
   await accounts.bind(second)
   await accounts.bind(unrelated)
   const observed = await accounts.accountBindings('provider', 'same-name')
+  expect(observed[0]).not.toHaveProperty('resources')
   expect(observed.map(({ remote, kind }) => [remote, kind])).toEqual([
     ['a/vault', 'mail'],
     ['b/vault', 'calendar'],
   ])
   await accounts.bind({ ...first, resources: { folders: ['inbox'] } })
+  await expect(
+    accounts.reconnect(
+      'provider',
+      'same-name',
+      'replacement',
+      undefined,
+      observed.map((b) => b.bindingId),
+    ),
+  ).rejects.toThrow('provider account impact changed')
+  expect((await accounts.secret(first))?.secret).toBe('secret')
   await expect(
     accounts.remove(
       'provider',

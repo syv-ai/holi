@@ -65,6 +65,8 @@ function harness() {
       Object.assign(registered, entries)
       return () => Object.keys(entries).forEach((name) => delete registered[name])
     },
+    providerAccountBindings: async (account: string) =>
+      bindings.has(account) ? [{ remote: 'vault', kind: 'mail', bindingId: 'binding' }] : [],
     providerBindings: async () => [...bindings.values()],
     providerAccounts: async () =>
       [...grants.keys()].map((account) => ({ account, connected: true })),

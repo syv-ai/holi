@@ -116,7 +116,10 @@ test('unlink confirmation names only the current vault while removal can affect 
     origin: 'https://mail.example',
     connected: true,
   }
-  calls.list.mockResolvedValue({ connections: [connection], failures: {} })
+  calls.list.mockResolvedValue({
+    connections: [connection, { ...connection, account: 'mail:other' }],
+    failures: {},
+  })
   calls.preview.mockResolvedValue({
     ...connection,
     bindings: [
@@ -133,9 +136,13 @@ test('unlink confirmation names only the current vault while removal can affect 
   )
 
   fireEvent.click(
-    await screen.findByRole('button', { name: 'Unlink Ada (ada@example.test) from this vault' }),
+    await screen.findByRole('button', {
+      name: 'Unlink Ada · mail:ada (ada@example.test) from this vault',
+    }),
   )
-  expect(await screen.findByText(/Affected vaults: ada\/notes\./)).toBeTruthy()
+  expect((await screen.findByText(/Affected vaults: ada\/notes\./)).textContent).toContain(
+    'mail:ada',
+  )
   expect(screen.queryByText(/Affected vaults: ada\/notes, ada\/work/)).toBeNull()
 })
 

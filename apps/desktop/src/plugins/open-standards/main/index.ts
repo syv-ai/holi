@@ -31,7 +31,6 @@ type Connection = {
   label: string
   username: string
   origin: string
-  bindingId: string
 }
 
 const kinds = ['mail', 'calendar', 'contacts'] as const
@@ -42,7 +41,7 @@ export const openStandardsMain: MainPlugin = {
   activate(ctx) {
     const connections = new Map<string, Connection>()
     const overview = async (failures: Discovery['failures'] = {}): Promise<Overview> => ({
-      connections: [...connections].map(([account, { bindingId: _bindingId, ...value }]) => ({
+      connections: [...connections].map(([account, value]) => ({
         account,
         ...value,
         connected: true,
@@ -63,7 +62,6 @@ export const openStandardsMain: MainPlugin = {
             label: stored.label,
             username: stored.config.username,
             origin: new URL(stored.endpoint).origin,
-            bindingId: binding.bindingId,
           })
         } catch {
           continue
@@ -118,7 +116,9 @@ export const openStandardsMain: MainPlugin = {
           const binding = (await ctx.providerBindings()).find(
             (item) => item.account === account && item.bindingId === bindingId,
           )
-          if (binding) await ctx.unlinkProviderAccount(binding.kind, account, bindingId)
+          if (!binding)
+            throw new CapabilityError('BAD_REQUEST', 'Connection changed. Reload accounts.')
+          await ctx.unlinkProviderAccount(binding.kind, account, bindingId)
           await loadConnections()
           await providers.reconcile()
           return overview()
@@ -136,6 +136,12 @@ export const openStandardsMain: MainPlugin = {
               throw new CapabilityError('BAD_REQUEST', 'Invalid binding selection')
             return id
           })
+          if (
+            !(await ctx.providerBindings()).some(
+              (b) => b.account === account && expectedBindingIds.includes(b.bindingId),
+            )
+          )
+            throw new CapabilityError('BAD_REQUEST', 'Connection changed. Reload accounts.')
           await ctx.removeProviderAccount(account, expectedBindingIds)
           await loadConnections()
           await providers.reconcile()
@@ -153,6 +159,34 @@ export const openStandardsMain: MainPlugin = {
       const password = clipboard.readText()
       if (!password) throw new Error('Copy the app password before connecting')
       return password
+    }
+
+    const replaceGrant = async (account: string, stored: StoredCredential) => {
+      const current = ctx.presentationLease()
+      const bindings = await ctx.providerAccountBindings(account)
+      if (!current()) return false
+      if (bindings.some((binding) => binding.remote !== ctx.remote)) {
+        const { dialog } = await import('electron')
+        if (!current()) return false
+        const result = await dialog.showMessageBox({
+          type: 'warning',
+          buttons: ['Replace password', 'Cancel'],
+          defaultId: 1,
+          cancelId: 1,
+          title: 'Shared account',
+          message: `Replace the ${stored.kind} password for ${stored.config.username} at ${new URL(stored.endpoint).origin} (${account.slice(0, 10)})?`,
+          detail:
+            'Affected vaults: ' +
+            [...new Set([ctx.remote, ...bindings.map((b) => b.remote)])].join(', '),
+        })
+        if (result.response !== 0 || !current()) return false
+      }
+      await ctx.reconnectProviderAccount(
+        account,
+        JSON.stringify(stored),
+        bindings.map((b) => b.bindingId),
+      )
+      return true
     }
 
     const connect = async (config: Config): Promise<Overview> => {
@@ -181,19 +215,13 @@ export const openStandardsMain: MainPlugin = {
         const states = await ctx.providerAccounts()
         const registeredAccount = states.find((item) => item.account === key)
         if (!registeredAccount) await ctx.registerProviderAccount(key, JSON.stringify(stored))
+        else if (!(await replaceGrant(key, stored))) continue
         await ctx.bindProviderAccount(account.kind, key)
-        if (registeredAccount) {
-          await ctx.reconnectProviderAccount(key, JSON.stringify(stored))
-        }
         connections.set(key, {
           kind: account.kind,
           label: account.label,
           username: config.username,
           origin: new URL(account.endpoint).origin,
-          bindingId:
-            (await ctx.providerBindings()).find(
-              (binding) => binding.account === key && binding.kind === account.kind,
-            )?.bindingId ?? '',
         })
         await reconcileStandardsAccount(key)
       }
@@ -245,16 +273,12 @@ export const openStandardsMain: MainPlugin = {
         isReadOnly: match.isReadOnly,
         password,
       }
-      await ctx.reconnectProviderAccount(account, JSON.stringify(replacement))
+      if (!(await replaceGrant(account, replacement))) return overview()
       connections.set(account, {
         kind: match.kind,
         label: match.label,
         username: config.username,
         origin: new URL(match.endpoint).origin,
-        bindingId:
-          (await ctx.providerBindings()).find(
-            (binding) => binding.account === account && binding.kind === match.kind,
-          )?.bindingId ?? '',
       })
       await providers.reconcile()
       await reconcileStandardsAccount(account)

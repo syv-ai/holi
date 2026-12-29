@@ -15,6 +15,7 @@ import type { VaultAccountsStore } from './vault-accounts'
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 
 interface ConnectedAccount extends GoogleAccount {
+  clientId?: string
   sub: string
 }
 
@@ -381,13 +382,19 @@ export async function createGoogleAccounts(
     await notify(previous.id, 'unlinked', remote)
   }
   return {
-    list: (remote) =>
-      [...connections.values()]
+    list: (remote) => {
+      const entries = [...connections.values()]
         .filter((connection) => connection.remote === remote)
         .flatMap((connection) => {
           const auth = accounts[connection.grant]
           return usable(auth) ? [{ sub: connection.id, email: auth.email }] : []
-        }),
+        })
+      return entries.map((entry) =>
+        entries.some((other) => other.sub !== entry.sub && other.email === entry.email)
+          ? { ...entry, clientId: grantClient(accounts[connections.get(entry.sub)!.grant]!).id }
+          : entry,
+      )
+    },
     legacyConnection(remote, connectionId) {
       const owned = [...connections.values()].filter((item) => item.remote === remote)
       const connection = connectionId
@@ -682,7 +689,11 @@ export async function createGoogleAccounts(
       await notify(id, 'connected')
     },
     unlinkVault,
-    forgetExpired: (remote) => deps.vaults.forgetExpired(remote),
+    async forgetExpired(remote) {
+      const id = await deps.vaults.subFor(remote)
+      if (id && !connections.has(id)) await deps.vaults.unlinkConnection(remote, id)
+      await deps.vaults.forgetExpired(remote)
+    },
 
     async overview(remote) {
       await ensureVaultClient(remote)

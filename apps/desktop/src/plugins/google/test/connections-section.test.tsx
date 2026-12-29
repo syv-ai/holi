@@ -469,6 +469,22 @@ describe('ConnectionsSection', () => {
     await waitFor(() => expect(removeAccount).toHaveBeenCalledWith({ sub: 'sub-1' }))
   })
 
+  it('identifies the issuing client when two connections share an email', async () => {
+    const account = { ...ADA, missingScopes: [] }
+    status.mockResolvedValue({
+      ...statusResult({ account: ADA, currentSub: ADA.sub, missingScopes: [] }),
+      accounts: [
+        { ...account, clientId: 'personal' },
+        { ...account, sub: 'work-sub', clientId: 'work' },
+      ],
+    })
+    await render()
+    await userEvent.click(await screen.findByRole('button', { name: /Remove ada@syv.ai · work/ }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('ada@syv.ai · work')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove account' }))
+    await waitFor(() => expect(removeAccount).toHaveBeenCalledWith({ sub: 'work-sub' }))
+  })
+
   it('lets a vault whose grant Google refused forget it', async () => {
     status.mockResolvedValue(
       statusResult({ account: null, currentSub: null, missingScopes: [], needsReconnect: true }),

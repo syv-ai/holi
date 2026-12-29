@@ -58,11 +58,14 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
     needsReconnect,
     currentSub,
     defaultSub,
-    accounts,
+    accounts: linked,
     selectAccount,
     refresh: refreshGoogle,
     refreshAndWait,
   } = useGoogleAccount()
+  const accounts = linked.map((entry) =>
+    entry.clientId ? { ...entry, email: entry.email + ' · ' + entry.clientId } : entry,
+  )
   const remote = useAtomValue(activeRemoteAtom)
   const oauthClient = useOAuthClient(visible)
   const syvOnly = oauthClient.client?.source === 'shipped'
@@ -209,7 +212,10 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
               <ItemDescription className="break-words">
                 {connected ? (
                   <>
-                    Mail and Calendar, as <span className="text-foreground">{account.email}</span>
+                    Mail and Calendar, as{' '}
+                    <span className="text-foreground">
+                      {accounts.find((item) => item.sub === currentSub)?.email ?? account.email}
+                    </span>
                   </>
                 ) : phase.kind === 'connecting' ? (
                   'Waiting for your browser…'
