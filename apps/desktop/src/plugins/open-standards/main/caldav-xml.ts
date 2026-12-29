@@ -1,13 +1,19 @@
 import { SaxesParser } from 'saxes'
 
-export type DavElement = { name: string; text: string; children: DavElement[] }
+export type DavElement = { component?: string; name: string; text: string; children: DavElement[] }
 
 export function parseDav(xml: string): DavElement {
   const parser = new SaxesParser({ xmlns: true })
   const root: DavElement = { name: '', text: '', children: [] }
   const stack = [root]
   parser.on('opentag', (tag) => {
-    const item = { name: `${tag.uri}|${tag.local}`, text: '', children: [] as DavElement[] }
+    if (stack.length > 64) throw new Error('Invalid DAV response')
+    const item = {
+      component: tag.attributes.name?.value,
+      name: `${tag.uri}|${tag.local}`,
+      text: '',
+      children: [] as DavElement[],
+    }
     stack.at(-1)!.children.push(item)
     stack.push(item)
   })
@@ -22,7 +28,8 @@ export function parseDav(xml: string): DavElement {
   } catch {
     throw new Error('Invalid DAV response')
   }
-  return root
+  if (root.children[0]?.name !== 'DAV:|multistatus') throw new Error('Invalid DAV response')
+  return root.children[0]
 }
 
 export function davChild(node: DavElement, namespace: string, name: string) {

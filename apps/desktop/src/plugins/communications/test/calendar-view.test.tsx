@@ -99,6 +99,58 @@ describe('CalendarView', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 
+  test('sends the observed revision when editing an event', async () => {
+    const event: CalendarEvent = {
+      id: 'event-a',
+      vault: 'owner/vault',
+      provider: 'limited',
+      account: 'account-a',
+      calendarId: 'cal-a',
+      revision: 'etag:1',
+      title: 'Planning',
+      status: 'confirmed',
+      attendees: [],
+      time: {
+        kind: 'timed',
+        start: new Date().toISOString(),
+        end: new Date(Date.now() + 60 * 60_000).toISOString(),
+        timeZone: 'UTC',
+      },
+    }
+    run.mockImplementation(
+      async (_remote, _service, operation) =>
+        (operation === 'calendars'
+          ? [{ id: 'cal-a', name: 'Work', writable: true }]
+          : { items: [event] }) as never,
+    )
+    render(
+      <CalendarView
+        remote="owner/vault"
+        service={{ ...service, operations: ['calendars', 'events', 'updateEvent'] }}
+        source={{
+          provider: 'limited',
+          account: 'account-a',
+          vault: 'owner/vault',
+          kind: 'calendar-event',
+          id: 'event-a',
+          calendarId: 'cal-a',
+          start: event.time.kind === 'timed' ? event.time.start : '',
+          allDay: false,
+        }}
+      />,
+    )
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Changed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith(
+        'owner/vault',
+        expect.anything(),
+        'updateEvent',
+        expect.objectContaining({ expectedRevision: 'etag:1' }),
+      ),
+    )
+  })
+
   test('allows manually entered attendees when contacts are unavailable', async () => {
     run.mockImplementation(
       async (_remote, _service, operation) =>

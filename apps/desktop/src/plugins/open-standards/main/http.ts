@@ -57,6 +57,7 @@ export async function request(
           method,
           headers: {
             authorization,
+            ...(method === 'PROPFIND' ? { depth: '0' } : {}),
             ...headers,
             ...(body !== undefined ? { 'content-type': contentType } : {}),
           },
@@ -135,10 +136,11 @@ export async function request(
       headers,
     )
   }
+  if (method === 'REPORT' && [403, 405, 501].includes(response.status)) return response
+  if ((method === 'PUT' || method === 'DELETE') && response.status === 412) return response
   if (response.status === 401 || response.status === 403) throw new DiscoveryError('credentials')
   if (response.status === 404 || response.status === 410) throw new DiscoveryError('missing')
   if (response.status < 200 || response.status >= 300) {
-    if (response.status === 412 || response.status === 501) return response
     throw new DiscoveryError('invalid-response')
   }
   return response

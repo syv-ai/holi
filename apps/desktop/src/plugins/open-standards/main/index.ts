@@ -11,7 +11,7 @@ import { OPEN_STANDARDS_INFO } from '../info'
 import type { Config, Discovery, Overview } from '../shared/discovery'
 import { createHash } from 'node:crypto'
 import { discover, wellKnown } from './discovery'
-import { reconcileJmapAccount, registerJmapProviders } from './provider-registration'
+import { reconcileStandardsAccount, registerStandardsProviders } from './provider-registration'
 
 export type StoredCredential = {
   kind: ProviderServiceKind
@@ -66,7 +66,7 @@ export const openStandardsMain: MainPlugin = {
         }
       }
     }
-    const providers = registerJmapProviders(ctx)
+    const providers = registerStandardsProviders(ctx)
     const registered = ctx.register(namespaces, {
       'open-standards.list': cap({
         doors: ['ui'],
@@ -147,7 +147,7 @@ export const openStandardsMain: MainPlugin = {
           label: account.label,
           origin: new URL(account.endpoint).origin,
         })
-        if (account.kind === 'mail') await reconcileJmapAccount(key)
+        if (account.kind !== 'contacts') await reconcileStandardsAccount(key)
       }
       await providers.reconcile()
       return overview(found.failures)
@@ -204,7 +204,7 @@ export const openStandardsMain: MainPlugin = {
         origin: new URL(match.endpoint).origin,
       })
       await providers.reconcile()
-      if (current.kind === 'mail') await reconcileJmapAccount(account)
+      if (current.kind !== 'contacts') await reconcileStandardsAccount(account)
       return overview(failures)
     }
 

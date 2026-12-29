@@ -28,6 +28,28 @@ describe('CalDAV iCalendar mapping', () => {
     expect(changed).toContain('X-CLIENT-DATA:keep-me')
   })
 
+  it('uses the supplied event id and keeps zoned local time through a DST boundary', () => {
+    const ics = createIcs('event', {
+      title: 'Review',
+      time: {
+        kind: 'timed',
+        start: '2025-03-08T10:00:00-05:00',
+        end: '2025-03-08T11:00:00-05:00',
+        timeZone: 'America/New_York',
+      },
+      recurrence: ['FREQ=DAILY;COUNT=3'],
+      attendees: [],
+    })
+    const rows = occurrences(ics, base, '2025-03-08T00:00:00Z', '2025-03-12T00:00:00Z')
+
+    expect(ics).toContain('UID:event')
+    expect(rows.map((row) => (row.time.kind === 'timed' ? row.time.start : ''))).toEqual([
+      '2025-03-08T15:00:00.000Z',
+      '2025-03-09T14:00:00.000Z',
+      '2025-03-10T14:00:00.000Z',
+    ])
+  })
+
   it('refuses writes that would invite attendees', () => {
     expect(() =>
       createIcs('event', {
@@ -56,4 +78,21 @@ describe('CalDAV iCalendar mapping', () => {
     expect(rows).toHaveLength(3)
     expect(after).toHaveLength(2)
   })
+})
+
+it('keeps moved all-day occurrences in their new range and excludes just that date on deletion', () => {
+  const created = createIcs('daily', { ...request, recurrence: ['FREQ=DAILY;COUNT=3'] })
+  const moved = changeIcs(created, '2025-03-09', {
+    time: { kind: 'all-day', startDate: '2025-04-04', endDate: '2025-04-07' },
+  })
+  expect(occurrences(moved, base, '2025-04-05', '2025-04-06')).toMatchObject([
+    { recurrenceId: '2025-03-09', time: { startDate: '2025-04-04', endDate: '2025-04-07' } },
+  ])
+  const remaining = occurrences(
+    changeIcs(moved, '2025-03-09', null),
+    base,
+    '2025-03-01',
+    '2025-05-01',
+  )
+  expect(remaining.map((e) => e.recurrenceId)).toEqual(['2025-03-08', '2025-03-10'])
 })

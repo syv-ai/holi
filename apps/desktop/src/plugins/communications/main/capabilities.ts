@@ -75,7 +75,8 @@ function validEventTarget(request: Request): boolean {
   return (
     requiredString(request.calendarId) &&
     requiredString(request.eventId) &&
-    optionalString(request.recurrenceId)
+    optionalString(request.recurrenceId) &&
+    optionalString(request.expectedRevision)
   )
 }
 

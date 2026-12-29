@@ -25,6 +25,34 @@ afterEach(async () => {
 })
 
 describe('CalDAV client', () => {
+  it('uses a depth-zero DAV sync report and treats invalid tokens as expired', async () => {
+    https.globalAgent.options.ca = cert
+    const bodies: string[] = []
+    const home = await endpoint((req, res) => {
+      if (req.method === 'PROPFIND') {
+        res.writeHead(207, { 'content-type': 'application/xml' })
+        res.end(
+          '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/cal/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:current-user-privilege-set><d:privilege><d:write/></d:privilege></d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>',
+        )
+        return
+      }
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk) => (body += chunk))
+      req.on('end', () => {
+        bodies.push(`${req.headers.depth}:${req.method}:${body}`)
+        res.writeHead(403).end()
+      })
+    })
+    const client = createCaldavClient(home, 'ada', 'secret')
+    const signal = new AbortController().signal
+    await client.collections(signal)
+    expect(await client.sync(home, 'old<&token', signal)).toBe('expired')
+    expect(bodies).toEqual([
+      '0:REPORT:<d:sync-collection xmlns:d="DAV:"><d:sync-token>old&lt;&amp;token</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>',
+    ])
+  })
+
   it('discovers a writable collection and reports stale conditional writes as conflicts', async () => {
     https.globalAgent.options.ca = cert
     const home = await endpoint((req, res) => {
