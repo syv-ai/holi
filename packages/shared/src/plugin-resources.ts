@@ -21,13 +21,15 @@ export type ResourceKind =
   | 'calendar-event'
   | 'contact'
 
-export interface ResourceIdentity {
-  scope: ResourceScope
-  kind: ResourceKind
-  id: string
-  parentId?: string
-  recurrenceId?: string
-}
+export type ResourceIdentity = { scope: ResourceScope; id: string } & (
+  | { kind: 'calendar-event'; parentId: string; recurrenceId?: string }
+  | { kind: 'contact' | 'mail-attachment'; parentId: string; recurrenceId?: never }
+  | {
+      kind: Exclude<ResourceKind, 'calendar-event' | 'contact' | 'mail-attachment'>
+      parentId?: string
+      recurrenceId?: never
+    }
+)
 
 export function resourceKey(identity: ResourceIdentity): string {
   const { scope, kind, id, parentId, recurrenceId } = identity
@@ -63,6 +65,7 @@ export interface MailLabel extends ScopedResource {
 }
 
 export interface MailAttachment extends ScopedResource {
+  parentId: string
   filename: string
   mediaType: string
   size?: number
@@ -100,7 +103,7 @@ export interface MailDraft extends ScopedResource {
   bcc: ResourceContactAddress[]
   subject: string
   bodyText: string
-  attachmentIds: string[]
+  attachments: Pick<MailAttachment, 'id' | 'parentId'>[]
 }
 
 export interface ResourceContactAddress {
@@ -117,18 +120,27 @@ export type ResourceEventTime =
   | { kind: 'timed'; start: string; end: string; timeZone: string }
   | { kind: 'all-day'; startDate: string; endDate: string }
 
-export interface CalendarEvent extends ScopedResource {
+export type CalendarEvent = ScopedResource & {
   calendarId: string
   title: string
   time: ResourceEventTime
   recurrence?: string[]
-  recurrenceId?: string
-  originalStart?: ResourceEventTime
+
   status?: 'confirmed' | 'tentative' | 'cancelled'
   attendees: ResourceContactAddress[]
-}
+} & (
+    | { seriesId?: never; recurrenceId?: never; originalStart?: never }
+    | {
+        seriesId: string
+        recurrenceId: string
+        originalStart:
+          | { kind: 'timed'; start: string; timeZone: string }
+          | { kind: 'all-day'; startDate: string }
+      }
+  )
 
 export interface ResourceContact extends ScopedResource {
+  parentId: string
   name: string
   addresses: ResourceContactAddress[]
   phoneNumbers?: string[]

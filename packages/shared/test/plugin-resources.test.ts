@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { resourceKey, type CalendarEvent, type MailMessage, type ResourceIdentity } from '../src'
+import {
+  resourceKey,
+  type CalendarEvent,
+  type MailMessage,
+  type ResourceContact,
+  type MailDraft,
+  type ResourceIdentity,
+} from '../src'
 
 const scope = { vault: 'vault-a', provider: 'google', account: 'account-a' }
 
@@ -33,10 +40,11 @@ describe('provider-neutral resource identity', () => {
     const keys = fixtures.map((fixture) => resourceKey(throughJson(fixture)))
 
     expect(new Set(keys).size).toBe(fixtures.length)
-    expect(resourceKey(fixtures[0])).toBe(resourceKey(throughJson(fixtures[0])))
+    expect(resourceKey(fixtures[0]!)).toBe(resourceKey(throughJson(fixtures[0]!)))
   })
 
   it('distinguishes a recurring series from its exception and survives a moved exception', () => {
+    const scope = { vault: 'team/notes', provider: 'standards', account: 'caldav' }
     const series: CalendarEvent = {
       ...scope,
       id: 'series-1',
@@ -53,12 +61,12 @@ describe('provider-neutral resource identity', () => {
     }
     const exception: CalendarEvent = {
       ...series,
-      id: 'exception-1',
+      seriesId: series.id,
       recurrenceId: '2025-03-09T09:00:00-04:00',
       originalStart: {
         kind: 'timed',
         start: '2025-03-09T09:00:00-04:00',
-        end: '2025-03-09T10:00:00-04:00',
+
         timeZone: 'America/New_York',
       },
       time: {
@@ -82,6 +90,10 @@ describe('provider-neutral resource identity', () => {
       recurrenceId: exception.recurrenceId,
     })
     const moved = throughJson(exception)
+    if (series.time.kind !== 'timed' || moved.originalStart.kind !== 'timed')
+      throw new Error('Expected zoned times')
+    expect(Date.parse(moved.originalStart.start) - Date.parse(series.time.start)).toBe(23 * 3600000)
+    expect(moved.originalStart.timeZone).toBe(series.time.timeZone)
     moved.time = {
       kind: 'timed',
       start: '2025-03-09T13:00:00-04:00',
@@ -121,7 +133,50 @@ describe('provider-neutral resource identity', () => {
       time: { kind: 'all-day', startDate: '2025-06-01', endDate: '2025-06-04' },
       attendees: [],
     }
-    const roundTrip = throughJson({ message, allDay })
+    const proton: MailMessage = {
+      ...message,
+      provider: 'proton',
+      folderIds: ['archive'],
+      labelIds: ['project', 'important'],
+    }
+    const jmap: MailMessage = {
+      ...message,
+      provider: 'standards',
+      folderIds: ['inbox', 'work'],
+      labelIds: [],
+    }
+    const contact: ResourceContact = {
+      ...scope,
+      provider: 'standards',
+      account: 'carddav',
+      parentId: 'team',
+      id: 'reader.vcf',
+      name: 'Reader',
+      addresses: message.to,
+    }
+    const draft: MailDraft = {
+      ...scope,
+      id: 'draft',
+      to: contact.addresses,
+      cc: [],
+      bcc: [],
+      subject: 'Reply',
+      bodyText: 'Thanks',
+      attachments: [
+        { id: 'a', parentId: 'first' },
+        { id: 'a', parentId: 'second' },
+      ],
+    }
+    const roundTrip = throughJson({ message, allDay, proton, jmap, contact, draft })
+    const keys = roundTrip.draft.attachments.map((ref) =>
+      resourceKey({ scope: roundTrip.draft, kind: 'mail-attachment', ...ref }),
+    )
+    expect(new Set(keys).size).toBe(2)
+    expect(roundTrip.proton.folderIds).toEqual(['archive'])
+    expect(roundTrip.proton.labelIds).toEqual(['project', 'important'])
+    expect(roundTrip.jmap.folderIds).toEqual(['inbox', 'work'])
+    expect(roundTrip.jmap.labelIds).toEqual([])
+    expect(roundTrip.contact.addresses).toEqual(roundTrip.draft.to)
 
     expect(roundTrip.message.folderIds).toEqual(['inbox'])
     expect(roundTrip.message.labelIds).toEqual(['important'])
