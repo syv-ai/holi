@@ -439,6 +439,18 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     const valid = (): boolean =>
       lease.phase === 'active' && state.generation === activation && !controller.signal.aborted
     const draining = (): boolean => lease.phase === 'draining' && lease.established
+    const isProviderConnected = async (
+      kind: ProviderServiceKind,
+      provider: string,
+      account: string,
+    ): Promise<boolean> => {
+      if (!valid()) return false
+      const request = { remote, kind, provider, account }
+      const binding = await providerAccounts.binding(request)
+      if (!valid() || binding === null) return false
+      const secret = await providerAccounts.secret(request)
+      return valid() && secret !== null
+    }
     const finalizing = (): boolean => {
       const operation = finalizationOperations.getStore()
       return (
@@ -549,6 +561,25 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         await providerAccounts.register(id, account, secret)
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
+      reconnectProviderAccount: async (account, secret) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        await providerAccounts.reconnect(id, account, secret)
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+      },
+      revokeProviderAccount: async (account) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        await providerAccounts.revoke(id, account)
+      },
+      providerAccounts: async () => {
+        if (!valid()) return []
+        const result = await providerAccounts.list(id)
+        return valid() ? result : []
+      },
+      providerBindings: async () => {
+        if (!valid()) return []
+        const result = await providerAccounts.bindings(remote, id)
+        return valid() ? result : []
+      },
       providerAccountSecret: async (kind, account) => {
         if (!valid()) return null
         const binding = await providerAccounts.binding({
@@ -558,7 +589,8 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           account,
         })
         if (!valid() || binding === null) return null
-        const secret = await providerAccounts.secret(id, account)
+        const secret = await providerAccounts.secret({ remote, kind, provider: id, account })
+        if (!valid()) return null
         const stillBound = await providerAccounts.binding({
           remote,
           kind,
@@ -592,16 +624,27 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         return keep(providerServices.register(remote, id, 'contacts', service, valid))
       },
-      mailProviders: () => (valid() ? providerServices.list(remote, 'mail') : []),
-      calendarProviders: () => (valid() ? providerServices.list(remote, 'calendar') : []),
-      contactProviders: () => (valid() ? providerServices.list(remote, 'contacts') : []),
+      mailProviders: () => providerServices.list(remote, 'mail', isProviderConnected, valid),
+      calendarProviders: () =>
+        providerServices.list(remote, 'calendar', isProviderConnected, valid),
+      contactProviders: () => providerServices.list(remote, 'contacts', isProviderConnected, valid),
       executeProvider: <K extends ProviderServiceKind, O extends ProviderOperation<K>>(
         kind: K,
         provider: string,
         accountId: string,
         operation: O,
         request: ProviderRequest<K, O>,
-      ) => providerServices.execute(remote, kind, provider, accountId, operation, request, valid),
+      ) =>
+        providerServices.execute(
+          remote,
+          kind,
+          provider,
+          accountId,
+          operation,
+          request,
+          valid,
+          isProviderConnected,
+        ),
       emit: (at, name, payload, guard) => {
         if (valid() || draining()) eventBus.emit(at, name, payload, guard)
       },

@@ -12,9 +12,18 @@ export interface ProviderAccountBinding {
   resources: Record<string, string[]>
 }
 
+export interface ProviderAccountSummary {
+  account: string
+  connected: boolean
+}
+
 export interface ProviderAccounts {
   register(plugin: string, account: string, secret: string): Promise<void>
-  secret(plugin: string, account: string): Promise<string | null>
+  reconnect(plugin: string, account: string, secret: string): Promise<void>
+  revoke(plugin: string, account: string): Promise<void>
+  list(plugin: string): Promise<ProviderAccountSummary[]>
+  bindings(remote: string, plugin: string): Promise<ProviderAccountBinding[]>
+  secret(binding: Omit<ProviderAccountBinding, 'resources'>): Promise<string | null>
   bind(binding: ProviderAccountBinding): Promise<void>
   binding(
     binding: Omit<ProviderAccountBinding, 'resources'>,
@@ -84,16 +93,45 @@ export function createProviderAccounts(file: string, storage: SafeStorageLike): 
   return {
     register: (plugin, account, secret) =>
       transact((data) => {
-        data.accounts[key(plugin, account)] = { secret }
+        const id = key(plugin, account)
+        if (Object.hasOwn(data.accounts, id))
+          throw new Error('provider account is already registered')
+        data.accounts[id] = { secret }
       }),
-    secret: async (plugin, account) => {
+    reconnect: (plugin, account, secret) =>
+      transact((data) => {
+        const id = key(plugin, account)
+        if (!Object.hasOwn(data.accounts, id)) throw new Error('provider account is not registered')
+        data.accounts[id] = { secret }
+      }),
+    revoke: (plugin, account) =>
+      transact((data) => {
+        const id = key(plugin, account)
+        if (!Object.hasOwn(data.accounts, id)) throw new Error('provider account is not registered')
+        data.accounts[id] = { secret: '' }
+      }),
+    list: async (plugin) => {
       await queue
       const data = await read()
-      if (
-        !data.bindings.some((binding) => binding.provider === plugin && binding.account === account)
-      )
-        return null
-      return data.accounts[key(plugin, account)]?.secret ?? null
+      return Object.entries(data.accounts).flatMap(([id, value]) => {
+        const parsed = JSON.parse(id) as [string, string]
+        return parsed[0] === plugin
+          ? [{ account: parsed[1], connected: value.secret.length > 0 }]
+          : []
+      })
+    },
+    bindings: async (remote, plugin) => {
+      await queue
+      const data = await read()
+      return data.bindings
+        .filter((binding) => binding.remote === remote && binding.provider === plugin)
+        .map((binding) => structuredClone(binding))
+    },
+    secret: async (request) => {
+      await queue
+      const data = await read()
+      if (!data.bindings.some((binding) => bindingKey(binding) === bindingKey(request))) return null
+      return data.accounts[key(request.provider, request.account)]?.secret || null
     },
     bind: (binding) =>
       transact((data) => {

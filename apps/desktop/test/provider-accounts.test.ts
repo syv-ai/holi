@@ -32,16 +32,25 @@ afterEach(async () => {
 it('keeps vault service bindings independent and separates unlink from removal', async () => {
   const accounts = await store()
   await accounts.register('google', 'identity', 'secret')
-  expect(await accounts.secret('google', 'identity')).toBeNull()
+  await expect(accounts.register('google', 'identity', 'replacement')).rejects.toThrow(
+    'provider account is already registered',
+  )
   const first = { remote: 'a/repo', kind: 'mail' as const, provider: 'google', account: 'identity' }
   const second = { ...first, remote: 'b/repo' }
+  expect(await accounts.secret(first)).toBeNull()
   await accounts.bind({ ...first, resources: { folders: ['inbox-a'] } })
-  expect(await accounts.secret('google', 'identity')).toBe('secret')
   await accounts.bind({ ...second, resources: { folders: ['inbox-b'] } })
+  expect(await accounts.secret(first)).toBe('secret')
   await accounts.unlink(first)
   expect(await accounts.binding(first)).toBeNull()
   expect(await accounts.binding(second)).toMatchObject({ resources: { folders: ['inbox-b'] } })
-  expect(await accounts.secret('google', 'identity')).toBe('secret')
+  expect(await accounts.secret(first)).toBeNull()
+  expect(await accounts.secret(second)).toBe('secret')
+  await accounts.revoke('google', 'identity')
+  expect(await accounts.list('google')).toEqual([{ account: 'identity', connected: false }])
+  expect(await accounts.binding(second)).not.toBeNull()
+  await accounts.reconnect('google', 'identity', 'new-secret')
+  expect(await accounts.secret(second)).toBe('new-secret')
   await accounts.remove('google', 'identity')
   expect(await accounts.binding(second)).toBeNull()
 })
@@ -52,15 +61,15 @@ it('preserves accounts across restart and fails closed when secure storage is un
   const file = join(dir, 'accounts.enc')
   const initial = createProviderAccounts(file, storage)
   await initial.register('google', 'identity', 'secret')
-  await initial.bind({
+  const binding = {
     remote: 'a/repo',
-    kind: 'calendar',
+    kind: 'calendar' as const,
     provider: 'google',
     account: 'identity',
-    resources: {},
-  })
+  }
+  await initial.bind({ ...binding, resources: {} })
   const restarted = createProviderAccounts(file, storage)
-  expect(await restarted.secret('google', 'identity')).toBe('secret')
+  expect(await restarted.secret(binding)).toBe('secret')
   storage.available = false
   await expect(initial.register('google', 'other', 'secret')).rejects.toThrow(
     'secure storage unavailable',
