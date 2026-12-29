@@ -141,8 +141,13 @@ it('takes selections at bind time and rejects unreadable replacements', async ()
   const saving = accounts.bind(binding)
   binding.resources.folders[0] = 'sent'
   await saving
+  const originalBindingId = (await accounts.binding(binding))?.bindingId
   expect((await accounts.binding(binding))?.resources.folders).toEqual(['inbox'])
+  await accounts.bind({ ...binding, resources: { folders: ['inbox'] } })
+  expect((await accounts.binding(binding))?.bindingId).toBe(originalBindingId)
+  await accounts.bind({ ...binding, resources: { folders: ['sent'] } })
+  expect((await accounts.binding(binding))?.bindingId).not.toBe(originalBindingId)
   binding.resources.folders.length = 3
   await expect(accounts.bind(binding)).rejects.toThrow()
-  expect((await accounts.binding(binding))?.resources.folders).toEqual(['inbox'])
+  expect((await accounts.binding(binding))?.resources.folders).toEqual(['sent'])
 })

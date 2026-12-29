@@ -35,6 +35,7 @@ export interface ProviderServiceCatalog {
     kind: K,
     registration: ProviderRegistration<K>,
     active: () => boolean,
+    activation: AbortSignal,
   ): () => void
   list<K extends ProviderServiceKind>(
     remote: string,
@@ -50,7 +51,7 @@ export interface ProviderServiceCatalog {
     operation: O,
     request: ProviderRequest<K, O>,
     callerActive: () => boolean,
-    connected: (kind: ProviderServiceKind, provider: string, account: string) => Promise<boolean>,
+    connected: () => Promise<AbortSignal | null>,
   ): Promise<ProviderResult<ProviderValue<K, O>>>
 }
 
@@ -62,6 +63,8 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
       kind: ProviderServiceKind
       provider: string
       account: string
+      activation: AbortSignal
+      controller: AbortController
       handlers: Map<string, unknown>
       active: () => boolean
     }
@@ -69,7 +72,7 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
   const key = (remote: string, kind: ProviderServiceKind, provider: string, account: string) =>
     JSON.stringify([remote, kind, provider, account])
   return {
-    register(remote, provider, kind, registration, active) {
+    register(remote, provider, kind, registration, active, activation) {
       const { account, operations } = registration
       const id = key(remote, kind, provider, account)
       if (registrations.has(id))
@@ -80,10 +83,22 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
             Object.hasOwn(allowedOperations[kind], name) && typeof handler === 'function',
         ),
       )
-      const entry = { remote, kind, provider, account, handlers, active }
+      const entry = {
+        remote,
+        kind,
+        provider,
+        account,
+        handlers,
+        active,
+        activation,
+        controller: new AbortController(),
+      }
       registrations.set(id, entry)
       return () => {
-        if (registrations.get(id) === entry) registrations.delete(id)
+        if (registrations.get(id) === entry) {
+          registrations.delete(id)
+          entry.controller.abort()
+        }
       }
     },
     async list(remote, kind, connected, callerActive) {
@@ -118,11 +133,12 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
       const entry = registrations.get(key(remote, kind, provider, accountId))
       const handler = entry?.handlers.get(String(operation)) as
         ProviderHandler<typeof kind, typeof operation> | undefined
+      const signal = callerActive() && entry?.active() && handler ? await connected() : null
       if (
-        !callerActive() ||
-        !entry?.active() ||
+        !entry ||
         !handler ||
-        !(await connected(kind, provider, accountId)) ||
+        !signal ||
+        signal.aborted ||
         !callerActive() ||
         registrations.get(key(remote, kind, provider, accountId)) !== entry ||
         !entry.active()
@@ -131,7 +147,23 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
           ok: false,
           error: { code: 'unsupported', message: 'Operation unavailable for this account' },
         }
-      return handler(request)
+      const combined = AbortSignal.any([signal, entry.controller.signal, entry.activation])
+      let result
+      try {
+        result = await handler(request, combined)
+      } catch (error) {
+        if (!combined.aborted) throw error
+      }
+      return result &&
+        !combined.aborted &&
+        callerActive() &&
+        entry.active() &&
+        registrations.get(key(remote, kind, provider, accountId)) === entry
+        ? result
+        : {
+            ok: false,
+            error: { code: 'unavailable', message: 'Operation no longer available' },
+          }
     },
   }
 }

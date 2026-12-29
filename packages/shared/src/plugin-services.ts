@@ -106,6 +106,7 @@ export type ProviderValue<
 > = ProviderOperationMap[K][O] extends { result: infer R } ? R : never
 export type ProviderHandler<K extends ProviderServiceKind, O extends ProviderOperation<K>> = (
   request: ProviderRequest<K, O>,
+  signal: AbortSignal,
 ) => Promise<ProviderResult<ProviderValue<K, O>>>
 
 export interface ProviderRegistration<K extends ProviderServiceKind> {

@@ -23,6 +23,7 @@ import type { UiReport } from './capabilities/services'
 import type { Transform } from './vault/hooks/runner'
 import type { ActivityLevel } from './activity/log'
 import type { NativeNotice } from './notifications'
+import type { ProviderSyncAdapter } from './plugin-host/provider-sync'
 
 export type {
   CalendarEvent,
@@ -175,6 +176,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     readonly {
       kind: ProviderServiceKind
       account: string
+      bindingId: string
       resources: Record<string, string[]>
     }[]
   >
@@ -189,6 +191,21 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   ): Promise<void>
   unlinkProviderAccount(kind: ProviderServiceKind, account: string): Promise<void>
   removeProviderAccount(account: string): Promise<void>
+  providerSyncRead(
+    kind: ProviderServiceKind,
+    account: string,
+  ): Promise<{ value: unknown; cursor: string | null } | null>
+  refreshProviderSync(
+    binding: { kind: ProviderServiceKind; account: string; bindingId: string },
+    adapter: ProviderSyncAdapter<unknown>,
+    signal?: AbortSignal,
+  ): Promise<unknown | null>
+  providerSyncPending(kind: ProviderServiceKind, account: string): Promise<unknown[]>
+  setProviderSyncPending(
+    kind: ProviderServiceKind,
+    account: string,
+    items: unknown[],
+  ): Promise<void>
   registerMailProvider(service: ProviderRegistration<'mail'>): () => void
   registerCalendarProvider(service: ProviderRegistration<'calendar'>): () => void
   registerContactProvider(service: ProviderRegistration<'contacts'>): () => void
@@ -201,6 +218,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     accountId: string,
     operation: O,
     request: ProviderRequest<K, O>,
+    signal?: AbortSignal,
   ): Promise<ProviderResult<ProviderValue<K, O>>>
   emit(remote: string, name: string, payload: unknown, guard?: () => boolean): void
   on(

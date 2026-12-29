@@ -43,6 +43,7 @@ import type { ActivityWrite } from '../activity/log'
 import { captureRendererDocument } from '../mdx-document-lifetime'
 import { createProviderServiceCatalog } from './provider-services'
 import { createProviderAccounts } from './provider-accounts'
+import { createProviderSyncCache } from './provider-sync'
 
 /** @public */
 export type OpenVault = LiveVault &
@@ -140,9 +141,14 @@ interface Started {
 export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const appFrames = deps.appFrames ?? createAppFrameLeases()
   const providerServices = createProviderServiceCatalog()
+  const providerSync = createProviderSyncCache<unknown>(
+    `${deps.userData}/provider-sync.enc`,
+    deps.credentials,
+  )
   const providerAccounts = createProviderAccounts(
     `${deps.userData}/provider-accounts.enc`,
     deps.credentials,
+    (binding) => providerSync.invalidate(binding),
   )
   const infos = deps.plugins.map((p) => p.info)
   const readSettings = deps.readSettings ?? readVaultSettings
@@ -439,16 +445,23 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     const valid = (): boolean =>
       lease.phase === 'active' && state.generation === activation && !controller.signal.aborted
     const draining = (): boolean => lease.phase === 'draining' && lease.established
+    const access = async (kind: ProviderServiceKind, provider: string, account: string) => {
+      if (!valid()) return null
+      const scope = { remote, kind, provider, account }
+      const lease = await providerAccounts.access(scope)
+      if (!lease || !valid() || lease.signal.aborted) return null
+      const signal = AbortSignal.any([controller.signal, lease.signal])
+      return {
+        scope: { ...scope, bindingId: lease.bindingId, lineage: lease.lineage },
+        signal,
+        live: () => valid() && !signal.aborted,
+      }
+    }
     const isProviderConnected = async (
       kind: ProviderServiceKind,
       provider: string,
       account: string,
-    ): Promise<boolean> => {
-      if (!valid()) return false
-      const request = { remote, kind, provider, account }
-      const secret = await providerAccounts.secret(request)
-      return valid() && secret !== null
-    }
+    ) => Boolean(await access(kind, provider, account))
     const finalizing = (): boolean => {
       const operation = finalizationOperations.getStore()
       return (
@@ -586,27 +599,51 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       bindProviderAccount: async (kind, account, resources = {}) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         await providerAccounts.bind({ remote, kind, provider: id, account, resources }, valid)
-        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
-      unlinkProviderAccount: async (kind, account) => {
-        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        await providerAccounts.unlink({ remote, kind, provider: id, account }, valid)
+      unlinkProviderAccount: async (kind, account) =>
+        providerAccounts.unlink({ remote, kind, provider: id, account }, valid),
+      removeProviderAccount: async (account) => providerAccounts.remove(id, account, valid),
+      providerSyncRead: async (kind, account) => {
+        const lease = await access(kind, id, account)
+        return lease ? providerSync.read(lease.scope, lease.live) : null
       },
-      removeProviderAccount: async (account) => {
-        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        await providerAccounts.remove(id, account, valid)
+      refreshProviderSync: async ({ kind, account, bindingId }, adapter, selection) => {
+        const lease = await access(kind, id, account)
+        if (!lease || lease.scope.bindingId !== bindingId || selection?.aborted) return null
+        return providerSync.refresh(
+          lease.scope,
+          adapter,
+          lease.live,
+          selection ? AbortSignal.any([selection, lease.signal]) : lease.signal,
+        )
+      },
+      providerSyncPending: async (kind, account) => {
+        const lease = await access(kind, id, account)
+        return lease ? providerSync.pending(lease.scope, lease.live) : []
+      },
+      setProviderSyncPending: async (kind, account, items) => {
+        const copy = structuredClone(items)
+        const lease = await access(kind, id, account)
+        if (!lease) throw new Error('Provider binding unavailable')
+        await providerSync.setPending(lease.scope, copy, lease.live)
       },
       registerMailProvider: (service) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        return keep(providerServices.register(remote, id, 'mail', service, valid))
+        return keep(
+          providerServices.register(remote, id, 'mail', service, valid, controller.signal),
+        )
       },
       registerCalendarProvider: (service) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        return keep(providerServices.register(remote, id, 'calendar', service, valid))
+        return keep(
+          providerServices.register(remote, id, 'calendar', service, valid, controller.signal),
+        )
       },
       registerContactProvider: (service) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        return keep(providerServices.register(remote, id, 'contacts', service, valid))
+        return keep(
+          providerServices.register(remote, id, 'contacts', service, valid, controller.signal),
+        )
       },
       mailProviders: () => providerServices.list(remote, 'mail', isProviderConnected, valid),
       calendarProviders: () =>
@@ -618,6 +655,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         accountId: string,
         operation: O,
         request: ProviderRequest<K, O>,
+        selection?: AbortSignal,
       ) =>
         providerServices.execute(
           remote,
@@ -627,7 +665,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           operation,
           request,
           valid,
-          isProviderConnected,
+          async () => {
+            const lease = await access(kind, provider, accountId)
+            return lease && selection
+              ? AbortSignal.any([lease.signal, selection])
+              : (lease?.signal ?? null)
+          },
         ),
       emit: (at, name, payload, guard) => {
         if (valid() || draining()) eventBus.emit(at, name, payload, guard)
