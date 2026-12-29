@@ -721,11 +721,12 @@ scheme and sends a link out of it to the browser. A plugin's own code sits in `m
 (apps, browser, links, pdf); its renderer imports its main side as types only, for
 `capClient`, and its tests live in its own `test/`. The built-in part is the agent
 ([agent-sessions](features/agent-sessions.md)). The optional plugins are tasks
-([tasks](features/tasks.md)), PDF
-([pdf](features/pdf.md)), Read all the things ([reader](features/reader.md)), links
-([links](features/links.md)), the browser ([browser](features/browser.md)), Google
-([google](features/google.md)), vault apps ([vault apps](features/vault-apps.md)) and
-community plugins ([community plugins](features/community-plugins.md)), which hosts
+([tasks](features/tasks.md)), Automations ([automations](features/automations.md)),
+Holis ([holis](features/holis.md)), PDF ([pdf](features/pdf.md)), Read all the things
+([reader](features/reader.md)), links ([links](features/links.md)), the browser
+([browser](features/browser.md)), Google ([google](features/google.md)), vault apps
+([vault apps](features/vault-apps.md)) and community plugins
+([community plugins](features/community-plugins.md)), which hosts
 plugins from other repositories as processes it runs, never as code it loads. A renderer
 plugin may give its claims and sidebar apps as atoms, for contributions that follow what main
 tells it, and may register a frame origin with the window guard (`ctx.frameOrigin`).
@@ -963,6 +964,19 @@ Codex run reaches no Holi command. See [agent memory](features/agent-memory.md),
 [ADR 0068](adr/0068-a-memory-command-says-what-it-redacted.md),
 [ADR 0069](adr/0069-holi-names-the-job-of-a-run-it-starts-on-pi.md) and
 [ADR 0071](adr/0071-a-holis-memory-keeps-its-budget-and-its-dates.md).
+
+Daily Holi memory review is an optional local opt-in per Holi. A synced owner
+marker keeps another machine from reviewing the same Holi at the same time;
+consent and proposal state stay local. Automations emits idle signals after ten
+minutes of machine inactivity while the vault is open. The Holis plugin uses
+eligible completed Claude Code and Pi reports, not Codex runs, and asks a
+no-tools agent to propose a memory diff. The input is that Holi's memory,
+archive and recent reports, not the vault-wide `.holi/memory/`. A person sees
+the exact before/after and archive lines and must apply or drop the proposal.
+Application rechecks the source and archives moved facts. Failed review calls
+consume the local day's attempt. See
+[Holis](features/holis.md#daily-memory-review) and
+[ADR 0111](adr/0111-daily-holi-memory-review.md).
 
 Deleting an automation (`schedules.remove`) or removing a Holi (`holis.remove`), both on the UI
 door only, first stops every recorded run without a known end (`agent.stopRuns`), and deletes
