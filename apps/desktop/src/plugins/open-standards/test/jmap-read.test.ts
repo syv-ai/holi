@@ -89,3 +89,81 @@ it('maps queried emails to threads and scopes page cursors to their query', asyn
   ).toEqual([0, 0])
   expect(ctx.refreshProviderSync).toHaveBeenCalledTimes(2)
 })
+
+it('batches thread reads, preserves thread order, and exposes readable HTML and distinct attachment parts', async () => {
+  const requests: string[][] = []
+  const provider = {
+    scope: { vault: 'vault', provider: 'open-standards', account: 'account' },
+    bindingId: 'binding',
+    ctx: {
+      refreshProviderSync: vi.fn(async () => ({ emails: [] })),
+      providerSyncRead: vi.fn(async () => null),
+    },
+    client: {
+      maxObjectsInGet: 1,
+      maxObjectsInSet: 1,
+      call: vi.fn(async (method: string, args: Record<string, unknown>) => {
+        if (method === 'Thread/get')
+          return { list: [{ id: 'thread', emailIds: ['first', 'second'] }] }
+        requests.push(args.ids as string[])
+        const id = (args.ids as string[])[0]
+        return {
+          list: [
+            {
+              id,
+              threadId: 'thread',
+              mailboxIds: { inbox: true },
+              from: [{ email: id === 'first' ? 'first@example.com' : 'second@example.com' }],
+              htmlBody: [{ partId: 'html' }],
+              bodyValues: { html: { value: '<p>Hello <b>world</b></p>' } },
+              attachments: [{ blobId: 'same-blob', partId: `${id}-part`, name: `${id}.txt` }],
+            },
+          ],
+        }
+      }),
+    },
+    writable: true,
+    submission: false,
+  } as unknown as JmapProvider
+  const messages = await readOperations(provider).messages!(
+    { threadId: 'thread' },
+    new AbortController().signal,
+  )
+  expect(requests).toEqual([['first'], ['second']])
+  expect(messages).toMatchObject({
+    ok: true,
+    value: [
+      {
+        id: 'first',
+        from: { address: 'first@example.com' },
+        bodyText: 'Hello world',
+        attachments: [{ id: 'first-part' }],
+      },
+      {
+        id: 'second',
+        from: { address: 'second@example.com' },
+        attachments: [{ id: 'second-part' }],
+      },
+    ],
+  })
+})
+
+it('rejects listing and history when the host cannot refresh its JMAP snapshot', async () => {
+  const provider = {
+    scope: { vault: 'vault', provider: 'open-standards', account: 'account' },
+    bindingId: 'binding',
+    ctx: {
+      refreshProviderSync: vi.fn(async () => null),
+      providerSyncRead: vi.fn(async () => ({ value: { emails: [] }, cursor: 'old-state' })),
+    },
+    client: { maxObjectsInGet: 2, maxObjectsInSet: 2, call: vi.fn() },
+    writable: true,
+    submission: false,
+  } as unknown as JmapProvider
+  const operations = readOperations(provider)
+  const signal = new AbortController().signal
+  const listing = await operations.threads!({}, signal)
+  expect(listing).toMatchObject({ ok: false })
+  const history = await operations.historyChanges!({ checkpoint: 'old-state' }, signal)
+  expect(history).toMatchObject({ ok: false })
+})

@@ -146,7 +146,11 @@ it('reads pages and multi-mailbox membership through a loopback JMAP server with
               ) === index,
           )
         : ids
-      return { ids: results.slice(position, position + Number(args.limit)), total: results.length }
+      return {
+        ids: results.slice(position, position + Number(args.limit)),
+        queryState: 's1',
+        total: results.length,
+      }
     }
     if (method === 'Thread/get')
       return {
@@ -221,7 +225,20 @@ it('converges changes and deletions after reconnect and rebuilds on an expired s
               tag,
             ]
           if (method === 'Email/query')
-            return [method, { ids: emails.map((email) => email.id), total: emails.length }, tag]
+            return [
+              method,
+              {
+                ids: emails
+                  .map((email) => email.id)
+                  .slice(
+                    Number(args.position ?? 0),
+                    Number(args.position ?? 0) + Number(args.limit),
+                  ),
+                queryState: state,
+                total: emails.length,
+              },
+              tag,
+            ]
           if (method === 'Email/changes') {
             if (expired) return ['error', { type: 'cannotCalculateChanges' }, tag]
             if (phase === 1)

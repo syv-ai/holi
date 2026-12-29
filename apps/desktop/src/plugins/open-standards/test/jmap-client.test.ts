@@ -2,7 +2,7 @@ import https from 'node:https'
 import { readFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { afterEach, expect, it } from 'vitest'
-import { createJmapClient } from '../main/jmap-client'
+import { createJmapClient, jmapMethodResponses } from '../main/jmap-client'
 import { JmapError } from '../main/jmap'
 
 const cert = readFileSync(new URL('./fixtures/server.crt', import.meta.url))
@@ -69,6 +69,42 @@ it('sends bounded JMAP calls with account scope and refuses to redirect a POST',
     client.call('EmailSubmission/set', { create: {} }, new AbortController().signal),
   ).rejects.toBeInstanceOf(JmapError)
   expect(received).toHaveLength(6)
+})
+
+it('preserves implicit method responses for successful submission filing', async () => {
+  https.globalAgent.options.ca = cert
+  const origin = await serve((_request, response) => {
+    response.end(
+      JSON.stringify({
+        methodResponses: [
+          [
+            'EmailSubmission/set',
+            { accountId: 'a', created: { submission: { id: 's1' } } },
+            'holi-0',
+          ],
+          ['Email/set', { accountId: 'a', updated: { m1: null } }, '#holi-0'],
+        ],
+      }),
+    )
+  })
+  const client = createJmapClient({
+    endpoint: `${origin}/jmap`,
+    username: 'ada',
+    password: 'secret',
+    accountId: 'a',
+    maxObjectsInGet: 5,
+    maxObjectsInSet: 5,
+    consentedOrigins: [origin],
+  })
+  const result = await client.call<{
+    created: { submission: { id: string } }
+    [jmapMethodResponses]?: unknown[]
+  }>('EmailSubmission/set', { create: {} }, new AbortController().signal)
+  expect(result.created.submission.id).toBe('s1')
+  expect(result[jmapMethodResponses]).toEqual([
+    ['EmailSubmission/set', { accountId: 'a', created: { submission: { id: 's1' } } }, 'holi-0'],
+    ['Email/set', { accountId: 'a', updated: { m1: null } }, '#holi-0'],
+  ])
 })
 
 it('preserves the server method error type', async () => {

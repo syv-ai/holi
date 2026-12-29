@@ -39,51 +39,53 @@ export function historyAdapter(provider: JmapProvider) {
         provider.client.call<T>(method, args, signal)
       const prior = previous as Snapshot | null
       if (!cursor || !prior) {
-        const state = (await call<{ state: string }>('Email/get', { ids: [], properties: ['id'] }))
-          .state
-        const emails: Email[] = []
-        let position = 0
-        for (;;) {
-          const page = await call<{ ids: string[]; total?: number }>('Email/query', {
-            filter: {},
-            position,
-            limit: provider.client.maxObjectsInGet,
-          })
-          for (
-            let offset = 0;
-            offset < page.ids.length;
-            offset += provider.client.maxObjectsInGet
-          ) {
-            const batch = await call<{ list: Email[] }>('Email/get', {
-              ids: page.ids.slice(offset, offset + provider.client.maxObjectsInGet),
-              properties: [
-                'id',
-                'threadId',
-                'mailboxIds',
-                'keywords',
-                'from',
-                'to',
-                'cc',
-                'bcc',
-                'subject',
-                'receivedAt',
-                'sentAt',
-              ],
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const emails: Email[] = []
+          let position = 0
+          let queryState: string | undefined
+          let changed = false
+          for (;;) {
+            const page = await call<{ ids: string[]; queryState: string }>('Email/query', {
+              filter: {},
+              position,
+              limit: provider.client.maxObjectsInGet,
             })
-            emails.push(...batch.list)
+            if (!page.queryState) throw new Error('JMAP Email/query omitted queryState')
+            if (queryState !== undefined && page.queryState !== queryState) {
+              changed = true
+              break
+            }
+            queryState = page.queryState
+            const ids = page.ids ?? []
+            for (let offset = 0; offset < ids.length; offset += provider.client.maxObjectsInGet) {
+              const batch = await call<{ list: Email[] }>('Email/get', {
+                ids: ids.slice(offset, offset + provider.client.maxObjectsInGet),
+                properties: [
+                  'id',
+                  'threadId',
+                  'mailboxIds',
+                  'keywords',
+                  'from',
+                  'to',
+                  'cc',
+                  'bcc',
+                  'subject',
+                  'receivedAt',
+                  'sentAt',
+                ],
+              })
+              emails.push(...batch.list)
+            }
+            if (ids.length === 0) break
+            position += ids.length
           }
-          if (page.ids.length === 0) break
-          const next = position + page.ids.length
-          if (
-            page.total !== undefined
-              ? next >= page.total
-              : page.ids.length < provider.client.maxObjectsInGet
-          )
-            break
-          if (next <= position) throw new Error('JMAP Email/query did not advance')
-          position = next
+          if (changed) continue
+          const state = (
+            await call<{ state: string }>('Email/get', { ids: [], properties: ['id'] })
+          ).state
+          return { value: { emails }, cursor: state }
         }
-        return { value: { emails }, cursor: state }
+        throw new Error('JMAP query changed during bootstrap')
       }
       let state = cursor
       let emails = [...prior.emails]

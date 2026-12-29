@@ -1,6 +1,8 @@
 import { DiscoveryError, requestJson } from './http'
 import { JmapError, type JmapClient } from './jmap'
 
+export const jmapMethodResponses = Symbol('jmapMethodResponses')
+
 export type JmapClientOptions = {
   endpoint: string
   username: string
@@ -51,7 +53,9 @@ export function createJmapClient(options: JmapClientOptions): JmapClient {
         }
         if (item[0] !== method || !isRecord(item[1]) || item[1].accountId !== options.accountId)
           throw new JmapError('invalidResponse', 'unavailable')
-        return item[1] as T
+        const result = { ...item[1] }
+        Object.defineProperty(result, jmapMethodResponses, { value: payload.methodResponses })
+        return result as T
       } catch (error) {
         if (error instanceof JmapError) throw error
         if (error instanceof DiscoveryError)

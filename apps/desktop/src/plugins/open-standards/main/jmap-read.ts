@@ -1,4 +1,5 @@
 import type { MailAttachment, MailFolder, MailMessage } from '@holi/shared'
+import { Parser } from 'htmlparser2'
 import type { JmapProvider, MailHandlers } from './jmap'
 import { result } from './jmap'
 import { historyAdapter } from './jmap-sync'
@@ -16,6 +17,7 @@ type Email = {
   receivedAt?: string
   sentAt?: string
   textBody?: { partId: string }[]
+  htmlBody?: { partId: string }[]
   bodyValues?: Record<string, { value: string }>
   attachments?: {
     blobId: string
@@ -24,6 +26,7 @@ type Email = {
     size?: number
     cid?: string
     disposition?: string
+    partId?: string
   }[]
 }
 
@@ -39,6 +42,13 @@ const scoped = <T extends { id: string }>(provider: JmapProvider, value: T) => (
 })
 const active = (map: Record<string, boolean> | undefined) =>
   Object.keys(map ?? {}).filter((key) => map?.[key])
+const plainText = (html: string) => {
+  const chunks: string[] = []
+  const parser = new Parser({ ontext: (text) => chunks.push(text) })
+  parser.write(html)
+  parser.end()
+  return chunks.join('').replace(/\s+/g, ' ').trim()
+}
 const decodeCursor = (cursor: string | undefined, query: string, folder: string): number => {
   if (!cursor) return 0
   try {
@@ -61,12 +71,15 @@ const encodeCursor = (query: string, folder: string, position: number) =>
 export function readOperations(provider: JmapProvider): MailHandlers {
   const request = async <T>(method: string, args: Record<string, unknown>, signal: AbortSignal) =>
     provider.client.call<T>(method, args, signal)
-  const withSync = async (signal: AbortSignal) =>
-    provider.ctx.refreshProviderSync(
+  const withSync = async (signal: AbortSignal) => {
+    const snapshot = (await provider.ctx.refreshProviderSync(
       { kind: 'mail', account: provider.scope.account, bindingId: provider.bindingId },
       historyAdapter(provider),
       signal,
-    ) as Promise<Snapshot | null>
+    )) as Snapshot | null
+    if (!snapshot) throw new Error('JMAP snapshot refresh failed')
+    return snapshot
+  }
   return {
     folders: (_input, signal) =>
       result(async () => {
@@ -116,16 +129,32 @@ export function readOperations(provider: JmapProvider): MailHandlers {
           metadata.push(...(batch.list ?? []))
         }
         const metadataById = new Map(metadata.map((email) => [email.id, email]))
-        const threadIds = [
+        const missingIds = ids.filter((id) => !metadataById.has(id))
+        for (
+          let offset = 0;
+          offset < missingIds.length;
+          offset += provider.client.maxObjectsInGet
+        ) {
+          const batch = await request<{ list: Email[] }>(
+            'Email/get',
+            {
+              ids: missingIds.slice(offset, offset + provider.client.maxObjectsInGet),
+              properties: ['id', 'threadId'],
+            },
+            signal,
+          )
+          for (const email of batch.list ?? []) metadataById.set(email.id, email)
+        }
+        const completeThreadIds = [
           ...new Set(ids.map((id) => metadataById.get(id)?.threadId).filter(Boolean)),
         ] as string[]
         const threadEmails = new Map<string, Email[]>()
-        for (const id of threadIds) threadEmails.set(id, [])
-        for (const email of snapshot?.emails ?? []) {
+        for (const id of completeThreadIds) threadEmails.set(id, [])
+        for (const email of snapshot.emails) {
           const group = threadEmails.get(email.threadId)
           if (group) group.push(email)
         }
-        const items = threadIds.map((id) => {
+        const items = completeThreadIds.map((id) => {
           const emails = threadEmails.get(id) ?? []
           const folderIds = [...new Set(emails.flatMap((email) => active(email.mailboxIds)))]
           const labelIds = [...new Set(emails.flatMap((email) => active(email.keywords)))]
@@ -137,7 +166,7 @@ export function readOperations(provider: JmapProvider): MailHandlers {
               .map((email) => email.id),
             folderIds,
             labelIds,
-            unread: emails.some((email) => !email.keywords?.$seen),
+            unread: emails.some((email) => !email.keywords?.$seen && !email.keywords?.$draft),
           })
         })
         const total = response.total ?? position + ids.length + (ids.length === pageLimit ? 1 : 0)
@@ -152,45 +181,58 @@ export function readOperations(provider: JmapProvider): MailHandlers {
       }),
     messages: (input, signal) =>
       result(async () => {
-        const snapshot = await withSync(signal)
+        await withSync(signal)
         const thread = await request<{ list: { id: string; emailIds: string[] }[] }>(
           'Thread/get',
           { ids: [input.threadId] },
           signal,
         )
         const ids = thread.list?.[0]?.emailIds ?? []
-        const emails = snapshot?.emails.filter((email) => ids.includes(email.id)) ?? []
-        const response = await request<{ list: Email[] }>(
-          'Email/get',
-          {
-            ids,
-            properties: [
-              'id',
-              'threadId',
-              'mailboxIds',
-              'keywords',
-              'from',
-              'to',
-              'cc',
-              'bcc',
-              'subject',
-              'receivedAt',
-              'sentAt',
-              'textBody',
-              'bodyValues',
-              'attachments',
-            ],
-            fetchTextBodyValues: true,
-          },
-          signal,
-        )
-        return (response.list ?? emails).map((email) => {
-          const bodyText = (email.textBody ?? [])
-            .map((part) => email.bodyValues?.[part.partId]?.value ?? '')
-            .join('\n')
+        const emailById = new Map<string, Email>()
+        for (let offset = 0; offset < ids.length; offset += provider.client.maxObjectsInGet) {
+          const batchIds = ids.slice(offset, offset + provider.client.maxObjectsInGet)
+          const response = await request<{ list: Email[] }>(
+            'Email/get',
+            {
+              ids: batchIds,
+              properties: [
+                'id',
+                'threadId',
+                'mailboxIds',
+                'keywords',
+                'from',
+                'to',
+                'cc',
+                'bcc',
+                'subject',
+                'receivedAt',
+                'sentAt',
+                'textBody',
+                'htmlBody',
+                'bodyValues',
+                'attachments',
+              ],
+              fetchTextBodyValues: true,
+              fetchHTMLBodyValues: true,
+            },
+            signal,
+          )
+          for (const email of response.list ?? []) emailById.set(email.id, email)
+        }
+        return ids.flatMap((id) => {
+          const email = emailById.get(id)
+          if (!email) return []
+          const bodyText =
+            (email.textBody ?? [])
+              .map((part) => email.bodyValues?.[part.partId]?.value ?? '')
+              .join('\n') ||
+            (email.htmlBody ?? [])
+              .map((part) => plainText(email.bodyValues?.[part.partId]?.value ?? ''))
+              .filter(Boolean)
+              .join('\n')
           const attachments: MailAttachment[] = (email.attachments ?? []).map((part) =>
             scoped(provider, {
-              id: part.blobId,
+              id: part.partId ?? part.blobId,
               parentId: email.id,
               filename: part.name ?? '',
               mediaType: part.type ?? 'application/octet-stream',
@@ -199,21 +241,23 @@ export function readOperations(provider: JmapProvider): MailHandlers {
               inline: part.disposition === 'inline',
             }),
           )
-          return scoped(provider, {
-            id: email.id,
-            threadId: email.threadId,
-            from: contact(email.from)[0] ?? { address: '' },
-            to: contact(email.to),
-            cc: contact(email.cc),
-            bcc: contact(email.bcc),
-            subject: email.subject ?? '',
-            ...(email.sentAt ? { sentAt: email.sentAt } : {}),
-            ...(email.receivedAt ? { receivedAt: email.receivedAt } : {}),
-            bodyText,
-            attachments,
-            folderIds: active(email.mailboxIds),
-            labelIds: active(email.keywords),
-          }) satisfies MailMessage
+          return [
+            scoped(provider, {
+              id: email.id,
+              threadId: email.threadId,
+              from: contact(email.from)[0] ?? { address: '' },
+              to: contact(email.to),
+              cc: contact(email.cc),
+              bcc: contact(email.bcc),
+              subject: email.subject ?? '',
+              ...(email.sentAt ? { sentAt: email.sentAt } : {}),
+              ...(email.receivedAt ? { receivedAt: email.receivedAt } : {}),
+              bodyText,
+              attachments,
+              folderIds: active(email.mailboxIds),
+              labelIds: active(email.keywords).map((label) => (label === '$junk' ? 'spam' : label)),
+            }) satisfies MailMessage,
+          ]
         })
       }),
     historyCheckpoint: (_input, signal) =>
@@ -238,6 +282,7 @@ export function readOperations(provider: JmapProvider): MailHandlers {
           }
         await withSync(signal)
         const after = await provider.ctx.providerSyncRead('mail', provider.scope.account)
+        if (!after) throw new Error('JMAP history refresh failed')
         if (!after?.cursor) throw new Error('JMAP sync did not retain its checkpoint')
         const nextSnapshot = after.value as Snapshot
         const oldById = new Map(oldSnapshot.emails.map((email) => [email.id, email]))
