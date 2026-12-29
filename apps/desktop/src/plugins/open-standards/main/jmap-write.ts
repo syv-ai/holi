@@ -83,11 +83,8 @@ export function writeOperations(provider: JmapProvider): MailHandlers {
             notUpdated?: Record<string, { type: string }>
             newState?: string
           }>('Email/set', { ifInState: state, update }, signal)
-          if (Object.keys(response.notUpdated ?? {}).length)
-            throw new JmapError(
-              response.notUpdated?.[Object.keys(response.notUpdated ?? {})[0]]?.type ??
-                'emailUpdateFailed',
-            )
+          const failure = Object.values(response.notUpdated ?? {})[0]
+          if (failure) throw new JmapError(failure.type)
           if (Object.keys(response.updated ?? {}).length !== batch.length)
             throw new JmapError('emailUpdateFailed')
           if (response.newState) state = response.newState

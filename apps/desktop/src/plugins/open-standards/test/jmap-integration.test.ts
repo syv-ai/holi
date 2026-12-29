@@ -33,7 +33,7 @@ async function serve(handler: Parameters<typeof https.createServer>[1]) {
 }
 
 function provider(endpoint: string) {
-  const snapshot: { emails: Record<string, unknown>[] } = { emails: [] }
+  let snapshot: { emails: Record<string, unknown>[] } = { emails: [] }
   let cursor: string | null = null
   const client = createJmapClient({
     endpoint: `${endpoint}/jmap`,
@@ -60,10 +60,10 @@ function provider(endpoint: string) {
       const refreshed = await adapter.refresh({ cursor, previous: snapshot, signal })
       if (refreshed.expired) {
         const rebuilt = await adapter.refresh({ cursor: null, previous: null, signal })
-        snapshot.emails = rebuilt.value.emails
+        snapshot = rebuilt.value
         cursor = rebuilt.cursor
       } else {
-        snapshot.emails = refreshed.value.emails
+        snapshot = refreshed.value
         cursor = refreshed.cursor
       }
       return snapshot
@@ -295,18 +295,9 @@ it('converges changes and deletions after reconnect and rebuilds on an expired s
   })
   phase = 2
   state = 's2'
-  mail.snapshot().emails = [
-    {
-      id: 'e1',
-      threadId: 't1',
-      mailboxIds: { inbox: true, archive: true },
-      keywords: {},
-      subject: 'moved',
-    },
-  ]
   const deleted = await history({ checkpoint: 's2', cursor: undefined }, signal)
   expect(deleted).toMatchObject({ ok: true, value: { checkpoint: 's3', deletedThreadIds: ['t1'] } })
   expired = true
   const rebuilt = await history({ checkpoint: 's3', cursor: undefined }, signal)
-  expect(rebuilt).toMatchObject({ ok: true, value: { expired: true, nextCursor: null } })
+  expect(rebuilt).toMatchObject({ ok: true, value: { expired: false, nextCursor: null } })
 })

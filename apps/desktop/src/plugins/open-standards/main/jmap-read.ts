@@ -115,7 +115,10 @@ export function readOperations(provider: JmapProvider): MailHandlers {
           )
           metadata.push(...(batch.list ?? []))
         }
-        const threadIds = [...new Set(metadata.map((email) => email.threadId))]
+        const metadataById = new Map(metadata.map((email) => [email.id, email]))
+        const threadIds = [
+          ...new Set(ids.map((id) => metadataById.get(id)?.threadId).filter(Boolean)),
+        ] as string[]
         const threadEmails = new Map<string, Email[]>()
         for (const id of threadIds) threadEmails.set(id, [])
         for (const email of snapshot?.emails ?? []) {
@@ -215,101 +218,46 @@ export function readOperations(provider: JmapProvider): MailHandlers {
       }),
     historyCheckpoint: (_input, signal) =>
       result(async () => {
-        const response = await request<{ state: string }>(
-          'Email/get',
-          { ids: [], properties: ['id'] },
-          signal,
-        )
-        return response.state
+        await withSync(signal)
+        const state = await provider.ctx.providerSyncRead('mail', provider.scope.account)
+        if (!state?.cursor) throw new Error('JMAP sync did not retain its checkpoint')
+        return state.cursor
       }),
     historyChanges: (input, signal) =>
       result(async () => {
+        const before = await provider.ctx.providerSyncRead('mail', provider.scope.account)
+        const oldSnapshot = before?.value as Snapshot | undefined
+        if (!oldSnapshot || before?.cursor !== input.checkpoint)
+          return {
+            checkpoint: input.checkpoint,
+            changes: [],
+            deletedThreadIds: [],
+            labelChanges: [],
+            nextCursor: null,
+            expired: true,
+          }
+        await withSync(signal)
+        const after = await provider.ctx.providerSyncRead('mail', provider.scope.account)
+        if (!after?.cursor) throw new Error('JMAP sync did not retain its checkpoint')
+        const nextSnapshot = after.value as Snapshot
+        const oldById = new Map(oldSnapshot.emails.map((email) => [email.id, email]))
+        const nextById = new Map(nextSnapshot.emails.map((email) => [email.id, email]))
         const changed = new Set<string>()
         const deleted = new Set<string>()
-        const initial = input.cursor
-          ? (JSON.parse(Buffer.from(input.cursor, 'base64url').toString()) as {
-              state: string
-              changed: string[]
-              deleted: string[]
-            })
-          : { state: input.checkpoint, changed: [], deleted: [] }
-        let state = initial.state
-        let changedIds = [...initial.changed]
-        let deletedIds = [...initial.deleted]
-        let more = true
-        while (more) {
-          let page: {
-            oldState: string
-            newState: string
-            hasMoreChanges: boolean
-            created: string[]
-            updated: string[]
-            destroyed: string[]
-          }
-          try {
-            page = await request(
-              'Email/changes',
-              { sinceState: state, maxChanges: provider.client.maxObjectsInGet },
-              signal,
-            )
-          } catch (error) {
-            if (
-              error instanceof Error &&
-              'type' in error &&
-              (error as { type: string }).type === 'cannotCalculateChanges'
-            )
-              return {
-                checkpoint: input.checkpoint,
-                changes: [],
-                deletedThreadIds: [],
-                labelChanges: [],
-                nextCursor: null,
-                expired: true,
-              }
-            throw error
-          }
-          if (page.oldState !== state)
-            throw new Error('JMAP Email/changes returned an unexpected oldState')
-          if (page.oldState !== state)
-            throw new Error('JMAP Email/changes returned an unexpected oldState')
-          changedIds.push(...page.created, ...page.updated)
-          deletedIds.push(...page.destroyed)
-          if (page.hasMoreChanges && page.newState === state)
-            throw new Error('JMAP Email/changes did not advance')
-          state = page.newState
-          more = page.hasMoreChanges
+        for (const [id, email] of nextById) {
+          const previous = oldById.get(id)
+          if (!previous || JSON.stringify(previous) !== JSON.stringify(email))
+            changed.add(email.threadId)
         }
-        const ids = [...new Set([...changedIds, ...deletedIds])]
-        const emails = ids.length
-          ? (
-              await request<{ list: { id: string; threadId: string }[] }>(
-                'Email/get',
-                { ids: [...new Set(changedIds)], properties: ['id', 'threadId'] },
-                signal,
-              )
-            ).list
-          : []
-        emails?.forEach((email) => changed.add(email.threadId))
-        if (deletedIds.length) {
-          const old = await provider.ctx.providerSyncRead('mail', provider.scope.account)
-          const snapshot = old?.value as Snapshot | undefined
-          for (const id of deletedIds) {
-            const previous = snapshot?.emails.find((email) => email.id === id)
-            if (previous) {
-              const destroyed = new Set(deletedIds)
-              const survivors = snapshot?.emails.some(
-                (email) =>
-                  !destroyed.has(email.id) &&
-                  email.id !== id &&
-                  email.threadId === previous.threadId,
-              )
-              if (!survivors) deleted.add(previous.threadId)
-              else changed.add(previous.threadId)
-            }
+        for (const [id, email] of oldById) {
+          if (!nextById.has(id)) {
+            if (nextSnapshot.emails.some((survivor) => survivor.threadId === email.threadId))
+              changed.add(email.threadId)
+            else deleted.add(email.threadId)
           }
         }
         return {
-          checkpoint: state,
+          checkpoint: after.cursor,
           changes: [...changed].map((threadId) => ({ threadId })),
           deletedThreadIds: [...deleted],
           labelChanges: [],
