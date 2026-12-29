@@ -5,7 +5,8 @@
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { activeRemoteAtom, cn, toast } from '@/plugin-api'
+import { activeRemoteAtom, agentProviderSettingAtom, cn, toast, useAgentLabel } from '@/plugin-api'
+import type { AgentProviderId, VaultRun } from '@holi/shared'
 import {
   cronOfTrigger,
   isWholeIdentifier,
@@ -13,7 +14,7 @@ import {
   runRuleReasonText,
 } from '@holi/shared'
 import { HoliPicker } from './holi-picker'
-import { schedulesCap, type ScheduleSummary } from './schedules-cap'
+import { agentRunCap, holiContextCap, schedulesCap, type ScheduleSummary } from './schedules-cap'
 import {
   automationsFaultAtom,
   automationsRemovingAtom,
@@ -70,9 +71,11 @@ const CATCH_UP = [
 function AllowPill({
   allow,
   onChange,
+  provider,
 }: {
   allow: string[]
   onChange: (allow: string[]) => void
+  provider: string
 }): React.JSX.Element {
   const [edit, setEdit] = useState<{ text: string; rules: string[] } | null>(null)
   const text = edit?.rules === allow ? edit.text : allow.join('\n')
@@ -87,9 +90,10 @@ function AllowPill({
       </PopoverTrigger>
       <PopoverContent align="start" size="lg">
         <p className="type-caption">
-          These rules add to Claude Code’s existing permissions. Enter one per line. Name a folder
-          for writes, like <code className="font-mono">Edit(tilbud/**)</code>, or a command for
-          shell access. File tools still ask before editing agent instructions.
+          These rules are passed to {provider} only when supported; the agent may not enforce them.
+          Enter one per line. Name a folder for writes, like{' '}
+          <code className="font-mono">Edit(tilbud/**)</code>, or a command for shell access. The
+          execution summary shows whether this agent enforces rules.
         </p>
         <Textarea
           aria-label="Allowed without asking"
@@ -119,6 +123,9 @@ export function AutomationEditor({
 }): React.JSX.Element {
   const store = useStore()
   const remote = useAtomValue(activeRemoteAtom)
+  const provider = useAtomValue(agentProviderSettingAtom)
+  const [resolvedProvider, setResolvedProvider] = useState<AgentProviderId | null>(null)
+  const providerLabel = useAgentLabel(resolvedProvider)
   const running = useAtomValue(automationsRunningAtom)
   const faulted = useAtomValue(automationsFaultAtom) !== null
   const select = useSetAtom(selectAutomationAtom)
@@ -158,6 +165,29 @@ export function AutomationEditor({
   const [error, setError] = useState<string | null>(null)
   const [advanced, setAdvanced] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [execution, setExecution] = useState<VaultRun | null | undefined>()
+  useEffect(() => {
+    let gone = false
+    setExecution(undefined)
+    setResolvedProvider(null)
+    if (remote === null || provider === null) return
+    void (async () => {
+      const actual =
+        draft.holi === undefined
+          ? provider
+          : (await holiContextCap.context(remote, { holi: draft.holi })).provider
+      const result = await agentRunCap.vaultRun(remote, { provider: actual })
+      if (!gone) {
+        setResolvedProvider(actual)
+        setExecution(result)
+      }
+    })().catch(() => {
+      if (!gone) setExecution(null)
+    })
+    return () => {
+      gone = true
+    }
+  }, [remote, provider, draft.holi])
   const isNew = summary === undefined
   const triggerErrors = [
     ...draft.triggers.map((t) => cronFor(t).error),
@@ -170,6 +200,7 @@ export function AutomationEditor({
     draft.prompt.trim() !== '' &&
     triggerCount > 0 &&
     triggerErrors.length === 0 &&
+    (!draft.active || (execution !== undefined && execution !== null)) &&
     (isNew || dirty)
 
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
@@ -223,6 +254,8 @@ export function AutomationEditor({
       if (isNew) select(saved.path)
       if (
         draft.active &&
+        execution !== undefined &&
+        execution !== null &&
         (isNew || draft.active !== baseline.active || summary?.status === 'on') &&
         saved.status !== 'on' &&
         saved.fingerprint !== undefined
@@ -259,6 +292,7 @@ export function AutomationEditor({
     })
 
   const toggle = (on: boolean) => {
+    if (on && (execution === undefined || execution === null)) return
     if (faulted && summary !== undefined && !dirty) return
     if (summary === undefined || dirty) {
       set({ active: on })
@@ -332,7 +366,7 @@ export function AutomationEditor({
             size="sm"
             checked={draft.active}
             aria-label="Active on this machine"
-            disabled={busy || faulted}
+            disabled={busy || faulted || execution === undefined}
             onCheckedChange={toggle}
           />
           <span>
@@ -351,6 +385,13 @@ export function AutomationEditor({
               setDraft(({ holi: _old, ...d }) => (holi === undefined ? d : { ...d, holi }))
             }
           />
+          <span className="type-caption" role="note">
+            {execution === undefined
+              ? 'Checking execution limits…'
+              : execution === null
+                ? `${providerLabel ?? (draft.holi === undefined ? provider : 'Holi agent') ?? 'Configured agent'}: limits unavailable; schedule activation is blocked.`
+                : `${providerLabel ?? resolvedProvider ?? 'Configured agent'}: ${execution.beyondRules === 'asks' ? 'uses its native approval prompts' : execution.beyondRules === 'refused' ? 'does not ask; writes are limited by the configured rules' : 'does not ask and does not enforce configured rules'}${execution.holiCommands ? '; Holi commands available.' : '; Holi commands unavailable.'}`}
+          </span>
           {!isNew && (
             <>
               <span aria-hidden="true" className="h-3 w-px bg-divider" />
@@ -539,7 +580,11 @@ export function AutomationEditor({
                   ))}
                 </SelectContent>
               </Select>
-              <AllowPill allow={draft.allow} onChange={(allow) => set({ allow })} />
+              <AllowPill
+                allow={draft.allow}
+                onChange={(allow) => set({ allow })}
+                provider={providerLabel ?? resolvedProvider ?? 'configured agent'}
+              />
             </div>
           </FramePanel>
         </Frame>

@@ -66,7 +66,7 @@ export function HoliPicker({
   const list = useHolis()
   const [open, setOpen] = useState(false)
   const current = list.find((h) => h.id === value)
-  const label = value === undefined ? 'Claude' : (current?.name ?? value)
+  const label = value === undefined ? 'Default agent' : (current?.name ?? value)
 
   const pick = (id: string | undefined) => {
     onChange(id)
@@ -95,14 +95,14 @@ export function HoliPicker({
           <CommandList>
             <CommandEmpty>No Holi by that name.</CommandEmpty>
             <CommandGroup>
-              <CommandItem value="claude" onSelect={() => pick(undefined)}>
+              <CommandItem value="default-agent" onSelect={() => pick(undefined)}>
                 <span className="flex size-4 items-center justify-center">
                   {value === undefined ? <Check className="size-3.5" /> : <Face />}
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate font-medium">Claude</span>
+                  <span className="truncate font-medium">Default agent</span>
                   <span className="truncate type-caption">
-                    Claude Code as it is, no soul or memory
+                    Uses this machine’s configured agent
                   </span>
                 </span>
               </CommandItem>

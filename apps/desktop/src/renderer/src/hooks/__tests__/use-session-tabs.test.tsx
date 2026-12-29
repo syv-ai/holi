@@ -86,3 +86,10 @@ test('visiting a destination preserves the hidden session selection and workspac
   act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, sessionKey(ONE))))
   expect(focusedView(store.get(shellWorkspaceAtom))).toBe(sessionKey(ONE))
 })
+
+test('new automation opens its editor rather than the agent home', () => {
+  const { store } = setup()
+  const editor = { owner: 'automations', id: 'new' }
+  act(() => store.set(agentsSelectionAtom, editor))
+  expect(focusedTab(store.get(shellWorkspaceAtom))).toBe(sessionKey(editor))
+})

@@ -8,7 +8,10 @@ import { openInSplit, openTab } from '@/state/shell-workspace'
 import { AGENTS_HOME_KEY, isDestinationKey, parseTabKey, sessionKey } from '@/state/tab-descriptor'
 
 function keyForSelection(selection: AgentsSelection | null): string {
-  return selection === null || selection.id === 'new' ? AGENTS_HOME_KEY : sessionKey(selection)
+  return selection === null ||
+    (selection.id === 'new' && (selection.owner === 'agent' || selection.owner === 'chat'))
+    ? AGENTS_HOME_KEY
+    : sessionKey(selection)
 }
 
 function selectionForKey(key: string | null): AgentsSelection | null {

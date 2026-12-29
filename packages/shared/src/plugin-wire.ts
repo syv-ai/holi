@@ -15,8 +15,6 @@ export interface HabitSummary {
 
 export type HabitList = { schedules: HabitSummary[] } | { fault: string; message: string }
 
-export const HOLIS_READY = false
-
 export interface VaultRun {
   holiCommands: boolean
   beyondRules: 'asks' | 'refused' | 'unchecked'

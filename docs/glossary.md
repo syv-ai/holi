@@ -224,6 +224,15 @@ What the `UserPromptSubmit` hook adds to every prompt: the note focused in the e
 lines selected in it, and what changed since the session's last turn that the session did not
 change. Nothing else the agent could find itself. See [agent-config](features/agent-config.md).
 
+### Automation
+
+A machine-approved prompt with time or event triggers that starts an agent session while Holi runs. Its `.holi/schedules/*.local.md` definition, approval and history are local. See [automations](features/automations.md).
+
+### Holi
+
+A named, per-vault agent with a soul, memory and its own approval. Holi files are shared in
+`.holi/holis/`; runs and approvals are local to the machine. See [Holis](features/holis.md).
+
 ### Renderer names
 
 The suffix says what a renderer component is: **Dialog** is a modal, **Sheet** a side panel,

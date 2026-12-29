@@ -227,8 +227,9 @@ link is logged once per run of the app, with the reason
 only when its user asks, with `holi skills update` or the palette's **Update skills**, or on open
 when the vault turned on `autoUpdateSkills` ([updates](updates.md)). A file that is exactly a
 version some release shipped is replaced: Holi carries the sha256 of every version of every shipped
-file it has ever shipped (`seed/shipped-history.json`), so an untouched copy is recognised on any
-machine, also with Windows line ends or without its last newline. Any other file is 3-way merged against a base: the text Holi recorded when it wrote the
+file it has ever shipped (`seed/shipped-history.json`), including versions no longer current, so an
+untouched older copy is recognised on any machine, also with Windows line ends or without its last
+newline. Any other file is 3-way merged against a base: the text Holi recorded when it wrote the
 file here (`.holi/state/seed-state.local.json`, machine-local), or, on a machine with no record
 (a clone made elsewhere), the newest version in the vault's git history whose hash is a shipped
 one. A same-line conflict is left as it is with the shipped version (and the base) staged beside it

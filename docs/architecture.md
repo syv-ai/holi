@@ -721,11 +721,12 @@ scheme and sends a link out of it to the browser. A plugin's own code sits in `m
 (apps, browser, links, pdf); its renderer imports its main side as types only, for
 `capClient`, and its tests live in its own `test/`. The built-in part is the agent
 ([agent-sessions](features/agent-sessions.md)). The optional plugins are tasks
-([tasks](features/tasks.md)), PDF
-([pdf](features/pdf.md)), Read all the things ([reader](features/reader.md)), links
-([links](features/links.md)), the browser ([browser](features/browser.md)), Google
-([google](features/google.md)), vault apps ([vault apps](features/vault-apps.md)) and
-community plugins ([community plugins](features/community-plugins.md)), which hosts
+([tasks](features/tasks.md)), Automations ([automations](features/automations.md)),
+Holis ([holis](features/holis.md)), PDF ([pdf](features/pdf.md)), Read all the things
+([reader](features/reader.md)), links ([links](features/links.md)), the browser
+([browser](features/browser.md)), Google ([google](features/google.md)), vault apps
+([vault apps](features/vault-apps.md)) and community plugins
+([community plugins](features/community-plugins.md)), which hosts
 plugins from other repositories as processes it runs, never as code it loads. A renderer
 plugin may give its claims and sidebar apps as atoms, for contributions that follow what main
 tells it, and may register a frame origin with the window guard (`ctx.frameOrigin`).

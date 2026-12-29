@@ -381,13 +381,20 @@ test(`${SEND_TO_AGENT} saves the task’s edits, then sends it with how it shoul
   await waitFor(() => expect(within(cardNamed('Export to CSV')).getByText('Sent')).toBeVisible())
 }, 15_000)
 
-test('unfinished Holis stay hidden while a live meeting task sends to the agent', async () => {
+test('only approved Holis are selectable while a live meeting task sends to the agent', async () => {
   caps.add('holis.send')
   show()
   const card = await expand('Send the invite')
-  expect(within(card).queryByRole('button', { name: 'Choose who it goes to' })).toBeNull()
-  expect(screen.queryByText('Proposal')).toBeNull()
-  expect(screen.queryByText('Scout')).toBeNull()
+  await userEvent.click(await within(card).findByRole('button', { name: 'Choose who it goes to' }))
+  expect(await screen.findByRole('menuitemradio', { name: 'Proposal' })).not.toHaveAttribute(
+    'aria-disabled',
+    'true',
+  )
+  expect(screen.getByRole('menuitemradio', { name: /Scout/ })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  )
+  await userEvent.keyboard('{Escape}')
   await userEvent.click(within(card).getByRole('button', { name: SEND_TO_AGENT }))
   expect(calls('meeting.build')).toEqual([
     { meetingId: 'm1', cardId: 'invite', target: { kind: 'agent' } },

@@ -39,6 +39,8 @@ other rather than repeating each other.
 | [agent-config](features/agent-config.md)           | Config layering, the per-vault silo, seeded files, tools, permissions             |
 | [agent-memory](features/agent-memory.md)           | `.holi/memory/`, expiring memory, the session overview, the memory lint           |
 | [agent-inbox](features/agent-inbox.md)             | `holi agent notify`, the inbox, needs-you notifications, the work log             |
+| [automations](features/automations.md)             | Scheduled and event-driven agent sessions, approvals and run history              |
+| [holis](features/holis.md)                         | Per-vault agents, their approvals, memory                                         |
 | [google](features/google.md)                       | Gmail and Calendar per vault                                                      |
 | [pdf](features/pdf.md)                             | Typst export, templates, the PDF viewer                                           |
 | [reader](features/reader.md)                       | Word, PowerPoint and EPUB files read in a tab, inert and offline                  |

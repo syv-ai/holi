@@ -1,4 +1,4 @@
-import { HOLIS_INFO, HOLIS_READY } from '../info'
+import { HOLIS_INFO } from '../info'
 import type { RendererPlugin } from '@/plugin-api'
 import { holiMenuEntriesAtom, runHoliMenuEntryAtom } from './command-menu'
 import { DocumentHoliActions } from './document-holi-actions'
@@ -21,9 +21,9 @@ export const holisRenderer: RendererPlugin = {
   events: holiEvents,
   agentsSlot: {
     order: 20,
-    ...(HOLIS_READY ? { sidebar: HolisSection } : {}),
+    sidebar: HolisSection,
     main: HoliView,
-    ...(HOLIS_READY ? { inbox: HolisInbox } : {}),
+    inbox: HolisInbox,
     status: holisStatusAtom,
     sessions: {
       items: holiSessionItemsAtom,
@@ -32,10 +32,8 @@ export const holisRenderer: RendererPlugin = {
     },
   },
   drawers: [HoliDialogs],
-  ...(HOLIS_READY ? { documentActions: DocumentHoliActions } : {}),
+  documentActions: DocumentHoliActions,
   vault: holisVault,
   arcadeCast: holisArcadeCastAtom,
-  ...(HOLIS_READY
-    ? { commandMenu: { entries: holiMenuEntriesAtom, run: runHoliMenuEntryAtom } }
-    : {}),
+  commandMenu: { entries: holiMenuEntriesAtom, run: runHoliMenuEntryAtom },
 }
