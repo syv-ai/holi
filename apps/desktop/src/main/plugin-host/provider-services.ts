@@ -1,48 +1,105 @@
-import type { CalendarProviderService, MailProviderService } from '@holi/shared'
+import type {
+  ProviderHandler,
+  ProviderOperation,
+  ProviderRegistration,
+  ProviderRequest,
+  ProviderResult,
+  ProviderService,
+  ProviderServiceKind,
+  ProviderValue,
+} from '@holi/shared'
 
-export type ProviderService = MailProviderService | CalendarProviderService
-export type ProviderServiceKind = 'mail' | 'calendar'
+const allowedOperations: { [K in ProviderServiceKind]: Record<ProviderOperation<K>, true> } = {
+  mail: {
+    folders: true,
+    threads: true,
+    messages: true,
+    labels: true,
+    createDraft: true,
+    send: true,
+  },
+  calendar: {
+    calendars: true,
+    events: true,
+    createEvent: true,
+    updateEvent: true,
+    deleteEvent: true,
+  },
+  contacts: { contacts: true, addressBooks: true },
+}
 
 export interface ProviderServiceCatalog {
-  register(
+  register<K extends ProviderServiceKind>(
     remote: string,
     pluginId: string,
-    kind: ProviderServiceKind,
-    service: ProviderService,
+    kind: K,
+    registration: ProviderRegistration<K>,
+    active: () => boolean,
   ): () => void
-  list(remote: string, kind: ProviderServiceKind): ProviderService[]
+  list<K extends ProviderServiceKind>(remote: string, kind: K): ProviderService<K>[]
+  execute<K extends ProviderServiceKind, O extends ProviderOperation<K>>(
+    remote: string,
+    kind: K,
+    provider: string,
+    accountId: string,
+    operation: O,
+    request: ProviderRequest<K, O>,
+    callerActive: () => boolean,
+  ): Promise<ProviderResult<ProviderValue<K, O>>>
 }
 
 export function createProviderServiceCatalog(): ProviderServiceCatalog {
-  const registrations = new Map<string, Map<string, Map<ProviderServiceKind, ProviderService>>>()
+  const registrations = new Map<
+    string,
+    {
+      remote: string
+      kind: ProviderServiceKind
+      provider: string
+      account: string
+      handlers: Map<string, unknown>
+      active: () => boolean
+    }
+  >()
+  const key = (remote: string, kind: ProviderServiceKind, provider: string, account: string) =>
+    JSON.stringify([remote, kind, provider, account])
   return {
-    register(remote, pluginId, kind, service) {
-      let vault = registrations.get(remote)
-      if (vault === undefined) {
-        vault = new Map()
-        registrations.set(remote, vault)
-      }
-      let owners = vault.get(pluginId)
-      if (owners === undefined) {
-        owners = new Map()
-        vault.set(pluginId, owners)
-      }
-      if (owners.has(kind)) throw new Error(`${pluginId} already registered ${kind}`)
-      owners.set(kind, service)
-      let active = true
+    register(remote, provider, kind, registration, active) {
+      const { account, operations } = registration
+      const id = key(remote, kind, provider, account)
+      if (registrations.has(id))
+        throw new Error(provider + ' already registered ' + kind + ' for this account')
+      const handlers = new Map(
+        Object.entries(operations).filter(
+          ([name, handler]) =>
+            Object.hasOwn(allowedOperations[kind], name) && typeof handler === 'function',
+        ),
+      )
+      const entry = { remote, kind, provider, account, handlers, active }
+      registrations.set(id, entry)
       return () => {
-        if (!active) return
-        active = false
-        owners?.delete(kind)
-        if (owners?.size === 0) vault?.delete(pluginId)
-        if (vault?.size === 0) registrations.delete(remote)
+        if (registrations.get(id) === entry) registrations.delete(id)
       }
     },
     list(remote, kind) {
-      return [...(registrations.get(remote)?.values() ?? [])].flatMap((services) => {
-        const service = services.get(kind)
-        return service === undefined ? [] : [service]
-      })
+      return [...registrations.values()]
+        .filter((entry) => entry.remote === remote && entry.kind === kind && entry.active())
+        .map(({ provider, account, handlers }) => ({
+          kind,
+          provider,
+          account,
+          operations: [...handlers.keys()] as ProviderOperation<typeof kind>[],
+        }))
+    },
+    async execute(remote, kind, provider, accountId, operation, request, callerActive) {
+      const entry = registrations.get(key(remote, kind, provider, accountId))
+      const handler = entry?.handlers.get(String(operation)) as
+        ProviderHandler<typeof kind, typeof operation> | undefined
+      if (!callerActive() || !entry?.active() || !handler)
+        return {
+          ok: false,
+          error: { code: 'unsupported', message: 'Operation unavailable for this account' },
+        }
+      return handler(request)
     },
   }
 }

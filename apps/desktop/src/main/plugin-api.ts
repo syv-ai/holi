@@ -6,6 +6,13 @@ import type {
   TaskMentioned,
   VaultEvent,
   VaultSnapshot,
+  ProviderOperation,
+  ProviderRegistration,
+  ProviderRequest,
+  ProviderResult,
+  ProviderService,
+  ProviderServiceKind,
+  ProviderValue,
 } from '@holi/shared'
 import type { AppDoor, AppDoorOpener } from './capabilities/dispatch'
 import type { CapabilityTable } from './capabilities/registry'
@@ -34,13 +41,20 @@ export type {
   ResourceIdentity,
   ResourceKind,
   ScopedResource,
-  CalendarProviderService,
-  MailProviderService,
-  ProviderAccount,
+  CalendarOperations,
+  ContactOperations,
+  MailOperations,
+  ProviderOperation,
+  ProviderHandler,
   ProviderOperationError,
+  ProviderOperationErrorCode,
   ProviderPage,
-  ProviderPermissionSet,
+  ProviderRegistration,
+  ProviderRequest,
   ProviderResult,
+  ProviderService,
+  ProviderServiceKind,
+  ProviderValue,
 } from '@holi/shared'
 export { resourceKey } from '@holi/shared'
 
@@ -153,10 +167,19 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   userData: string
   credentials: SafeStorageLike
   register(namespaces: readonly string[], table: CapabilityTable): () => void
-  registerMailProvider(service: MailProviderService): () => void
-  registerCalendarProvider(service: CalendarProviderService): () => void
-  mailProviders(): readonly MailProviderService[]
-  calendarProviders(): readonly CalendarProviderService[]
+  registerMailProvider(service: ProviderRegistration<'mail'>): () => void
+  registerCalendarProvider(service: ProviderRegistration<'calendar'>): () => void
+  registerContactProvider(service: ProviderRegistration<'contacts'>): () => void
+  mailProviders(): readonly ProviderService<'mail'>[]
+  calendarProviders(): readonly ProviderService<'calendar'>[]
+  contactProviders(): readonly ProviderService<'contacts'>[]
+  executeProvider<K extends ProviderServiceKind, O extends ProviderOperation<K>>(
+    kind: K,
+    provider: string,
+    accountId: string,
+    operation: O,
+    request: ProviderRequest<K, O>,
+  ): Promise<ProviderResult<ProviderValue<K, O>>>
   emit(remote: string, name: string, payload: unknown, guard?: () => boolean): void
   on(
     name: string,

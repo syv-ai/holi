@@ -6,7 +6,8 @@ import type {
   MailLabel,
   MailMessage,
   MailThread,
-  ResourceAccount,
+  ResourceScope,
+  ResourceContact,
 } from './plugin-resources'
 
 export type ProviderOperationErrorCode =
@@ -32,67 +33,89 @@ export interface ProviderPage<T> {
   nextCursor: string | null
 }
 
-export interface ProviderPermissionSet {
-  read: boolean
-  write: boolean
-  send: boolean
-  labels?: boolean
+type DraftInput = Omit<MailDraft, keyof ResourceScope | 'id'>
+type EventInput = Pick<CalendarEvent, 'title' | 'time' | 'recurrence' | 'status' | 'attendees'>
+type EventTarget = { calendarId: string; eventId: string; recurrenceId?: string }
+
+export interface MailOperations {
+  folders: { request: Record<string, never>; result: MailFolder[] }
+  threads: {
+    request: {
+      folderId?: string
+      query?: string
+      cursor?: string
+      limit?: number
+    }
+    result: ProviderPage<MailThread>
+  }
+  messages: { request: { threadId: string }; result: MailMessage[] }
+  labels: { request: Record<string, never>; result: MailLabel[] }
+  createDraft: { request: { draft: DraftInput }; result: MailDraft }
+  send: {
+    request: { draft: DraftInput; draftId?: never } | { draftId: string; draft?: never }
+    result: void
+  }
 }
 
-export interface ProviderAccount {
-  account: ResourceAccount
-  permissions: ProviderPermissionSet
+export interface CalendarOperations {
+  calendars: { request: Record<string, never>; result: CalendarResource[] }
+  events: {
+    request: {
+      calendarId: string
+      from: string
+      to: string
+      cursor?: string
+      limit?: number
+    }
+    result: ProviderPage<CalendarEvent>
+  }
+  createEvent: {
+    request: { calendarId: string; event: EventInput }
+    result: CalendarEvent
+  }
+  updateEvent: {
+    request: EventTarget & { event: Partial<EventInput> }
+    result: CalendarEvent
+  }
+  deleteEvent: { request: EventTarget; result: void }
 }
 
-export interface MailProviderService {
+export interface ContactOperations {
+  contacts: {
+    request: { addressBookId: string; cursor?: string; limit?: number }
+    result: ProviderPage<ResourceContact>
+  }
+  addressBooks: { request: Record<string, never>; result: string[] }
+}
+
+export type ProviderOperationMap = {
+  mail: MailOperations
+  calendar: CalendarOperations
+  contacts: ContactOperations
+}
+
+export type ProviderServiceKind = keyof ProviderOperationMap
+export type ProviderOperation<K extends ProviderServiceKind> = keyof ProviderOperationMap[K]
+export type ProviderRequest<
+  K extends ProviderServiceKind,
+  O extends ProviderOperation<K>,
+> = ProviderOperationMap[K][O] extends { request: infer R } ? R : never
+export type ProviderValue<
+  K extends ProviderServiceKind,
+  O extends ProviderOperation<K>,
+> = ProviderOperationMap[K][O] extends { result: infer R } ? R : never
+export type ProviderHandler<K extends ProviderServiceKind, O extends ProviderOperation<K>> = (
+  request: ProviderRequest<K, O>,
+) => Promise<ProviderResult<ProviderValue<K, O>>>
+
+export interface ProviderRegistration<K extends ProviderServiceKind> {
+  account: string
+  operations: Partial<{ [O in ProviderOperation<K>]: ProviderHandler<K, O> }>
+}
+
+export interface ProviderService<K extends ProviderServiceKind> {
+  kind: K
   provider: string
-  accounts(): Promise<ProviderAccount[]>
-  folders(accountId: string): Promise<ProviderResult<MailFolder[]>>
-  threads(input: {
-    accountId: string
-    folderId?: string
-    query?: string
-    cursor?: string
-    limit?: number
-  }): Promise<ProviderResult<ProviderPage<MailThread>>>
-  messages(input: { accountId: string; threadId: string }): Promise<ProviderResult<MailMessage[]>>
-  labels?(accountId: string): Promise<ProviderResult<MailLabel[]>>
-  createDraft?(input: { accountId: string; draft: MailDraft }): Promise<ProviderResult<MailDraft>>
-  send?(input: { accountId: string; draft: MailDraft }): Promise<ProviderResult<void>>
-}
-
-export interface CalendarProviderService {
-  provider: string
-  accounts(): Promise<ProviderAccount[]>
-  calendars(accountId: string): Promise<ProviderResult<CalendarResource[]>>
-  events(input: {
-    accountId: string
-    calendarId: string
-    from: string
-    to: string
-    cursor?: string
-    limit?: number
-  }): Promise<ProviderResult<ProviderPage<CalendarEvent>>>
-  createEvent?(input: {
-    accountId: string
-    calendarId: string
-    event: CalendarEvent
-  }): Promise<ProviderResult<CalendarEvent>>
-  updateEvent?(input: {
-    accountId: string
-    calendarId: string
-    eventId: string
-    event: Partial<CalendarEvent>
-  }): Promise<ProviderResult<CalendarEvent>>
-  deleteEvent?(input: {
-    accountId: string
-    calendarId: string
-    eventId: string
-  }): Promise<ProviderResult<void>>
-}
-
-export interface ProviderServiceRegistration {
-  pluginId: string
-  provider: string
-  kind: 'mail' | 'calendar'
+  account: string
+  operations: readonly ProviderOperation<K>[]
 }
