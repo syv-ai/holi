@@ -42,6 +42,7 @@ import { readVaultSettings } from '../vault/settings'
 import type { ActivityWrite } from '../activity/log'
 import { captureRendererDocument } from '../mdx-document-lifetime'
 import { createProviderServiceCatalog } from './provider-services'
+import { createProviderAccounts } from './provider-accounts'
 
 /** @public */
 export type OpenVault = LiveVault &
@@ -139,6 +140,10 @@ interface Started {
 export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const appFrames = deps.appFrames ?? createAppFrameLeases()
   const providerServices = createProviderServiceCatalog()
+  const providerAccounts = createProviderAccounts(
+    `${deps.userData}/provider-accounts.enc`,
+    deps.credentials,
+  )
   const infos = deps.plugins.map((p) => p.info)
   const readSettings = deps.readSettings ?? readVaultSettings
   const quitGuards = new Set<() => QuitQuestion | null | Promise<QuitQuestion | null>>()
@@ -538,6 +543,42 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
             finalizing,
           }),
         )
+      },
+      registerProviderAccount: async (account, secret) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        await providerAccounts.register(id, account, secret)
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+      },
+      providerAccountSecret: async (kind, account) => {
+        if (!valid()) return null
+        const binding = await providerAccounts.binding({
+          remote,
+          kind,
+          provider: id,
+          account,
+        })
+        if (!valid() || binding === null) return null
+        const secret = await providerAccounts.secret(id, account)
+        const stillBound = await providerAccounts.binding({
+          remote,
+          kind,
+          provider: id,
+          account,
+        })
+        return valid() && stillBound !== null ? secret : null
+      },
+      bindProviderAccount: async (kind, account, resources = {}) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        await providerAccounts.bind({ remote, kind, provider: id, account, resources })
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+      },
+      unlinkProviderAccount: async (kind, account) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        await providerAccounts.unlink({ remote, kind, provider: id, account })
+      },
+      removeProviderAccount: async (account) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        await providerAccounts.remove(id, account)
       },
       registerMailProvider: (service) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
