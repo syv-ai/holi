@@ -1,10 +1,17 @@
-import { atom, useAtomValue, useSetAtom, type Atom } from 'jotai'
-import { ArrowLeft, CalendarDays, Mail } from 'lucide-react'
+import { atom, useAtomValue, useSetAtom, useStore, type Atom } from 'jotai'
+import { CalendarDays, Mail, Users } from 'lucide-react'
 import type { TaskSource, ProviderService } from '@holi/shared'
 import { IconButton } from '@/composites/icon-button'
-import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from '@/components/ui/dropdown-menu'
 import {
   activeRemoteAtom,
+  enabledPluginsAtom,
+  toast,
   openTabAtom,
   tasksAtom,
   type RendererPlugin,
@@ -21,6 +28,12 @@ type Extension = {
   provider: string
   apps: readonly SidebarApp[]
   account: Atom<string | null | undefined>
+  recovery: Atom<boolean>
+  navigateSource: (
+    store: PluginStore,
+    source: TaskSource,
+    current: () => boolean,
+  ) => Promise<boolean>
 }
 type Kind = 'mail' | 'calendar'
 const kindOf = (source: TaskSource) => (source.kind === 'mail-thread' ? 'mail' : 'calendar')
@@ -35,7 +48,14 @@ function matches(service: Services[number], source: TaskSource) {
 export function communicationsRenderer(extensions: readonly Extension[]) {
   const services = atom<Services>([])
   const active = atom<{ remote: string; refresh: () => void } | null>(null)
-  const target = atom<TaskSource | null>(null)
+  type Choice = { provider: string; account?: string; source?: TaskSource; request?: number }
+  const choices = atom<Partial<Record<Kind, Choice>>>({})
+  const requestId = atom(0)
+  const recovery = atom((get) =>
+    extensions
+      .find((e) => get(enabledPluginsAtom).has(e.provider) && get(e.recovery))
+      ?.apps.find((a) => a.id === 'mail'),
+  )
   function vault(remote: string, store: PluginStore) {
     let generation = 0
     function refresh() {
@@ -52,8 +72,18 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                 ? item.operations.includes('events') && item.operations.includes('calendars')
                 : item.operations.includes('addressBooks') && item.operations.includes('contacts'),
           )
-          const source = store.get(target)
-          if (source && !available.some((s) => matches(s, source))) store.set(target, null)
+          store.set(choices, (previous) =>
+            Object.fromEntries(
+              Object.entries(previous).filter(([kind, choice]) =>
+                available.some(
+                  (s) =>
+                    s.kind === kind &&
+                    s.provider === choice.provider &&
+                    (!choice.account || s.account === choice.account),
+                ),
+              ),
+            ),
+          )
           store.set(services, available)
         })
     }
@@ -62,7 +92,8 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
     return () => {
       generation++
       store.set(active, null)
-      store.set(target, null)
+      store.set(choices, {})
+      store.set(requestId, (n) => n + 1)
       store.set(services, [])
     }
   }
@@ -71,14 +102,32 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
     const remote = useAtomValue(activeRemoteAtom)
     const items = useAtomValue(services)
     const open = useSetAtom(openTabAtom)
-    const select = useSetAtom(target)
+    const store = useStore()
     if (!source || source.vault !== remote || !items.some((item) => matches(item, source)))
       return null
     return (
       <DropdownMenuItem
-        onSelect={() => {
-          select({ ...source })
-          open({ kind: 'app', id: kindOf(source) })
+        onSelect={async () => {
+          const request = store.get(requestId) + 1
+          store.set(requestId, request)
+          const current = () =>
+            store.get(requestId) === request &&
+            store.get(active)?.remote === remote &&
+            store.get(services).some((item) => matches(item, source))
+          const extension = extensions.find((e) => e.provider === source.provider)
+          const kind = kindOf(source)
+          if (extension && !(await extension.navigateSource(store, source, current))) {
+            if (current()) toast.error('Could not open this account.')
+            return
+          }
+          if (!current()) return
+          store.set(choices, (old) => ({
+            ...old,
+            [kind]: extension
+              ? { provider: source.provider }
+              : { provider: source.provider, account: source.account, source, request },
+          }))
+          open({ kind: 'app', id: kind })
         }}
       >
         Open source
@@ -89,52 +138,74 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
     const mail = kind === 'mail'
     const binding = atom((get) => {
       const items = get(services)
-      const source = get(target)
-      const first = items.find((s) => s.kind === kind)
+      const choice = get(choices)[kind]
+      const available = items.filter((s) => s.kind === kind)
+      const first = available.find((s) => s.provider === choice?.provider) ?? available[0]
       if (!first) return null
       const extension = extensions.find((e) => e.provider === first.provider)
-      const selected = extension ? get(extension.account) : null
-      const linked = source && kindOf(source) === kind ? source : undefined
-      const service = linked
-        ? items.find((s) => matches(s, linked))
-        : (items.find(
-            (s) => s.kind === kind && s.provider === first.provider && s.account === selected,
-          ) ?? first)
-      if (!service || service.kind === 'contacts') return null
+      const selected = extension ? get(extension.account) : choice?.account
+      const service =
+        available.find((s) => s.provider === first.provider && s.account === selected) ?? first
+      if (service.kind === 'contacts') return null
       const rich =
-        !linked && selected === service.account
+        selected == null || selected === service.account
           ? extension?.apps.find((a) => a.id === kind)
           : undefined
+      const linked = choice?.source && matches(service, choice.source) ? choice.source : undefined
       const contacts = items.find(
         (s): s is ProviderService<'contacts'> =>
           s.kind === 'contacts' && s.provider === service.provider && s.account === service.account,
       )
-      return { service, rich, contacts, source: linked }
+      const options = available.filter(
+        (s, i) =>
+          !extensions.some((e) => e.provider === s.provider) ||
+          available.findIndex((other) => other.provider === s.provider) === i,
+      )
+      return { service, rich, contacts, source: linked, request: choice?.request, options }
     })
     function View(props: { visible?: boolean; focused?: boolean }) {
       const remote = useAtomValue(activeRemoteAtom)
       const value = useAtomValue(binding)
-      const clear = useSetAtom(target)
-      if (!remote || !value) return null
-      const { service, contacts, source, rich } = value
-      if (rich) return <rich.render {...props} />
-      const key = JSON.stringify([remote, service, source])
+      const choose = useSetAtom(choices)
+      const held = useAtomValue(recovery)
+      if (!remote) return null
+      if (!value) return mail && held ? <held.render {...props} /> : null
+      const { service, contacts, source, rich, options, request } = value
+      const key = JSON.stringify([remote, service, request])
       const common = { ...props, contacts, source, remote }
       return (
-        <div key={key} className="flex h-full min-h-0 flex-col">
-          {source && (
-            <IconButton
-              label={mail ? 'Back to Mail' : 'Back to Calendar'}
-              onClick={() => clear(null)}
-            >
-              <ArrowLeft />
-            </IconButton>
+        <div className="flex h-full min-h-0 flex-col">
+          {options.length > 1 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton label="Choose account">
+                  <Users />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                {options.map((item) => (
+                  <DropdownMenuItem
+                    key={JSON.stringify([item.provider, item.account])}
+                    onSelect={() =>
+                      choose((previous) => ({
+                        ...previous,
+                        [kind]: { provider: item.provider, account: item.account },
+                      }))
+                    }
+                  >
+                    {item.provider} · {item.account}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           <div className="min-h-0 flex-1">
-            {service.kind === 'mail' ? (
-              <MailView {...common} service={service} />
+            {rich ? (
+              <rich.render {...props} />
+            ) : service.kind === 'mail' ? (
+              <MailView key={key} {...common} service={service} />
             ) : (
-              <CalendarView {...common} service={service} />
+              <CalendarView key={key} {...common} service={service} />
             )}
           </div>
         </div>
@@ -165,7 +236,11 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
         if (current?.remote === remote) current.refresh()
       },
     },
-    sidebarApps: atom((get) => apps.filter((a) => get(services).some((s) => s.kind === a.id))),
+    sidebarApps: atom((get) =>
+      apps.filter(
+        (a) => get(services).some((s) => s.kind === a.id) || (a.id === 'mail' && get(recovery)),
+      ),
+    ),
     documentActions: TaskAction,
   } satisfies RendererPlugin
 }

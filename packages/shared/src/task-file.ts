@@ -43,7 +43,7 @@ const KNOWN_KEYS = new Set([
   'reminder',
   'recurrence',
   'order',
-  'source',
+  'holiSource',
 ])
 
 const SLUG_MAX = 60
@@ -112,7 +112,7 @@ export function serializeTaskFile(
   if (task.reminder !== undefined) front.reminder = task.reminder
   if (task.recurrence !== undefined) front.recurrence = compactRecurrence(task.recurrence)
   if (task.order !== undefined) front.order = task.order
-  if (task.source !== undefined) front.source = task.source
+  if (task.source !== undefined) front.holiSource = task.source
   for (const [key, value] of Object.entries(task.extra ?? {})) front[key] = value
 
   const body = task.description.trim()
@@ -171,7 +171,7 @@ export function parseTaskFile(text: string, path: string): Task {
     Object.assign(task, { [key]: PATCH_READERS[key]!(value) })
   }
 
-  if (front.source !== undefined) task.source = readTaskSource(front.source)
+  if (front.holiSource !== undefined) task.source = readTaskSource(front.holiSource)
 
   const extra = Object.fromEntries(Object.entries(front).filter(([k]) => !KNOWN_KEYS.has(k)))
   if (Object.keys(extra).length > 0) task.extra = extra
@@ -199,6 +199,7 @@ function readTaskSource(value: unknown): TaskSource {
   if (source.kind === 'calendar-event') {
     const calendarId = nonempty('calendarId')
     const start = nonempty('start')
+    if (!Number.isFinite(Date.parse(start))) throw new TaskFileError('source.start must be a date')
     if (typeof source.allDay !== 'boolean') {
       throw new TaskFileError('source.allDay must be a boolean')
     }

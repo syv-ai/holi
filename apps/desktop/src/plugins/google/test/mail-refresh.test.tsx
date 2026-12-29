@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, renderHook, screen } from '@testing-library/re
 import { render } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Toaster, toast } from 'sonner'
+import { communicationsRenderer } from '../../communications/renderer'
 import { googleRenderer } from '../renderer'
 import { Provider, createStore } from 'jotai'
 import type { ReactNode } from 'react'
@@ -23,6 +24,7 @@ const marker = vi.fn()
 const annotations = vi.fn()
 const thread = vi.fn()
 let statusFails = false
+let available: string | null = null
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     vaults: { open: { mutate: async () => emptyVaultSnapshot() } },
@@ -32,6 +34,34 @@ vi.mock('@/lib/trpc', () => ({
         mutate: async (input: { name: string; remote: string; paramsJson?: string }) => {
           const params = JSON.parse(input.paramsJson ?? '{}') as Record<string, unknown>
           switch (input.name) {
+            case 'communications.list':
+              return available
+                ? [
+                    {
+                      provider: available,
+                      account: 'account-a',
+                      kind: 'mail',
+                      operations: ['messages', 'threads'],
+                    },
+                  ]
+                : []
+            case 'communications.execute':
+              return {
+                ok: true,
+                value: {
+                  items: [
+                    {
+                      id: 'one',
+                      subject: 'Read-only inbox',
+                      messageIds: [],
+                      folderIds: [],
+                      labelIds: [],
+                      unread: false,
+                    },
+                  ],
+                  nextCursor: null,
+                },
+              }
             case 'google.status':
               if (statusFails) throw new Error('status unavailable')
               return {
@@ -1153,4 +1183,57 @@ test('refreshing a time-sensitive search replaces expired results without blanki
   expect(result.current.threads.map(({ id }) => id)).toEqual(['yesterday'])
   await act(async () => refreshed.resolve(page('today')))
   expect(result.current.threads.map(({ id }) => id)).toEqual(['today'])
+})
+
+test('shared Mail opens scoped Google task links, replaces withdrawn Google with limited mail and clears the all-off vault', async () => {
+  const store = createStore()
+  const remote = 'team/one'
+  store.set(activeRemoteAtom, remote)
+  await vaultWorkflow(store).open(remote)
+  const plugin = communicationsRenderer([
+    {
+      provider: googleRenderer.info.id,
+      apps: googleRenderer.sidebarApps,
+      account: googleRenderer.serviceAccount,
+      recovery: googleRenderer.recovery,
+      navigateSource: googleRenderer.navigateSource,
+    },
+  ])
+  available = 'google'
+  const stop = plugin.vault(remote, store)
+  await act(async () => {})
+  const View = store.get(plugin.sidebarApps)[0]!.render
+  render(
+    <Provider store={store}>
+      <View visible />
+    </Provider>,
+  )
+  await act(async () => {})
+  expect(screen.getByText('existing', { exact: true })).toBeInTheDocument()
+  for (const id of ['outside-list', 'outside-list']) {
+    await act(async () => {
+      expect(
+        await googleRenderer.navigateSource(
+          store,
+          { vault: remote, provider: 'google', account: 'account-a', kind: 'mail-thread', id },
+          () => true,
+        ),
+      ).toBe(true)
+    })
+    expect(thread).toHaveBeenCalledWith(
+      remote,
+      expect.objectContaining({ id, expectedAccountSub: 'account-a' }),
+    )
+  }
+  expect(thread).toHaveBeenCalledTimes(2)
+  available = 'limited'
+  await act(async () => plugin.events['services-changed']({ remote, payload: null }, store))
+  expect(screen.queryByText('Opened mail')).toBeNull()
+  expect(screen.getByText('Read-only inbox')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Compose' })).toBeNull()
+  available = null
+  await act(async () => plugin.events['services-changed']({ remote, payload: null }, store))
+  expect(store.get(plugin.sidebarApps)).toEqual([])
+  expect(screen.queryByText('Read-only inbox')).toBeNull()
+  stop()
 })

@@ -279,7 +279,7 @@ describe('account-scoped providers', () => {
         },
       },
     ]
-    const { enter, reconcile } = rig({
+    const { enter, reconcile, sent } = rig({
       plugins,
       userData: await tempDir(),
     })
@@ -300,7 +300,13 @@ describe('account-scoped providers', () => {
     ])
     await googleCtx!.bindProviderAccount('mail', 'personal', { folders: ['saved'] })
     const grant = await googleCtx!.providerAccountSecret('mail', 'personal')
+    sent.length = 0
     await googleCtx!.revokeProviderAccount('personal', grant!.revision)
+    expect(sent).toContainEqual({
+      channel: 'plugin:communications',
+      event: { remote: 'o/r', name: 'services-changed', payload: null },
+    })
+    sent.length = 0
     expect(
       await consumer!.executeProvider('mail', 'google', 'personal', 'labels', {}),
     ).toMatchObject({
@@ -311,6 +317,10 @@ describe('account-scoped providers', () => {
       { provider: 'other', account: 'mail', operations: ['folders'] },
     ])
     await googleCtx!.reconnectProviderAccount('personal', 'new-secret')
+    expect(sent).toContainEqual({
+      channel: 'plugin:communications',
+      event: { remote: 'o/r', name: 'services-changed', payload: null },
+    })
     expect(await consumer!.executeProvider('calendar', 'other', 'reader', 'calendars', {})).toEqual(
       { ok: true, value: [] },
     )

@@ -10,7 +10,7 @@ The default-on Google plugin registers Gmail, Calendar and People for each activ
 - Calendar exposes paged occurrences and reports writability from both the grant and the calendar role. The shared write operations are for personal events. Guest invitations and changes to individual recurring exceptions are not supported through this adapter.
 - People exposes saved contacts and other contacts as separate address books according to the granted scopes.
 
-The desktop views and Google commands still use their existing paths.
+The shared desktop shell selects the active service for Mail and Calendar. The renderer catalogue contributes Google’s existing readers, composer, calendar editor and account controls for a Google binding. This preserves scheduled-send recovery, invitations, Drive files and notifications without making another provider load Google. A held send can still be reviewed while disconnected. Turning Google off removes that contribution. Google commands and connection settings stay with the plugin.
 
 ## How it works
 

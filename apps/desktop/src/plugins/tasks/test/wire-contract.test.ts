@@ -27,8 +27,13 @@ test('task source metadata survives task edits and rejects malformed scopes', ()
   expect(edited.source).toEqual(source)
   expect(() =>
     parseTaskFile(
-      '---\nstatus: todo\nsource:\n  kind: mail-thread\n  provider: google\n  account: ""\n  vault: ada/notes\n  id: thread-1\n---\n',
+      '---\nstatus: todo\nholiSource:\n  kind: mail-thread\n  provider: google\n  account: ""\n  vault: ada/notes\n  id: thread-1\n---\n',
       'task.bad.md',
     ),
   ).toThrow(/source.account must be a non-empty string/)
+})
+
+test('preserves custom source metadata on legacy tasks', () => {
+  const task = parseTaskFile('---\nsource: email\n---\nCheck mail', 'task.legacy.md')
+  expect(parseTaskFile(serializeTaskFile(task), task.path).extra).toEqual({ source: 'email' })
 })

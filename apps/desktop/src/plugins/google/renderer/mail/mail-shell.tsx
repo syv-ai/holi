@@ -47,7 +47,11 @@ import type { ThreadActions } from '../thread-menu'
 import { useErrorToast } from '../use-error-toast'
 import { NavUser } from './nav-user'
 import { replyTarget, useMail, type DraftSummary } from './use-mail'
-import { consumeMailNavigationAtom, mailNavigationRequestAtom } from '../mail-navigation'
+import {
+  taskThreadAtom,
+  consumeMailNavigationAtom,
+  mailNavigationRequestAtom,
+} from '../mail-navigation'
 import { useTimeFormat } from '../calendar/calendar-settings'
 import { scheduledStatus, sendTime } from '../scheduled-send-copy'
 import { scheduledReviewAtom } from './use-scheduled-sends'
@@ -365,6 +369,33 @@ function MailAccountShell({
     showScheduled.current()
   }, [review, remote, account, accountLoading, currentSub, store])
 
+  const taskThread = useAtomValue(taskThreadAtom)
+  const openTaskThread = useRef(() => {})
+  openTaskThread.current = () => {
+    if (!taskThread) return
+    void navigate(() => {
+      mail.setFolder('inbox')
+      mail.setLabel(null)
+      mail.openTaskThread(taskThread.id)
+    })
+  }
+  useEffect(() => {
+    if (
+      !visible ||
+      !taskThread ||
+      accountLoading ||
+      accountReadError ||
+      store.get(taskThreadAtom) !== taskThread
+    )
+      return
+    store.set(taskThreadAtom, null)
+    if (
+      taskThread.remote === remote &&
+      taskThread.account === currentSub &&
+      taskThread.revision === store.get(activeRemoteRevisionValueAtom)
+    )
+      openTaskThread.current()
+  }, [visible, taskThread, accountLoading, accountReadError, remote, currentSub, store])
   const navigateToInbox = useRef<() => void>(() => undefined)
   navigateToInbox.current = () => {
     void navigate(() => {

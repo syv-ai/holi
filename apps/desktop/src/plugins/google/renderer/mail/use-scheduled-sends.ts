@@ -26,13 +26,12 @@ export const scheduledSendsChanged: PluginEventHandler = ({ remote }, store) => 
 
 export const scheduledReviewAtom = atom<{ remote: string; connectionId: string } | null>(null)
 const scheduledPresenceAtom = atom<Record<string, boolean>>({})
-export const mailVisibleAtom = atom((get) => {
+export const heldMailAtom = atom((get) => {
   const remote = get(activeRemoteAtom)
-  return (
-    get(googleConnectedAtom) || (remote !== null && get(scheduledPresenceAtom)[remote] === true)
-  )
+  return remote !== null && get(scheduledPresenceAtom)[remote] === true
 })
 
+export const mailVisibleAtom = atom((get) => get(googleConnectedAtom) || get(heldMailAtom))
 const presenceRequests = new Map<string, number>()
 
 function refreshScheduledPresence(remote: string, store: PluginStore): void {

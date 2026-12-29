@@ -474,6 +474,36 @@ describe('the calendar view', () => {
     expect(card.queryByRole('group', { name: 'Your response' })).not.toBeInTheDocument()
   })
 
+  test('reopens the linked event when the same task is followed twice', async () => {
+    const user = userEvent.setup()
+    agendaMock.mockResolvedValue([FOCUS])
+    render(<CalendarView />)
+    await screen.findAllByText('Focus block')
+    for (let i = 0; i < 2; i++) {
+      await act(async () => {
+        expect(
+          await googleRenderer.navigateSource(
+            store,
+            {
+              vault: NOTES,
+              account: '1',
+              provider: 'google',
+              kind: 'calendar-event',
+              id: FOCUS.id,
+              calendarId: ME,
+              start: FOCUS.start,
+              allDay: false,
+            },
+            () => true,
+          ),
+        ).toBe(true)
+      })
+      expect(await screen.findByRole('dialog', { name: 'Focus block' })).toBeInTheDocument()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+  })
+
   test('opens a connected notification account when the selected account is disconnected', async () => {
     statusMock.mockResolvedValue({
       ...statusResult(ME, 'disconnected'),

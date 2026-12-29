@@ -491,7 +491,8 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     if (
       calendar.loading ||
       liveWindow === null ||
-      calendar.liveBindingRevision !== calendarNavigation.expectedBindingRevision ||
+      (calendarNavigation.expectedBindingRevision !== undefined &&
+        calendar.liveBindingRevision !== calendarNavigation.expectedBindingRevision) ||
       targetDay < localDate(new Date(liveWindow.from)) ||
       targetDay >= localDate(new Date(liveWindow.to))
     )
@@ -823,9 +824,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
                 kind: 'calendar-event' as const,
                 id: draft.googleId,
                 calendarId: draft.calendarId,
-                start: draft.allDay
-                  ? new Date(`${draft.date}T00:00:00`).toISOString()
-                  : toDate(draft.date, draft.start).toISOString(),
+                start: draft.allDay ? draft.date : toDate(draft.date, draft.start).toISOString(),
                 allDay: draft.allDay,
                 ...(draft.data.recurring ? { recurrenceId: draft.googleId } : {}),
               },

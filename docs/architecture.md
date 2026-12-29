@@ -664,7 +664,7 @@ each other one does not (off in the vault, off on this machine, or needing one t
 off), and every reader in both processes asks it. Both processes check their list with
 `checkPluginCatalogue` at boot, which refuses a missing or circular requirement. A part
 of Holi may be written to the plugin contract without being optional:
-`PluginInfo.builtIn`. The agent is built in. The resolver runs a built-in part in every
+`PluginInfo.builtIn`. The agent and communications are built in. The resolver runs a built-in part in every
 vault whatever the plugins files say, the settings tab and the onboarding act do not
 list it, a write refuses to pin it, and the writer leaves its id out of the `plugins`
 block, so a pin an older Holi wrote (`agent: false`) is ignored at once and gone at the
@@ -704,6 +704,11 @@ The [Google plugin](features/google.md#shared-provider-operations) registers the
 per vault connection. Its account reference points to the existing Google session rather
 than copying its refresh token. The host discards late results; the plugin waits for
 already dispatched writes to settle before shutdown ([ADR 0079](adr/0079-a-google-client-carries-what-cancels-it.md)).
+The built-in communications plugin owns the Mail and Calendar sidebar entries. It
+lists connected services through UI-only capabilities and refreshes the list on host
+registration and binding events. The renderer catalogue supplies optional enhanced
+views, not provider imports in shared screens. See [ADR 0116](adr/0116-desktop-provider-views.md).
+
 A built-in part may require only other built-in parts, which
 `checkPluginCatalogue` checks. A plugin
 that only adds to another says so in `PluginInfo.addsTo`: Google, PDF and vault apps add

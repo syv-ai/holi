@@ -25,7 +25,13 @@ export const RENDERER_PLUGINS: readonly RendererPlugin[] = [
   browserRenderer,
   google,
   communicationsRenderer([
-    { provider: google.info.id, apps: sidebarApps, account: google.serviceAccount },
+    {
+      provider: google.info.id,
+      apps: sidebarApps,
+      account: google.serviceAccount,
+      recovery: google.recovery,
+      navigateSource: google.navigateSource,
+    },
   ]),
   appsRenderer,
   communityRenderer,

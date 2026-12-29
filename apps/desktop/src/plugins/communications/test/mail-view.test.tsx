@@ -84,3 +84,21 @@ describe('MailView', () => {
     )
   })
 })
+
+it('forwards the selected attachment references without changing their message identity', async () => {
+  const binding = props('limited')
+  binding.service = {
+    ...binding.service,
+    operations: [...binding.service.operations, 'createDraft'],
+  }
+  render(<MailView {...binding} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'A note' }))
+  await screen.findByText('Hello there')
+  fireEvent.click(screen.getByRole('button', { name: 'Forward' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+  await waitFor(() =>
+    expect(execute).toHaveBeenCalledWith('vault', binding.service, 'createDraft', {
+      draft: expect.objectContaining({ attachments: [{ id: 'file-1', parentId: 'message-1' }] }),
+    }),
+  )
+})

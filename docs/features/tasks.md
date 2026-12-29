@@ -252,6 +252,15 @@ the [planning](planning.md) view shows every task in the vault by them.
   fields ([planning](planning.md)); `lib/board-order.ts`.
 - `apps/desktop/src/renderer/src/components/ui/kanban.tsx`: ReUI's kanban, on dnd-kit.
 
+## Source links
+
+A task created from a mail thread or calendar event stores its vault, provider,
+account and item identity in the optional `holiSource` frontmatter field. Calendar
+links include the calendar, start, all-day flag and occurrence ID when present.
+**Document actions → Open source** is available only in the same vault with the
+original service connected. No subject search or fallback account is used. A
+custom `source` property remains ordinary extra metadata.
+
 ## Mail follow-ups
 
 Google's personal Reply needed, Action needed and Decision needed labels project

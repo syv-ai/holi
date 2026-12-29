@@ -273,6 +273,10 @@ export function useMail(account: string | null, visible = true) {
     threadRefreshing: threadReader.refreshing,
     threadError: threadReader.error,
     openThread,
+    openTaskThread: (id: string) => {
+      setOpenSummary(null)
+      threadReader.fetchThread(id)
+    },
     closeThread,
     reloadThread: threadReader.retry,
     load,

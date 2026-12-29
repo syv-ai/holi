@@ -478,12 +478,23 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         (lease.phase === 'active' || (operation.ownerLease === lease && lease.phase === 'draining'))
       )
     }
-    const notifyServicesChanged = () =>
+    const notifyServicesChanged = (at = remote) =>
       deps.events.send('plugin:communications', {
-        remote,
+        remote: at,
         name: 'services-changed',
         payload: null,
       })
+    const changeGrant = async (account: string, change: () => Promise<void>) => {
+      const affected = await Promise.all(
+        [...runsByRemote.keys()].map(async (at) =>
+          (await providerAccounts.bindings(at, id)).some((binding) => binding.account === account)
+            ? at
+            : null,
+        ),
+      )
+      await change()
+      for (const at of affected) if (at !== null && runsByRemote.has(at)) notifyServicesChanged(at)
+    }
     const undos = new Map<() => void, boolean>()
     const keep = (undo: () => void, retainOnFailure = false): (() => void) => {
       const once = (): void => {
@@ -575,17 +586,17 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       },
       registerProviderAccount: async (account, secret) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        await providerAccounts.register(id, account, secret, valid)
+        await changeGrant(account, () => providerAccounts.register(id, account, secret, valid))
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
       reconnectProviderAccount: async (account, secret) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        await providerAccounts.reconnect(id, account, secret, valid)
+        await changeGrant(account, () => providerAccounts.reconnect(id, account, secret, valid))
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
       revokeProviderAccount: async (account, revision) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        await providerAccounts.revoke(id, account, revision, valid)
+        await changeGrant(account, () => providerAccounts.revoke(id, account, revision, valid))
       },
       providerAccounts: async () => {
         if (!valid()) return []
@@ -612,8 +623,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (valid()) notifyServicesChanged()
       },
       removeProviderAccount: async (account) => {
-        await providerAccounts.remove(id, account, valid)
-        if (valid()) notifyServicesChanged()
+        await changeGrant(account, () => providerAccounts.remove(id, account, valid))
       },
       providerSyncRead: async (kind, account) => {
         const lease = await access(kind, id, account)

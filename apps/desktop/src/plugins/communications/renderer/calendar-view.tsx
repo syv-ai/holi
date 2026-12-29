@@ -151,11 +151,12 @@ export function CalendarView({
           start: times.start,
           end: times.end,
           allDay: times.allDay,
+          readOnly: !calendar?.writable || !service.operations.includes('updateEvent'),
           color: 'var(--primary)',
           data: { resource: event, writable: calendar?.writable === true },
         }
       }),
-    [events, calendars],
+    [events, calendars, service],
   )
   useEffect(() => {
     if (!source || source.kind !== 'calendar-event') return
@@ -360,8 +361,10 @@ export function CalendarView({
           weekStartsOn={1}
           loading={false}
           onEventClick={(event) => openEvent(event)}
-          onSlotClick={(slot: EventCalendarSlotInfo) => openNew(slot.date)}
-          onEventUpdate={onDrop}
+          onSlotClick={
+            firstWritable ? (slot: EventCalendarSlotInfo) => openNew(slot.date) : undefined
+          }
+          onEventUpdate={can('updateEvent') ? onDrop : undefined}
           onRangeChange={(info) =>
             setRange((current) =>
               current?.from.getTime() === info.range.start.getTime() &&
