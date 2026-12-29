@@ -494,7 +494,10 @@ describe('google draft CLI', () => {
     const { commands } = rig()
     const { cli } = commands.find((command) => command.name === 'google.send')!
     const gate = await readFile(
-      new URL('../main/vault/shipped/.claude/hooks/google-send-gate.mjs', import.meta.url),
+      new URL(
+        '../../agent/main/claude/vault/shipped/.claude/hooks/google-send-gate.mjs',
+        import.meta.url,
+      ),
       'utf8',
     )
     const table = JSON.parse(/^const SEND_OPTIONS = (\{.*\})$/m.exec(gate)![1]!) as {

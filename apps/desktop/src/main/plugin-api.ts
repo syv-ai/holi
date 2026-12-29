@@ -454,3 +454,6 @@ export { JOB_ENV, shellJobId, shellReadBridgeEnv } from './bridge/env-file'
 export { mimeFor, webMimeFor } from './vault/asset-protocol'
 
 export { createSplitFocusInput } from './split-focus-input'
+
+export { sendQuestion } from './send-question'
+export type { Outgoing, SendQuestion } from './send-question'

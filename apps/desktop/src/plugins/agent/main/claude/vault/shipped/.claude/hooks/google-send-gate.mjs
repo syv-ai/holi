@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// holi-revision: 35
+// holi-revision: 36
 
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
@@ -152,7 +152,7 @@ function literalSend(command) {
     if (close < 0 || lines.slice(close + 1).join('').trim() !== '') return null
     if (here.expands && /[`$\\]/.test(after)) return null
   }
-  if (words[0] !== 'holi' || words[1] !== 'google' || words[2] !== 'send') return null
+  if (words[0] !== 'holi' || !((words[1] === 'google' && words[2] === 'send') || (words[1] === 'mail' && words[2] === 'send'))) return null
   const options = optionsIn(words.slice(3))
   return options === null ? null : { options, body: here !== null }
 }
@@ -387,8 +387,9 @@ const HIDDEN_VERB =
 function reasonForWords(group, verb, next, command) {
   if (group === undefined) return null
   if (EXPANDS.test(group)) return HIDDEN_VERB
-  if (group !== 'google' || verb === undefined) return null
+  if (!['google', 'mail'].includes(group) || verb === undefined) return null
   if (EXPANDS.test(verb)) return HIDDEN_VERB
+  if (group === 'mail' && verb !== 'send') return null
   if (!Object.hasOwn(REACHES_A_HUMAN, verb)) return null
   return REACHES_A_HUMAN[verb](command, next ?? '', verb)
 }

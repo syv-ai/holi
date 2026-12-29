@@ -193,6 +193,7 @@ describe('the seed tables', () => {
   it('the agent ships its hooks and skills and merges .claude/settings.json', () => {
     expect(keys(claudeSeed.once)).toEqual([])
     expect(keys(claudeSeed.shipped)).toEqual([
+      '.claude/hooks/google-send-gate.mjs',
       '.claude/hooks/memory-index-guard.mjs',
       '.claude/hooks/memory-overview.mjs',
       '.claude/hooks/turn-signal.mjs',
@@ -222,12 +223,9 @@ describe('the seed tables', () => {
     ])
   })
 
-  it('Google ships its send gate and its skill, and nothing once', () => {
+  it('Google ships its skill, and nothing once', () => {
     expect(keys(googleSeed.once)).toEqual([])
-    expect(keys(googleSeed.shipped)).toEqual([
-      '.claude/hooks/google-send-gate.mjs',
-      '.claude/skills/gmail-calendar/SKILL.md',
-    ])
+    expect(keys(googleSeed.shipped)).toEqual(['.claude/skills/gmail-calendar/SKILL.md'])
   })
 
   it('PDF seeds its templates once, with the brand binaries as bytes, and ships two skills', () => {
@@ -329,6 +327,7 @@ describe('the seed tables', () => {
     expect(settings.permissions.ask).toEqual([
       'Bash(curl:*)',
       'Bash(wget:*)',
+      'Bash(holi mail send:*)',
       'Bash(holi schedules run:*)',
       'Bash(holi google send:*)',
       'Bash(holi google reply:*)',

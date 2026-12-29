@@ -19,7 +19,7 @@ import { claudeDoctor } from './claude/doctor'
 import { wiredHook, wiredHookParams } from './claude/wired-hook'
 import { claudeProvider } from './claude'
 import { holiExecutable, resolveClaudeBin } from './claude/cli'
-import { claudeSeed } from './claude/seed'
+import { agentToolGates, claudeSeed } from './claude/seed'
 import { codexProvider, resolveCodexBin } from './codex'
 import { piCommand, piProvider } from './pi'
 import { askFirstFor, type AskFirst } from './pi/ask-first'
@@ -61,6 +61,7 @@ import { resolveMergeConflicts } from './merge-conflicts'
 
 export const agentMain: MainPlugin = {
   info: AGENT_INFO,
+  toolGates: agentToolGates,
   seed: claudeSeed,
   async activate(ctx) {
     const { app, nativeTheme } = await import('electron')

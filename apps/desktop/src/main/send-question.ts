@@ -1,7 +1,9 @@
-import { CapabilityError, type CapabilityContext, type PluginCtx } from '../../../main/plugin-api'
-import { SEND_GATE } from './seed'
+import { CapabilityError } from './capabilities/error'
+import type { CapabilityContext, PluginCtx } from './plugin-api'
 
-export type Outgoing = 'send' | 'reply' | 'respond' | 'api'
+const SEND_GATE = { event: 'PreToolUse', matcher: 'Bash', script: 'google-send-gate' }
+
+export type Outgoing = 'send' | 'reply' | 'respond' | 'api' | 'mail.send'
 
 export type SendQuestion = (
   ctx: Pick<CapabilityContext, 'caller'>,
@@ -12,12 +14,14 @@ const SEND_GATE_FILE = `.claude/hooks/${SEND_GATE.script}.mjs`
 
 const MAIL_GATE = '8d03e95347ca9bbbf439c928fb2a69ce5789245d5988bad053aa37c877741067'
 const EVERY_VERB_GATE = '9f4f658041e1eb4b3019d1fd2f746538eb0d355831c3b809a392551a44b34b64'
+const GENERIC_MAIL_GATE = '6d3c99e95b55ab66c455b248c687ac2167ac8d29611963f12b9674519734b130'
 
 const ASKED_SINCE: Record<Outgoing, string> = {
   send: MAIL_GATE,
   reply: MAIL_GATE,
   respond: EVERY_VERB_GATE,
   api: EVERY_VERB_GATE,
+  'mail.send': GENERIC_MAIL_GATE,
 }
 
 const UPDATE = 'run `holi skills update`, or ask the person to choose Update skills in Holi'

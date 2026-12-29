@@ -1,7 +1,7 @@
 import { cap, noParams, paramsObject, stringParam, type PluginCtx } from '../../../main/plugin-api'
 import type { ProviderOperation, ProviderServiceKind } from '@holi/shared'
 
-export const COMMUNICATIONS_NAMESPACES = ['communications'] as const
+export const COMMUNICATIONS_NAMESPACES = ['communications', 'mail', 'calendar', 'contacts'] as const
 
 const operations: Record<ProviderServiceKind, readonly string[]> = {
   mail: [

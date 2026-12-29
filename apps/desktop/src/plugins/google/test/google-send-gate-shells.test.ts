@@ -28,9 +28,13 @@ import {
   type ShellCase,
 } from './google-send-gate-shells.corpus'
 
-const SHIPPED = fileURLToPath(new URL('../main/vault/shipped/.claude/', import.meta.url))
+const SHIPPED = fileURLToPath(
+  new URL('../../agent/main/claude/vault/shipped/.claude/', import.meta.url),
+)
 const GATE = join(SHIPPED, 'hooks/google-send-gate.mjs')
-const SKILL = join(SHIPPED, 'skills/gmail-calendar/SKILL.md')
+const SKILL = fileURLToPath(
+  new URL('../main/vault/shipped/.claude/skills/gmail-calendar/SKILL.md', import.meta.url),
+)
 
 const SPAWNS_AT_ONCE = 4
 const SPAWN_TIMEOUT = 20_000
