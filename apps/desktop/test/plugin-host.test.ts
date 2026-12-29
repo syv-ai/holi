@@ -2,6 +2,7 @@ import { request } from 'node:http'
 import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCapabilityHost } from '../src/main/capabilities/dispatch'
 import {
@@ -16,6 +17,7 @@ import { schemeEntries, serveScheme } from '../src/main/plugin-host/schemes'
 import { createPluginHost, type OpenVault } from '../src/main/plugin-host/host'
 import { createQuitCoordinator } from '../src/main/quit-coordination'
 import { install } from '../src/main/plugin-host/installed'
+import { testCredentials } from './helpers/credentials'
 import { coreSeed } from '../src/main/vault/seed/core'
 import { readSeedState } from '../src/main/vault/seed/state'
 import { readVaultSettings, writeVaultSettings } from '../src/main/vault/settings'
@@ -81,6 +83,7 @@ function rig(
     navigate?: (plugin: string, remote: string, name: string, payload: unknown) => void
     notify?: (notice: import('../src/main/plugin-api').Notice) => boolean
     background?: Parameters<typeof createPluginHost>[0]['background']
+    userData?: string
   } = {},
 ) {
   const calls = { started: 0, stopped: 0 }
@@ -118,7 +121,8 @@ function rig(
   const host = createPluginHost({
     plugins,
     registry,
-    userData: '/nowhere',
+    userData: opts.userData ?? '/nowhere',
+    credentials: testCredentials,
     coreSeeds: [coreSeed(plugins.map((p) => p.info))],
     active: () => open,
     readSettings: opts.readSettings,
@@ -223,6 +227,7 @@ describe('account-scoped providers', () => {
   it('guards operations per account and withdraws only the disabled provider', async () => {
     const root = await tempDir()
     let consumer: PluginCtx
+    let googleCtx: PluginCtx
     const writes: string[] = []
     const plugins: MainPlugin[] = [
       {
@@ -234,7 +239,11 @@ describe('account-scoped providers', () => {
       },
       {
         info: { id: 'google', label: 'Google', default: true },
-        activate(ctx) {
+        async activate(ctx) {
+          googleCtx = ctx
+          if (!(await ctx.providerAccounts()).some((account) => account.account === 'personal'))
+            await ctx.registerProviderAccount('personal', 'secret')
+
           return ctx.registerMailProvider({
             account: 'personal',
             operations: { labels: async () => ({ ok: true, value: [] }) },
@@ -243,10 +252,14 @@ describe('account-scoped providers', () => {
       },
       {
         info: { id: 'other', label: 'Other', default: true },
-        activate(ctx) {
+        async activate(ctx) {
           const operations = {
             folders: async () => ({ ok: true as const, value: [] }),
             deleteEvent: async () => writes.push('wrong service'),
+          }
+          for (const account of ['mail', 'reader', 'editor']) {
+            await ctx.registerProviderAccount(account, 'secret')
+            await ctx.bindProviderAccount(account === 'mail' ? 'mail' : 'calendar', account)
           }
           ctx.registerMailProvider({ account: 'mail', operations })
           ctx.registerCalendarProvider({
@@ -266,13 +279,38 @@ describe('account-scoped providers', () => {
         },
       },
     ]
-    const { enter, reconcile } = rig({ plugins })
+    const { enter, reconcile } = rig({
+      plugins,
+      userData: await tempDir(),
+    })
     await enter(openVault('o/r', root))
-    expect(consumer!.contactProviders()).toEqual([])
-    expect(consumer!.mailProviders()).toHaveLength(2)
-    expect(consumer!.calendarProviders().find((s) => s.account === 'reader')?.operations).toEqual([
-      'calendars',
+    await googleCtx!.bindProviderAccount('mail', 'personal', { folders: ['saved'] })
+    expect(await consumer!.contactProviders()).toEqual([])
+    expect(await consumer!.mailProviders()).toHaveLength(2)
+    expect(await consumer!.calendarProviders()).toHaveLength(2)
+    await googleCtx!.unlinkProviderAccount('mail', 'personal')
+    expect(
+      await consumer!.executeProvider('mail', 'google', 'personal', 'labels', {}),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'unsupported' },
+    })
+    expect(await consumer!.mailProviders()).toMatchObject([
+      { provider: 'other', account: 'mail', operations: ['folders'] },
     ])
+    await googleCtx!.bindProviderAccount('mail', 'personal', { folders: ['saved'] })
+    const grant = await googleCtx!.providerAccountSecret('mail', 'personal')
+    await googleCtx!.revokeProviderAccount('personal', grant!.revision)
+    expect(
+      await consumer!.executeProvider('mail', 'google', 'personal', 'labels', {}),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'unsupported' },
+    })
+    expect(await consumer!.mailProviders()).toMatchObject([
+      { provider: 'other', account: 'mail', operations: ['folders'] },
+    ])
+    await googleCtx!.reconnectProviderAccount('personal', 'new-secret')
     expect(await consumer!.executeProvider('calendar', 'other', 'reader', 'calendars', {})).toEqual(
       { ok: true, value: [] },
     )
@@ -285,7 +323,7 @@ describe('account-scoped providers', () => {
     expect(writes).toEqual(['lunch'])
     await writeVaultSettings(root, { committed: { plugins: { google: false } } })
     await reconcile('settings')
-    expect(consumer!.mailProviders()).toMatchObject([
+    expect(await consumer!.mailProviders()).toMatchObject([
       { provider: 'other', account: 'mail', operations: ['folders'] },
     ])
     expect(
@@ -299,8 +337,20 @@ describe('account-scoped providers', () => {
       ok: true,
       value: [],
     })
+    await writeVaultSettings(root, { committed: { plugins: { google: true } } })
+    await reconcile('settings')
+    expect(await googleCtx!.providerBindings()).toMatchObject([
+      { account: 'personal', resources: { folders: ['saved'] } },
+    ])
+    expect((await googleCtx!.providerAccountSecret('mail', 'personal'))?.secret).toBe('new-secret')
+    expect(await consumer!.mailProviders()).toContainEqual({
+      kind: 'mail',
+      provider: 'google',
+      account: 'personal',
+      operations: ['labels'],
+    })
     await enter(null)
-    expect(consumer!.mailProviders()).toEqual([])
+    expect(await consumer!.mailProviders()).toEqual([])
   })
 })
 

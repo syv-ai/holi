@@ -36,7 +36,12 @@ export interface ProviderServiceCatalog {
     registration: ProviderRegistration<K>,
     active: () => boolean,
   ): () => void
-  list<K extends ProviderServiceKind>(remote: string, kind: K): ProviderService<K>[]
+  list<K extends ProviderServiceKind>(
+    remote: string,
+    kind: K,
+    connected: (kind: ProviderServiceKind, provider: string, account: string) => Promise<boolean>,
+    callerActive: () => boolean,
+  ): Promise<ProviderService<K>[]>
   execute<K extends ProviderServiceKind, O extends ProviderOperation<K>>(
     remote: string,
     kind: K,
@@ -45,6 +50,7 @@ export interface ProviderServiceCatalog {
     operation: O,
     request: ProviderRequest<K, O>,
     callerActive: () => boolean,
+    connected: (kind: ProviderServiceKind, provider: string, account: string) => Promise<boolean>,
   ): Promise<ProviderResult<ProviderValue<K, O>>>
 }
 
@@ -80,21 +86,47 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
         if (registrations.get(id) === entry) registrations.delete(id)
       }
     },
-    list(remote, kind) {
-      return [...registrations.values()]
-        .filter((entry) => entry.remote === remote && entry.kind === kind && entry.active())
-        .map(({ provider, account, handlers }) => ({
-          kind,
-          provider,
-          account,
-          operations: [...handlers.keys()] as ProviderOperation<typeof kind>[],
-        }))
+    async list(remote, kind, connected, callerActive) {
+      const entries = [...registrations.values()].filter(
+        (entry) => entry.remote === remote && entry.kind === kind,
+      )
+      const available = await Promise.all(
+        entries.map(
+          async (entry) =>
+            callerActive() &&
+            entry.active() &&
+            (await connected(entry.kind, entry.provider, entry.account)),
+        ),
+      )
+      return entries.flatMap(({ provider, account, handlers }, index) =>
+        available[index] &&
+        callerActive() &&
+        entries[index]?.active() &&
+        registrations.get(key(remote, kind, provider, account)) === entries[index]
+          ? [
+              {
+                kind,
+                provider,
+                account,
+                operations: [...handlers.keys()] as ProviderOperation<typeof kind>[],
+              },
+            ]
+          : [],
+      )
     },
-    async execute(remote, kind, provider, accountId, operation, request, callerActive) {
+    async execute(remote, kind, provider, accountId, operation, request, callerActive, connected) {
       const entry = registrations.get(key(remote, kind, provider, accountId))
       const handler = entry?.handlers.get(String(operation)) as
         ProviderHandler<typeof kind, typeof operation> | undefined
-      if (!callerActive() || !entry?.active() || !handler)
+      if (
+        !callerActive() ||
+        !entry?.active() ||
+        !handler ||
+        !(await connected(kind, provider, accountId)) ||
+        !callerActive() ||
+        registrations.get(key(remote, kind, provider, accountId)) !== entry ||
+        !entry.active()
+      )
         return {
           ok: false,
           error: { code: 'unsupported', message: 'Operation unavailable for this account' },

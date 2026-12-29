@@ -167,12 +167,34 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   userData: string
   credentials: SafeStorageLike
   register(namespaces: readonly string[], table: CapabilityTable): () => void
+  registerProviderAccount(account: string, secret: string): Promise<void>
+  reconnectProviderAccount(account: string, secret: string): Promise<void>
+  revokeProviderAccount(account: string, revision: string): Promise<void>
+  providerAccounts(): Promise<readonly { account: string; connected: boolean }[]>
+  providerBindings(): Promise<
+    readonly {
+      kind: ProviderServiceKind
+      account: string
+      resources: Record<string, string[]>
+    }[]
+  >
+  providerAccountSecret(
+    kind: ProviderServiceKind,
+    account: string,
+  ): Promise<{ secret: string; revision: string } | null>
+  bindProviderAccount(
+    kind: ProviderServiceKind,
+    account: string,
+    resources?: Record<string, string[]>,
+  ): Promise<void>
+  unlinkProviderAccount(kind: ProviderServiceKind, account: string): Promise<void>
+  removeProviderAccount(account: string): Promise<void>
   registerMailProvider(service: ProviderRegistration<'mail'>): () => void
   registerCalendarProvider(service: ProviderRegistration<'calendar'>): () => void
   registerContactProvider(service: ProviderRegistration<'contacts'>): () => void
-  mailProviders(): readonly ProviderService<'mail'>[]
-  calendarProviders(): readonly ProviderService<'calendar'>[]
-  contactProviders(): readonly ProviderService<'contacts'>[]
+  mailProviders(): Promise<readonly ProviderService<'mail'>[]>
+  calendarProviders(): Promise<readonly ProviderService<'calendar'>[]>
+  contactProviders(): Promise<readonly ProviderService<'contacts'>[]>
   executeProvider<K extends ProviderServiceKind, O extends ProviderOperation<K>>(
     kind: K,
     provider: string,
