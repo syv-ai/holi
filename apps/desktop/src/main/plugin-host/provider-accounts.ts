@@ -6,7 +6,7 @@ import { dirname } from 'node:path'
 import type { SafeStorageLike } from '../plugin-api'
 import type { ProviderServiceKind } from '@holi/shared'
 
-export interface ProviderAccountBinding {
+interface ProviderAccountBinding {
   remote: string
   kind: ProviderServiceKind
   provider: string
@@ -14,7 +14,7 @@ export interface ProviderAccountBinding {
   resources: Record<string, string[]>
 }
 
-export interface ProviderAccountSummary {
+interface ProviderAccountSummary {
   account: string
   connected: boolean
 }
