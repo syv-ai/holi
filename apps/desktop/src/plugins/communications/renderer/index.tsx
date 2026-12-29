@@ -50,6 +50,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
   const active = atom<{ remote: string; refresh: () => void } | null>(null)
   type Choice = { provider: string; account?: string; source?: TaskSource; request?: number }
   const choices = atom<Partial<Record<Kind, Choice>>>({})
+  const contactChoice = atom<Choice | null>(null)
   const requestId = atom(0)
   const recovery = atom((get) =>
     extensions
@@ -72,6 +73,17 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
                 ? item.operations.includes('events') && item.operations.includes('calendars')
                 : item.operations.includes('addressBooks') && item.operations.includes('contacts'),
           )
+          store.set(contactChoice, (previous) =>
+            previous &&
+            available.some(
+              (item) =>
+                item.kind === 'contacts' &&
+                item.provider === previous.provider &&
+                item.account === previous.account,
+            )
+              ? previous
+              : null,
+          )
           store.set(choices, (previous) =>
             Object.fromEntries(
               Object.entries(previous).filter(([kind, choice]) =>
@@ -93,6 +105,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       generation++
       store.set(active, null)
       store.set(choices, {})
+      store.set(contactChoice, null)
       store.set(requestId, (n) => n + 1)
       store.set(services, [])
     }
@@ -176,14 +189,50 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       const remote = useAtomValue(activeRemoteAtom)
       const value = useAtomValue(binding)
       const choose = useSetAtom(choices)
+      const chooseContacts = useSetAtom(contactChoice)
+      const selectedContacts = useAtomValue(contactChoice)
+      const allServices = useAtomValue(services)
       const held = useAtomValue(recovery)
       if (!remote) return null
       if (!value) return mail && held ? <held.render {...props} /> : null
-      const { service, contacts, source, rich, options, request } = value
-      const key = JSON.stringify([remote, service, request])
+      const { service, source, rich, options, request } = value
+      const availableContacts = allServices.filter(
+        (item): item is ProviderService<'contacts'> => item.kind === 'contacts',
+      )
+      const contacts =
+        availableContacts.find(
+          (item) =>
+            item.provider === selectedContacts?.provider &&
+            item.account === selectedContacts?.account,
+        ) ??
+        availableContacts.find(
+          (item) => item.provider === service.provider && item.account === service.account,
+        )
+      const key = JSON.stringify([remote, service, contacts, request])
       const common = { ...props, contacts, source, remote }
       return (
         <div className="flex h-full min-h-0 flex-col">
+          {!rich && availableContacts.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton label="Choose contacts account">
+                  <Users />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                {availableContacts.map((item) => (
+                  <DropdownMenuItem
+                    key={JSON.stringify([item.provider, item.account])}
+                    onSelect={() =>
+                      chooseContacts({ provider: item.provider, account: item.account })
+                    }
+                  >
+                    {item.provider} · {item.account}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {options.length > 1 && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
