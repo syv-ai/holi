@@ -17,6 +17,7 @@ import { createPermissionReceipts } from './permission-receipts'
 import { createLocalEventUploads } from './local-event-uploads'
 import { startGoogleTriggers } from './triggers'
 import { accountApi } from './account-api'
+import { registerGoogleProviders } from './provider-registration'
 
 import { getGoogleOwner } from './owner'
 import { startCalendarReminders } from './calendar-reminders'
@@ -168,6 +169,7 @@ export const googleMain: MainPlugin = {
       },
     })
     ctx.register(GOOGLE_NAMESPACES, capabilities)
+    const stopProviders = registerGoogleProviders(ctx, accounts)
 
     const stopTriggers = startGoogleTriggers(ctx, {
       bind: async (connectionId) => {
@@ -261,7 +263,13 @@ export const googleMain: MainPlugin = {
       ctx.activationSignal.removeEventListener('abort', onAbort)
       disposeGoogleCapabilities(capabilities)
       stopScheduled()
-      await Promise.all([stopTriggers(), stopLabels(), scheduledClock.stop(), ...sendingNow])
+      await Promise.all([
+        stopTriggers(),
+        stopLabels(),
+        stopProviders(),
+        scheduledClock.stop(),
+        ...sendingNow,
+      ])
       await localEventUploads.dispose()
       await attention.stop()
     }

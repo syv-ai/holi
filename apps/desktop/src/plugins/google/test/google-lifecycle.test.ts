@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SETTINGS_LOCAL_FILE } from '@holi/shared'
+import { PLUGINS_LOCAL_FILE, SETTINGS_LOCAL_FILE } from '@holi/shared'
 import { createCapabilityHost } from '../../../main/capabilities/dispatch'
 import { createCapabilityRegistry } from '../../../main/capabilities/registry'
 import { install } from '../../../main/plugin-host/installed'
@@ -205,6 +205,42 @@ async function rig(activation?: AbortSignal) {
 }
 
 describe('production Google attachments in two explicit vault lifetimes', () => {
+  it('does not start Google clients or refresh tokens when Google is disabled', async () => {
+    const r = await rig()
+    const file = join(r.roots[A]!, PLUGINS_LOCAL_FILE)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, 'plugins:\n  google: false\n')
+    await r.enter(A)
+    expect(r.contexts.has(A)).toBe(false)
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('/token'))).toBe(false)
+  })
+  it('registers contacts through the host and maps People results', async () => {
+    const r = await rig()
+    await r.enter(A)
+    const context = r.contexts.get(A)!
+    const services = await vi.waitFor(async () => {
+      const registered = await context.contactProviders()
+      expect(registered).toHaveLength(1)
+      return registered
+    })
+    expect(services).toEqual([
+      expect.objectContaining({ kind: 'contacts', provider: 'google', account: 'one' }),
+    ])
+    const refreshesBeforeOperation = fetcher.mock.calls.filter(([url]) =>
+      String(url).includes('/token'),
+    ).length
+
+    const result = await context.executeProvider('contacts', 'google', 'one', 'contacts', {
+      addressBookId: 'contacts',
+    })
+    expect(result).toEqual({ ok: true, value: { items: [], nextCursor: null } })
+    expect(fetcher.mock.calls.filter(([url]) => String(url).includes('/token'))).toHaveLength(
+      refreshesBeforeOperation,
+    )
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('people.googleapis.com'))).toBe(
+      true,
+    )
+  })
   it('keeps Calendar available when a newer schedule refuses to load', async () => {
     const r = await rig()
     await writeFile(join(dir, 'google-scheduled-sends.json'), '{"version":2}')

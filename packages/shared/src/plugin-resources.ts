@@ -114,6 +114,7 @@ export interface ResourceContactAddress {
 export interface CalendarResource extends ScopedResource {
   name: string
   timeZone?: string
+  writable: boolean
 }
 
 export type ResourceEventTime =

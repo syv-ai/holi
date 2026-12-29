@@ -47,6 +47,7 @@ export interface MailThreadSummary {
   unread: boolean
   answered: boolean
   messageCount: number
+  messageIds?: string[]
   webUrl: string
   starred: boolean
   important: boolean
@@ -78,13 +79,17 @@ interface MailMessage {
   bcc: MailAddress[]
   date: string
   attachments: MailAttachment[]
+  labelIds: string[]
   hasCalendarPayload: boolean
   body: string
   html: string | null
   inlineImages: Record<string, { mimeType: string; data: string }>
 }
 
-type AgentMailMessage = Omit<MailMessage, 'html' | 'hasCalendarPayload' | 'inlineImages'>
+type AgentMailMessage = Omit<
+  MailMessage,
+  'html' | 'hasCalendarPayload' | 'inlineImages' | 'labelIds'
+>
 
 export interface AgentMailThread {
   id: string
@@ -731,6 +736,7 @@ function summarize(
         .find((message) => !message.labelIds?.includes('DRAFT'))
         ?.labelIds?.includes('SENT') === true,
     messageCount: messages.length,
+    messageIds: messages.flatMap(({ id }) => (id ? [id] : [])),
     webUrl: messageUrl(headerOf(first.payload, 'Message-ID'), thread.id),
     starred: allLabels.includes('STARRED'),
     important: allLabels.includes('IMPORTANT'),
@@ -925,6 +931,7 @@ export async function readThread(
       html: htmlText || null,
       inlineImages,
       attachments,
+      labelIds: message.labelIds ?? [],
       hasCalendarPayload: !message.labelIds?.includes('DRAFT') && hasCalendarPayload,
     })
   }

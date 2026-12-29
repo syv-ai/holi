@@ -17,6 +17,8 @@ const allowedOperations: { [K in ProviderServiceKind]: Record<ProviderOperation<
     labels: true,
     createDraft: true,
     send: true,
+    historyCheckpoint: true,
+    historyChanges: true,
   },
   calendar: {
     calendars: true,
