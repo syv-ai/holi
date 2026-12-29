@@ -140,14 +140,15 @@ describe('an unreadable file is unavailable, not disconnected', () => {
     expect(String(error)).not.toContain(secret)
   })
 
-  it('refuses to reassign a grant whose issuing client is malformed', async () => {
+  it.each([
+    { client: { secret: 'invalid' } },
+    { issuingClients: { 'owner/vault': { secret: 'invalid' } } },
+  ])('refuses to reassign a grant with malformed issuer %j', async (issuer) => {
     await writeFile(
       file,
       JSON.stringify({
         v: 1,
-        data: Buffer.from(
-          JSON.stringify({ 'sub-1': { ...AUTH, client: { secret: 'invalid' } } }),
-        ).toString('base64'),
+        data: Buffer.from(JSON.stringify({ 'sub-1': { ...AUTH, ...issuer } })).toString('base64'),
       }),
     )
 

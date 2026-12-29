@@ -96,7 +96,11 @@ it('preserves a legacy grant when the own-client store is temporarily unreadable
       data: storage.encryptString(JSON.stringify(ownClient)).toString('base64'),
     }),
   )
-  const tokens = new GoogleTokenStore(tokenPath, storage)
+  let backend = 'keychain'
+  const tokens = new GoogleTokenStore(tokenPath, {
+    ...storage,
+    getSelectedStorageBackend: () => backend,
+  })
   await tokens.write({
     grant: {
       sub: subject,
@@ -192,6 +196,10 @@ it('preserves a legacy grant when the own-client store is temporarily unreadable
   const listed = reopened.list(remote)
   expect(listed).toHaveLength(1)
   const session = await reopened.sessionFor(remote, listed[0]!.sub)
+  backend = 'basic_text'
+  await expect(session!.getAccessToken()).rejects.toThrow(/keychain/)
+  expect(requests).toEqual([])
+  backend = 'keychain'
   expect(await session!.getAccessToken()).toBe('recovered-access')
   const restarted = await create()
   expect(restarted.list(remote)).toEqual(listed)
