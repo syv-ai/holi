@@ -59,6 +59,7 @@ export interface GoogleAccountsManager {
     cb: (
       sub: string | null,
       reason: 'connected' | 'expired' | 'removed' | 'unlinked',
+      remote?: string,
     ) => void | Promise<void>,
   ): () => void
   client(remote: string): Promise<{ id: string; source: GoogleClientSource }>
@@ -90,6 +91,7 @@ export async function createGoogleAccounts(
     (
       sub: string | null,
       reason: 'connected' | 'expired' | 'removed' | 'unlinked',
+      remote?: string,
     ) => void | Promise<void>
   >()
   let connectRequest = 0
@@ -160,8 +162,9 @@ export async function createGoogleAccounts(
   const notify = async (
     id: string | null,
     reason: 'connected' | 'expired' | 'removed' | 'unlinked',
+    remote = id ? connections.get(id)?.remote : undefined,
   ) => {
-    await Promise.all([...listeners].map((cb) => cb(id, reason)))
+    await Promise.all([...listeners].map((cb) => cb(id, reason, remote)))
   }
   const physicalKey = (auth: StoredGoogleAuth) =>
     googleConnectionId('$grant', grantClient(auth).id, auth.sub)
@@ -217,7 +220,7 @@ export async function createGoogleAccounts(
       connections.delete(id)
       if (reason === 'expired') await deps.vaults.expireAccount(id)
       else await deps.vaults.unlinkConnection(connection.remote, id)
-      await notify(id, reason)
+      await notify(id, reason, connection.remote)
     }
   }
   const persist = (change: (current: GoogleAccounts) => GoogleAccounts): Promise<void> =>
@@ -374,7 +377,7 @@ export async function createGoogleAccounts(
       connections.set(id, previous)
       throw error
     }
-    await notify(previous.id, 'unlinked')
+    await notify(previous.id, 'unlinked', remote)
   }
   return {
     list: (remote) =>
@@ -740,7 +743,7 @@ export async function createGoogleAccounts(
       await unlinkVault(remote, id)
       if (![...connections.values()].some((other) => other.grant === connection.grant))
         await removeAccount(connection.grant)
-      await notify(id, 'removed')
+      await notify(id, 'removed', remote)
     },
 
     onChange(cb) {

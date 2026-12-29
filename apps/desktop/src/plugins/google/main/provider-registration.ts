@@ -104,6 +104,7 @@ export async function registerGoogleProviders(
     const states = await ctx.providerAccounts()
     if (
       changedId &&
+      reason !== 'removed' &&
       !bindings.some((b) => b.account === changedId) &&
       !connections.some((c) => c.sub === changedId)
     )
@@ -156,7 +157,9 @@ export async function registerGoogleProviders(
         if (!closed) ctx.log('error', `Google provider registration failed: ${String(error)}`)
       }))
   }
-  const unsubscribe = accounts.onChange(schedule)
+  const unsubscribe = accounts.onChange((id, reason, remote) => {
+    if (remote === undefined || remote === ctx.remote) return schedule(id, reason)
+  })
   const abort = () => void close()
   ctx.activationSignal.addEventListener('abort', abort, { once: true })
   let draining: Promise<void> | undefined

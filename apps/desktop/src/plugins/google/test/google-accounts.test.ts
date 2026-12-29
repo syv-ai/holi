@@ -376,7 +376,7 @@ describe('a grant Google refuses', () => {
 
     await expect(session!.getAccessToken()).rejects.toThrow(/expired or been revoked/)
 
-    expect(changed).toHaveBeenCalledWith(connectionId, 'expired')
+    expect(changed).toHaveBeenCalledWith(connectionId, 'expired', VAULT)
     expect(await accounts.sessionFor(VAULT)).toBeNull()
     expect(accounts.list(VAULT)).toEqual([])
     expect(await accounts.overview(VAULT)).toMatchObject({
