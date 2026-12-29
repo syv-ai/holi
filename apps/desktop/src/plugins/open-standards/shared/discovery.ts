@@ -15,6 +15,10 @@ export type Discovery = {
     identity: string
     label: string
     endpoint: string
+    apiUrl?: string
+    capabilities?: Record<string, unknown>
+    accountCapabilities?: Record<string, unknown>
+    isReadOnly?: boolean
   }[]
   failures: Partial<Record<ProviderServiceKind, Failure>>
 }

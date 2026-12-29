@@ -11,14 +11,19 @@ import { OPEN_STANDARDS_INFO } from '../info'
 import type { Config, Discovery, Overview } from '../shared/discovery'
 import { createHash } from 'node:crypto'
 import { discover, wellKnown } from './discovery'
+import { reconcileJmapAccount, registerJmapProviders } from './provider-registration'
 
-type StoredCredential = {
+export type StoredCredential = {
   kind: ProviderServiceKind
   identity: string
   endpoint: string
   label: string
   config: Config
   password: string
+  apiUrl?: string
+  capabilities?: Record<string, unknown>
+  accountCapabilities?: Record<string, unknown>
+  isReadOnly?: boolean
 }
 
 type Connection = {
@@ -61,6 +66,7 @@ export const openStandardsMain: MainPlugin = {
         }
       }
     }
+    const providers = registerJmapProviders(ctx)
     const registered = ctx.register(namespaces, {
       'open-standards.list': cap({
         doors: ['ui'],
@@ -89,6 +95,7 @@ export const openStandardsMain: MainPlugin = {
           const item = connections.get(account)
           if (item) await ctx.unlinkProviderAccount(item.kind, account)
           connections.delete(account)
+          await providers.reconcile()
           return overview()
         },
       }),
@@ -121,6 +128,10 @@ export const openStandardsMain: MainPlugin = {
           identity: account.identity,
           endpoint: account.endpoint,
           label: account.label,
+          apiUrl: account.apiUrl,
+          capabilities: account.capabilities,
+          accountCapabilities: account.accountCapabilities,
+          isReadOnly: account.isReadOnly,
           config: { username: config.username, endpoints: { [account.kind]: start } },
           password,
         }
@@ -136,7 +147,9 @@ export const openStandardsMain: MainPlugin = {
           label: account.label,
           origin: new URL(account.endpoint).origin,
         })
+        if (account.kind === 'mail') await reconcileJmapAccount(key)
       }
+      await providers.reconcile()
       return overview(found.failures)
     }
 
@@ -178,6 +191,10 @@ export const openStandardsMain: MainPlugin = {
         ...stored,
         endpoint: match.endpoint,
         label: match.label,
+        apiUrl: match.apiUrl,
+        capabilities: match.capabilities,
+        accountCapabilities: match.accountCapabilities,
+        isReadOnly: match.isReadOnly,
         password,
       }
       await ctx.reconnectProviderAccount(account, JSON.stringify(replacement))
@@ -186,10 +203,15 @@ export const openStandardsMain: MainPlugin = {
         label: match.label,
         origin: new URL(match.endpoint).origin,
       })
+      await providers.reconcile()
+      if (current.kind === 'mail') await reconcileJmapAccount(account)
       return overview(failures)
     }
 
-    return () => registered()
+    return async () => {
+      registered()
+      await providers.dispose()
+    }
   },
 }
 

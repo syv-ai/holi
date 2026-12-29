@@ -28,16 +28,23 @@ async function find(
   password: string,
   signal: AbortSignal,
 ) {
-  const discovered =
-    kind === 'mail'
-      ? await jmap(url, config.username, password, signal)
-      : [await davAccount(kind, url, config.username, password, signal)]
-  return discovered.map(({ id, label, url }) => ({
-    kind,
-    identity: String(id),
-    label,
-    endpoint: url.href,
-  }))
+  if (kind !== 'mail') {
+    const { id, label, url: home } = await davAccount(kind, url, config.username, password, signal)
+    return [{ kind, identity: id, label, endpoint: home.href }]
+  }
+  const accounts = await jmap(url, config.username, password, signal)
+  return accounts.map(
+    ({ id, label, url, apiUrl, capabilities, accountCapabilities, isReadOnly }) => ({
+      kind,
+      identity: id,
+      label,
+      endpoint: url.href,
+      apiUrl: apiUrl.href,
+      capabilities,
+      accountCapabilities,
+      isReadOnly,
+    }),
+  )
 }
 
 async function davAccount(
@@ -71,6 +78,15 @@ async function jmap(url: URL, username: string, password: string, signal: AbortS
     typeof session.accounts !== 'object'
   )
     throw new DiscoveryError('invalid-response')
+  const apiUrl =
+    'apiUrl' in session && typeof session.apiUrl === 'string'
+      ? secureUrl(session.apiUrl)
+      : response.url
+  if (apiUrl.origin !== response.url.origin) throw new DiscoveryError('unsafe-redirect')
+  const capabilities =
+    'capabilities' in session && session.capabilities && typeof session.capabilities === 'object'
+      ? (session.capabilities as Record<string, unknown>)
+      : {}
   const accounts = Object.entries(session.accounts).filter(
     ([, account]) =>
       account &&
@@ -87,6 +103,11 @@ async function jmap(url: URL, username: string, password: string, signal: AbortS
     id,
     label: (account as { name: string }).name,
     url: response.url,
+    apiUrl,
+    capabilities,
+    accountCapabilities: (account as { accountCapabilities: Record<string, unknown> })
+      .accountCapabilities,
+    isReadOnly: 'isReadOnly' in account ? account.isReadOnly === true : false,
   }))
 }
 
