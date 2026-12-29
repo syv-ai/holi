@@ -169,7 +169,7 @@ export const googleMain: MainPlugin = {
       },
     })
     ctx.register(GOOGLE_NAMESPACES, capabilities)
-    const stopProviders = registerGoogleProviders(ctx, accounts)
+    const stopProviders = await registerGoogleProviders(ctx, accounts)
 
     const stopTriggers = startGoogleTriggers(ctx, {
       bind: async (connectionId) => {

@@ -16,20 +16,18 @@ const CONTACTS_SCOPES = [
 const MAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.modify']
 const CALENDAR_READ_SCOPES = [GOOGLE_CALENDAR_READ_SCOPE]
 
-type Service =
-  | { kind: 'mail'; register: () => () => void }
-  | { kind: 'calendar'; register: () => () => void }
-  | { kind: 'contacts'; register: () => () => void }
+type Service = { kind: ProviderServiceKind; register: () => () => void }
 
 function hasAnyScope(scopes: readonly string[], missing: ReadonlySet<string>): boolean {
   return scopes.some((scope) => !missing.has(scope))
 }
 
-export function registerGoogleProviders(
+export async function registerGoogleProviders(
   ctx: PluginCtx,
   accounts: GoogleAccountsManager,
-): () => Promise<void> {
+): Promise<() => Promise<void>> {
   const disposers = new Map<string, { revision: string; dispose: () => void }>()
+  const pending = new Set<Promise<unknown>>()
   let queue = Promise.resolve()
   let closed = false
   const key = (kind: ProviderServiceKind, account: string) => `${kind}\0${account}`
@@ -47,6 +45,7 @@ export function registerGoogleProviders(
       const session = binding.session
       const missing = new Set(session.missingScopes())
       const provider: GoogleProvider = {
+        pending,
         scope: { vault: ctx.remote, provider: GOOGLE_INFO.id, account: connectionId },
         api: accountApi(connectionId, (sub) =>
           sub === connectionId && binding.isCurrent() ? session : null,
@@ -97,6 +96,7 @@ export function registerGoogleProviders(
       }
     }
     const bindings = await ctx.providerBindings()
+    const states = await ctx.providerAccounts()
     if (
       changedId &&
       !bindings.some((b) => b.account === changedId) &&
@@ -113,6 +113,11 @@ export function registerGoogleProviders(
     } else if (reason !== 'expired') {
       for (const binding of bindings) {
         if (changedId != null && binding.account !== changedId) continue
+        if (
+          !changedId &&
+          states.some((state) => state.account === binding.account && !state.connected)
+        )
+          continue
         if (!live.has(key(binding.kind, binding.account)))
           await ctx.unlinkProviderAccount(binding.kind, binding.account)
       }
@@ -123,7 +128,6 @@ export function registerGoogleProviders(
       registered.dispose()
       disposers.delete(serviceKey)
     }
-    const states = await ctx.providerAccounts()
     for (const account of new Set([...live.values()].map((item) => item.connectionId))) {
       const state = states.find((item) => item.account === account)
       if (state === undefined)
@@ -150,15 +154,19 @@ export function registerGoogleProviders(
   const unsubscribe = accounts.onChange(schedule)
   const abort = () => void close()
   ctx.activationSignal.addEventListener('abort', abort, { once: true })
-  void schedule(null, 'connected')
-  const close = async () => {
-    if (closed) return queue
+  let draining: Promise<void> | undefined
+  const close = () => {
+    if (draining) return draining
     closed = true
     unsubscribe()
     ctx.activationSignal.removeEventListener('abort', abort)
-    await queue
-    for (const registered of disposers.values()) registered.dispose()
-    disposers.clear()
+    draining = queue.then(async () => {
+      for (const registered of disposers.values()) registered.dispose()
+      disposers.clear()
+      await Promise.allSettled(pending)
+    })
+    return draining
   }
+  await schedule(null, 'connected')
   return close
 }

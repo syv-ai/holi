@@ -77,6 +77,19 @@ describe('Google contacts provider', () => {
     expect(requests).toBe(0)
   })
 
+  it('distinguishes quota exhaustion from revoked permissions', async () => {
+    const api = new GoogleApi({
+      accessToken: async () => 't',
+      fetch: async () =>
+        Response.json({ error: { errors: [{ reason: 'quotaExceeded' }] } }, { status: 403 }),
+    })
+    expect(
+      await contactsOperations({ scope, api: () => api }).contacts!(
+        { addressBookId: 'contacts' },
+        new AbortController().signal,
+      ),
+    ).toMatchObject({ ok: false, error: { code: 'rate-limited' } })
+  })
   it('returns a safe permission error for an expired Google grant', async () => {
     const api = new GoogleApi({
       accessToken: async () => 'opaque-token',

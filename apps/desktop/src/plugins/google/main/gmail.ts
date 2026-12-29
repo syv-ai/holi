@@ -65,7 +65,6 @@ export interface MailThreadSummary {
 }
 
 interface MailAttachment {
-  id: string
   filename: string
   mimeType: string
   size: number
@@ -817,7 +816,6 @@ export async function readThread(
       }
       if (isAttachmentPart(part)) {
         attachments.push({
-          id: part.body?.attachmentId ?? `${message.id}:part:${attachments.length}`,
           filename: part.filename,
           mimeType: part.mimeType ?? 'application/octet-stream',
           size: part.body?.size ?? 0,
@@ -1497,6 +1495,7 @@ function threadIdOf(message: RawMessage | undefined): string | null {
 }
 
 interface AttachmentRef {
+  path: string
   filename: string
   mimeType: string
   attachmentId?: string
@@ -1507,7 +1506,7 @@ interface AttachmentRef {
 
 function attachmentRefsOf(part: RawPart | undefined): AttachmentRef[] {
   const refs: AttachmentRef[] = []
-  createMimeWalk()(part, (part) => {
+  createMimeWalk()(part, (part, location) => {
     const body = part.body
     const disposition = headerOf(part, 'Content-Disposition')
     const contentId = headerOf(part, 'Content-ID')
@@ -1523,6 +1522,7 @@ function attachmentRefsOf(part: RawPart | undefined): AttachmentRef[] {
       (body.attachmentId !== undefined || body.data !== undefined || body.size === 0)
     )
       refs.push({
+        path: location.path,
         filename: part.filename ?? '',
         mimeType: part.mimeType ?? 'application/octet-stream',
         ...(body.attachmentId === undefined ? {} : { attachmentId: body.attachmentId }),
@@ -1585,10 +1585,10 @@ export async function fetchMessageAttachments(
   })
   const refs = attachmentRefsOf(message.payload)
   return await Promise.all(
-    refs.map(async (ref, index) => {
+    refs.map(async (ref) => {
       if (ref.data !== undefined) {
         return {
-          attachmentId: ref.attachmentId ?? messageId + ':part:' + index,
+          attachmentId: ref.attachmentId ?? `${messageId}:part:${ref.path}`,
           filename: ref.filename,
           mimeType: ref.mimeType,
           data: Buffer.from(ref.data, 'base64url').toString('base64'),

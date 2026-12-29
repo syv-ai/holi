@@ -25,6 +25,8 @@ import { createMailLabels } from '../main/mail-labels'
 import { createMailMarkerStore } from '../main/markers'
 import type { LoopbackServer } from '../main/loopback-flow'
 import { testCredentials } from '../../../../test/helpers/credentials'
+import { createGoogleStandInFetch } from '../../../../scripts/demo/google'
+import { ADA_GOOGLE } from '../../../../scripts/demo/google-fixtures'
 
 vi.mock('../main/electron', () => ({
   createGoogleAccountsManager: vi.fn(),
@@ -105,7 +107,7 @@ beforeEach(async () => {
         {
           sub,
           email: `${sub}@example.test`,
-          refreshToken: `refresh-${sub}`,
+          refreshToken: sub === 'one' ? 'access-one-refresh' : 'refresh-two',
           accessToken: `access-${sub}`,
           expiresAt: 0,
           scopes: [...GOOGLE_SCOPES],
@@ -140,7 +142,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-async function rig(activation?: AbortSignal) {
+async function rig(activation?: AbortSignal, background = false) {
   const roots: Record<string, string> = { [A]: join(dir, 'a'), [B]: join(dir, 'b') }
   await Promise.all(Object.values(roots).map((root) => mkdir(root)))
   const contexts = new Map<string, PluginCtx>()
@@ -160,6 +162,17 @@ async function rig(activation?: AbortSignal) {
   const registry = createCapabilityRegistry()
   const host = createPluginHost({
     plugins: [google],
+    background: background
+      ? {
+          registered: async () => Object.entries(roots).map(([remote, root]) => ({ remote, root })),
+          scan: async () => {
+            throw new Error('unexpected scan')
+          },
+          open() {},
+          viewerLogin: () => null,
+          notify() {},
+        }
+      : undefined,
     registry,
     userData: dir,
     credentials: testCredentials,
@@ -205,12 +218,146 @@ async function rig(activation?: AbortSignal) {
 }
 
 describe('production Google attachments in two explicit vault lifetimes', () => {
-  it('does not start Google clients or refresh tokens when Google is disabled', async () => {
+  it('uses the Google stand-in through the host for real provider operations', async () => {
     const r = await rig()
-    const file = join(r.roots[A]!, PLUGINS_LOCAL_FILE)
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, 'plugins:\n  google: false\n')
+    const standIn = createGoogleStandInFetch([
+      { ...ADA_GOOGLE, sub: 'one', accessToken: 'access-one' },
+    ])
+    fetcher.mockImplementation((input, init) => {
+      const target = new URL(String(input))
+      target.pathname = '/' + target.hostname + target.pathname
+      return standIn(new Request(target, init))
+    })
     await r.enter(A)
+    const context = r.contexts.get(A)!
+    const connection = manager.list(A)[0]!.sub
+    await vi.waitFor(async () => expect(await context.contactProviders()).toHaveLength(1))
+    const contacts = await context.executeProvider('contacts', 'google', connection, 'contacts', {
+      addressBookId: 'contacts',
+    })
+    expect(contacts).toMatchObject({
+      ok: true,
+      value: {
+        items: expect.arrayContaining([
+          expect.objectContaining({ name: ADA_GOOGLE.contacts[0]!.name }),
+        ]),
+      },
+    })
+    const page = await context.executeProvider('mail', 'google', connection, 'threads', {
+      limit: 1,
+    })
+    if (!page.ok || !page.value.nextCursor) throw new Error(JSON.stringify(page))
+    const next = await context.executeProvider('mail', 'google', connection, 'threads', {
+      limit: 1,
+      cursor: page.value.nextCursor,
+    })
+    expect(next).toMatchObject({
+      ok: true,
+      value: { items: [{ id: expect.not.stringMatching('^' + page.value.items[0]!.id + '$') }] },
+    })
+    const saved = await context.executeProvider('mail', 'google', connection, 'createDraft', {
+      draft: {
+        to: [{ address: 'recipient@example.test' }],
+        cc: [],
+        bcc: [],
+        subject: 'Integration',
+        bodyText: 'Example',
+        attachments: [],
+      },
+    })
+    if (!saved.ok) throw new Error(saved.error.message)
+    expect(
+      await context.executeProvider('mail', 'google', connection, 'send', {
+        draftId: saved.value.id,
+      }),
+    ).toMatchObject({ ok: true })
+    const created = await context.executeProvider('calendar', 'google', connection, 'createEvent', {
+      calendarId: 'primary',
+      event: {
+        title: 'Before',
+        time: { kind: 'all-day', startDate: '2026-11-13', endDate: '2026-11-14' },
+        attendees: [],
+      },
+    })
+    if (!created.ok) throw new Error(created.error.message)
+    expect(
+      await context.executeProvider('calendar', 'google', connection, 'updateEvent', {
+        calendarId: 'primary',
+        eventId: created.value.id,
+        event: { title: 'After' },
+      }),
+    ).toMatchObject({ ok: true, value: { title: 'After' } })
+  })
+  it('retains the expired connection bindings when Google restarts', async () => {
+    const r = await rig()
+    const connection = manager.list(A)[0]!.sub
+    const grant = deferred<void>()
+    const standIn = createGoogleStandInFetch([])
+    fetcher.mockImplementation(async (input, init) => {
+      const target = new URL(String(input))
+      target.pathname = '/' + target.hostname + target.pathname
+      if (target.pathname.endsWith('/token')) await grant.promise
+      return standIn(target, init)
+    })
+    const opening = r.enter(A)
+    await vi.waitFor(async () =>
+      expect(await r.contexts.get(A)?.providerBindings()).toHaveLength(3),
+    )
+    const ctx = r.contexts.get(A)!
+    const bindings = await ctx.providerBindings()
+    const pending = ctx.executeProvider('contacts', 'google', connection, 'contacts', {
+      addressBookId: 'contacts',
+    })
+    grant.resolve()
+    await opening
+    expect((await pending).ok).toBe(false)
+    await vi.waitFor(async () =>
+      expect(await ctx.providerAccounts()).toContainEqual({
+        account: connection,
+        connected: false,
+      }),
+    )
+    await r.host.stopAll()
+    await r.enter(A)
+    expect(await r.contexts.get(A)!.providerBindings()).toEqual(bindings)
+  })
+  it('waits for a dispatched provider send when stopping Google', async () => {
+    const r = await rig()
+    await r.enter(A)
+    const ctx = r.contexts.get(A)!
+    await vi.waitFor(async () => expect(await ctx.mailProviders()).toHaveLength(1))
+    const started = deferred<void>()
+    const release = deferred<void>()
+    const original = fetcher.getMockImplementation()!
+    fetcher.mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/drafts/send')) {
+        started.resolve()
+        await release.promise
+        return Response.json({ id: 'msg' })
+      }
+      return original(input, init)
+    })
+    const send = ctx.executeProvider('mail', 'google', manager.list(A)[0]!.sub, 'send', {
+      draftId: 'd1',
+    })
+    await started.promise
+    const stopped = vi.fn()
+    const closing = r.host.stopAll().then(stopped)
+    await new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_MS))
+    release.resolve()
+    expect(stopped).not.toHaveBeenCalled()
+    await Promise.all([closing, send])
+  })
+  it('does not start Google clients or refresh tokens when Google is disabled', async () => {
+    const r = await rig(undefined, true)
+    for (const root of Object.values(r.roots)) {
+      const file = join(root, PLUGINS_LOCAL_FILE)
+      await mkdir(dirname(file), { recursive: true })
+      await writeFile(file, 'plugins:\n  google: false\n')
+    }
+    await r.host.syncBackground()
+    await r.enter(A)
+    expect(createGoogleAccountsManager).not.toHaveBeenCalled()
     expect(r.contexts.has(A)).toBe(false)
     expect(fetcher.mock.calls.some(([url]) => String(url).includes('/token'))).toBe(false)
   })

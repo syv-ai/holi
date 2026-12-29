@@ -1,4 +1,5 @@
 import { headerOf } from './gmail-mime'
+import type { GoogleApi } from './api'
 import type { MailDraft } from '@holi/shared'
 import type { ProviderRegistration } from '../../../main/plugin-api'
 import { fetchLabelNamesStrict } from './labels'
@@ -41,6 +42,18 @@ export function mailOperations(
     subject: draft.subject,
     body: draft.bodyText,
   })
+  const attachmentsFor = async (
+    api: GoogleApi,
+    draft: { attachments: readonly Pick<MailDraft['attachments'][number], 'id' | 'parentId'>[] },
+  ) =>
+    Promise.all(
+      draft.attachments.map(async (reference) => {
+        const parts = await fetchMessageAttachments(api, reference.parentId)
+        const match = parts.find((part) => part.attachmentId === reference.id)
+        if (!match) throw new Error('Google draft attachment reference is unavailable')
+        return match
+      }),
+    )
   return {
     folders: googleOperation(provider, async () => folders.map((folder) => scoped(folder))),
     labels: googleOperation(provider, async (api) => {
@@ -80,46 +93,50 @@ export function mailOperations(
     messages: googleOperation(provider, async (api, request) => {
       const thread = await readThread(api, request.threadId)
       const names = await fetchLabelNamesStrict(api)
-      return thread.messages.map((message) =>
-        scoped({
-          id: message.id,
-          threadId: thread.id,
-          from: {
-            address: message.from.email,
-            ...(message.from.name ? { name: message.from.name } : {}),
-          },
-          to: message.to.map(({ email, name }) => ({ address: email, ...(name ? { name } : {}) })),
-          cc: message.cc.map(({ email, name }) => ({ address: email, ...(name ? { name } : {}) })),
-          bcc: message.bcc.map(({ email, name }) => ({
-            address: email,
-            ...(name ? { name } : {}),
-          })),
-          subject: thread.subject,
-          sentAt: message.date,
-          bodyText: message.body,
-          attachments: message.attachments.map(({ id, filename, mimeType, size }) => ({
-            ...provider.scope,
-            id,
-            parentId: message.id,
-            filename,
-            mediaType: mimeType,
-            size,
-          })),
-          folderIds: message.labelIds.filter((id) => folders.some((folder) => folder.id === id)),
-          labelIds: message.labelIds.filter((id) => names.has(id)),
+      return Promise.all(
+        thread.messages.map(async (message) => {
+          const attachmentParts = message.attachments.length
+            ? await fetchMessageAttachments(api, message.id)
+            : []
+          return scoped({
+            id: message.id,
+            threadId: thread.id,
+            from: {
+              address: message.from.email,
+              ...(message.from.name ? { name: message.from.name } : {}),
+            },
+            to: message.to.map(({ email, name }) => ({
+              address: email,
+              ...(name ? { name } : {}),
+            })),
+            cc: message.cc.map(({ email, name }) => ({
+              address: email,
+              ...(name ? { name } : {}),
+            })),
+            bcc: message.bcc.map(({ email, name }) => ({
+              address: email,
+              ...(name ? { name } : {}),
+            })),
+            subject: thread.subject,
+            sentAt: message.date,
+            bodyText: message.body,
+            attachments: attachmentParts.map(({ attachmentId, filename, mimeType, data }) => ({
+              ...provider.scope,
+              id: attachmentId!,
+              parentId: message.id,
+              filename,
+              mediaType: mimeType,
+              size: Buffer.byteLength(data, 'base64'),
+            })),
+            folderIds: message.labelIds.filter((id) => folders.some((folder) => folder.id === id)),
+            labelIds: message.labelIds.filter((id) => names.has(id)),
+          })
         }),
       )
     }),
     createDraft: googleOperation(provider, async (api, request) => {
       const mail = fromMail(request.draft)
-      const attachments = await Promise.all(
-        request.draft.attachments.map(async (reference) => {
-          const parts = await fetchMessageAttachments(api, reference.parentId)
-          const match = parts.find((part) => part.attachmentId === reference.id)
-          if (!match) throw new Error('Google draft attachment reference is unavailable')
-          return match
-        }),
-      )
+      const attachments = await attachmentsFor(api, request.draft)
       const saved = await saveDraft(
         api,
         { ...mail, attachments },
@@ -128,20 +145,13 @@ export function mailOperations(
         },
       )
       if (!saved.id) throw new Error('Google did not return a draft ID')
-      return scoped({ ...request.draft, id: saved.id })
+      return { ...request.draft, id: saved.id, ...provider.scope }
     }),
     send: googleOperation(provider, async (api, request) => {
       if (typeof request.draftId === 'string') await sendDraft(api, request.draftId)
       else {
         const mail = fromMail(request.draft)
-        const attachments = await Promise.all(
-          request.draft.attachments.map(async (reference) => {
-            const parts = await fetchMessageAttachments(api, reference.parentId)
-            const match = parts.find((part) => part.attachmentId === reference.id)
-            if (!match) throw new Error('Google send attachment reference is unavailable')
-            return match
-          }),
-        )
+        const attachments = await attachmentsFor(api, request.draft)
         const outgoing = { ...mail, attachments }
         if (request.draft.threadId) await sendInThread(api, request.draft.threadId, outgoing)
         else await sendMessage(api, outgoing)

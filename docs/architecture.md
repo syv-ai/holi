@@ -700,6 +700,10 @@ previous selection when switching accounts. See
 [ADR 0113](adr/0113-guarded-provider-operations.md),
 [ADR 0114](adr/0114-host-owned-provider-account-registry.md) and
 [ADR 0115](adr/0115-provider-sync-lifetimes.md).
+The [Google plugin](features/google.md#shared-provider-operations) registers these services
+per vault connection. Its account reference points to the existing Google session rather
+than copying its refresh token. The host discards late results; the plugin waits for
+already dispatched writes to settle before shutdown ([ADR 0079](adr/0079-a-google-client-carries-what-cancels-it.md)).
 A built-in part may require only other built-in parts, which
 `checkPluginCatalogue` checks. A plugin
 that only adds to another says so in `PluginInfo.addsTo`: Google, PDF and vault apps add
