@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@/test/render'
-import { describe, expect, test, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@/test/render'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { CalendarView } from '../renderer/calendar-view'
-import type { ProviderService } from '@holi/shared'
+import { execute } from '../renderer/service-cap'
+import type { CalendarEvent, ProviderService } from '@holi/shared'
 
 vi.mock('../renderer/service-cap', () => ({
   execute: vi.fn(
@@ -36,10 +37,81 @@ const service = {
   operations: ['calendars', 'events'],
 } as unknown as ProviderService<'calendar'>
 
+const run = vi.mocked(execute)
+
+afterEach(() => vi.clearAllMocks())
+
 describe('CalendarView', () => {
   test('shows events from a read-only non-Google calendar without create controls', async () => {
     render(<CalendarView remote="owner/vault" service={service} />)
     await waitFor(() => expect(screen.getByText('Planning')).toBeInTheDocument())
     expect(screen.queryByRole('button', { name: 'New event' })).not.toBeInTheDocument()
+  })
+
+  test('opens the exact source occurrence even when the provider event page is empty', async () => {
+    const event: CalendarEvent = {
+      id: 'event-a',
+      vault: 'owner/vault',
+      provider: 'limited',
+      account: 'account-a',
+      calendarId: 'cal-a',
+      title: 'Planning',
+      status: 'confirmed',
+      seriesId: 'event-a',
+      recurrenceId: '2021-03-04T10:00:00.000Z',
+      originalStart: { kind: 'timed', start: '2021-03-04T10:00:00.000Z', timeZone: 'UTC' },
+      attendees: [],
+      time: {
+        kind: 'timed',
+        start: '2021-03-04T10:00:00.000Z',
+        end: '2021-03-04T11:00:00.000Z',
+        timeZone: 'UTC',
+      },
+    }
+    run.mockImplementation(
+      async (_remote, _service, operation) =>
+        (operation === 'calendars'
+          ? [{ id: 'cal-a', name: 'Work', writable: true }]
+          : { items: [event] }) as never,
+    )
+    render(
+      <CalendarView
+        remote="owner/vault"
+        service={{ ...service, operations: ['calendars', 'events', 'updateEvent'] }}
+        source={{
+          provider: 'limited',
+          account: 'account-a',
+          vault: 'owner/vault',
+          kind: 'calendar-event',
+          id: 'event-a',
+          calendarId: 'cal-a',
+          start: '2021-03-04T10:00:00.000Z',
+          allDay: false,
+          recurrenceId: '2021-03-04T10:00:00.000Z',
+        }}
+      />,
+    )
+    expect(await screen.findByRole('heading', { name: 'Edit event' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Start')).toHaveValue('2021-03-04T10:00')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  })
+
+  test('allows manually entered attendees when contacts are unavailable', async () => {
+    run.mockImplementation(
+      async (_remote, _service, operation) =>
+        (operation === 'calendars'
+          ? [{ id: 'cal-a', name: 'Work', writable: true }]
+          : { items: [] }) as never,
+    )
+    render(
+      <CalendarView
+        remote="owner/vault"
+        service={{ ...service, operations: ['calendars', 'events', 'createEvent'] }}
+      />,
+    )
+    expect(await screen.findByRole('button', { name: 'New event' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'New event' }))
+    expect(await screen.findByRole('heading', { name: 'New event' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Guests')).toBeInTheDocument()
   })
 })
