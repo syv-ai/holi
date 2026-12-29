@@ -1,3 +1,13 @@
+import { Archive, Trash2, Star, ListTodo, Reply, SquarePen } from 'lucide-react'
+import { IconButton } from '@/composites/icon-button'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogBody,
+  DialogFooter,
+} from '@/components/ui/dialog'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useHasCapability } from '@/plugin-api'
 import type { MailDraft, MailMessage, MailThread } from '@holi/shared'
@@ -11,13 +21,15 @@ import {
   type ServiceProps,
 } from './service-cap'
 
-type Folder = 'inbox' | 'sent' | 'drafts' | 'starred'
 type DraftInput = Omit<MailDraft, 'vault' | 'provider' | 'account' | 'id'>
 
 export function MailView(props: ServiceProps<'mail'>) {
   const { service, remote } = props
   const has = (operation: string) => operations.has(operation)
-  const [folder, setFolder] = useState<Folder>('inbox')
+  const [folder, setFolder] = useState<string>()
+  const [reply, setReply] = useState<string>()
+  const listRequest = useRef(0)
+  const suggestionsRequest = useRef(0)
   const [threads, setThreads] = useState<MailThread[]>([])
   const [folders, setFolders] = useState<{ id: string; name: string; role?: string }[]>([])
   const [selected, setSelected] = useState<MailThread | null>(null)
@@ -51,30 +63,35 @@ export function MailView(props: ServiceProps<'mail'>) {
     }
   }, [operations, remote, service])
 
+  const folderId = folder ?? folders.find((item) => item.role === 'inbox')?.id ?? folders[0]?.id
   const load = useCallback(
     async (after?: string) => {
       if (!operations.has('threads')) return
+      const request = ++listRequest.current
       try {
         setError(null)
         const page = await execute(remote, service, 'threads', {
-          folderId:
-            folder === 'starred' ? undefined : folders.find((item) => item.role === folder)?.id,
+          folderId,
           query: query || undefined,
           cursor: after,
           limit: 30,
         })
+        if (request !== listRequest.current) return
         setThreads((current) => (after ? [...current, ...page.items] : page.items))
         setNextCursor(page.nextCursor)
       } catch (reason) {
+        if (request !== listRequest.current) return
         setError(reason instanceof Error ? reason.message : 'Could not load mail.')
       }
     },
-    [folder, folders, operations, query, remote, service],
+    [folderId, operations, query, remote, service],
   )
 
   useEffect(() => {
     const current = ++messageRequest.current
     setThreads([])
+    setNextCursor(null)
+    setMessages([])
     if (props.source?.kind === 'mail-thread') {
       const target: MailThread = {
         vault: remote,
@@ -91,7 +108,11 @@ export function MailView(props: ServiceProps<'mail'>) {
       if (operations.has('messages')) {
         void execute(remote, service, 'messages', { threadId: target.id })
           .then((items) => {
-            if (current === messageRequest.current) setMessages(items)
+            if (current === messageRequest.current) {
+              setMessages(items)
+              setSelected({ ...target, subject: items[0]?.subject ?? '' })
+              if (!items.length) setError('Thread unavailable.')
+            }
           })
           .catch((reason: unknown) => {
             if (current === messageRequest.current)
@@ -106,6 +127,7 @@ export function MailView(props: ServiceProps<'mail'>) {
 
   const open = async (thread: MailThread) => {
     const current = ++messageRequest.current
+    setMessages([])
     setSelected(thread)
     if (!operations.has('messages')) return setMessages([])
     try {
@@ -135,7 +157,7 @@ export function MailView(props: ServiceProps<'mail'>) {
   }
 
   const submit = async (send: boolean) => {
-    if (!has('createDraft') || (send && !has('send'))) return
+    if (!has(send ? 'send' : 'createDraft')) return
     const draft: DraftInput = {
       to: to
         .split(',')
@@ -146,13 +168,14 @@ export function MailView(props: ServiceProps<'mail'>) {
       subject,
       bodyText: body,
       attachments: [],
+      threadId: reply,
     }
     if (submittingRef.current) return
     submittingRef.current = true
     setSubmitting(true)
     try {
-      const saved = await execute(remote, service, 'createDraft', { draft })
-      if (send) await execute(remote, service, 'send', { draftId: saved.id })
+      if (send) await execute(remote, service, 'send', { draft })
+      else await execute(remote, service, 'createDraft', { draft })
       setCompose(false)
       setTo('')
       setSubject('')
@@ -166,15 +189,12 @@ export function MailView(props: ServiceProps<'mail'>) {
   }
 
   const suggest = async (value: string) => {
+    const request = ++suggestionsRequest.current
     setTo(value)
     if (!props.contacts || value.trim() === '') return setSuggestions([])
     try {
       const found = await contactSuggestions(remote, props.contacts, value)
-      setSuggestions(
-        found.map((contact) =>
-          contact.name ? `${contact.name} <${contact.address}>` : contact.address,
-        ),
-      )
+      if (request === suggestionsRequest.current) setSuggestions(found.map((item) => item.address))
     } catch {
       setSuggestions([])
     }
@@ -195,37 +215,39 @@ export function MailView(props: ServiceProps<'mail'>) {
     <main className="flex h-full min-h-0 flex-col overflow-hidden">
       <header className="flex flex-wrap items-center gap-2 border-b p-3">
         <span className="min-w-0 flex-1 truncate font-medium">{service.account}</span>
-        {folders.map((item) => (
-          <Button
-            key={item.id}
-            size="sm"
-            variant={
-              folders.find((candidate) => candidate.role === folder)?.id === item.id
-                ? 'secondary'
-                : 'ghost'
-            }
-            onClick={() => setFolder((item.role as Folder | undefined) ?? 'inbox')}
-          >
-            {item.name}
-          </Button>
-        ))}
-        <Input
-          aria-label="Search mail"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          className="max-w-56"
-        />
-        {has('createDraft') && (
-          <Button
+        {!props.source &&
+          folders.map((item) => (
+            <Button
+              key={item.id}
+              size="sm"
+              variant={folderId === item.id ? 'secondary' : 'ghost'}
+              onClick={() => setFolder(item.id)}
+            >
+              {item.name}
+            </Button>
+          ))}
+        {!props.source && (
+          <Input
+            aria-label="Search mail"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="max-w-56"
+          />
+        )}
+        {(has('createDraft') || has('send')) && (
+          <IconButton
+            label="Compose"
             onClick={() => {
+              setReply(undefined)
+              setSuggestions([])
               setTo('')
               setSubject('')
               setBody('')
               setCompose(true)
             }}
           >
-            Compose
-          </Button>
+            <SquarePen />
+          </IconButton>
         )}
       </header>
       {error && (
@@ -234,79 +256,73 @@ export function MailView(props: ServiceProps<'mail'>) {
         </p>
       )}
       <div className="flex min-h-0 flex-1">
-        <section aria-label="Mail threads" className="w-72 shrink-0 overflow-y-auto border-r">
-          {threads.map((thread) => (
-            <div key={thread.id} className="flex items-center border-b">
-              <Button
-                variant="ghost"
-                className="h-auto min-w-0 flex-1 justify-start whitespace-normal text-left"
-                onClick={() => void open(thread)}
-              >
-                <span className="truncate">{thread.subject || '(no subject)'}</span>
-              </Button>
-              {has('triage') && (
+        {!props.source && (
+          <section aria-label="Mail threads" className="w-72 shrink-0 overflow-y-auto border-r">
+            {threads.map((thread) => (
+              <div key={thread.id} className="flex items-center border-b">
                 <Button
-                  size="icon-sm"
                   variant="ghost"
-                  aria-label={`Archive ${thread.subject}`}
-                  onClick={() => void triage(thread, 'archive')}
+                  className="h-auto min-w-0 flex-1 justify-start whitespace-normal text-left"
+                  onClick={() => void open(thread)}
                 >
-                  ⌑
+                  <span className="truncate">{thread.subject || '(no subject)'}</span>
                 </Button>
-              )}
-            </div>
-          ))}
-          {nextCursor !== null && (
-            <Button variant="outline" className="m-3" onClick={() => void load(nextCursor)}>
-              Load more
-            </Button>
-          )}
-        </section>
+                {has('triage') && (
+                  <IconButton
+                    label={'Archive ' + thread.subject}
+                    onClick={() => void triage(thread, 'archive')}
+                  >
+                    <Archive />
+                  </IconButton>
+                )}
+              </div>
+            ))}
+            {nextCursor !== null && (
+              <Button variant="outline" className="m-3" onClick={() => void load(nextCursor)}>
+                Load more
+              </Button>
+            )}
+          </section>
+        )}
         <section aria-label="Message" className="min-w-0 flex-1 overflow-y-auto p-4">
           {selected && (
             <>
               <h1 className="type-heading">{selected.subject || '(no subject)'}</h1>
               <div className="flex gap-2 py-3">
                 {has('triage') && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void triage(selected, 'archive')}
-                  >
-                    Archive
-                  </Button>
+                  <IconButton label="Archive" onClick={() => void triage(selected, 'archive')}>
+                    <Archive />
+                  </IconButton>
                 )}
                 {has('triage') && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void triage(selected, 'trash')}
-                  >
-                    Trash
-                  </Button>
+                  <IconButton label="Trash" onClick={() => void triage(selected, 'trash')}>
+                    <Trash2 />
+                  </IconButton>
                 )}
                 {has('triage') && (
-                  <Button size="sm" variant="outline" onClick={() => void triage(selected, 'star')}>
-                    Star
-                  </Button>
+                  <IconButton label="Star" onClick={() => void triage(selected, 'star')}>
+                    <Star />
+                  </IconButton>
                 )}
                 {canCreateTask && (
-                  <Button size="sm" variant="outline" onClick={handleCreateTask}>
-                    Create task
-                  </Button>
+                  <IconButton label="Create task" onClick={handleCreateTask}>
+                    <ListTodo />
+                  </IconButton>
                 )}
-                {has('createDraft') && (
-                  <Button
-                    size="sm"
-                    variant="outline"
+                {(has('createDraft') || has('send')) && (
+                  <IconButton
+                    label="Reply"
                     onClick={() => {
+                      setReply(selected.id)
+                      setBody('')
+                      setSuggestions([])
                       setTo(messages.at(-1)?.from.address ?? '')
                       setSubject(`Re: ${selected.subject}`)
                       setCompose(true)
                     }}
                   >
-                    Reply
-                  </Button>
+                    <Reply />
+                  </IconButton>
                 )}
               </div>
               {messages.map((message) => (
@@ -327,52 +343,58 @@ export function MailView(props: ServiceProps<'mail'>) {
           )}
         </section>
       </div>
-      {compose && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="New message"
-          className="fixed inset-0 z-50 grid place-items-center bg-background/80 p-4"
-        >
-          <section className="flex w-full max-w-xl flex-col gap-3 rounded-lg border bg-background p-4">
-            <h2 className="type-title">New message</h2>
-            <Input
-              aria-label="To"
-              value={to}
-              onChange={(event) => void suggest(event.target.value)}
-              list="mail-contact-suggestions"
-            />
-            <datalist id="mail-contact-suggestions">
-              {suggestions.map((value) => (
-                <option key={value} value={value} />
-              ))}
-            </datalist>
-            <Input
-              aria-label="Subject"
-              value={subject}
-              onChange={(event) => setSubject(event.target.value)}
-            />
-            <Textarea
-              aria-label="Message"
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-            />
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setCompose(false)}>
-                Cancel
-              </Button>
+      <Dialog
+        open={compose}
+        onOpenChange={(open) => {
+          if (!submitting) setCompose(open)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New message</DialogTitle>
+          </DialogHeader>
+          <DialogBody>
+            <div className="grid gap-3">
+              <Input
+                aria-label="To"
+                value={to}
+                onChange={(event) => void suggest(event.target.value)}
+                list="mail-contact-suggestions"
+              />
+              <datalist id="mail-contact-suggestions">
+                {suggestions.map((value) => (
+                  <option key={value} value={value} />
+                ))}
+              </datalist>
+              <Input
+                aria-label="Subject"
+                value={subject}
+                onChange={(event) => setSubject(event.target.value)}
+              />
+              <Textarea
+                aria-label="Message"
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+              />
+            </div>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCompose(false)}>
+              Cancel
+            </Button>
+            {has('createDraft') && (
               <Button variant="outline" disabled={submitting} onClick={() => void submit(false)}>
                 Save draft
               </Button>
-              {has('send') && (
-                <Button disabled={submitting} onClick={() => void submit(true)}>
-                  Send
-                </Button>
-              )}
-            </div>
-          </section>
-        </div>
-      )}
+            )}
+            {has('send') && (
+              <Button disabled={submitting || !to.trim()} onClick={() => void submit(true)}>
+                Send
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </main>
   )
 }

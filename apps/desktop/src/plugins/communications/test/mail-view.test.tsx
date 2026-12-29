@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@/test/render'
 import type { ProviderService } from '@holi/shared'
 import type { ServiceProps } from '../renderer/service-cap'
 import { MailView } from '../renderer/mail-view'
@@ -14,9 +14,6 @@ vi.mock('../renderer/service-cap', () => ({
 
 vi.mock('@/plugin-api', () => ({
   useHasCapability: () => false,
-  Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button {...props}>{children}</button>
-  ),
 }))
 
 const scope = { vault: 'vault', provider: 'limited', account: 'mailbox' }

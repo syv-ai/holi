@@ -1,3 +1,4 @@
+import { format } from 'date-fns'
 import { fireEvent, render, screen, waitFor } from '@/test/render'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { CalendarView } from '../renderer/calendar-view'
@@ -48,7 +49,7 @@ describe('CalendarView', () => {
     expect(screen.queryByRole('button', { name: 'New event' })).not.toBeInTheDocument()
   })
 
-  test('opens the exact source occurrence even when the provider event page is empty', async () => {
+  test('opens the exact source occurrence outside the current date range', async () => {
     const event: CalendarEvent = {
       id: 'event-a',
       vault: 'owner/vault',
@@ -92,7 +93,9 @@ describe('CalendarView', () => {
       />,
     )
     expect(await screen.findByRole('heading', { name: 'Edit event' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Start')).toHaveValue('2021-03-04T10:00')
+    expect(screen.getByLabelText('Start')).toHaveValue(
+      format(new Date(event.time.kind === 'timed' ? event.time.start : ''), "yyyy-MM-dd'T'HH:mm"),
+    )
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 

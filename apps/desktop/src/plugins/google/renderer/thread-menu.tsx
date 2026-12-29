@@ -15,7 +15,7 @@ export interface ThreadActions {
   toggleStar: (id: string, starred: boolean) => void
   archive: (id: string) => void
   trash: (id: string) => void
-  linkToTask: (thread: { subject: string }) => void
+  linkToTask: (thread: { id: string; subject: string }) => void
   canLinkToTask: boolean
   openExternal: (url: string) => void
 }

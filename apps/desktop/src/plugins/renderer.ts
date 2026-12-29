@@ -4,6 +4,7 @@ import { automationsRenderer } from './automations/renderer'
 import { holisRenderer } from './holis/renderer'
 import { appsRenderer } from './apps/renderer'
 import { communityRenderer } from './community/renderer'
+import { communicationsRenderer } from './communications/renderer'
 import { googleRenderer } from './google/renderer'
 import { browserRenderer } from './browser/renderer'
 import { linksRenderer } from './links/renderer'
@@ -12,6 +13,7 @@ import { readerRenderer } from './reader/renderer'
 import { tasksRenderer } from './tasks/renderer'
 import { transcribeRenderer } from './transcribe/renderer'
 
+const { sidebarApps, ...google } = googleRenderer
 export const RENDERER_PLUGINS: readonly RendererPlugin[] = [
   agentRenderer,
   automationsRenderer,
@@ -21,7 +23,10 @@ export const RENDERER_PLUGINS: readonly RendererPlugin[] = [
   readerRenderer,
   linksRenderer,
   browserRenderer,
-  googleRenderer,
+  google,
+  communicationsRenderer([
+    { provider: google.info.id, apps: sidebarApps, account: google.serviceAccount },
+  ]),
   appsRenderer,
   communityRenderer,
   transcribeRenderer,

@@ -1357,6 +1357,16 @@ describe('the calendar view', () => {
     expect(taskMock).toHaveBeenCalledTimes(2)
     expect(taskMock).toHaveBeenLastCalledWith({
       title: 'Focus block',
+      source: {
+        kind: 'calendar-event',
+        id: FOCUS.id,
+        calendarId: ME,
+        provider: 'google',
+        account: '1',
+        vault: NOTES,
+        start: FOCUS.start,
+        allDay: false,
+      },
       folder: '',
       description: '',
     })

@@ -33,7 +33,6 @@ import {
 } from '@/components/ui/empty'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { IconButton } from '@/composites/icon-button'
-import type { TaskSource } from '@holi/shared'
 import {
   activeRemoteAtom,
   activeRemoteRevisionValueAtom,
@@ -176,13 +175,7 @@ function draftFromOccurrence(occurrence: Occurrence): EventDraft {
   }
 }
 
-export function CalendarView({
-  visible = true,
-  source,
-}: {
-  visible?: boolean
-  source?: TaskSource
-}): React.JSX.Element {
+export function CalendarView({ visible = true }: { visible?: boolean }): React.JSX.Element {
   const hosted = useSidebarHosted()
   const store = useStore()
   const leaveRevision = useAtomValue(googleAccountLeaveRevisionAtom)
@@ -834,9 +827,7 @@ export function CalendarView({
                   ? new Date(`${draft.date}T00:00:00`).toISOString()
                   : toDate(draft.date, draft.start).toISOString(),
                 allDay: draft.allDay,
-                ...(source?.kind === 'calendar-event' && source.id === draft.googleId
-                  ? { recurrenceId: source.recurrenceId }
-                  : {}),
+                ...(draft.data.recurring ? { recurrenceId: draft.googleId } : {}),
               },
             }
           : {}),

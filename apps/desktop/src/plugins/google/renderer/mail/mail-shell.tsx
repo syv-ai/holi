@@ -611,11 +611,18 @@ function MailAccountShell({
               .catch(() => toast.error('Could not start a session.')),
   }
 
-  function linkThreadToTask(row: { subject: string }) {
-    if (remote === null) return
+  function linkThreadToTask(row: { id: string; subject: string }) {
+    if (remote === null || !currentSub) return
     void tasksCreateCap
       .create(remote, {
         title: row.subject,
+        source: {
+          kind: 'mail-thread',
+          id: row.id,
+          vault: remote,
+          account: currentSub,
+          provider: 'google',
+        },
         folder: '',
         description: '',
       })

@@ -9,7 +9,7 @@ import {
   type OpenCalendarEventRequest,
   type OpenMailEventRequest,
 } from '../shared/types'
-import { googleConnectedAtom } from './account'
+import { googleConnectedAtom, selectedGoogleAccountIdAtom } from './account'
 import { ConnectionsSection } from './connections-section'
 import { mailLabelsChanged } from './use-mail-labels'
 import {
@@ -26,8 +26,12 @@ import { mailAttentionChanged, mailUnreadAtom, startMailAttention } from './mail
 import { requestMailNavigationAtom } from './mail-navigation'
 import { openCalendarEventAtom, isOpenCalendarEventRequest } from './calendar-navigation'
 
-export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp[] } = {
+export const googleRenderer: RendererPlugin & {
+  serviceAccount: typeof selectedGoogleAccountIdAtom
+  sidebarApps: readonly SidebarApp[]
+} = {
   info: GOOGLE_INFO,
+  serviceAccount: selectedGoogleAccountIdAtom,
   events: {
     'mail-labels-changed': mailLabelsChanged,
     [MAIL_ATTENTION_EVENT]: mailAttentionChanged,
