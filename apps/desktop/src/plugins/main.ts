@@ -4,6 +4,7 @@ import { automationsMain } from './automations/main'
 import { holisMain } from './holis/main'
 import { appsMain } from './apps/main'
 import { communityMain } from './community/main'
+import { communicationsMain } from './communications/main'
 import { googleMain } from './google/main'
 import { browserMain } from './browser/main'
 import { linksMain } from './links/main'
@@ -22,6 +23,7 @@ export const MAIN_PLUGINS: readonly MainPlugin[] = [
   linksMain,
   browserMain,
   googleMain,
+  communicationsMain,
   appsMain,
   communityMain,
   transcribeMain,

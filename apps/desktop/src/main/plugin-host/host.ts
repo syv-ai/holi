@@ -478,6 +478,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         (lease.phase === 'active' || (operation.ownerLease === lease && lease.phase === 'draining'))
       )
     }
+    const notifyServicesChanged = () =>
+      deps.events.send('plugin:communications', {
+        remote,
+        name: 'services-changed',
+        payload: null,
+      })
     const undos = new Map<() => void, boolean>()
     const keep = (undo: () => void, retainOnFailure = false): (() => void) => {
       const once = (): void => {
@@ -599,10 +605,16 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       bindProviderAccount: async (kind, account, resources = {}) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         await providerAccounts.bind({ remote, kind, provider: id, account, resources }, valid)
+        if (valid()) notifyServicesChanged()
       },
-      unlinkProviderAccount: async (kind, account) =>
-        providerAccounts.unlink({ remote, kind, provider: id, account }, valid),
-      removeProviderAccount: async (account) => providerAccounts.remove(id, account, valid),
+      unlinkProviderAccount: async (kind, account) => {
+        await providerAccounts.unlink({ remote, kind, provider: id, account }, valid)
+        if (valid()) notifyServicesChanged()
+      },
+      removeProviderAccount: async (account) => {
+        await providerAccounts.remove(id, account, valid)
+        if (valid()) notifyServicesChanged()
+      },
       providerSyncRead: async (kind, account) => {
         const lease = await access(kind, id, account)
         return lease ? providerSync.read(lease.scope, lease.live) : null
@@ -629,21 +641,51 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       },
       registerMailProvider: (service) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        return keep(
-          providerServices.register(remote, id, 'mail', service, valid, controller.signal),
+        const unregister = providerServices.register(
+          remote,
+          id,
+          'mail',
+          service,
+          valid,
+          controller.signal,
         )
+        notifyServicesChanged()
+        return keep(() => {
+          unregister()
+          notifyServicesChanged()
+        })
       },
       registerCalendarProvider: (service) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        return keep(
-          providerServices.register(remote, id, 'calendar', service, valid, controller.signal),
+        const unregister = providerServices.register(
+          remote,
+          id,
+          'calendar',
+          service,
+          valid,
+          controller.signal,
         )
+        notifyServicesChanged()
+        return keep(() => {
+          unregister()
+          notifyServicesChanged()
+        })
       },
       registerContactProvider: (service) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        return keep(
-          providerServices.register(remote, id, 'contacts', service, valid, controller.signal),
+        const unregister = providerServices.register(
+          remote,
+          id,
+          'contacts',
+          service,
+          valid,
+          controller.signal,
         )
+        notifyServicesChanged()
+        return keep(() => {
+          unregister()
+          notifyServicesChanged()
+        })
       },
       mailProviders: () => providerServices.list(remote, 'mail', isProviderConnected, valid),
       calendarProviders: () =>
