@@ -219,6 +219,91 @@ function rig(
 const turn = (root: string, on: boolean) =>
   writeVaultSettings(root, { committed: { plugins: { fake: on } } })
 
+describe('account-scoped providers', () => {
+  it('guards operations per account and withdraws only the disabled provider', async () => {
+    const root = await tempDir()
+    let consumer: PluginCtx
+    const writes: string[] = []
+    const plugins: MainPlugin[] = [
+      {
+        info: { id: 'consumer', label: 'Consumer', default: true },
+        activate(ctx) {
+          consumer = ctx
+          return () => {}
+        },
+      },
+      {
+        info: { id: 'google', label: 'Google', default: true },
+        activate(ctx) {
+          return ctx.registerMailProvider({
+            account: 'personal',
+            operations: { labels: async () => ({ ok: true, value: [] }) },
+          })
+        },
+      },
+      {
+        info: { id: 'other', label: 'Other', default: true },
+        activate(ctx) {
+          const operations = {
+            folders: async () => ({ ok: true as const, value: [] }),
+            deleteEvent: async () => writes.push('wrong service'),
+          }
+          ctx.registerMailProvider({ account: 'mail', operations })
+          ctx.registerCalendarProvider({
+            account: 'reader',
+            operations: { calendars: async () => ({ ok: true, value: [] }) },
+          })
+          ctx.registerCalendarProvider({
+            account: 'editor',
+            operations: {
+              deleteEvent: async ({ eventId }) => {
+                writes.push(eventId)
+                return { ok: true, value: undefined }
+              },
+            },
+          })
+          return () => {}
+        },
+      },
+    ]
+    const { enter, reconcile } = rig({ plugins })
+    await enter(openVault('o/r', root))
+    expect(consumer!.contactProviders()).toEqual([])
+    expect(consumer!.mailProviders()).toHaveLength(2)
+    expect(consumer!.calendarProviders().find((s) => s.account === 'reader')?.operations).toEqual([
+      'calendars',
+    ])
+    expect(await consumer!.executeProvider('calendar', 'other', 'reader', 'calendars', {})).toEqual(
+      { ok: true, value: [] },
+    )
+    const event = { calendarId: 'work', eventId: 'lunch' }
+    expect(
+      await consumer!.executeProvider('calendar', 'other', 'reader', 'deleteEvent', event),
+    ).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    expect(writes).toEqual([])
+    await consumer!.executeProvider('calendar', 'other', 'editor', 'deleteEvent', event)
+    expect(writes).toEqual(['lunch'])
+    await writeVaultSettings(root, { committed: { plugins: { google: false } } })
+    await reconcile('settings')
+    expect(consumer!.mailProviders()).toMatchObject([
+      { provider: 'other', account: 'mail', operations: ['folders'] },
+    ])
+    expect(
+      await consumer!.executeProvider('mail', 'google', 'personal', 'labels', {}),
+    ).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    expect(await consumer!.executeProvider('mail', 'other', 'mail', 'labels', {})).toMatchObject({
+      ok: false,
+      error: { code: 'unsupported' },
+    })
+    expect(await consumer!.executeProvider('mail', 'other', 'mail', 'folders', {})).toEqual({
+      ok: true,
+      value: [],
+    })
+    await enter(null)
+    expect(consumer!.mailProviders()).toEqual([])
+  })
+})
+
 describe('quit coordination with plugin shutdown', () => {
   it('does not reactivate stopped lifetimes when a later shutdown step fails', async () => {
     const root = await tempDir()

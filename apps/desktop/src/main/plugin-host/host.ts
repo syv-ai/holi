@@ -2,6 +2,9 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   pluginLabels,
   resolvePlugins,
+  type ProviderOperation,
+  type ProviderRequest,
+  type ProviderServiceKind,
   type PluginResolution,
   type ResolvedVaultSettings,
   type VaultEvent,
@@ -38,6 +41,7 @@ import type { SeedContribution, SeedResult } from '../vault/seed/types'
 import { readVaultSettings } from '../vault/settings'
 import type { ActivityWrite } from '../activity/log'
 import { captureRendererDocument } from '../mdx-document-lifetime'
+import { createProviderServiceCatalog } from './provider-services'
 
 /** @public */
 export type OpenVault = LiveVault &
@@ -134,6 +138,7 @@ interface Started {
 
 export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const appFrames = deps.appFrames ?? createAppFrameLeases()
+  const providerServices = createProviderServiceCatalog()
   const infos = deps.plugins.map((p) => p.info)
   const readSettings = deps.readSettings ?? readVaultSettings
   const quitGuards = new Set<() => QuitQuestion | null | Promise<QuitQuestion | null>>()
@@ -534,6 +539,28 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           }),
         )
       },
+      registerMailProvider: (service) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        return keep(providerServices.register(remote, id, 'mail', service, valid))
+      },
+      registerCalendarProvider: (service) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        return keep(providerServices.register(remote, id, 'calendar', service, valid))
+      },
+      registerContactProvider: (service) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        return keep(providerServices.register(remote, id, 'contacts', service, valid))
+      },
+      mailProviders: () => (valid() ? providerServices.list(remote, 'mail') : []),
+      calendarProviders: () => (valid() ? providerServices.list(remote, 'calendar') : []),
+      contactProviders: () => (valid() ? providerServices.list(remote, 'contacts') : []),
+      executeProvider: <K extends ProviderServiceKind, O extends ProviderOperation<K>>(
+        kind: K,
+        provider: string,
+        accountId: string,
+        operation: O,
+        request: ProviderRequest<K, O>,
+      ) => providerServices.execute(remote, kind, provider, accountId, operation, request, valid),
       emit: (at, name, payload, guard) => {
         if (valid() || draining()) eventBus.emit(at, name, payload, guard)
       },

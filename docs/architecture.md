@@ -679,7 +679,15 @@ required message, address-book or calendar parents; recurring exceptions retain
 their recurrence identity when moved. Message folder membership and labels are
 distinct, as are date-only exclusive calendar ends from timed instants. Provider
 adapters map to these records without exposing transport payloads or credentials
-([ADR 0112](adr/0112-provider-neutral-plugin-resources.md)).
+([ADR 0112](adr/0112-provider-neutral-plugin-resources.md)). Shared service contracts
+define paged mail, calendar and contacts operations and structured operation errors.
+A provider registers one typed operation map per account and service kind;
+optional handlers determine capabilities, so mail can omit labels and a calendar can be
+read-only. `PluginCtx` exposes only provider listings and typed execution, never raw
+adapters. Registrations are scoped to the vault activation, plugin owner and service
+kind, and are withdrawn by their disposer or plugin deactivation. Unsupported
+operations return a structured error without calling an adapter. See
+[ADR 0113](adr/0113-guarded-provider-operations.md).
 A built-in part may require only other built-in parts, which
 `checkPluginCatalogue` checks. A plugin
 that only adds to another says so in `PluginInfo.addsTo`: Google, PDF and vault apps add
