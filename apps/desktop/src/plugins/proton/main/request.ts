@@ -27,7 +27,12 @@ export async function protonRequest<T>(
   try {
     return await run(AbortSignal.any([signal, ctx.activationSignal]))
   } catch (error) {
-    if (error instanceof ProviderSyncError && error.error.code === 'permission-denied')
+    if (
+      !signal.aborted &&
+      !ctx.activationSignal.aborted &&
+      error instanceof ProviderSyncError &&
+      error.error.code === 'revoked'
+    )
       await ctx.revokeProviderAccount(account, grant.revision)
     throw error
   }

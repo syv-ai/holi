@@ -10,19 +10,20 @@ import { mailWrites } from './mail-write'
 export function protonIdentity(metadata: string | null | undefined, account: string) {
   if (!metadata) return
   try {
-    const { profile, id, email } = JSON.parse(metadata)
+    const { profile, id, email, originProfile = profile } = JSON.parse(metadata)
     if (
       typeof profile !== 'string' ||
       !validProfile(profile) ||
       typeof id !== 'string' ||
       typeof email !== 'string' ||
-      ![
-        createHash('sha256').update(id).digest('hex'),
-        createHash('sha256').update(profile + '\0' + id).digest('hex'),
-      ].includes(account)
+      typeof originProfile !== 'string' ||
+      !validProfile(originProfile) ||
+      createHash('sha256')
+        .update(originProfile + '\0' + id)
+        .digest('hex') !== account
     )
       return
-    return { profile, id, email }
+    return { profile, id, email, originProfile }
   } catch {}
 }
 

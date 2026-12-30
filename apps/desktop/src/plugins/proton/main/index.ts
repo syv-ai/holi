@@ -18,17 +18,25 @@ export const protonMain: MainPlugin = {
     const refreshCalendar = registerProtonCalendar(ctx)
     const refreshContacts = registerProtonContacts(ctx)
     const login = createQrLogin(ctx.activationSignal)
+    let approval:
+      { attempt: string; bindings: Awaited<ReturnType<typeof ctx.providerBindings>> } | undefined
     const register = ctx.register(namespace, {
       'proton.qrBegin': cap({
         doors: ['ui'],
         params: (raw) => ({ attempt: stringParam(paramsObject(raw), 'attempt') }),
-        run: async (_call, { attempt }) => login.begin(attempt),
+        run: async (_call, { attempt }) => {
+          const bindings = await ctx.providerBindings()
+          const started = await login.begin(attempt)
+          approval = { attempt, bindings }
+          return started
+        },
       }),
       'proton.qrCancel': cap({
         doors: ['ui'],
         params: (raw) => ({ attempt: stringParam(paramsObject(raw), 'attempt') }),
         run: async (_call, { attempt }) => {
           login.cancel(attempt)
+          if (approval?.attempt === attempt) approval = undefined
           return { cancelled: true }
         },
       }),
@@ -36,8 +44,10 @@ export const protonMain: MainPlugin = {
         doors: ['ui'],
         params: (raw) => ({ attempt: stringParam(paramsObject(raw), 'attempt') }),
         run: async (_call, { attempt }) => {
+          const observed = approval?.attempt === attempt ? approval.bindings : undefined
+          if (!observed) throw new Error('Proton sign-in did not complete. Start again.')
+          approval = undefined
           return login.finish(attempt, async (account, signal) => {
-            const observed = await ctx.providerBindings()
             const previous = observed.length ? observed[0] : undefined
             const priorIdentity =
               previous && observed.every((binding) => binding.account === previous.account)
@@ -49,8 +59,12 @@ export const protonMain: MainPlugin = {
             const key =
               priorIdentity?.id === account.id
                 ? previous!.account
-                : createHash('sha256').update(account.id).digest('hex')
+                : createHash('sha256')
+                    .update(account.profile + '\0' + account.id)
+                    .digest('hex')
             const metadata = JSON.stringify({
+              originProfile:
+                priorIdentity?.id === account.id ? priorIdentity.originProfile : account.profile,
               profile: account.profile,
               id: account.id,
               email: account.email,
@@ -96,13 +110,23 @@ export const protonMain: MainPlugin = {
         params: () => ({}),
         run: async () => {
           const bindings = await ctx.providerBindings()
+          const connected = new Set(
+            (await ctx.providerAccounts())
+              .filter((item) => item.connected)
+              .map((item) => item.account),
+          )
           const result = []
           for (const binding of bindings) {
             if (!kinds.includes(binding.kind as Kind)) continue
             const metadata = await ctx.providerAccountMetadata(binding.account)
             const identity = protonIdentity(metadata ?? undefined, binding.account)
             if (identity)
-              result.push({ ...binding, profile: identity.profile, email: identity.email })
+              result.push({
+                ...binding,
+                profile: identity.profile,
+                email: identity.email,
+                connected: connected.has(binding.account),
+              })
           }
           return result
         },

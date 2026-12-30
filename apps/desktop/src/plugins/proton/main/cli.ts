@@ -65,16 +65,27 @@ function run(
     child.stdin?.end(input)
     const failed = (
       message: string,
-      code: 'unavailable' | 'not-found' | 'conflict' | 'permission-denied' | 'offline' | 'rate-limited' = 'unavailable',
+      code:
+        | 'unavailable'
+        | 'not-found'
+        | 'conflict'
+        | 'revoked'
+        | 'permission-denied'
+        | 'offline'
+        | 'rate-limited' = 'unavailable',
     ) =>
       mail
         ? new ProviderSyncError(
-            write && code !== 'permission-denied'
+            write
               ? {
                   code: 'uncertain',
                   message: 'Proton did not confirm the change. Check Proton before trying again.',
                 }
-              : { code, message },
+              : {
+                  code,
+                  message: code === 'revoked' ? 'Reconnect Proton to resume.' : message,
+                  ...(code === 'rate-limited' ? { retryAfterMs: 120_000 } : {}),
+                },
           )
         : new Error(message)
     let size = 0
@@ -118,13 +129,17 @@ function run(
             failed(
               'Proton CLI command failed.',
               code === 2
-                ? 'permission-denied'
+                ? /^(?:Error: )?(?:Profile "[a-z0-9-]+" is not signed in\.|The session of profile "[a-z0-9-]+" has expired\.|Your session has expired\.)$/imu.test(
+                    stderr,
+                  )
+                  ? 'revoked'
+                  : 'permission-denied'
                 : code === 3
                   ? 'not-found'
                   : code === 4
                     ? 'conflict'
                     : code === 5
-                      ? /rate.?limit|too many requests|retry-after/iu.test(stderr)
+                      ? /\[HTTP 429\]|rate.?limit|too many requests|retry-after/iu.test(stderr)
                         ? 'rate-limited'
                         : 'offline'
                       : 'unavailable',
@@ -175,11 +190,7 @@ async function inspectWith(
     ).toString('utf8')
   } catch (error) {
     if (signal?.aborted) throw new Error('Proton profile check was cancelled.')
-    if (
-      error instanceof ProviderSyncError &&
-      error.error.code === 'permission-denied'
-    )
-      throw error
+    if (error instanceof ProviderSyncError) throw error
     if (error instanceof Error && error.message.includes('timed out')) throw error
     throw new Error(
       'This Proton profile is signed out or its session expired. Connect Proton again.',
@@ -213,7 +224,7 @@ export async function protonCommand(
   const account = await inspectWith(file, identity.profile, signal)
   if (account.id !== identity.id)
     throw new ProviderSyncError({
-      code: 'permission-denied',
+      code: 'revoked',
       message: 'The Proton profile identity changed. Reconnect Proton.',
     })
   const output = await run(
