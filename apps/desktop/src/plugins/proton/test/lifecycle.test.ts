@@ -1,0 +1,109 @@
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { PluginCtx } from '../../../main/plugin-api'
+import type { CapabilityTable } from '../../../main/capabilities/registry'
+import { protonMain } from '../main'
+
+const originalPath = process.env.PATH
+const directories: string[] = []
+
+afterEach(async () => {
+  process.env.PATH = originalPath
+  await Promise.all(
+    directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
+  )
+})
+
+async function installCli(): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), 'holi-proton-lifecycle-'))
+  directories.push(directory)
+  const binary = join(directory, 'proton-cli')
+  await writeFile(
+    binary,
+    `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 'proton version 5.11.0'; exit; fi
+if [ "$6" = "login" ]; then
+  row='▀▄▀▄▀▄▀▄▀▄▀▄▀▄▀▄▀▄▀▄▀▄'
+  i=0
+  while [ "$i" -lt 11 ]; do printf '%s\\n' "$row" >&2; i=$((i + 1)); done
+  exit 0
+fi
+profile="$6"
+printf '{"profile":"%s","session":"valid","unlocked":true,"id":"id-%s","email":"%s@example.test"}' "$profile" "$profile" "$profile"
+`,
+  )
+  await chmod(binary, 0o700)
+  process.env.PATH = `${directory}${delimiter}${originalPath ?? ''}`
+}
+
+describe('Proton profile binding lifecycle', () => {
+  it('links all three services to the approved account and refuses a stale disconnect', async () => {
+    await installCli()
+    const metadata = new Map<string, string>()
+    let bindings: { kind: string; account: string; bindingId: string }[] = []
+    let generation = 0
+    let table: CapabilityTable | undefined
+    const controller = new AbortController()
+    const ctx = {
+      activationSignal: controller.signal,
+      register: (_namespaces: readonly string[], value: CapabilityTable) => {
+        table = value
+        return () => undefined
+      },
+      providerAccounts: async () =>
+        [...metadata.keys()].map((account) => ({ account, connected: true })),
+      registerProviderAccount: async (account: string, _secret: string, value?: string) => {
+        metadata.set(account, value ?? '')
+      },
+      providerAccountMetadata: async (account: string) => metadata.get(account) ?? null,
+      providerBindings: async () => bindings,
+      replaceProviderAccountGroup: async (
+        observed: string[],
+        replacement: { account: string; secret: string; metadata?: string } | null,
+      ) => {
+        if (
+          bindings
+            .map(({ bindingId }) => bindingId)
+            .sort()
+            .join() !== [...observed].sort().join()
+        )
+          throw new Error('provider account impact changed')
+        if (replacement?.metadata) metadata.set(replacement.account, replacement.metadata)
+        bindings = replacement
+          ? ['mail', 'calendar', 'contacts'].map((kind) => ({
+              kind,
+              account: replacement.account,
+              bindingId: `binding-${++generation}`,
+            }))
+          : []
+      },
+    } as unknown as PluginCtx
+    if (!protonMain.activate) throw new Error('Proton plugin is not activatable.')
+    protonMain.activate(ctx)
+    const connect = async (attempt: string) => {
+      const started = await table!['proton.qrBegin']!.run(
+        {} as never,
+        table!['proton.qrBegin']!.params({ attempt }),
+      )
+      const capability = table?.['proton.bind']
+      if (!capability) throw new Error('Proton binding capability is unavailable.')
+      return capability.run({} as never, capability.params({ attempt: started.attempt }))
+    }
+    await connect('first')
+    const first = bindings.find((binding) => binding.kind === 'mail')!
+    expect(bindings.map((binding) => binding.kind).sort()).toEqual(['calendar', 'contacts', 'mail'])
+    expect(new Set(bindings.map((binding) => binding.account))).toEqual(new Set([first.account]))
+    await connect('replacement')
+    expect(bindings).toHaveLength(3)
+    expect(bindings.every((binding) => binding.account !== first.account)).toBe(true)
+    await expect(
+      table!['proton.unlink']!.run(
+        {} as never,
+        table!['proton.unlink']!.params({ bindingIds: [first.bindingId] }),
+      ),
+    ).rejects.toThrow('impact changed')
+    expect(bindings).toHaveLength(3)
+  })
+})

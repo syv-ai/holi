@@ -13,6 +13,7 @@ import { readerRenderer } from './reader/renderer'
 import { tasksRenderer } from './tasks/renderer'
 import { transcribeRenderer } from './transcribe/renderer'
 import { openStandardsRenderer } from './open-standards/renderer'
+import { protonRenderer } from './proton/renderer'
 
 const { sidebarApps, ...google } = googleRenderer
 export const RENDERER_PLUGINS: readonly RendererPlugin[] = [
@@ -42,4 +43,5 @@ export const RENDERER_PLUGINS: readonly RendererPlugin[] = [
   communityRenderer,
   transcribeRenderer,
   openStandardsRenderer,
+  protonRenderer,
 ]

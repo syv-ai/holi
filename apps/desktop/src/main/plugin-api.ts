@@ -182,7 +182,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   userData: string
   credentials: SafeStorageLike
   register(namespaces: readonly string[], table: CapabilityTable): () => void
-  registerProviderAccount(account: string, secret: string): Promise<void>
+  registerProviderAccount(account: string, secret: string, metadata?: string): Promise<void>
   reconnectProviderAccount(
     account: string,
     secret: string,
@@ -226,6 +226,11 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     kind: ProviderServiceKind,
     account: string,
   ): Promise<{ secret: string; revision: string } | null>
+  replaceProviderAccountGroup(
+    observedBindingIds: readonly string[],
+    replacement: { account: string; secret: string; metadata?: string } | null,
+    signal?: AbortSignal,
+  ): Promise<void>
   bindProviderAccount(
     kind: ProviderServiceKind,
     account: string,

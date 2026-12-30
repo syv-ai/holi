@@ -42,6 +42,7 @@ other rather than repeating each other.
 | [automations](features/automations.md)             | Scheduled and event-driven agent sessions, approvals and run history              |
 | [holis](features/holis.md)                         | Per-vault agents, their approvals, memory and daily memory review                 |
 | [google](features/google.md)                       | Gmail and Calendar per vault                                                      |
+| [proton-cli](features/proton-cli.md)               | An opt-in, profile-scoped Proton CLI adapter                                      |
 | [pdf](features/pdf.md)                             | Typst export, templates, the PDF viewer                                           |
 | [reader](features/reader.md)                       | Word, PowerPoint and EPUB files read in a tab, inert and offline                  |
 | [links](features/links.md)                         | Web addresses saved as link files, and the page previews                          |

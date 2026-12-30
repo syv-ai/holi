@@ -13,6 +13,7 @@ import { readerMain } from './reader/main'
 import { tasksMain } from './tasks/main'
 import { transcribeMain } from './transcribe/main'
 import { openStandardsMain } from './open-standards/main'
+import { protonMain } from './proton/main'
 
 export const MAIN_PLUGINS: readonly MainPlugin[] = [
   agentMain,
@@ -29,4 +30,5 @@ export const MAIN_PLUGINS: readonly MainPlugin[] = [
   communityMain,
   transcribeMain,
   openStandardsMain,
+  protonMain,
 ]
