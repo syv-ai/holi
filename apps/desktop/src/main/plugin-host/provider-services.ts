@@ -182,6 +182,14 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
       } catch (error) {
         if (!combined.aborted && !isProviderWrite(String(operation))) throw error
       }
+      if (
+        result &&
+        !result.ok &&
+        result.error.code === 'revoked' &&
+        callerActive() &&
+        !entry.activation.aborted
+      )
+        return { ok: false, error: { code: 'revoked', message: 'Provider access was revoked' } }
       return result &&
         !combined.aborted &&
         callerActive() &&

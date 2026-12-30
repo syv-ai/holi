@@ -465,6 +465,7 @@ export function MailComposer({
     }
   }, [])
 
+  const unconfirmedSend = useRef(false)
   const sendingRef = useRef(false)
   const departingRef = useRef(false)
   const discardingRef = useRef(false)
@@ -517,6 +518,7 @@ export function MailComposer({
         if (mountedRef.current) {
           setFailedOperation('send')
           const sendFailure = describeSendFailure(error, 'send')
+          if (sendFailure.uncertain) unconfirmedSend.current = true
           setFailure(sendFailure)
         }
       } finally {
@@ -583,7 +585,7 @@ export function MailComposer({
       return
     }
     setConfirmingSubject(false)
-    if (mayHaveGone) setConfirmingRepeat(true)
+    if (mayHaveGone || unconfirmedSend.current) setConfirmingRepeat(true)
     else void send()
   }
   const attemptSendLater = (): void => {
@@ -675,7 +677,7 @@ export function MailComposer({
         void save().catch(() => {})
         break
       case 'send':
-        void send()
+        attemptSend()
         break
       case 'discard':
         void discard()

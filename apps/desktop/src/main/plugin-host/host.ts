@@ -596,9 +596,15 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         )
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
-      revokeProviderAccount: async (account, revision) => {
+      revokeProviderAccount: async (account, revision, metadata) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        await changeGrant(account, () => providerAccounts.revoke(id, account, revision, valid))
+        await changeGrant(account, () =>
+          providerAccounts.revoke(id, account, revision, valid, metadata),
+        )
+      },
+      providerAccountMetadata: async (account) => {
+        if (!valid()) return null
+        return providerAccounts.metadata(id, account)
       },
       providerAccounts: async () => {
         if (!valid()) return []

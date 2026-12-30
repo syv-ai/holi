@@ -22,6 +22,7 @@ export function carddavOperations(input: {
     import('../../../main/plugin-api').PluginCtx,
     'providerSyncRead' | 'refreshProviderSync'
   >
+  revoke?: () => Promise<void>
   current?: () => Promise<boolean>
 }): ProviderRegistration<'contacts'>['operations'] {
   const selected = (href: string) => {
@@ -70,6 +71,7 @@ export function carddavOperations(input: {
             : error instanceof ProviderSyncError
               ? new CarddavError(error.error.code, error.error.retryAfterMs)
               : new CarddavError('offline')
+        if (failure.code === 'revoked') await input.revoke?.()
         return {
           ok: false,
           error: {

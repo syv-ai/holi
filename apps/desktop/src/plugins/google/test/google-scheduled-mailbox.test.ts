@@ -105,6 +105,16 @@ describe('the mailbox a scheduled send goes out through', () => {
     expect(world.requests).toEqual([])
   })
 
+  it('keeps a scheduled send pending when Google omits its acknowledgement ID', async () => {
+    const { world, mailboxes } = rig({ respond: () => Response.json({}) })
+    const mailbox = (await mailboxes('ada/vault', 'sub-1'))!
+
+    await expect(mailbox.sendDraft('r1', async () => {})).rejects.toMatchObject({
+      name: 'GoogleWriteUncertainError',
+    })
+    expect(world.requests).toHaveLength(1)
+  })
+
   it('passes on what Google answered once the request was written', async () => {
     const { mailboxes } = rig({
       respond: () => Response.json({ error: { message: 'no' } }, { status: 400 }),

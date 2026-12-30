@@ -2,7 +2,7 @@ import { format } from 'date-fns'
 import { fireEvent, render, screen, waitFor } from '@/test/render'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { CalendarView } from '../renderer/calendar-view'
-import { execute } from '../renderer/service-cap'
+import { contactSuggestions, execute } from '../renderer/service-cap'
 import type { CalendarEvent, ProviderService } from '@holi/shared'
 
 vi.mock('../renderer/service-cap', () => ({
@@ -226,6 +226,39 @@ describe('CalendarView', () => {
     expect(screen.getByLabelText('Title')).toHaveValue('New plan')
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
     expect(run.mock.calls.filter((call) => call[2] === 'createEvent')).toHaveLength(1)
+  })
+
+  test('shows contact lookup failures while allowing manual attendee entry', async () => {
+    run.mockImplementation(
+      async (_remote, _service, operation) =>
+        (operation === 'calendars'
+          ? [{ id: 'cal-a', name: 'Work', writable: true }]
+          : { items: [] }) as never,
+    )
+    vi.mocked(contactSuggestions).mockRejectedValueOnce(
+      new (await import('../renderer/service-cap')).ProviderExecutionError({
+        code: 'offline',
+        message: 'Contacts are offline.',
+      }),
+    )
+    render(
+      <CalendarView
+        remote="owner/vault"
+        service={{ ...service, operations: ['calendars', 'events', 'createEvent'] }}
+        contacts={{
+          kind: 'contacts',
+          provider: 'dav',
+          account: 'contacts-a',
+          operations: ['contacts'],
+        }}
+      />,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'New event' }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Plan' } })
+    fireEvent.change(screen.getByLabelText('Guests'), { target: { value: 'ada' } })
+    expect(await screen.findByRole('alert')).toHaveTextContent(/contacts are unavailable/i)
+    expect(screen.getByLabelText('Guests')).toHaveValue('ada')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   })
 
   test('allows manually entered attendees when contacts are unavailable', async () => {

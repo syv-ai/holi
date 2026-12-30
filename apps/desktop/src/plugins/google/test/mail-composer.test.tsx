@@ -1038,21 +1038,22 @@ describe('operation-specific retries', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('offers a deliberate send retry with Sent guidance when the outcome is unknown', async () => {
+  it('requires verification before repeating an unacknowledged send', async () => {
     const user = setup()
     send.mockRejectedValueOnce(
-      Object.assign(new Error('Google may have completed this write.'), {
-        data: { code: 'uncertain' },
-      }),
+      Object.assign(
+        new Error('Google may have sent this message. Check Sent before trying again.'),
+        { data: { code: 'PRECONDITION_FAILED' } },
+      ),
     )
     await mount()
-
     await user.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument())
-    expect(screen.getByText(/check sent before trying again/i)).toBeVisible()
+    expect(await screen.findByText(/check sent before trying again/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    expect(await screen.findByRole('alertdialog', { name: /already.*sent/i })).toBeVisible()
     expect(send).toHaveBeenCalledTimes(1)
-
-    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await user.click(screen.getByRole('button', { name: 'Send now' }))
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
   })
 

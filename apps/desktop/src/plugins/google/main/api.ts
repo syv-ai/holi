@@ -127,6 +127,8 @@ export class GoogleApi {
       if (deadline.aborted && error === deadline.reason) throw new GoogleResourceTimeoutError(error)
       cancelled?.throwIfAborted()
       if (readingBody && error instanceof SyntaxError) throw new GoogleResourceDecodeError(error)
+      if (error instanceof TypeError)
+        throw new GoogleApiError('unknown', 0, 'Google is temporarily unavailable')
       throw error
     }
     let res: Response
@@ -164,10 +166,11 @@ export class GoogleApi {
       return await untilGoogleAbort(signal, () => this.#deps.accessToken())
     } catch (err) {
       signal?.throwIfAborted()
+      const definitive = err instanceof Error && err.name === 'GoogleReconnectRequiredError'
       throw new GoogleApiError(
-        'reconnect',
-        401,
-        err instanceof Error ? err.message : 'not connected to Google',
+        definitive ? 'reconnect' : 'unknown',
+        definitive ? 401 : 0,
+        definitive ? 'not connected to Google' : 'Google token refresh is temporarily unavailable',
       )
     }
   }

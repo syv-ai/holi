@@ -48,16 +48,19 @@ describe('provider CLI', () => {
     expect(executeProvider).toHaveBeenCalledTimes(1)
   })
 
-  it('explains that a saved disabled provider must be enabled in plugin settings', async () => {
+  it('explains that an explicitly targeted disabled provider must be enabled in plugin settings', async () => {
     const executeProvider = vi.fn(async () => ({ ok: true as const, value: {} }))
     const host = {
       mailProviders: async () => [],
       calendarProviders: async () => [],
       contactProviders: async () => [],
       communicationsSelections: async () => ({
-        mail: { provider: 'google', account: 'work', bindingId: 'binding-1' },
+        mail: { provider: 'other', account: 'personal', bindingId: 'binding-1' },
       }),
-      providerAvailability: async () => ({ code: 'disabled' as const, message: 'not active' }),
+      providerAvailability: async (_kind: string, provider: string, account: string) =>
+        provider === 'google' && account === 'work'
+          ? { code: 'disabled' as const, message: 'not active' }
+          : null,
       executeProvider,
     } as unknown as PluginCtx
     const search = providerCliCapabilities(

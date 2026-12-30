@@ -17,6 +17,14 @@ describe('providerRecovery', () => {
     })
   })
 
+  it('directs confirmed sends with incomplete filing to reconciliation only', () => {
+    expect(providerRecovery({ code: 'submitted', message: 'detail' }, 'send')).toEqual({
+      message: 'Sent, filing incomplete. Do not send again.',
+      action: 'verify',
+      next: 'Reconcile filing only; do not submit the message again.',
+    })
+  })
+
   it('offers service-specific recovery for disabled, revoked and offline states', () => {
     expect(providerRecovery({ code: 'disabled', message: 'detail' }, 'list').action).toBe(
       'manage-plugins',

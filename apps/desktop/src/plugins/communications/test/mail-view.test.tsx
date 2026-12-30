@@ -117,7 +117,7 @@ describe('MailView', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
 
-    expect(await screen.findAllByText(/may have completed/i)).toHaveLength(2)
+    expect(await screen.findAllByText(/may have completed/i)).toHaveLength(1)
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Keep this draft')
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
@@ -140,6 +140,29 @@ describe('MailView', () => {
       }),
     )
   })
+})
+
+it('shows contact lookup failures while keeping manual recipient entry available', async () => {
+  const binding = props('limited')
+  binding.service = { ...binding.service, operations: [...binding.service.operations, 'send'] }
+  binding.contacts = {
+    kind: 'contacts',
+    provider: 'dav',
+    account: 'contacts-a',
+    operations: ['addressBooks', 'contacts'],
+  }
+  contactSuggestions.mockRejectedValueOnce(
+    new (await import('../renderer/service-cap')).ProviderExecutionError({
+      code: 'offline',
+      message: 'Contacts are offline.',
+    }),
+  )
+  render(<MailView {...binding} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Compose' }))
+  fireEvent.change(screen.getByRole('combobox', { name: 'To' }), { target: { value: 'ada' } })
+  expect(await screen.findByRole('alert')).toHaveTextContent(/contacts are unavailable/i)
+  expect(screen.getByRole('combobox', { name: 'To' })).toHaveValue('ada')
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
 })
 
 it('aborts contact suggestions when the account changes', async () => {

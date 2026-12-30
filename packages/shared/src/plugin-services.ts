@@ -16,6 +16,7 @@ export type ProviderOperationErrorCode =
   | 'revoked'
   | 'disabled'
   | 'uncertain'
+  | 'submitted'
   | 'stale'
   | 'permission-denied'
   | 'not-found'
@@ -45,6 +46,12 @@ export function providerRecovery(
   next: string
 } {
   switch (error.code) {
+    case 'submitted':
+      return {
+        message: 'Sent, filing incomplete. Do not send again.',
+        action: 'verify',
+        next: 'Reconcile filing only; do not submit the message again.',
+      }
     case 'uncertain':
       return {
         message: `The ${operation} may have completed.`,

@@ -63,12 +63,13 @@ export async function submitDraft(
 
     const marker: PendingSend = { kind: 'jmap-send', id: draftId, status: 'dispatching' }
     await provider.ctx.setProviderSyncPending('mail', provider.scope.account, [...pending, marker])
-    const response = await provider.client
-      .call<{
-        created?: Record<string, { id: string }>
-        notCreated?: Record<string, { type: string }>
-        [jmapMethodResponses]?: unknown[]
-      }>(
+    let response: {
+      created?: Record<string, { id: string }>
+      notCreated?: Record<string, { type: string }>
+      [jmapMethodResponses]?: unknown[]
+    }
+    try {
+      response = await provider.client.call(
         'EmailSubmission/set',
         {
           create: { submission: { emailId: draftId, identityId: identity.id } },
@@ -82,7 +83,28 @@ export async function submitDraft(
         },
         signal,
       )
-      .catch(() => null)
+    } catch (error) {
+      if (
+        error instanceof JmapError &&
+        [
+          'revoked',
+          'permission-denied',
+          'rate-limited',
+          'unsupported',
+          'not-found',
+          'invalid-input',
+        ].includes(error.code)
+      ) {
+        await clearPending(provider, pending, draftId)
+        throw error
+      }
+      await savePending(provider, pending, { ...marker, status: 'uncertain' })
+      throw new JmapError(
+        'uncertain',
+        'uncertain',
+        'Delivery is uncertain. Check Sent before sending again.',
+      )
+    }
     if (!response?.created?.submission?.id) {
       const failure = response?.notCreated?.submission?.type
       if (!failure) {
@@ -100,15 +122,7 @@ export async function submitDraft(
     const implicit = response[jmapMethodResponses]?.find(
       (item) => Array.isArray(item) && item[0] === 'Email/set' && item[2] === 'holi-0',
     )
-    if (!Array.isArray(implicit) || !isRecord(implicit[1])) {
-      await savePending(provider, pending, { ...marker, status: 'uncertain' })
-      throw new JmapError(
-        'uncertain',
-        'uncertain',
-        'Delivery may have completed. Check Sent before sending again.',
-      )
-    }
-    const result = implicit[1]
+    const result = Array.isArray(implicit) && isRecord(implicit[1]) ? implicit[1] : {}
     if (!isRecord(result.updated) || !(draftId in result.updated)) {
       await savePending(provider, pending, {
         ...marker,
@@ -117,8 +131,8 @@ export async function submitDraft(
       })
       throw new JmapError(
         'filingFailed',
-        'uncertain',
-        'Message submitted, but not filed. Do not send it again.',
+        'submitted',
+        'Sent, filing incomplete. Do not send again.',
       )
     }
     await clearPending(provider, pending, draftId)

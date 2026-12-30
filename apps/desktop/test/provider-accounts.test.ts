@@ -243,8 +243,32 @@ it('keeps a replacement grant when another vault reports a delayed rejection', a
   await accounts.bind(second)
   const observed = await accounts.secret(first)
   await accounts.reconnect('other', 'me', 'replacement')
-  await accounts.revoke('other', 'me', observed!.revision)
+  await accounts.revoke('other', 'me', observed!.revision, undefined, 'safe-reconnect-data')
   expect((await accounts.secret(second))?.secret).toBe('replacement')
+  expect(await accounts.metadata('other', 'me')).toBeNull()
+})
+
+it('retains only encrypted reconnect metadata after revoking the observed grant', async () => {
+  const accounts = await store()
+  const binding = {
+    remote: 'a/vault',
+    provider: 'standards',
+    account: 'mail-account',
+    kind: 'mail' as const,
+    resources: {},
+  }
+  await accounts.register('standards', 'mail-account', 'password')
+  await accounts.bind(binding)
+  const observed = await accounts.secret(binding)
+  await accounts.revoke(
+    'standards',
+    'mail-account',
+    observed!.revision,
+    undefined,
+    'account identity',
+  )
+  expect(await accounts.secret(binding)).toBeNull()
+  expect(await accounts.metadata('standards', 'mail-account')).toBe('account identity')
 })
 
 it('takes selections at bind time and rejects unreadable replacements', async () => {

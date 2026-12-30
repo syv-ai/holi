@@ -330,7 +330,10 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
                 (selector.account === undefined || service.account === selector.account),
             )
             if (matches.length === 0) {
-              const selected = (await host.communicationsSelections())[entry.kind]
+              const selected =
+                selector.provider && selector.account
+                  ? { provider: selector.provider, account: selector.account, bindingId: undefined }
+                  : (await host.communicationsSelections())[entry.kind]
               if (
                 selected &&
                 (selector.provider === undefined || selector.provider === selected.provider) &&

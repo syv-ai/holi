@@ -188,7 +188,8 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     secret: string,
     expectedBindingIds?: readonly string[],
   ): Promise<void>
-  revokeProviderAccount(account: string, revision: string): Promise<void>
+  revokeProviderAccount(account: string, revision: string, metadata?: string): Promise<void>
+  providerAccountMetadata(account: string): Promise<string | null>
   providerAccounts(): Promise<readonly { account: string; connected: boolean }[]>
   providerAccountBindings(account: string): Promise<
     readonly {

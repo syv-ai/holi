@@ -45,7 +45,8 @@ export function MailView(props: MailViewProps) {
   const [query, setQuery] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [providerError, setProviderError] = useState<ProviderOperationError | null>(null)
-  const [uncertainSend, setUncertainSend] = useState<ProviderOperationError | null>(null)
+  const [uncertainSends, setUncertainSends] = useState<Record<string, ProviderOperationError>>({})
+  const [contactsError, setContactsError] = useState<ProviderOperationError | null>(null)
   const [compose, setCompose] = useState(false)
   const [to, setTo] = useState('')
   const [subject, setSubject] = useState('')
@@ -58,6 +59,18 @@ export function MailView(props: MailViewProps) {
   const messageRequest = useRef(0)
   const operations = useMemo(() => new Set<string>(service.operations), [service])
   const canCreateTask = useHasCapability('tasks.create')
+  const composeDraft = (): DraftInput => ({
+    to: to
+      .split(',')
+      .map((address) => ({ address: address.trim() }))
+      .filter((address) => address.address),
+    cc: [],
+    bcc: [],
+    subject,
+    bodyText: body,
+    attachments: files.map(({ id, parentId }) => ({ id, parentId })),
+    threadId: reply,
+  })
   const reportFailure = (reason: unknown, fallback: string) => {
     if (reason instanceof ProviderExecutionError) {
       setProviderError(reason.error)
@@ -191,19 +204,10 @@ export function MailView(props: MailViewProps) {
   }
 
   const submit = async (send: boolean) => {
-    if (!has(send ? 'send' : 'createDraft') || (send && uncertainSend)) return
-    const draft: DraftInput = {
-      to: to
-        .split(',')
-        .map((address) => ({ address: address.trim() }))
-        .filter((address) => address.address),
-      cc: [],
-      bcc: [],
-      subject,
-      bodyText: body,
-      attachments: files.map(({ id, parentId }) => ({ id, parentId })),
-      threadId: reply,
-    }
+    if (!has(send ? 'send' : 'createDraft')) return
+    const draft = composeDraft()
+    const draftKey = JSON.stringify(draft)
+    if (send && uncertainSends[draftKey]) return
     if (submittingRef.current) return
     submittingRef.current = true
     setSubmitting(true)
@@ -217,14 +221,16 @@ export function MailView(props: MailViewProps) {
       setSubject('')
       setBody('')
     } catch (reason) {
-      if (
+      const unresolved =
         mounted.current &&
         send &&
         reason instanceof ProviderExecutionError &&
-        reason.error.code === 'uncertain'
-      )
-        setUncertainSend(reason.error)
-      if (mounted.current) reportFailure(reason, 'Could not send this message.')
+        ['uncertain', 'submitted'].includes(reason.error.code)
+      if (unresolved) {
+        setUncertainSends((current) => ({ ...current, [draftKey]: reason.error }))
+        setProviderError(null)
+        setError(null)
+      } else if (mounted.current) reportFailure(reason, 'Could not send this message.')
     } finally {
       submittingRef.current = false
       if (mounted.current) setSubmitting(false)
@@ -250,6 +256,7 @@ export function MailView(props: MailViewProps) {
     suggestionsController.current = controller
     const request = ++suggestionsRequest.current
     setSuggestions([])
+    setContactsError(null)
     setTo(value)
     if (!props.contacts || value.trim() === '') {
       setSuggestions([])
@@ -257,10 +264,19 @@ export function MailView(props: MailViewProps) {
     }
     try {
       const found = await contactSuggestions(remote, props.contacts, value, controller.signal)
-      if (request === suggestionsRequest.current && !controller.signal.aborted)
+      if (request === suggestionsRequest.current && !controller.signal.aborted) {
         setSuggestions(found)
-    } catch {
-      if (request === suggestionsRequest.current) setSuggestions([])
+        setContactsError(null)
+      }
+    } catch (reason) {
+      if (request === suggestionsRequest.current) {
+        setSuggestions([])
+        setContactsError(
+          reason instanceof ProviderExecutionError
+            ? reason.error
+            : { code: 'unavailable', message: 'Contacts could not be searched.' },
+        )
+      }
     }
   }
 
@@ -282,6 +298,7 @@ export function MailView(props: MailViewProps) {
     })
   }
 
+  const currentDraftKey = JSON.stringify(composeDraft())
   return (
     <main className="flex h-full min-h-0 flex-col overflow-hidden">
       <header className="flex flex-wrap items-center gap-2 border-b p-3">
@@ -490,8 +507,9 @@ export function MailView(props: MailViewProps) {
                   </IconButton>
                 </div>
               ))}
-              {(uncertainSend ?? providerError) && (
-                <RecoveryNotice error={uncertainSend ?? providerError!} operation="send" />
+              {contactsError && <RecoveryNotice error={contactsError} operation="contacts" />}
+              {uncertainSends[currentDraftKey] && (
+                <RecoveryNotice error={uncertainSends[currentDraftKey]} operation="send" />
               )}
               {error && (
                 <p role="alert" className="text-destructive">
@@ -523,7 +541,7 @@ export function MailView(props: MailViewProps) {
             )}
             {has('send') && (
               <Button
-                disabled={submitting || Boolean(uncertainSend) || !to.trim()}
+                disabled={submitting || Boolean(uncertainSends[currentDraftKey]) || !to.trim()}
                 onClick={() => void submit(true)}
               >
                 Send

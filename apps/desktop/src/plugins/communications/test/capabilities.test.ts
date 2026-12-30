@@ -61,6 +61,7 @@ describe('communications capabilities', () => {
     }))
     const host = {
       mailProviders: async () => [service],
+      providerAvailability: async () => ({ code: 'stale', message: 'Binding changed' }),
       calendarProviders: async () => [],
       contactProviders: async () => [],
       executeProvider,
@@ -83,10 +84,12 @@ describe('communications capabilities', () => {
       'threads',
       input.request,
     )
-    await table['communications.execute']!.run({} as never, {
-      ...input,
-      bindingId: 'replaced-binding',
-    })
+    await expect(
+      table['communications.execute']!.run({} as never, {
+        ...input,
+        bindingId: 'replaced-binding',
+      }),
+    ).resolves.toMatchObject({ ok: false, error: { code: 'stale' } })
     expect(executeProvider).toHaveBeenCalledTimes(1)
     const unavailable = await table['communications.execute']!.run({} as never, {
       ...input,

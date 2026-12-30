@@ -20,6 +20,7 @@ import { addMailEvent, readMailEvents } from './mail-events'
 import {
   GoogleApi,
   GoogleApiError,
+  GoogleResourceTimeoutError,
   GoogleWriteUncertainError,
   untilGoogleAbort,
   type GoogleErrorCode,
@@ -180,14 +181,24 @@ const NOT_CONNECTED = 'this vault has no Google account connected'
 const CONNECT = "ask the person to connect Google in Holi's vault settings"
 const RECONNECT = "ask the person to press Reconnect for Google in Holi's vault settings"
 
-async function google<T>(work: () => Promise<T>): Promise<T> {
+async function google<T>(
+  work: () => Promise<T>,
+  uncertainMessage = 'Google may have completed this write. Verify its result before retrying.',
+): Promise<T> {
   try {
     return await work()
   } catch (error) {
     if (error instanceof GoogleWriteUncertainError)
+      throw new CapabilityError('UNAVAILABLE', uncertainMessage)
+    if (
+      error instanceof GoogleResourceTimeoutError ||
+      (error instanceof GoogleApiError &&
+        error.code === 'unknown' &&
+        (error.status === 0 || error.status === 408 || error.status >= 500))
+    )
       throw new CapabilityError(
         'UNAVAILABLE',
-        'Google may have sent this message. Check Sent before trying again.',
+        'Google is temporarily unavailable. Retry when online.',
       )
     if (error instanceof GoogleReconnectRequiredError) {
       throw new CapabilityError('UNAUTHORIZED', error.message, RECONNECT)
@@ -2058,7 +2069,10 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       params: composeParams,
       run: async (ctx, { expectedAccountSub, ...input }) => {
         const { data } = await accountOf(ctx, expectedAccountSub)
-        return google(() => data.saveDraft(input))
+        return google(
+          () => data.saveDraft(input),
+          'Google may have saved this draft. Check Drafts before trying again.',
+        )
       },
     }),
 
@@ -2076,8 +2090,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
       run: async (ctx, { expectedAccountSub, ...input }) => {
         const { session, data } = await accountOf(ctx, expectedAccountSub)
-        await google(() =>
-          leaving(session, input.draftId, 'discard', () => data.discardDraft(input)),
+        await google(
+          () => leaving(session, input.draftId, 'discard', () => data.discardDraft(input)),
+          'Google may have deleted this draft. Check Drafts before trying again.',
         )
         return ok
       },
@@ -2127,7 +2142,10 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
       run: async (ctx, { mail, thread, update, attach }) => {
         const attached = await withAttachments(ctx, mail, attach)
-        return google(() => createDraft(apiOf(ctx), attached, thread, update, update !== undefined))
+        return google(
+          () => createDraft(apiOf(ctx), attached, thread, update, update !== undefined),
+          'Google may have saved this draft. Check Drafts before trying again.',
+        )
       },
     }),
 
@@ -2168,10 +2186,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         const mail = await withAttachments(ctx, input.mail, attach ?? [])
         const { draftId } = input
         const send = () => data.sendMail({ ...input, mail })
-        return google(() =>
-          draftId === undefined
-            ? send()
-            : leaving(session, draftId, 'send', send, ctx.door === 'ui' && mayHaveGone === true),
+        return google(
+          () =>
+            draftId === undefined
+              ? send()
+              : leaving(session, draftId, 'send', send, ctx.door === 'ui' && mayHaveGone === true),
+          'Google may have sent this message. Check Sent before trying again.',
         )
       },
       cliValue: (result) =>
@@ -2575,7 +2595,10 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { expectedAccountSub, ...event }) =>
-        google(() => createEvent(apiOf(ctx, expectedAccountSub), event)),
+        google(
+          () => createEvent(apiOf(ctx, expectedAccountSub), event),
+          'Google may have created this event. Check the calendar before trying again.',
+        ),
     }),
 
     'google.reschedule': accountCap({
@@ -2596,7 +2619,10 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }
       },
       run: async (ctx, { id, expectedAccountSub, ...patch }) => {
-        await google(() => updateEvent(apiOf(ctx, expectedAccountSub), id, patch))
+        await google(
+          () => updateEvent(apiOf(ctx, expectedAccountSub), id, patch),
+          'Google may have updated this event. Check the calendar before trying again.',
+        )
         return ok
       },
     }),
@@ -2607,7 +2633,10 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       cli: { args: ['id'], summary: 'delete an event nobody else is invited to' },
       params: idParams,
       run: async (ctx, { id, expectedAccountSub }) => {
-        await google(() => deleteEvent(apiOf(ctx, expectedAccountSub), id))
+        await google(
+          () => deleteEvent(apiOf(ctx, expectedAccountSub), id),
+          'Google may have deleted this event. Check the calendar before trying again.',
+        )
         return ok
       },
     }),

@@ -7,7 +7,7 @@ import type {
   ProviderValue,
   ResourceScope,
 } from '../../../main/plugin-api'
-import { GoogleApiError, GoogleWriteUncertainError } from './api'
+import { GoogleApiError, GoogleResourceTimeoutError, GoogleWriteUncertainError } from './api'
 import type { GoogleApi } from './api'
 
 export interface GoogleProvider {
@@ -42,12 +42,19 @@ export function googleOperation<K extends ProviderServiceKind, O extends Provide
 
 function safeProviderError(error: unknown, signal: AbortSignal): ProviderOperationError {
   if (signal.aborted) return { code: 'unavailable', message: 'The operation was cancelled.' }
+  if (error instanceof GoogleResourceTimeoutError)
+    return { code: 'offline', message: 'Google is temporarily unavailable.' }
   if (error instanceof GoogleWriteUncertainError)
     return {
       code: 'uncertain',
       message: 'Google may have completed this write. Check its result before trying again.',
     }
   if (error instanceof GoogleApiError) {
+    if (
+      error.code === 'unknown' &&
+      (error.status === 0 || error.status === 408 || error.status >= 500)
+    )
+      return { code: 'offline', message: 'Google is temporarily unavailable.' }
     if (error.code === 'rate-limit')
       return {
         code: 'rate-limited',

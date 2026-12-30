@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest'
+import { providerRecovery } from '@holi/shared'
 import type { JmapProvider } from '../main/jmap'
 import { submitDraft } from '../main/jmap-submission'
+import { JmapError } from '../main/jmap'
 import { jmapMethodResponses } from '../main/jmap-client'
 
 function harness(responses: Record<string, unknown> = {}) {
@@ -31,7 +33,10 @@ function harness(responses: Record<string, unknown> = {}) {
               { id: 'drafts', role: 'drafts' },
             ],
           }
-        if (method === 'EmailSubmission/set') return responses.submission
+        if (method === 'EmailSubmission/set') {
+          if (responses.submission instanceof Error) throw responses.submission
+          return responses.submission
+        }
         if (method === 'Email/set') return responses.filing ?? { updated: { draft: null } }
         throw new Error(`Unexpected ${method}`)
       }),
@@ -59,12 +64,17 @@ it('preflights before claiming and preserves successful submission when filing f
     submitDraft(app.provider, 'draft', new AbortController().signal),
   ).rejects.toMatchObject({
     type: 'filingFailed',
-    code: 'uncertain',
+    code: 'submitted',
   })
   expect(app.calls).toEqual(['Identity/get', 'Email/get', 'Mailbox/get', 'EmailSubmission/set'])
   expect(app.pending()).toMatchObject([
     { kind: 'jmap-send', id: 'draft', status: 'submitted', submissionId: 'submission' },
   ])
+  expect(providerRecovery({ code: 'submitted', message: 'detail' }, 'send')).toMatchObject({
+    message: 'Sent, filing incomplete. Do not send again.',
+    action: 'verify',
+    next: 'Reconcile filing only; do not submit the message again.',
+  })
 })
 
 it('retries filing only after a confirmed submission', async () => {
@@ -89,15 +99,27 @@ it('retries filing only after a confirmed submission', async () => {
   expect(app.pending()).toEqual([])
 })
 
-it('keeps submission uncertain when the implicit filing confirmation is missing', async () => {
+it('preserves a classified refusal without marking delivery uncertain', async () => {
+  const failure = new JmapError('rate-limited', 'rate-limited', 'Wait before retrying.', 5000)
+  const app = harness({ submission: failure })
+  await expect(submitDraft(app.provider, 'draft', new AbortController().signal)).rejects.toBe(
+    failure,
+  )
+  expect(app.pending()).toEqual([])
+})
+
+it('keeps a confirmed submission filing-only when the implicit result is missing', async () => {
   const app = harness({ submission: created })
   await expect(
     submitDraft(app.provider, 'draft', new AbortController().signal),
   ).rejects.toMatchObject({
-    type: 'uncertain',
-    code: 'uncertain',
+    type: 'filingFailed',
+    code: 'submitted',
   })
-  expect(app.pending()).toMatchObject([{ kind: 'jmap-send', id: 'draft', status: 'uncertain' }])
+  expect(app.pending()).toMatchObject([{ kind: 'jmap-send', id: 'draft', status: 'submitted' }])
+  app.calls.length = 0
+  await submitDraft(app.provider, 'draft', new AbortController().signal)
+  expect(app.calls).toEqual(['Mailbox/get', 'Email/set'])
 })
 
 it('does not claim a draft when preflight is cancelled', async () => {

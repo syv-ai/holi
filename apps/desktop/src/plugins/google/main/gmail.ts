@@ -4,6 +4,7 @@ import {
   GoogleApiError,
   GoogleResourceDecodeError,
   GoogleResourceTimeoutError,
+  GoogleWriteUncertainError,
   type GoogleApi,
 } from './api'
 import { cleanMailText } from './mail-text'
@@ -1099,7 +1100,7 @@ export async function sendMessage(
   const sent = await api.postJson<{ id?: string }>(`${BASE}/messages/send`, {
     raw: toBase64Url(buildRfc822(mail)),
   })
-  return { id: sent?.id ?? null }
+  return { id: requireSentMessageId(sent?.id) }
 }
 
 export async function createDraft(
@@ -1302,7 +1303,7 @@ export async function sendInThread(
     raw: toBase64Url(buildRfc822({ ...mail, ...threading })),
     threadId,
   })
-  return { id: sent?.id ?? null }
+  return { id: requireSentMessageId(sent?.id) }
 }
 
 export async function saveDraft(
@@ -1334,7 +1335,13 @@ export async function saveDraft(
 
 export async function sendDraft(api: GoogleApi, draftId: string): Promise<{ id: string | null }> {
   const sent = await api.postJson<{ id?: string }>(`${BASE}/drafts/send`, { id: draftId })
-  return { id: sent?.id ?? null }
+  return { id: requireSentMessageId(sent?.id) }
+}
+
+function requireSentMessageId(id: string | undefined): string {
+  if (id === undefined || id === '')
+    throw new GoogleWriteUncertainError(new Error('Google did not confirm the sent message'))
+  return id
 }
 
 export async function deleteDraft(api: GoogleApi, draftId: string): Promise<void> {

@@ -24,6 +24,7 @@ export function caldavOperations(input: {
     import('../../../main/plugin-api').PluginCtx,
     'providerSyncRead' | 'refreshProviderSync' | 'providerSyncPending' | 'setProviderSyncPending'
   >
+  revoke?: () => Promise<void>
   current?: () => Promise<boolean>
   writable: boolean
 }): ProviderRegistration<'calendar'>['operations'] {
@@ -89,6 +90,7 @@ export function caldavOperations(input: {
             : error instanceof ProviderSyncError
               ? new CaldavError(error.error.code, error.message, error.error.retryAfterMs)
               : new CaldavError('unavailable')
+        if (failure.code === 'revoked') await input.revoke?.()
         return {
           ok: false as const,
           error: {

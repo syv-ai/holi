@@ -17,6 +17,7 @@ export function RecoveryNotice({
   return (
     <div role="alert" className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
       <span>
+        {operation === 'contacts' ? 'Contacts are unavailable. ' : ''}
         {recovery.message} {recovery.next}
       </span>
       {recovery.action === 'retry' && retry && (

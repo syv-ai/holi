@@ -5,6 +5,7 @@ type SendFailureAction = 'reconnect' | 'retry' | null
 export interface SendFailure {
   message: string
   action: SendFailureAction
+  uncertain?: boolean
 }
 
 const RECONNECT: SendFailure = {
@@ -22,18 +23,19 @@ export function describeSendFailure(
   operation: 'load' | 'save' | 'send' | 'discard' = 'send',
 ): SendFailure {
   const message = error instanceof Error ? error.message : ''
-  if (operation === 'send' && /may have sent.*check sent/i.test(message))
-    return { message, action: 'retry' }
+  if (/may have (sent|saved|deleted|completed)\b/i.test(message))
+    return { message, action: null, uncertain: true }
   switch (codeOf(error)) {
     case 'uncertain':
       return {
+        uncertain: true,
         message:
           operation === 'send'
             ? 'Google may have sent this message. Check Sent before trying again.'
             : operation === 'save'
               ? 'Google may have saved this draft. Check Drafts before trying again.'
               : 'Google may have completed this action. Check its result before trying again.',
-        action: 'retry',
+        action: null,
       }
     case 'FORBIDDEN':
       return RECONNECT

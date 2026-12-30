@@ -19,11 +19,11 @@ describe('describeSendFailure', () => {
     expect(describeSendFailure(withCode('TOO_MANY_REQUESTS')).action).toBe('retry')
   })
 
-  it('allows only a deliberate send retry after checking Sent when the outcome is unknown', () => {
+  it('does not offer retry when a send outcome is unknown', () => {
     const failure = describeSendFailure(withCode('uncertain'))
 
     expect(failure.message).toMatch(/check.*sent/i)
-    expect(failure.action).toBe('retry')
+    expect(failure.action).toBeNull()
   })
 
   it('recognizes the rich composer IPC error for an uncertain Gmail send', () => {
@@ -34,16 +34,22 @@ describe('describeSendFailure', () => {
       ),
     )
 
-    expect(failure.action).toBe('retry')
+    expect(failure.action).toBeNull()
     expect(failure.message).toMatch(/check sent before trying again/i)
   })
 
-  it('offers explicit retries for failed draft reads, saves and discards', () => {
+  it('keeps safe retries for ordinary draft failures but verifies uncertain writes', () => {
     const offline = new Error('offline')
 
     expect(describeSendFailure(offline, 'load').action).toBe('retry')
     expect(describeSendFailure(offline, 'save').action).toBe('retry')
     expect(describeSendFailure(offline, 'discard').action).toBe('retry')
+    expect(
+      describeSendFailure(
+        new Error('Google may have saved this draft. Check Drafts before trying again.'),
+        'save',
+      ),
+    ).toMatchObject({ action: null, message: expect.stringMatching(/check drafts/i) })
   })
 
   it('does not offer retry for a structured failure without a recovery path', () => {

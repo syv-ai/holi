@@ -173,11 +173,28 @@ describe('post', () => {
     expect((error as GoogleApiError).status).toBe(403)
   })
 
+  it('treats a transient token refresh failure as unavailable rather than revoked', async () => {
+    const { fetch } = fetchWith({})
+    const api = new GoogleApi({
+      accessToken: async () => {
+        throw new TypeError('fetch failed')
+      },
+      fetch,
+    })
+
+    const error = await api.get('https://www.googleapis.com/test').catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ code: 'unknown', status: 0 })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('surfaces a dead grant as `reconnect` when the token cannot be minted', async () => {
     const { fetch } = fetchWith({})
     const api = new GoogleApi({
       accessToken: async () => {
-        throw new Error('the Google connection has expired')
+        const error = new Error('the Google connection has expired')
+        error.name = 'GoogleReconnectRequiredError'
+        throw error
       },
       fetch,
     })
