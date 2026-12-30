@@ -24,6 +24,12 @@ async function installCli(): Promise<void> {
     binary,
     `#!/bin/sh
 if [ "$1" = "--version" ]; then echo 'proton version 5.11.0'; exit; fi
+if [ "$6" = "login" ]; then
+  row='▀▄▀▄▀▄▀▄▀▄▀▄▀▄▀▄▀▄▀▄▀▄'
+  i=0
+  while [ "$i" -lt 11 ]; do printf '%s\\n' "$row" >&2; i=$((i + 1)); done
+  exit 0
+fi
 profile="$6"
 printf '{"profile":"%s","session":"valid","unlocked":true,"id":"id-%s","email":"%s@example.test"}' "$profile" "$profile" "$profile"
 `,
@@ -33,7 +39,7 @@ printf '{"profile":"%s","session":"valid","unlocked":true,"id":"id-%s","email":"
 }
 
 describe('Proton profile binding lifecycle', () => {
-  it('switches only the selected vault service and refuses a stale disconnect', async () => {
+  it('links all three services to the approved account and refuses a stale disconnect', async () => {
     await installCli()
     const metadata = new Map<string, string>()
     let bindings: { kind: string; account: string; bindingId: string }[] = []
@@ -65,20 +71,22 @@ describe('Proton profile binding lifecycle', () => {
     } as unknown as PluginCtx
     if (!protonMain.activate) throw new Error('Proton plugin is not activatable.')
     protonMain.activate(ctx)
-    const connect = async (profile: string, selected: ('mail' | 'contacts')[]) => {
+    const connect = async (attempt: string) => {
+      const started = await table!['proton.qrBegin']!.run(
+        {} as never,
+        table!['proton.qrBegin']!.params({ attempt }),
+      )
       const capability = table?.['proton.bind']
       if (!capability) throw new Error('Proton binding capability is unavailable.')
-      return capability.run({} as never, capability.params({ profile, services: selected }))
+      return capability.run({} as never, capability.params({ attempt: started.attempt }))
     }
-    await connect('work', ['mail', 'contacts'])
+    await connect('first')
     const first = bindings.find((binding) => binding.kind === 'mail')!
-    const otherService = bindings.find((binding) => binding.kind === 'contacts')!
-    await connect('personal', ['mail'])
-    expect(bindings).toHaveLength(2)
-    expect(bindings.find((binding) => binding.kind === 'mail')).not.toMatchObject({
-      account: first.account,
-    })
-    expect(bindings).toContainEqual(otherService)
+    expect(bindings.map((binding) => binding.kind).sort()).toEqual(['calendar', 'contacts', 'mail'])
+    expect(new Set(bindings.map((binding) => binding.account))).toEqual(new Set([first.account]))
+    await connect('replacement')
+    expect(bindings).toHaveLength(3)
+    expect(bindings.every((binding) => binding.account !== first.account)).toBe(true)
     await expect(
       table!['proton.unlink']!.run(
         {} as never,
@@ -89,6 +97,6 @@ describe('Proton profile binding lifecycle', () => {
         }),
       ),
     ).rejects.toThrow('impact changed')
-    expect(bindings).toHaveLength(2)
+    expect(bindings).toHaveLength(3)
   })
 })

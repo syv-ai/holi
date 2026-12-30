@@ -10,7 +10,9 @@ type Binding = {
   email: string
 }
 type ProtonCapabilities = {
-  'proton.bind': UiCapability<{ profile: string; services: Kind[] }, ProtonAccount>
+  'proton.qrBegin': UiCapability<{ attempt: string }, { attempt: string; qr: string }>
+  'proton.qrCancel': UiCapability<{ attempt: string }, { cancelled: true }>
+  'proton.bind': UiCapability<{ attempt: string }, ProtonAccount>
   'proton.unlink': UiCapability<
     { kind: Kind; account: string; bindingId: string },
     { unlinked: true }

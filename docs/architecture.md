@@ -699,18 +699,14 @@ must propagate cancellation to network calls and subprocesses. Consumers abort t
 previous selection when switching accounts. See
 [ADR 0113](adr/0113-guarded-provider-operations.md),
 [ADR 0114](adr/0114-host-owned-provider-account-registry.md) and
-[ADR 0115](adr/0115-provider-sync-lifetimes.md). Proton CLI is an independent,
-default-off plugin, not a Google dependency. Its main-only adapter pins
-`proton-cli` 5.11.0, validates a single explicitly selected profile, and invokes only
-bounded noninteractive JSON `account get` after `--version`. Login remains outside
-Holi. Disconnect clears only the local binding; it does not sign out. Cancellation
-aborts child processes and prevents a follow-up command after disablement. No raw API,
-arbitrary command, Pass or mail/calendar/contacts provider is exposed. Verified account
-identity is keyed by account ID and profile in the host-owned encrypted provider account
-registry. Selected service bindings are per vault, and disconnect compares the observed
-binding ID. The CLI profile name is never rendered into a terminal command. See
-[Proton CLI](features/proton-cli.md) and
-[ADR 0116](adr/0116-proton-cli-profile-adapter.md).
+[ADR 0115](adr/0115-provider-sync-lifetimes.md). Proton is an independent, default-off
+plugin, not a Google dependency. Its main-only adapter requires `proton-cli` 5.11.0 and
+uses a fixed QR approval command with a generated isolated profile. It parses only
+bounded half-block QR output and verifies the approved profile's account identity in a
+separate operation. Cancellation and activation shutdown abort the attempt; no arbitrary
+command or credentials are exposed. A single verified identity covers mail, calendar and
+contacts, with one guarded disconnect action. No service fetching is registered. See
+[Proton](features/proton-cli.md) and [ADR 0116](adr/0116-proton-cli-profile-adapter.md).
 The [Google plugin](features/google.md#shared-provider-operations) registers these services
 per vault connection. Its account reference points to the existing Google session rather
 than copying its refresh token. The host discards late results; the plugin waits for

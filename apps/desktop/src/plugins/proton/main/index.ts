@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { cap, paramsObject, stringParam, type MainPlugin } from '../../../main/plugin-api'
 import { PROTON_INFO } from '../info'
-import { inspectProfile } from './cli'
+import { createQrLogin } from './qr-login'
 
 const namespace = ['proton'] as const
 const kinds = ['mail', 'calendar', 'contacts'] as const
@@ -11,26 +11,27 @@ type Kind = (typeof kinds)[number]
 export const protonMain: MainPlugin = {
   info: PROTON_INFO,
   activate(ctx) {
+    const login = createQrLogin(ctx.activationSignal)
     const register = ctx.register(namespace, {
+      'proton.qrBegin': cap({
+        doors: ['ui'],
+        params: (raw) => ({ attempt: stringParam(paramsObject(raw), 'attempt') }),
+        run: async (_call, { attempt }) => login.begin(attempt),
+      }),
+      'proton.qrCancel': cap({
+        doors: ['ui'],
+        params: (raw) => ({ attempt: stringParam(paramsObject(raw), 'attempt') }),
+        run: async (_call, { attempt }) => {
+          login.cancel(attempt)
+          return { cancelled: true }
+        },
+      }),
       'proton.bind': cap({
         doors: ['ui'],
-        params: (raw) => {
-          const value = paramsObject(raw)
-          const services = value.services
-          if (
-            !Array.isArray(services) ||
-            services.some((service) => !kinds.includes(service as Kind)) ||
-            services.length === 0
-          )
-            throw new Error('Choose at least one service binding.')
-          return {
-            profile: stringParam(value, 'profile'),
-            services: [...new Set(services)] as Kind[],
-          }
-        },
-        run: async (_call, { profile, services }) => {
+        params: (raw) => ({ attempt: stringParam(paramsObject(raw), 'attempt') }),
+        run: async (_call, { attempt }) => {
           if (ctx.activationSignal.aborted) throw new Error('Proton is disabled.')
-          const account = await inspectProfile(profile, ctx.activationSignal)
+          const account = await login.finish(attempt)
           if (ctx.activationSignal.aborted) throw new Error('Proton is disabled.')
           const key = createHash('sha256').update(`${account.profile}\0${account.id}`).digest('hex')
           const metadata = JSON.stringify({
@@ -45,7 +46,7 @@ export const protonMain: MainPlugin = {
               `proton-cli-profile:${account.profile}`,
               metadata,
             )
-          for (const kind of services) {
+          for (const kind of kinds) {
             if (ctx.activationSignal.aborted) throw new Error('Proton is disabled.')
             const previous = (await ctx.providerBindings()).filter(
               (binding) => binding.kind === kind && binding.account !== key,

@@ -1,37 +1,19 @@
-# Proton CLI
+# Proton
 
-Proton CLI is an optional, independent plugin. It does not depend on Google and is
-not a mail, calendar, contacts or Pass integration. Those service implementations
-are separate work.
+Proton is an optional connection for the active vault. Install the compatible
+[proton-cli 5.11.0 release](https://github.com/roman-16/proton-cli/releases/tag/v5.11.0)
+from its tagged release page; Holi does not download it. In Settings → Connections,
+choose **Connect Proton** and scan the displayed QR with a Proton app that is already
+signed in. Holi runs only `account login --qr`, using an isolated generated profile.
+It does not ask for a password, open a browser, expose a terminal or reveal the CLI
+transcript. The QR expires after nine minutes; canceling or disabling Proton stops the
+attempt. Missing or incompatible CLI installations and failed approvals can be retried
+manually.
 
-## Connect one profile
-
-Enable Proton CLI in Settings → Plugins. Install the exact compatible
-[proton-cli 5.11.0 release](https://github.com/roman-16/proton-cli/releases/tag/v5.11.0),
-then create and sign in to a dedicated profile in your own terminal:
-
-```sh
-proton-cli --profile work account login
-```
-
-In Settings → Connections → Proton CLI, enter `work`, choose the service kinds to bind
-in the active vault, and choose **Connect profile**. Holi checks the installed version and
-asks that explicit profile for its account identity. It does not list profiles, inspect
-another profile, run login, open a browser or store CLI credentials. The verified identity
-is kept in the host-owned encrypted provider account registry, keyed by account ID and
-profile; service bindings are independent per vault.
-
-The supported read is `account get` using JSON output, no logging and no interactive
-input. Main verifies the response belongs to the selected profile, has a valid unlocked
-session, and contains only the account identity fields Holi uses. Malformed output,
-expired sessions, missing or incompatible CLI versions and timeouts are recoverable:
-follow the message, fix the installation or sign-in in your terminal, and retry.
-
-Disconnect removes only the selected service binding in the active vault, comparing its
-observed binding ID before unlinking. It does not call Proton logout or revoke a session
-and cannot affect another profile. Turning the plugin off leaves the
-CLI profile and session untouched; no new process starts while disabled. Holi exposes no
-arbitrary shell, raw API, Pass, or unrelated Proton commands.
+One verified Proton identity covers mail, calendar and contacts in the vault, with one
+disconnect action. Disconnect removes only the vault's observed bindings; it does not
+sign out or revoke a Proton session. Holi exposes no arbitrary CLI command or Pass
+integration. Actual mail, calendar and contacts fetching is not part of this connection.
 
 See the [plugin architecture](../architecture.md#plugins) and
 [ADR 0116](../adr/0116-proton-cli-profile-adapter.md).

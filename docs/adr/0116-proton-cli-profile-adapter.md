@@ -5,43 +5,42 @@
 
 ## Context
 
-Proton's first-party services are not available to Holi's service adapters, while the
-community `proton-cli` provides local encryption and its own interactive authentication.
-Holi needs a narrowly scoped opt-in seam without taking ownership of CLI credentials,
-profiles or login. The CLI can change independently and its output is untrusted.
+Proton's first-party services are not available to Holi's service adapters. The
+community `proton-cli` provides local encryption and a QR approval flow. Holi needs a
+narrow opt-in connection without taking ownership of CLI credentials, exposing a
+terminal or handling a password. CLI output is untrusted.
 
 ## Options considered
 
-- Implement direct Proton API access, duplicating the CLI's authentication and
-  encryption responsibilities.
-- Expose the CLI as a general command runner, which grants arbitrary commands and
-  profile access.
-- Use one fixed-version, main-only subprocess adapter, allowlisting structured
-  operations and requiring an explicit profile.
+- Implement direct Proton API access, duplicating authentication and encryption.
+- Expose the CLI as a general command runner, granting arbitrary commands and profile
+  access.
+- Use fixed, bounded main-only subprocess operations and a dedicated generated profile.
 
 ## Decision
 
-The optional Proton plugin requires `proton-cli` 5.11.0. Main invokes only `--version`
-and the noninteractive JSON `account get` operation, with a fixed timeout, bounded
-output, sanitized errors and an explicit validated profile argument. It validates the
-release's account response and rechecks the returned profile, session and unlocked
-state before exposing an identity. Login stays an interactive command the person runs
-outside Holi. No profile enumeration, credential read, raw API, Pass or arbitrary
-command is available.
+The optional Proton plugin requires `proton-cli` 5.11.0, installed by the person from
+its tagged release. Holi invokes the fixed `account login --qr` command with
+`--no-color` and `--no-log`; the user approves the QR with an already signed-in Proton
+app. Holi parses only the bounded stderr QR half-block grid, renders a black-and-white
+SVG with a quiet zone and never returns CLI transcript, command fallback, secret or raw
+stderr. An attempt expires in nine minutes. Cancellation, unmount and activation
+shutdown abort it, and there are no automatic retries.
 
-The selected profile identity is stored in the host-owned encrypted provider account
-registry, keyed by the verified account ID and profile. Each vault explicitly binds the
-account to selected service kinds; disconnect compares the observed binding ID and removes
-only that vault's binding. Registry metadata contains verified identity fields, not CLI
-credentials. Activation cancellation aborts child processes and blocks subsequent
-commands after disablement. This plugin is independent of Google and registers no mail,
-calendar or contacts provider operations; those are separate work.
+A safe generated isolated profile is used for each attempt, so Holi does not discover or
+reuse arbitrary profiles. After successful approval, Holi separately checks the exact
+profile's account identity and valid unlocked session before registering that identity.
+Only fixed `--version` and JSON `account get` operations are used for that verification.
+The host-owned encrypted provider account registry holds verified identity metadata, not
+CLI credentials. One connected identity covers mail, calendar and contacts in the vault;
+there is one disconnect action. Disconnect compares the observed binding IDs and never
+revokes a Proton session or affects another profile. No actual mail, calendar or contacts
+fetching is included. No raw API, Pass or arbitrary command is exposed.
 
 ## Consequences
 
-Holi can identify a single explicitly selected CLI profile without touching other
-profiles or storing Proton secrets. Missing binaries, version mismatches, bad output,
-expired sessions and timeouts leave a clear retry path. A CLI release that changes the
-account response or required invocation must be reviewed before compatibility is
-expanded. The adapter intentionally provides no Proton service features yet. See
-[Proton CLI](../features/proton-cli.md) and [architecture](../architecture.md#plugins).
+Holi owns the user-facing approval flow without handling passwords or arbitrary profile
+state. Missing or incompatible CLI versions and failed or expired approvals have a
+manual retry path. A CLI release that changes the command or terminal rendering must be
+reviewed before compatibility changes. Service fetching remains separate work. See
+[Proton](../features/proton-cli.md) and [architecture](../architecture.md#plugins).

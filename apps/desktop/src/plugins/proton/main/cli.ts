@@ -13,7 +13,7 @@ import {
 const timeout = 8_000
 const maxBuffer = 65_536
 
-async function executable(): Promise<string> {
+export async function executable(): Promise<string> {
   const names =
     process.platform === 'win32' ? ['proton-cli.exe', 'proton.exe'] : ['proton-cli', 'proton']
   const paths = [
@@ -82,6 +82,21 @@ function run(file: string, args: string[], signal?: AbortSignal): Promise<string
   })
 }
 
+export async function verifyCliVersion(signal?: AbortSignal): Promise<string> {
+  const file = await executable()
+  let output: string
+  try {
+    output = await run(file, ['--version'], signal)
+  } catch (error) {
+    if (signal?.aborted) throw new Error('Proton sign-in was cancelled.')
+    if (error instanceof Error && error.message.includes('timed out')) throw error
+    throw new Error('Install proton-cli 5.11.0, then try again.')
+  }
+  if (parseVersion(output) !== PROTON_CLI_VERSION)
+    throw new Error('Install proton-cli 5.11.0 to connect Proton.')
+  return file
+}
+
 export async function inspectProfile(
   profile: string,
   signal?: AbortSignal,
@@ -111,7 +126,7 @@ export async function inspectProfile(
     if (signal?.aborted) throw new Error('Proton profile check was cancelled.')
     if (error instanceof Error && error.message.includes('timed out')) throw error
     throw new Error(
-      'This Proton profile is signed out or its session expired. Sign in with proton-cli and retry.',
+      'This Proton profile is signed out or its session expired. Connect Proton again.',
     )
   }
   const account = parseAccount(output, profile)
