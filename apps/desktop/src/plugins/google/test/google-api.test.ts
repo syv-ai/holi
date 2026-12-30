@@ -8,6 +8,7 @@ function fetchWith(response: Partial<Response> & { status?: number }) {
     return {
       ok: response.status === undefined || response.status < 400,
       status: response.status ?? 200,
+      headers: response.headers,
       json: response.json ?? (async () => ({})),
       text: response.text ?? (async () => ''),
     }
@@ -22,6 +23,18 @@ function apiWith(response: Parameters<typeof fetchWith>[0], token = 'at-1') {
 
 const MODIFY = 'https://gmail.googleapis.com/gmail/v1/users/me/threads/t1/modify'
 const SEND = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'
+
+it('preserves the server retry delay for throttled requests', async () => {
+  const { api } = apiWith({
+    status: 429,
+    headers: new Headers({ 'Retry-After': '3' }),
+  })
+
+  await expect(api.get('https://gmail.googleapis.com/test')).rejects.toMatchObject({
+    code: 'rate-limit',
+    retryAfterMs: 3000,
+  })
+})
 
 it('validates a raw GET after token acquisition and before dispatch', async () => {
   let refreshed!: (value: string) => void

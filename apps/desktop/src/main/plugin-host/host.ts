@@ -3,6 +3,7 @@ import {
   pluginLabels,
   resolvePlugins,
   type ProviderOperation,
+  type ProviderOperationError,
   type ProviderRequest,
   type ProviderServiceKind,
   type PluginResolution,
@@ -613,6 +614,24 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       communicationsSelections: async () => {
         if (id !== 'communications' || !valid()) return {}
         return providerAccounts.selections(remote)
+      },
+      providerAvailability: async (kind, provider, account, bindingId) => {
+        if (!valid()) return { code: 'offline', message: 'Provider unavailable' }
+        if (!(await enabled(root)).has(provider))
+          return { code: 'disabled', message: 'Provider is disabled' }
+        const binding = await providerAccounts.binding({ remote, kind, provider, account })
+        if (!binding) return { code: 'offline', message: 'Provider account is not connected' }
+        if (bindingId && binding.bindingId !== bindingId)
+          return { code: 'stale', message: 'Provider selection changed' }
+        if (!(await providerAccounts.secret({ remote, kind, provider, account })))
+          return { code: 'revoked', message: 'Provider access was revoked' }
+        const services = await providerServices.list(remote, kind, isProviderConnected, valid)
+        if (!valid()) return { code: 'offline', message: 'Provider unavailable' }
+        if (
+          !services.some((service) => service.provider === provider && service.account === account)
+        )
+          return { code: 'unsupported', message: 'Provider service is unavailable' }
+        return null
       },
       selectCommunication: async (kind, selection) => {
         if (id !== 'communications' || !valid())

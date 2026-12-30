@@ -369,6 +369,19 @@ describe('account-scoped providers', () => {
       calendar: { provider: 'open-standards', account: 'calendar' },
     })
     expect(await communications!.calendarProviders()).toEqual([])
+    expect(
+      await communications!.providerAvailability(
+        'calendar',
+        'open-standards',
+        'calendar',
+        calendar.bindingId,
+      ),
+    ).toMatchObject({ code: 'disabled' })
+    expect(
+      await accounts
+        .get('proton')!
+        .providerAvailability('mail', 'proton', 'personal', mail.bindingId),
+    ).toBeNull()
     expect(await accounts.get('proton')!.communicationsSelections()).toEqual({})
     await expect(accounts.get('proton')!.selectCommunication('mail', null)).rejects.toThrow(
       'communications access unavailable',

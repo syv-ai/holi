@@ -12,6 +12,11 @@ import type {
 
 export type ProviderOperationErrorCode =
   | 'unsupported'
+  | 'offline'
+  | 'revoked'
+  | 'disabled'
+  | 'uncertain'
+  | 'stale'
   | 'permission-denied'
   | 'not-found'
   | 'conflict'
@@ -23,6 +28,62 @@ export interface ProviderOperationError {
   code: ProviderOperationErrorCode
   message: string
   retryAfterMs?: number
+}
+
+export function providerRecovery(
+  error: ProviderOperationError,
+  operation: string,
+): {
+  message: string
+  action: 'retry' | 'wait' | 'reconnect' | 'manage-plugins' | 'verify' | 'none'
+  next: string
+} {
+  switch (error.code) {
+    case 'uncertain':
+      return {
+        message: `The ${operation} may have completed.`,
+        action: 'verify',
+        next: 'Check the destination before trying again.',
+      }
+    case 'rate-limited':
+      return {
+        message: 'The provider is temporarily limiting requests.',
+        action: 'wait',
+        next: 'Wait before retrying.',
+      }
+    case 'revoked':
+    case 'permission-denied':
+      return {
+        message: 'The provider connection needs attention.',
+        action: 'reconnect',
+        next: 'Reconnect this account to continue.',
+      }
+    case 'disabled':
+      return {
+        message: 'This provider is disabled.',
+        action: 'manage-plugins',
+        next: 'Enable it in plugin settings to continue.',
+      }
+    case 'offline':
+    case 'unavailable':
+      return {
+        message: 'The provider is temporarily unavailable.',
+        action: 'retry',
+        next: 'Retry when the provider is reachable.',
+      }
+    case 'stale':
+      return {
+        message: 'Showing data that may be out of date.',
+        action: 'retry',
+        next: 'Refresh when the provider is available.',
+      }
+    default:
+      return {
+        message: 'This operation is unavailable.',
+        action: 'none',
+        next: 'Choose a supported operation.',
+      }
+  }
 }
 
 export type ProviderResult<T> =

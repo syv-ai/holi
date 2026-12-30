@@ -7,6 +7,7 @@ import type {
   VaultEvent,
   VaultSnapshot,
   ProviderOperation,
+  ProviderOperationError,
   ProviderRegistration,
   ProviderRequest,
   ProviderResult,
@@ -58,6 +59,16 @@ export type {
   ProviderValue,
 } from '@holi/shared'
 export { resourceKey } from '@holi/shared'
+
+export class ProviderSyncError extends Error {
+  readonly error: ProviderOperationError
+
+  constructor(error: ProviderOperationError) {
+    super(error.message)
+    this.name = 'ProviderSyncError'
+    this.error = error
+  }
+}
 
 export type ProviderSelection = { provider: string; account: string; bindingId?: string }
 export type ProviderSelections = Partial<Record<ProviderServiceKind, ProviderSelection | null>>
@@ -187,6 +198,12 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     }[]
   >
   communicationsSelections(): Promise<ProviderSelections>
+  providerAvailability(
+    kind: ProviderServiceKind,
+    provider: string,
+    account: string,
+    bindingId?: string,
+  ): Promise<ProviderOperationError | null>
   selectCommunication(
     kind: ProviderServiceKind,
     selection: ProviderSelection | null,

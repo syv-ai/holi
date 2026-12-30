@@ -3,11 +3,13 @@ export type GoogleErrorCode = 'reconnect' | 'scope' | 'rate-limit' | 'not-found'
 export class GoogleApiError extends Error {
   code: GoogleErrorCode
   status: number
-  constructor(code: GoogleErrorCode, status: number, message: string) {
+  retryAfterMs?: number
+  constructor(code: GoogleErrorCode, status: number, message: string, retryAfterMs?: number) {
     super(message)
     this.name = 'GoogleApiError'
     this.code = code
     this.status = status
+    this.retryAfterMs = retryAfterMs
   }
 }
 
@@ -366,6 +368,14 @@ export class GoogleApi {
   }
 }
 
+function retryAfterMs(value: string | null): number | undefined {
+  if (!value) return undefined
+  const seconds = Number(value)
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000
+  const timestamp = Date.parse(value)
+  return Number.isNaN(timestamp) ? undefined : Math.max(0, timestamp - Date.now())
+}
+
 async function classify(res: Response, signal?: AbortSignal): Promise<GoogleApiError> {
   const body = await untilGoogleAbort(signal, () => res.text()).catch(() => '')
   const reason = reasonOf(body)
@@ -388,7 +398,12 @@ async function classify(res: Response, signal?: AbortSignal): Promise<GoogleApiE
   }
   if (res.status === 404) return new GoogleApiError('not-found', 404, 'not found in Google')
   if (res.status === 429) {
-    return new GoogleApiError('rate-limit', 429, 'Google is rate limiting this request')
+    return new GoogleApiError(
+      'rate-limit',
+      429,
+      'Google is rate limiting this request',
+      retryAfterMs(res.headers.get('Retry-After')),
+    )
   }
   return new GoogleApiError('unknown', res.status, `Google returned ${res.status}: ${body}`)
 }
