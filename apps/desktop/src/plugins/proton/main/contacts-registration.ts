@@ -1,4 +1,5 @@
-import { ProviderSyncError, type PluginCtx } from '../../../main/plugin-api'
+import { type PluginCtx } from '../../../main/plugin-api'
+import { protonRequest } from './request'
 import { protonIdentity } from './mail-registration'
 import { protonCommand } from './cli'
 import { protonContactSuggestions } from './contacts-search'
@@ -21,37 +22,15 @@ export function registerProtonContacts(ctx: PluginCtx) {
         )
         if (!identity || ctx.activationSignal.aborted) return
         const run = async (args: string[], signal: AbortSignal) => {
-          const valid = async () => {
-            const [grant, bindings] = await Promise.all([
-              ctx.providerAccountSecret('contacts', binding.account),
-              ctx.providerBindings(),
-            ])
-            return (
-              !signal.aborted &&
-              !ctx.activationSignal.aborted &&
-              grant?.secret === `proton-cli-profile:${identity.profile}` &&
-              bindings.some(
-                (item) => item.kind === 'contacts' && item.bindingId === binding.bindingId,
-              )
-            )
-          }
-          if (!(await valid()))
-            throw new ProviderSyncError({
-              code: 'unavailable',
-              message: 'The Proton contacts binding is no longer available.',
-            })
-          const value = await protonCommand(
-            identity,
+          return protonRequest(
+            ctx,
             'contacts',
-            args,
-            AbortSignal.any([signal, ctx.activationSignal]),
+            binding.account,
+            binding.bindingId,
+            identity,
+            signal,
+            (requestSignal) => protonCommand(identity, 'contacts', args, requestSignal),
           )
-          if (!(await valid()))
-            throw new ProviderSyncError({
-              code: 'unavailable',
-              message: 'The Proton contacts binding changed during search.',
-            })
-          return value
         }
         registration = {
           bindingId: binding.bindingId,

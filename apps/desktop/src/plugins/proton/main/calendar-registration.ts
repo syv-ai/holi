@@ -1,4 +1,5 @@
-import { ProviderSyncError, type PluginCtx } from '../../../main/plugin-api'
+import { type PluginCtx } from '../../../main/plugin-api'
+import { protonRequest } from './request'
 import { PROTON_INFO } from '../info'
 import { protonCommand } from './cli'
 import { protonIdentity } from './mail-registration'
@@ -24,28 +25,14 @@ export function registerProtonCalendar(ctx: PluginCtx) {
         )
         if (!identity || ctx.activationSignal.aborted) return
         const run = async (args: string[], signal: AbortSignal, options?: { write?: boolean }) => {
-          const [grant, bindings] = await Promise.all([
-            ctx.providerAccountSecret('calendar', binding.account),
-            ctx.providerBindings(),
-          ])
-          if (
-            signal.aborted ||
-            ctx.activationSignal.aborted ||
-            grant?.secret !== `proton-cli-profile:${identity.profile}` ||
-            !bindings.some(
-              (item) => item.kind === 'calendar' && item.bindingId === binding.bindingId,
-            )
-          )
-            throw new ProviderSyncError({
-              code: 'unavailable',
-              message: 'The Proton calendar binding is no longer available.',
-            })
-          return protonCommand(
-            identity,
+          return protonRequest(
+            ctx,
             'calendar',
-            args,
-            AbortSignal.any([signal, ctx.activationSignal]),
-            options,
+            binding.account,
+            binding.bindingId,
+            identity,
+            signal,
+            (requestSignal) => protonCommand(identity, 'calendar', args, requestSignal, options),
           )
         }
         const scope = { vault: ctx.remote, provider: PROTON_INFO.id, account: binding.account }

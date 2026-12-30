@@ -53,19 +53,23 @@ function run(
     for (const key of Object.keys(env)) if (key.startsWith('PROTON_')) delete env[key]
     const child = spawn(file, args, {
       env,
-      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
     const output: Buffer[] = []
+    let stderr = ''
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < 4096) stderr += chunk.toString('utf8').slice(0, 4096 - stderr.length)
+    })
     child.stdin?.on('error', () => {})
     child.stdin?.end(input)
     const failed = (
       message: string,
-      code: 'unavailable' | 'not-found' | 'conflict' = 'unavailable',
+      code: 'unavailable' | 'not-found' | 'conflict' | 'permission-denied' | 'offline' | 'rate-limited' = 'unavailable',
     ) =>
       mail
         ? new ProviderSyncError(
-            write
+            write && code !== 'permission-denied'
               ? {
                   code: 'uncertain',
                   message: 'Proton did not confirm the change. Check Proton before trying again.',
@@ -113,7 +117,17 @@ function run(
         : finish(
             failed(
               'Proton CLI command failed.',
-              code === 3 ? 'not-found' : code === 4 ? 'conflict' : 'unavailable',
+              code === 2
+                ? 'permission-denied'
+                : code === 3
+                  ? 'not-found'
+                  : code === 4
+                    ? 'conflict'
+                    : code === 5
+                      ? /rate.?limit|too many requests|retry-after/iu.test(stderr)
+                        ? 'rate-limited'
+                        : 'offline'
+                      : 'unavailable',
             ),
           ),
     )
@@ -156,10 +170,16 @@ async function inspectWith(
         file,
         ['--no-log', '--no-input', '--output', 'json', '--profile', profile, 'account', 'get'],
         signal,
+        { mail: true },
       )
     ).toString('utf8')
   } catch (error) {
     if (signal?.aborted) throw new Error('Proton profile check was cancelled.')
+    if (
+      error instanceof ProviderSyncError &&
+      error.error.code === 'permission-denied'
+    )
+      throw error
     if (error instanceof Error && error.message.includes('timed out')) throw error
     throw new Error(
       'This Proton profile is signed out or its session expired. Connect Proton again.',
@@ -214,7 +234,7 @@ export async function protonCommand(
     signal,
     {
       ...options,
-      mail: service === 'mail',
+      mail: true,
       limit: options.binary ? 25 * 1024 * 1024 : 4 * 1024 * 1024,
     },
   )

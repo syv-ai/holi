@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { ProviderSyncError, type PluginCtx } from '../../../main/plugin-api'
+import { type PluginCtx } from '../../../main/plugin-api'
+import { protonRequest } from './request'
 import { PROTON_INFO } from '../info'
 import { validProfile } from '../shared/cli'
 import { protonMail } from './cli'
@@ -15,9 +16,10 @@ export function protonIdentity(metadata: string | null | undefined, account: str
       !validProfile(profile) ||
       typeof id !== 'string' ||
       typeof email !== 'string' ||
-      createHash('sha256')
-        .update(profile + '\0' + id)
-        .digest('hex') !== account
+      ![
+        createHash('sha256').update(id).digest('hex'),
+        createHash('sha256').update(profile + '\0' + id).digest('hex'),
+      ].includes(account)
     )
       return
     return { profile, id, email }
@@ -47,25 +49,14 @@ export function registerProtonMail(ctx: PluginCtx) {
           signal: AbortSignal,
           options?: Parameters<typeof protonMail>[3],
         ) => {
-          const [grant, bindings] = await Promise.all([
-            ctx.providerAccountSecret('mail', binding.account),
-            ctx.providerBindings(),
-          ])
-          if (
-            signal.aborted ||
-            ctx.activationSignal.aborted ||
-            grant?.secret !== 'proton-cli-profile:' + identity.profile ||
-            !bindings.some((item) => item.kind === 'mail' && item.bindingId === binding.bindingId)
-          )
-            throw new ProviderSyncError({
-              code: 'unavailable',
-              message: 'The Proton mail binding is no longer available.',
-            })
-          return protonMail(
+          return protonRequest(
+            ctx,
+            'mail',
+            binding.account,
+            binding.bindingId,
             identity,
-            args,
-            AbortSignal.any([signal, ctx.activationSignal]),
-            options,
+            signal,
+            (requestSignal) => protonMail(identity, args, requestSignal, options),
           )
         }
         registration = {

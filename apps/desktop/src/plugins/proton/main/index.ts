@@ -37,15 +37,24 @@ export const protonMain: MainPlugin = {
         params: (raw) => ({ attempt: stringParam(paramsObject(raw), 'attempt') }),
         run: async (_call, { attempt }) => {
           return login.finish(attempt, async (account, signal) => {
-            const key = createHash('sha256')
-              .update(`${account.profile}\0${account.id}`)
-              .digest('hex')
+            const observed = await ctx.providerBindings()
+            const previous = observed.length ? observed[0] : undefined
+            const priorIdentity =
+              previous && observed.every((binding) => binding.account === previous.account)
+                ? protonIdentity(
+                    await ctx.providerAccountMetadata(previous.account),
+                    previous.account,
+                  )
+                : undefined
+            const key =
+              priorIdentity?.id === account.id
+                ? previous!.account
+                : createHash('sha256').update(account.id).digest('hex')
             const metadata = JSON.stringify({
               profile: account.profile,
               id: account.id,
               email: account.email,
             })
-            const observed = await ctx.providerBindings()
             await ctx.replaceProviderAccountGroup(
               observed.map((binding) => binding.bindingId),
               {
