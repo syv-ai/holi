@@ -1,3 +1,4 @@
+import { ProviderSyncError } from '../../../main/plugin-api'
 import { spawn } from 'node:child_process'
 import { access, realpath } from 'node:fs/promises'
 import { delimiter, isAbsolute, join } from 'node:path'
@@ -35,13 +36,43 @@ async function executable(): Promise<string> {
   throw new Error('Install proton-cli 5.11.0, then try again.')
 }
 
-function run(file: string, args: string[], signal?: AbortSignal): Promise<string> {
+function run(
+  file: string,
+  args: string[],
+  signal?: AbortSignal,
+  {
+    input,
+    limit = maxBuffer,
+    mail = false,
+    write = false,
+  }: { input?: string; limit?: number; mail?: boolean; write?: boolean } = {},
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('Proton profile check was cancelled.'))
     const env = { ...process.env }
     for (const key of Object.keys(env)) if (key.startsWith('PROTON_')) delete env[key]
-    const child = spawn(file, args, { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
-    let output = ''
+    const child = spawn(file, args, {
+      env,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    })
+    const output: Buffer[] = []
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(input)
+    const failed = (
+      message: string,
+      code: 'unavailable' | 'not-found' | 'conflict' = 'unavailable',
+    ) =>
+      mail
+        ? new ProviderSyncError(
+            write
+              ? {
+                  code: 'uncertain',
+                  message: 'Proton did not confirm the change. Check Proton before trying again.',
+                }
+              : { code, message },
+          )
+        : new Error(message)
     let size = 0
     let settled = false
     const stop = () => {
@@ -54,30 +85,37 @@ function run(file: string, args: string[], signal?: AbortSignal): Promise<string
       settled = true
       clearTimeout(timer)
       signal?.removeEventListener('abort', abort)
-      error ? reject(error) : resolve(output)
+      error ? reject(error) : resolve(Buffer.concat(output, size))
     }
     const abort = () => {
       stop()
-      finish(new Error('Proton profile check was cancelled.'))
+      finish(failed('Proton request was cancelled.'))
     }
     const timer = setTimeout(() => {
       stop()
-      finish(new Error('Proton CLI timed out. Retry the profile check.'))
+      finish(failed('Proton CLI timed out.'))
     }, timeout)
     timer.unref()
     signal?.addEventListener('abort', abort, { once: true })
     child.stdout.on('data', (chunk: Buffer) => {
       size += chunk.length
-      if (size > maxBuffer) {
+      if (size > limit) {
         stop()
-        finish(new Error('Proton CLI returned too much data.'))
+        finish(failed('Proton CLI returned too much data.'))
         return
       }
-      output += chunk.toString('utf8')
+      output.push(chunk)
     })
     child.once('error', () => finish(new Error('Could not start proton-cli.')))
     child.once('close', (code) =>
-      code === 0 ? finish() : finish(new Error('Proton CLI command failed.')),
+      code === 0
+        ? finish()
+        : finish(
+            failed(
+              'Proton CLI command failed.',
+              code === 3 ? 'not-found' : code === 4 ? 'conflict' : 'unavailable',
+            ),
+          ),
     )
   })
 }
@@ -86,7 +124,7 @@ export async function verifyCliVersion(signal?: AbortSignal): Promise<string> {
   const file = await executable()
   let output: string
   try {
-    output = await run(file, ['--version'], signal)
+    output = (await run(file, ['--version'], signal)).toString('utf8')
   } catch (error) {
     if (signal?.aborted) throw new Error('Proton sign-in was cancelled.')
     if (error instanceof Error && error.message.includes('timed out')) throw error
@@ -102,26 +140,24 @@ export async function inspectProfile(
   signal?: AbortSignal,
 ): Promise<ProtonAccount> {
   if (!validProfile(profile)) throw new Error('Enter a valid Proton profile name.')
-  if (signal?.aborted) throw new Error('Proton profile check was cancelled.')
-  const file = await executable()
-  let versionOutput: string
-  try {
-    versionOutput = await run(file, ['--version'], signal)
-  } catch (error) {
-    if (signal?.aborted) throw new Error('Proton profile check was cancelled.')
-    if (error instanceof Error && error.message.includes('timed out')) throw error
-    throw new Error('Install proton-cli 5.11.0, then try again.')
-  }
-  if (parseVersion(versionOutput) !== PROTON_CLI_VERSION)
-    throw new Error('Install proton-cli 5.11.0 to connect this profile.')
-  if (signal?.aborted) throw new Error('Proton profile check was cancelled.')
+  return inspectWith(await verifyCliVersion(signal), profile, signal)
+}
+
+async function inspectWith(
+  file: string,
+  profile: string,
+  signal?: AbortSignal,
+): Promise<ProtonAccount> {
+  if (!validProfile(profile)) throw new Error('Enter a valid Proton profile name.')
   let output: string
   try {
-    output = await run(
-      file,
-      ['--no-log', '--no-input', '--output', 'json', '--profile', profile, 'account', 'get'],
-      signal,
-    )
+    output = (
+      await run(
+        file,
+        ['--no-log', '--no-input', '--output', 'json', '--profile', profile, 'account', 'get'],
+        signal,
+      )
+    ).toString('utf8')
   } catch (error) {
     if (signal?.aborted) throw new Error('Proton profile check was cancelled.')
     if (error instanceof Error && error.message.includes('timed out')) throw error
@@ -135,4 +171,59 @@ export async function inspectProfile(
       'The Proton profile returned an invalid or locked account response. Check its session and retry.',
     )
   return account
+}
+
+export async function protonMail(
+  identity: Pick<ProtonAccount, 'profile' | 'id'>,
+  args: string[],
+  signal: AbortSignal,
+  options: { input?: string; write?: boolean; binary?: boolean } = {},
+): Promise<unknown> {
+  const file = await verifyCliVersion(signal)
+  const account = await inspectWith(file, identity.profile, signal)
+  if (account.id !== identity.id)
+    throw new ProviderSyncError({
+      code: 'permission-denied',
+      message: 'The Proton profile identity changed. Reconnect Proton.',
+    })
+  const output = await run(
+    file,
+    [
+      '--no-log',
+      '--no-color',
+      '--no-input',
+      '--full-ids',
+      '--output',
+      options.binary ? 'text' : 'json',
+      '--profile',
+      identity.profile,
+      ...(options.write ? ['--yes'] : []),
+      'mail',
+      ...args,
+    ],
+    signal,
+    { ...options, mail: true, limit: options.binary ? 25 * 1024 * 1024 : 4 * 1024 * 1024 },
+  )
+  if (options.binary) return output
+  try {
+    return JSON.parse(output.toString('utf8')) as unknown
+  } catch {
+    throw new ProviderSyncError(
+      options.write
+        ? {
+            code: 'uncertain',
+            message: 'Proton did not confirm the change. Check Proton before trying again.',
+          }
+        : { code: 'unavailable', message: 'Proton returned invalid mail data.' },
+    )
+  }
+}
+
+export function mailId(id: unknown): string {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{86}==$/.test(id))
+    throw new ProviderSyncError({
+      code: 'invalid-input',
+      message: 'A full Proton mail ID is required.',
+    })
+  return id
 }
