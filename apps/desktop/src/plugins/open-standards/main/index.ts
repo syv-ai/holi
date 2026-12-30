@@ -53,9 +53,10 @@ export const openStandardsMain: MainPlugin = {
       for (const binding of await ctx.providerBindings()) {
         if (!kinds.includes(binding.kind)) continue
         const grant = await ctx.providerAccountSecret(binding.kind, binding.account)
-        if (!grant) continue
+        const serialized = grant?.secret ?? (await ctx.providerAccountMetadata(binding.account))
+        if (!serialized) continue
         try {
-          const stored = JSON.parse(grant.secret) as StoredCredential
+          const stored = JSON.parse(serialized) as StoredCredential
           if (stored.kind !== binding.kind || !stored.endpoint) continue
           connections.set(binding.account, {
             kind: stored.kind,
@@ -234,10 +235,11 @@ export const openStandardsMain: MainPlugin = {
       const current = connections.get(account)
       if (!current) return overview()
       const grant = await ctx.providerAccountSecret(current.kind, account)
-      if (!grant) return overview()
+      const serialized = grant?.secret ?? (await ctx.providerAccountMetadata(account))
+      if (!serialized) return overview()
       let stored: StoredCredential
       try {
-        stored = JSON.parse(grant.secret) as StoredCredential
+        stored = JSON.parse(serialized) as StoredCredential
       } catch {
         return overview({ [current.kind]: 'invalid-response' })
       }

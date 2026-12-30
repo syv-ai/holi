@@ -8,6 +8,7 @@ function fetchWith(response: Partial<Response> & { status?: number }) {
     return {
       ok: response.status === undefined || response.status < 400,
       status: response.status ?? 200,
+      headers: response.headers,
       json: response.json ?? (async () => ({})),
       text: response.text ?? (async () => ''),
     }
@@ -22,6 +23,18 @@ function apiWith(response: Parameters<typeof fetchWith>[0], token = 'at-1') {
 
 const MODIFY = 'https://gmail.googleapis.com/gmail/v1/users/me/threads/t1/modify'
 const SEND = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send'
+
+it('preserves the server retry delay for throttled requests', async () => {
+  const { api } = apiWith({
+    status: 429,
+    headers: new Headers({ 'Retry-After': '3' }),
+  })
+
+  await expect(api.get('https://gmail.googleapis.com/test')).rejects.toMatchObject({
+    code: 'rate-limit',
+    retryAfterMs: 3000,
+  })
+})
 
 it('validates a raw GET after token acquisition and before dispatch', async () => {
   let refreshed!: (value: string) => void
@@ -160,11 +173,28 @@ describe('post', () => {
     expect((error as GoogleApiError).status).toBe(403)
   })
 
+  it('treats a transient token refresh failure as unavailable rather than revoked', async () => {
+    const { fetch } = fetchWith({})
+    const api = new GoogleApi({
+      accessToken: async () => {
+        throw new TypeError('fetch failed')
+      },
+      fetch,
+    })
+
+    const error = await api.get('https://www.googleapis.com/test').catch((e: unknown) => e)
+
+    expect(error).toMatchObject({ code: 'unknown', status: 0 })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('surfaces a dead grant as `reconnect` when the token cannot be minted', async () => {
     const { fetch } = fetchWith({})
     const api = new GoogleApi({
       accessToken: async () => {
-        throw new Error('the Google connection has expired')
+        const error = new Error('the Google connection has expired')
+        error.name = 'GoogleReconnectRequiredError'
+        throw error
       },
       fetch,
     })

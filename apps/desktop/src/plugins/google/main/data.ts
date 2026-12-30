@@ -1,4 +1,4 @@
-import { GoogleApiError, type GoogleApi } from './api'
+import { GoogleApiError, GoogleWriteUncertainError, type GoogleApi } from './api'
 import type { GoogleCache } from './cache'
 import {
   listAgenda,
@@ -460,10 +460,17 @@ export function createGoogleData({
       const { draftId, threadId } = input
       return write(
         async () => {
-          if (draftId !== undefined) return await sendDraft(api(), draftId)
-          const mail = await resolved(input)
-          if (threadId !== undefined) return await sendInThread(api(), threadId, mail)
-          return await sendMessage(api(), mail)
+          const sent =
+            draftId !== undefined
+              ? await sendDraft(api(), draftId)
+              : threadId !== undefined
+                ? await sendInThread(api(), threadId, await resolved(input))
+                : await sendMessage(api(), await resolved(input))
+          if (sent.id === null)
+            throw new GoogleWriteUncertainError(
+              new Error('Google did not confirm the sent message'),
+            )
+          return sent
         },
         () => {
           try {

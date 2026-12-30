@@ -21,7 +21,17 @@ export function requestJson(
 export class DiscoveryError extends Error {
   constructor(
     readonly failure:
-      'missing' | 'credentials' | 'tls' | 'unsafe-redirect' | 'invalid-response' | 'unreachable',
+      | 'missing'
+      | 'credentials'
+      | 'revoked'
+      | 'permission-denied'
+      | 'tls'
+      | 'unsafe-redirect'
+      | 'invalid-response'
+      | 'unreachable'
+      | 'throttled'
+      | 'unsupported',
+    readonly retryAfterMs?: number,
   ) {
     super(failure)
   }
@@ -30,6 +40,15 @@ export class DiscoveryError extends Error {
 const MAX_BODY = 1024 * 1024
 const TIMEOUT = 10000
 const REDIRECTS = 4
+
+function retryAfter(value: string | string[] | undefined): number | undefined {
+  const header = Array.isArray(value) ? value[0] : value
+  if (!header) return undefined
+  const seconds = Number(header)
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000)
+  const date = Date.parse(header)
+  return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now())
+}
 
 export async function request(
   url: URL,
@@ -138,8 +157,14 @@ export async function request(
   }
   if (method === 'REPORT' && [403, 405, 501].includes(response.status)) return response
   if ((method === 'PUT' || method === 'DELETE') && response.status === 412) return response
-  if (response.status === 401 || response.status === 403) throw new DiscoveryError('credentials')
+  if (response.status === 401) throw new DiscoveryError('credentials')
+  if (response.status === 403) throw new DiscoveryError('permission-denied')
   if (response.status === 404 || response.status === 410) throw new DiscoveryError('missing')
+  if (response.status === 429) {
+    throw new DiscoveryError('throttled', retryAfter(response.headers['retry-after']))
+  }
+  if (response.status === 501) throw new DiscoveryError('unsupported')
+  if (response.status >= 500) throw new DiscoveryError('unreachable')
   if (response.status < 200 || response.status >= 300) {
     throw new DiscoveryError('invalid-response')
   }

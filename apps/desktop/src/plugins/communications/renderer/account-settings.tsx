@@ -1,4 +1,4 @@
-import type { ProviderServiceKind } from '@holi/shared'
+import type { ProviderOperationError, ProviderServiceKind } from '@holi/shared'
 import {
   Select,
   SelectContent,
@@ -7,6 +7,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { communications } from './service-cap'
+import { RecoveryNotice } from './recovery-notice'
 
 type Services = Awaited<ReturnType<typeof communications.list>>
 type Selection = Awaited<ReturnType<typeof communications.selections>>
@@ -14,7 +15,9 @@ type Selection = Awaited<ReturnType<typeof communications.selections>>
 type Props = {
   services: Services
   selections: Selection
+  availability: Partial<Record<ProviderServiceKind, ProviderOperationError>>
   choose: (kind: ProviderServiceKind, service: Services[number] | null) => void
+  retry: () => void
   busy: boolean
 }
 
@@ -35,7 +38,14 @@ function serviceLabel(service: Services[number], duplicates: boolean): string {
     : `${name} · ${service.provider}`
 }
 
-export function AccountSettings({ services, selections, choose, busy }: Props) {
+export function AccountSettings({
+  services,
+  selections,
+  availability,
+  choose,
+  retry,
+  busy,
+}: Props) {
   return (
     <div className="grid gap-2">
       {kinds.map(({ kind, label }) => {
@@ -53,41 +63,53 @@ export function AccountSettings({ services, selections, choose, busy }: Props) {
             : '__none__'
         const unavailable = selection && !options.some((service) => serviceKey(service) === value)
         return (
-          <label key={kind} className="flex min-w-0 items-center justify-between gap-3">
-            <span className="type-label">{label}</span>
-            <Select
-              value={value}
-              disabled={busy}
-              onValueChange={(selected) => {
-                const service = options.find((option) => serviceKey(option) === selected)
-                choose(kind, selected === '__none__' ? null : (service ?? null))
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={label}>
-                <span className="max-w-64 truncate">
-                  <SelectValue />
-                </span>
-              </SelectTrigger>
-              <SelectContent>
-                {value === 'matching' && (
-                  <SelectItem disabled value="matching">
-                    Matching account
-                  </SelectItem>
-                )}
-                <SelectItem value="__none__">None</SelectItem>
-                {unavailable && (
-                  <SelectItem disabled value={value}>
-                    Unavailable account · {selection.provider} ({selection.account.slice(-8)})
-                  </SelectItem>
-                )}
-                {options.map((service) => (
-                  <SelectItem key={serviceKey(service)} value={serviceKey(service)}>
-                    {serviceLabel(service, (counts.get(service.label || service.account) ?? 0) > 1)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </label>
+          <div key={kind} className="grid gap-2">
+            <label className="flex min-w-0 items-center justify-between gap-3">
+              <span className="type-label">{label}</span>
+              <Select
+                value={value}
+                disabled={busy}
+                onValueChange={(selected) => {
+                  const service = options.find((option) => serviceKey(option) === selected)
+                  choose(kind, selected === '__none__' ? null : (service ?? null))
+                }}
+              >
+                <SelectTrigger size="sm" aria-label={label}>
+                  <span className="max-w-64 truncate">
+                    <SelectValue />
+                  </span>
+                </SelectTrigger>
+                <SelectContent>
+                  {value === 'matching' && (
+                    <SelectItem disabled value="matching">
+                      Matching account
+                    </SelectItem>
+                  )}
+                  <SelectItem value="__none__">None</SelectItem>
+                  {unavailable && (
+                    <SelectItem disabled value={value}>
+                      Unavailable account · {selection.provider} ({selection.account.slice(-8)})
+                    </SelectItem>
+                  )}
+                  {options.map((service) => (
+                    <SelectItem key={serviceKey(service)} value={serviceKey(service)}>
+                      {serviceLabel(
+                        service,
+                        (counts.get(service.label || service.account) ?? 0) > 1,
+                      )}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+            {availability[kind] && (
+              <RecoveryNotice
+                error={availability[kind]}
+                operation={label.toLowerCase()}
+                retry={retry}
+              />
+            )}
+          </div>
         )
       })}
     </div>

@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { CalendarResource } from '@holi/shared'
-import type {
-  ProviderHandler,
-  ProviderOperation,
-  ProviderRegistration,
-  ProviderRequest,
-  ProviderValue,
+import {
+  ProviderSyncError,
+  type ProviderHandler,
+  type ProviderOperation,
+  type ProviderRegistration,
+  type ProviderRequest,
+  type ProviderValue,
 } from '../../../main/plugin-api'
 import { createCaldavClient, CaldavError } from './caldav-client'
 import { changeIcs, createIcs, occurrences, readEvent } from './caldav-ical'
@@ -23,6 +24,7 @@ export function caldavOperations(input: {
     import('../../../main/plugin-api').PluginCtx,
     'providerSyncRead' | 'refreshProviderSync' | 'providerSyncPending' | 'setProviderSyncPending'
   >
+  revoke?: () => Promise<void>
   current?: () => Promise<boolean>
   writable: boolean
 }): ProviderRegistration<'calendar'>['operations'] {
@@ -82,8 +84,23 @@ export function caldavOperations(input: {
         if (input.current && !(await input.current())) throw new CaldavError('unavailable')
         return { ok: true as const, value: await run(request, signal) }
       } catch (error) {
-        const failure = error instanceof CaldavError ? error : new CaldavError('unavailable')
-        return { ok: false as const, error: { code: failure.code, message: failure.message } }
+        const failure =
+          error instanceof CaldavError
+            ? error
+            : error instanceof ProviderSyncError
+              ? new CaldavError(error.error.code, error.message, error.error.retryAfterMs)
+              : new CaldavError('unavailable')
+        if (failure.code === 'revoked') await input.revoke?.()
+        return {
+          ok: false as const,
+          error: {
+            code: failure.code,
+            message: failure.message,
+            ...('retryAfterMs' in failure && failure.retryAfterMs !== undefined
+              ? { retryAfterMs: failure.retryAfterMs }
+              : {}),
+          },
+        }
       }
     }
   return {

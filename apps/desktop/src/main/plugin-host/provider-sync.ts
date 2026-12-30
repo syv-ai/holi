@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { renameSync } from 'node:fs'
-import type { SafeStorageLike } from '../plugin-api'
+import { ProviderSyncError, type SafeStorageLike } from '../plugin-api'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -214,7 +214,9 @@ export function createProviderSyncCache<T>(
               (generations.get(id) ?? 0) === generation,
           )
           return committed ? structuredClone(result.value) : null
-        } catch {
+        } catch (error) {
+          if (!controller.signal.aborted && valid(check) && error instanceof ProviderSyncError)
+            throw error
           return null
         }
       })()

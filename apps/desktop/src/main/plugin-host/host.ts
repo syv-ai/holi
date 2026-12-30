@@ -596,9 +596,15 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         )
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
       },
-      revokeProviderAccount: async (account, revision) => {
+      revokeProviderAccount: async (account, revision, metadata) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        await changeGrant(account, () => providerAccounts.revoke(id, account, revision, valid))
+        await changeGrant(account, () =>
+          providerAccounts.revoke(id, account, revision, valid, metadata),
+        )
+      },
+      providerAccountMetadata: async (account) => {
+        if (!valid()) return null
+        return providerAccounts.metadata(id, account)
       },
       providerAccounts: async () => {
         if (!valid()) return []
@@ -613,6 +619,25 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       communicationsSelections: async () => {
         if (id !== 'communications' || !valid()) return {}
         return providerAccounts.selections(remote)
+      },
+      providerAvailability: async (kind, provider, account, bindingId) => {
+        if ((id !== 'communications' && id !== provider) || !valid())
+          return { code: 'unsupported', message: 'Provider unavailable' }
+        if (!(await enabled(root)).has(provider))
+          return { code: 'disabled', message: 'Provider is disabled' }
+        const binding = await providerAccounts.binding({ remote, kind, provider, account })
+        if (!binding) return { code: 'revoked', message: 'Provider account is not connected' }
+        if (bindingId && binding.bindingId !== bindingId)
+          return { code: 'stale', message: 'Provider selection changed' }
+        if (!(await providerAccounts.secret({ remote, kind, provider, account })))
+          return { code: 'revoked', message: 'Provider access was revoked' }
+        const services = await providerServices.list(remote, kind, isProviderConnected, valid)
+        if (!valid()) return { code: 'offline', message: 'Provider unavailable' }
+        if (
+          !services.some((service) => service.provider === provider && service.account === account)
+        )
+          return { code: 'unsupported', message: 'Provider service is unavailable' }
+        return null
       },
       selectCommunication: async (kind, selection) => {
         if (id !== 'communications' || !valid())

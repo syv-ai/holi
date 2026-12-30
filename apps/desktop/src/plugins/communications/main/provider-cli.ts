@@ -1,5 +1,11 @@
 import { validRequest } from './capabilities'
-import { fenceUntrusted, type UntrustedSource } from '@holi/shared'
+import {
+  fenceUntrusted,
+  providerRecovery,
+  isProviderWrite,
+  type ProviderOperationError,
+  type UntrustedSource,
+} from '@holi/shared'
 import {
   cap,
   CapabilityError,
@@ -7,12 +13,7 @@ import {
   type CapabilityContext,
   type PluginCtx,
 } from '../../../main/plugin-api'
-import type {
-  ProviderOperationErrorCode,
-  ProviderOperation,
-  ProviderRequest,
-  ProviderServiceKind,
-} from '@holi/shared'
+import type { ProviderOperation, ProviderRequest, ProviderServiceKind } from '@holi/shared'
 
 export type AskBeforeSend = (
   ctx: Pick<CapabilityContext, 'caller'>,
@@ -276,25 +277,25 @@ function providerSelector(params: Record<string, unknown>) {
   return { provider, account }
 }
 
-function providerFailure(code: ProviderOperationErrorCode = 'unavailable'): CapabilityError {
-  const codes: Record<ProviderOperationErrorCode, CapabilityError['code']> = {
-    'permission-denied': 'UNAUTHORIZED',
-    'not-found': 'NOT_FOUND',
-    conflict: 'CONFLICT',
-    'rate-limited': 'RATE_LIMITED',
-    'invalid-input': 'BAD_REQUEST',
-    unsupported: 'UNAVAILABLE',
-    unavailable: 'UNAVAILABLE',
-  }
-  if (code === 'permission-denied')
-    return new CapabilityError(
-      'UNAUTHORIZED',
-      'Provider access denied; reconnect the selected account or check its permissions',
-    )
-  return new CapabilityError(
-    codes[code] ?? 'UNAVAILABLE',
-    'The selected provider could not complete this operation',
-  )
+function providerFailure(error: ProviderOperationError, operation: string): CapabilityError {
+  const recovery = providerRecovery(error, operation)
+  const code: CapabilityError['code'] =
+    recovery.action === 'reconnect'
+      ? 'UNAUTHORIZED'
+      : recovery.action === 'wait'
+        ? 'RATE_LIMITED'
+        : error.code === 'not-found'
+          ? 'NOT_FOUND'
+          : error.code === 'conflict'
+            ? 'CONFLICT'
+            : error.code === 'invalid-input'
+              ? 'BAD_REQUEST'
+              : 'UNAVAILABLE'
+  const next =
+    recovery.action === 'wait' && error.retryAfterMs !== undefined
+      ? 'Wait at least ' + Math.ceil(error.retryAfterMs / 1000) + ' seconds before retrying.'
+      : recovery.next
+  return new CapabilityError(code, recovery.message, next)
 }
 
 function listFor(host: PluginCtx, kind: Kind) {
@@ -328,11 +329,29 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
                 (selector.provider === undefined || service.provider === selector.provider) &&
                 (selector.account === undefined || service.account === selector.account),
             )
-            if (matches.length === 0)
+            if (matches.length === 0) {
+              const selected =
+                selector.provider && selector.account
+                  ? { provider: selector.provider, account: selector.account, bindingId: undefined }
+                  : (await host.communicationsSelections())[entry.kind]
+              if (
+                selected &&
+                (selector.provider === undefined || selector.provider === selected.provider) &&
+                (selector.account === undefined || selector.account === selected.account)
+              ) {
+                const availability = await host.providerAvailability(
+                  entry.kind,
+                  selected.provider,
+                  selected.account,
+                  selected.bindingId,
+                )
+                if (availability) throw providerFailure(availability, entry.operation)
+              }
               throw new CapabilityError(
                 'UNAVAILABLE',
                 `No connected ${entry.kind} provider matches this selection; connect or select an account explicitly`,
               )
+            }
             if (matches.length !== 1)
               throw new CapabilityError(
                 'BAD_REQUEST',
@@ -340,6 +359,13 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
               )
             const service = matches[0]!
             const operation = entry.operation
+            const availability = await host.providerAvailability(
+              entry.kind,
+              service.provider,
+              service.account,
+              service.bindingId,
+            )
+            if (availability) throw providerFailure(availability, operation)
             if (!service.operations.includes(operation as ProviderOperation<Kind>))
               throw new CapabilityError(
                 'UNAVAILABLE',
@@ -357,9 +383,15 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
               operation,
               request,
             ).catch(() => {
-              throw providerFailure()
+              throw providerFailure(
+                {
+                  code: isProviderWrite(operation) ? 'uncertain' : 'offline',
+                  message: 'Provider operation failed',
+                },
+                operation,
+              )
             })
-            if (!result.ok) throw providerFailure(result.error.code)
+            if (!result.ok) throw providerFailure(result.error, operation)
             return { ...result, value: fence(result.value, entry.kind) }
           },
           text: (result) => JSON.stringify(result, null, 2),

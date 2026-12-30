@@ -362,13 +362,26 @@ describe('account-scoped providers', () => {
         operation: 'calendars',
         request: {},
       }),
-    ).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    ).toMatchObject({ ok: false, error: { code: 'stale' } })
     await writeVaultSettings(root, { committed: { plugins: { 'open-standards': false } } })
     await reconcile('settings')
     expect(await communications!.call('communications.selections', undefined)).toMatchObject({
       calendar: { provider: 'open-standards', account: 'calendar' },
     })
     expect(await communications!.calendarProviders()).toEqual([])
+    expect(
+      await communications!.providerAvailability(
+        'calendar',
+        'open-standards',
+        'calendar',
+        calendar.bindingId,
+      ),
+    ).toMatchObject({ code: 'disabled' })
+    expect(
+      await accounts
+        .get('proton')!
+        .providerAvailability('mail', 'proton', 'personal', mail.bindingId),
+    ).toBeNull()
     expect(await accounts.get('proton')!.communicationsSelections()).toEqual({})
     await expect(accounts.get('proton')!.selectCommunication('mail', null)).rejects.toThrow(
       'communications access unavailable',

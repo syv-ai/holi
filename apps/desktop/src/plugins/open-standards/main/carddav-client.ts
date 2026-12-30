@@ -1,4 +1,4 @@
-import type { ProviderOperationErrorCode } from '../../../main/plugin-api'
+import { ProviderSyncError, type ProviderOperationErrorCode } from '../../../main/plugin-api'
 import { URL } from 'node:url'
 import { davChild, davDescendants, davHref, davProps, parseDav } from './caldav-xml'
 import { DiscoveryError, request } from './http'
@@ -11,17 +11,40 @@ const properties = '<d:resourcetype/><d:sync-token/><d:current-user-privilege-se
 
 export type CarddavClient = ReturnType<typeof createCarddavClient>
 
-export class CarddavError extends Error {
-  constructor(readonly code: ProviderOperationErrorCode) {
-    super(code === 'permission-denied' ? 'Address book access denied.' : 'CardDAV request failed.')
+export class CarddavError extends ProviderSyncError {
+  constructor(
+    readonly code: ProviderOperationErrorCode,
+    readonly retryAfterMs?: number,
+  ) {
+    super({
+      code,
+      message:
+        code === 'permission-denied' ? 'Address book access denied.' : 'CardDAV request failed.',
+      retryAfterMs,
+    })
   }
 }
 
 function safeError(error: unknown): CarddavError {
   if (error instanceof CarddavError) return error
-  if (error instanceof DiscoveryError && error.failure === 'credentials')
-    return new CarddavError('permission-denied')
-  return new CarddavError('unavailable')
+  if (error instanceof DiscoveryError) {
+    const code: ProviderOperationErrorCode =
+      error.failure === 'credentials' || error.failure === 'revoked'
+        ? 'revoked'
+        : error.failure === 'permission-denied'
+          ? 'permission-denied'
+          : error.failure === 'missing'
+            ? 'not-found'
+            : error.failure === 'throttled'
+              ? 'rate-limited'
+              : error.failure === 'unsupported'
+                ? 'unsupported'
+                : error.failure === 'invalid-response'
+                  ? 'invalid-input'
+                  : 'offline'
+    return new CarddavError(code, error.retryAfterMs)
+  }
+  return new CarddavError('offline')
 }
 
 function checkedUrl(value: string, base: URL, collection?: URL): URL {
@@ -71,6 +94,12 @@ export function createCarddavClient(home: string, username: string, password: st
         headers,
       )
     } catch (error) {
+      if (
+        error instanceof DiscoveryError &&
+        error.failure === 'unreachable' &&
+        (method === 'PUT' || method === 'DELETE')
+      )
+        throw new CarddavError('uncertain')
       throw safeError(error)
     }
   }

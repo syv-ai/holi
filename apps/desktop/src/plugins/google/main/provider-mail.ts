@@ -1,4 +1,5 @@
 import { headerOf } from './gmail-mime'
+import { GoogleWriteUncertainError } from './api'
 import type { GoogleApi } from './api'
 import type { MailDraft } from '@holi/shared'
 import type { ProviderRegistration } from '../../../main/plugin-api'
@@ -146,13 +147,20 @@ export function mailOperations(
           ...(request.draft.threadId ? { threadId: request.draft.threadId } : {}),
         },
       )
-      if (!saved.id) throw new Error('Google did not return a draft ID')
+      if (!saved.id)
+        throw new GoogleWriteUncertainError(new Error('Google did not return a draft ID'))
       return { ...request.draft, id: saved.id, ...provider.scope }
     }),
     send: googleOperation(provider, async (api, request) => {
       if (typeof request.draftId === 'string') {
         const draftId = request.draftId
-        const work = () => sendDraft(api, draftId)
+        const work = async () => {
+          const sent = await sendDraft(api, draftId)
+          if (!sent.id)
+            throw new GoogleWriteUncertainError(
+              new Error('Google did not confirm the sent message'),
+            )
+        }
         if (scheduled?.accountSub) {
           await scheduled.scheduledSends.leaving(scheduled.accountSub, draftId, 'send', work, {
             mayHaveGone: false,
@@ -162,8 +170,11 @@ export function mailOperations(
         const mail = fromMail(request.draft)
         const attachments = await attachmentsFor(api, request.draft)
         const outgoing = { ...mail, attachments }
-        if (request.draft.threadId) await sendInThread(api, request.draft.threadId, outgoing)
-        else await sendMessage(api, outgoing)
+        const sent = request.draft.threadId
+          ? await sendInThread(api, request.draft.threadId, outgoing)
+          : await sendMessage(api, outgoing)
+        if (!sent.id)
+          throw new GoogleWriteUncertainError(new Error('Google did not confirm the sent message'))
       }
     }),
     triage: googleOperation(provider, async (api, { action, threadId }) => {

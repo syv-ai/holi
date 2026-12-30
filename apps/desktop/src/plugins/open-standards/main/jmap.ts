@@ -1,4 +1,5 @@
 import type { ResourceScope } from '@holi/shared'
+import { ProviderSyncError } from '../../../main/plugin-api'
 import type {
   PluginCtx,
   ProviderOperationErrorCode,
@@ -26,13 +27,14 @@ export interface JmapProvider {
 
 export type MailHandlers = ProviderRegistration<'mail'>['operations']
 
-export class JmapError extends Error {
+export class JmapError extends ProviderSyncError {
   constructor(
     readonly type: string,
     readonly code: ProviderOperationErrorCode = 'unavailable',
     message = 'JMAP request failed',
+    readonly retryAfterMs?: number,
   ) {
-    super(message)
+    super({ code, message: message, retryAfterMs })
   }
 }
 
@@ -40,7 +42,21 @@ export async function result<T>(run: () => Promise<T>) {
   try {
     return { ok: true as const, value: await run() }
   } catch (error) {
-    const failure = error instanceof JmapError ? error : new JmapError('unknown')
-    return { ok: false as const, error: { code: failure.code, message: failure.message } }
+    const failure =
+      error instanceof JmapError
+        ? error
+        : error instanceof ProviderSyncError
+          ? error.error
+          : new JmapError('unknown')
+    return {
+      ok: false as const,
+      error: {
+        code: failure.code,
+        message: failure.message,
+        ...('retryAfterMs' in failure && failure.retryAfterMs !== undefined
+          ? { retryAfterMs: failure.retryAfterMs }
+          : {}),
+      },
+    }
   }
 }

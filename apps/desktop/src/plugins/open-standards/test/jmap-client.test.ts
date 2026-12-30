@@ -107,6 +107,26 @@ it('preserves implicit method responses for successful submission filing', async
   ])
 })
 
+it('preserves throttling and its retry delay', async () => {
+  https.globalAgent.options.ca = cert
+  const origin = await serve((_request, response) => {
+    response.writeHead(429, { 'retry-after': '3' }).end()
+  })
+  const client = createJmapClient({
+    endpoint: `${origin}/jmap`,
+    username: 'ada',
+    password: 'secret',
+    accountId: 'a',
+    maxObjectsInGet: 5,
+    maxObjectsInSet: 5,
+    consentedOrigins: [origin],
+  })
+  await expect(client.call('Email/query', {}, new AbortController().signal)).rejects.toMatchObject({
+    code: 'rate-limited',
+    retryAfterMs: 3000,
+  })
+})
+
 it('preserves the server method error type', async () => {
   https.globalAgent.options.ca = cert
   const origin = await serve((_request, response) => {

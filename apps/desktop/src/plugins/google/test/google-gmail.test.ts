@@ -2404,7 +2404,7 @@ describe('send, draft and reply', () => {
     expect(result.id).toBe('m-9')
   })
 
-  it('reports success when the response body cannot be read — a resend is worse', async () => {
+  it('reports an uncertain outcome when the response body cannot be read', async () => {
     const fetchImpl = vi.fn(async () => ({
       ok: true,
       status: 200,
@@ -2420,7 +2420,7 @@ describe('send, draft and reply', () => {
 
     await expect(
       sendMessage(flaky, { to: ['ada@syv.ai'], subject: 'x', body: 'y' }),
-    ).resolves.toEqual({ id: null })
+    ).rejects.toMatchObject({ name: 'GoogleWriteUncertainError' })
   })
 
   it('normalizes RFC comments and adjacent references when threading a draft', async () => {
@@ -2605,6 +2605,7 @@ describe('the composer surface', () => {
       sendAs?: { sendAsEmail: string; isDefault?: boolean }[]
       sendAsScope?: boolean
       attachment?: { data: string; size: number }
+      sendWithoutId?: boolean
     } = {},
   ) {
     const drafts = new Map(
@@ -2668,7 +2669,7 @@ describe('the composer surface', () => {
         const id = String((body as { id?: string } | undefined)?.id)
         if (!drafts.has(id)) return refuse(404, 'notFound')
         drafts.delete(id)
-        return ok({ id: 'm-sent' })
+        return ok(options.sendWithoutId ? {} : { id: 'm-sent' })
       }
 
       const draftId = path.startsWith('/gmail/v1/users/me/drafts/')
@@ -2979,6 +2980,14 @@ describe('the composer surface', () => {
   })
 
   describe('sendDraft', () => {
+    it('does not report success when Gmail omits the sent message ID', async () => {
+      const { api } = composer({ drafts: [{ id: 'd-1', raw: 'AAAA' }], sendWithoutId: true })
+
+      await expect(sendDraft(api, 'd-1')).rejects.toMatchObject({
+        name: 'GoogleWriteUncertainError',
+      })
+    })
+
     it('sends through drafts/send so Gmail deletes the draft atomically', async () => {
       const { api, calls, drafts } = composer({ drafts: [{ id: 'd-1', raw: 'AAAA' }] })
 

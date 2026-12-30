@@ -19,6 +19,8 @@ describe('provider CLI', () => {
       mailProviders: async () => [],
       calendarProviders: async () => [],
       contactProviders: async () => services,
+      communicationsSelections: async () => ({}),
+      providerAvailability: async () => null,
       executeProvider,
     } as unknown as PluginCtx
     const cli = providerCliCapabilities(
@@ -46,6 +48,34 @@ describe('provider CLI', () => {
     expect(executeProvider).toHaveBeenCalledTimes(1)
   })
 
+  it('explains that an explicitly targeted disabled provider must be enabled in plugin settings', async () => {
+    const executeProvider = vi.fn(async () => ({ ok: true as const, value: {} }))
+    const host = {
+      mailProviders: async () => [],
+      calendarProviders: async () => [],
+      contactProviders: async () => [],
+      communicationsSelections: async () => ({
+        mail: { provider: 'other', account: 'personal', bindingId: 'binding-1' },
+      }),
+      providerAvailability: async (_kind: string, provider: string, account: string) =>
+        provider === 'google' && account === 'work'
+          ? { code: 'disabled' as const, message: 'not active' }
+          : null,
+      executeProvider,
+    } as unknown as PluginCtx
+    const search = providerCliCapabilities(
+      host,
+      vi.fn(async () => undefined),
+    )['mail.search']!
+    await expect(
+      search.run({} as never, { provider: 'google', account: 'work', query: 'hello' }),
+    ).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+      next: 'Enable it in plugin settings to continue.',
+    })
+    expect(executeProvider).not.toHaveBeenCalled()
+  })
+
   it('uses plain body stdin, requires consent, and sends an existing draft only after consent', async () => {
     const executeProvider = vi.fn(async () => ({ ok: true as const, value: { id: 'draft-id' } }))
     const host = {
@@ -54,6 +84,8 @@ describe('provider CLI', () => {
       ],
       calendarProviders: async () => [],
       contactProviders: async () => [],
+      communicationsSelections: async () => ({}),
+      providerAvailability: async () => null,
       executeProvider,
     } as unknown as PluginCtx
     const ask = vi.fn(async () => {
@@ -103,6 +135,8 @@ describe('provider CLI', () => {
       ],
       calendarProviders: async () => [],
       contactProviders: async () => [],
+      communicationsSelections: async () => ({}),
+      providerAvailability: async () => null,
       executeProvider,
     } as unknown as PluginCtx
     const send = providerCliCapabilities(
@@ -111,7 +145,7 @@ describe('provider CLI', () => {
     )['mail.send']!
     await expect(send.run({} as never, { draft: 'draft-id' })).rejects.toMatchObject({
       code: 'UNAUTHORIZED',
-      message: expect.stringMatching(/reconnect/i),
+      next: 'Reconnect this account to continue.',
     })
     executeProvider.mockRejectedValueOnce(new Error('private transport detail'))
     await expect(send.run({} as never, { draft: 'draft-id' })).rejects.toMatchObject({

@@ -64,7 +64,14 @@ export interface ProviderAccounts {
     active?: () => boolean,
     expectedBindingIds?: readonly string[],
   ): Promise<void>
-  revoke(plugin: string, account: string, revision: string, active?: () => boolean): Promise<void>
+  revoke(
+    plugin: string,
+    account: string,
+    revision: string,
+    active?: () => boolean,
+    metadata?: string,
+  ): Promise<void>
+  metadata(plugin: string, account: string): Promise<string | null>
   list(plugin: string): Promise<ProviderAccountSummary[]>
   bindings(remote: string, plugin: string): Promise<ProviderAccountBinding[]>
   accountBindings(
@@ -97,6 +104,7 @@ export interface ProviderAccounts {
 interface Grant {
   secret: string
   revision: string
+  metadata?: string
 }
 
 interface Data {
@@ -160,7 +168,8 @@ export function createProviderAccounts(
         typeof account !== 'string' ||
         key(provider, account) !== id ||
         typeof value.secret !== 'string' ||
-        typeof value.revision !== 'string'
+        typeof value.revision !== 'string' ||
+        (value.metadata !== undefined && typeof value.metadata !== 'string')
       )
         return false
     }
@@ -296,12 +305,17 @@ export function createProviderAccounts(
         if (!account || !secret) throw new Error('invalid provider account')
         data.accounts[id] = { secret, revision: randomUUID() }
       }),
-    revoke: (plugin, account, revision, active) =>
+    revoke: (plugin, account, revision, active, metadata) =>
       transact(active, (data) => {
         const id = key(plugin, account)
         const grant = data.accounts[id]
-        if (grant && grant.revision === revision) grant.secret = ''
+        if (grant && grant.revision === revision) {
+          grant.secret = ''
+          if (metadata !== undefined) grant.metadata = metadata
+        }
       }),
+    metadata: async (plugin, account) =>
+      (await read()).accounts[key(plugin, account)]?.metadata ?? null,
     list: async (plugin) => {
       const data = await read()
       return Object.entries(data.accounts).flatMap(([id, value]) => {

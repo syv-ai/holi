@@ -14,6 +14,10 @@ import type { AccountImpact, Config, Overview, Failure } from '../shared/discove
 import { standardsCap } from './standards-cap'
 
 const failureText: Record<Failure, string> = {
+  unsupported: 'this service is not supported',
+  revoked: 'reconnect with a valid app password',
+  'permission-denied': 'check access to this service',
+  throttled: 'wait before trying again',
   missing: 'service not found',
   credentials: 'check your username and app password',
   tls: 'check the server certificate',

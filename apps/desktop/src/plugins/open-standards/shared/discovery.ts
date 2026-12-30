@@ -7,7 +7,16 @@ export type Config = {
 }
 
 export type Failure =
-  'missing' | 'credentials' | 'tls' | 'unsafe-redirect' | 'invalid-response' | 'unreachable'
+  | 'missing'
+  | 'credentials'
+  | 'revoked'
+  | 'permission-denied'
+  | 'tls'
+  | 'unsafe-redirect'
+  | 'invalid-response'
+  | 'unreachable'
+  | 'throttled'
+  | 'unsupported'
 
 export type Discovery = {
   accounts: {

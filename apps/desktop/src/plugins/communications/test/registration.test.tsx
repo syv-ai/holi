@@ -10,7 +10,12 @@ import { execute, communications } from '../renderer/service-cap'
 
 vi.mock('../renderer/service-cap', () => ({
   execute: vi.fn(),
-  communications: { list: vi.fn(), selections: vi.fn(), select: vi.fn() },
+  communications: {
+    list: vi.fn(),
+    selections: vi.fn(),
+    availability: vi.fn().mockResolvedValue({}),
+    select: vi.fn(),
+  },
 }))
 
 test('removes unavailable apps and ignores discovery completing after vault teardown', async () => {

@@ -52,6 +52,7 @@ type CapabilityEntry = {
 function harness(displayed = () => true, shared = false) {
   const table: Record<string, CapabilityEntry> = {}
   const grants = new Map<string, string>()
+  const metadata = new Map<string, string>()
   const bindings = new Map<string, ProviderServiceKind>()
   const services = new Set<string>()
   const activation = new AbortController()
@@ -88,6 +89,11 @@ function harness(displayed = () => true, shared = false) {
     providerAccountSecret: async (_kind: ProviderServiceKind, id: string) => {
       const secret = grants.get(id)
       return secret ? { secret, revision: 'r1' } : null
+    },
+    providerAccountMetadata: async (id: string) => metadata.get(id) ?? null,
+    revokeProviderAccount: async (id: string, _revision: string, value?: string) => {
+      grants.delete(id)
+      if (value) metadata.set(id, value)
     },
     providerAccountBindings: async (id: string) =>
       bindings.has(id)

@@ -22,7 +22,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { CalendarDaysIcon, PlusIcon } from 'lucide-react'
 import {
   localDate,
@@ -38,7 +38,9 @@ import {
   createTask as createTaskFromEvent,
   execute,
   type ServiceProps,
+  ProviderExecutionError,
 } from './service-cap'
+import { RecoveryNotice } from './recovery-notice'
 
 interface EventData {
   resource: CalendarEvent
@@ -85,8 +87,20 @@ export function CalendarView({
   onDirtyChange,
 }: CalendarViewProps): React.JSX.Element {
   const canCreateTask = useHasCapability('tasks.create')
-  const [calendars, setCalendars] = useState<CalendarResource[]>([])
+  const [loadedCalendars, setCalendars] = useState<CalendarResource[] | null>(null)
+  const calendars = useMemo(() => loadedCalendars ?? [], [loadedCalendars])
   const [events, setEvents] = useState<CalendarEvent[]>([])
+  const [providerError, setProviderError] = useState<
+    import('@holi/shared').ProviderOperationError | null
+  >(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [writeError, setWriteError] = useState<{
+    error: import('@holi/shared').ProviderOperationError
+    target: string
+  } | null>(null)
+  const [contactsError, setContactsError] = useState<
+    import('@holi/shared').ProviderOperationError | null
+  >(null)
   const [date, setDate] = useState(() =>
     source?.kind === 'calendar-event'
       ? source.allDay
@@ -113,6 +127,8 @@ export function CalendarView({
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current
     try {
+      setProviderError(null)
+      setLoadError(null)
       const available = await run(remote, service, 'calendars', {})
       if (generation !== loadGeneration.current) return
       setCalendars(available)
@@ -141,8 +157,11 @@ export function CalendarView({
       if (generation !== loadGeneration.current) return
       setEvents(pages.flat())
     } catch (error) {
-      if (generation === loadGeneration.current)
-        toast.error(error instanceof Error ? error.message : 'Could not load calendar events.')
+      if (generation === loadGeneration.current) {
+        if (error instanceof ProviderExecutionError) setProviderError(error.error)
+        else
+          setLoadError(error instanceof Error ? error.message : 'Could not load calendar events.')
+      }
     }
   }, [remote, service, date, range])
   useEffect(() => {
@@ -233,8 +252,11 @@ export function CalendarView({
   }
   const writable = calendars.some((item) => item.id === draft?.calendarId && item.writable)
   const editable = writable && (draft?.eventId ? can('updateEvent') : can('createEvent'))
+  const writeTarget = draft
+    ? `${draft.calendarId}:${draft.eventId ?? 'new'}:${draft.recurrenceId ?? ''}`
+    : ''
   const save = async () => {
-    if (!draft || saving) return
+    if (!draft || saving || writeError?.target === writeTarget) return
     const calendar = calendars.find((entry) => entry.id === draft.calendarId)
     if (!calendar?.writable || !draft.title.trim() || draft.end <= draft.start) return
     const event = {
@@ -273,13 +295,25 @@ export function CalendarView({
       setDraft(null)
       await load()
     } catch (error) {
+      if (error instanceof ProviderExecutionError) {
+        if (error.error.code === 'uncertain' || error.error.code === 'submitted')
+          setWriteError({ error: error.error, target: writeTarget })
+        else setWriteError(null)
+      }
       toast.error(error instanceof Error ? error.message : 'Could not save event.')
     } finally {
       setSaving(false)
     }
   }
   const remove = async () => {
-    if (!draft?.eventId || !writable || !can('deleteEvent') || saving) return
+    if (
+      !draft?.eventId ||
+      !writable ||
+      !can('deleteEvent') ||
+      saving ||
+      writeError?.target === writeTarget
+    )
+      return
     setSaving(true)
     try {
       await run(remote, draftService.current, 'deleteEvent', {
@@ -291,6 +325,11 @@ export function CalendarView({
       setDraft(null)
       await load()
     } catch (error) {
+      if (error instanceof ProviderExecutionError) {
+        if (error.error.code === 'uncertain' || error.error.code === 'submitted')
+          setWriteError({ error: error.error, target: writeTarget })
+        else setWriteError(null)
+      }
       toast.error(error instanceof Error ? error.message : 'Could not delete event.')
     } finally {
       setSaving(false)
@@ -317,7 +356,14 @@ export function CalendarView({
   }
   const onDrop = (update: EventCalendarProposedUpdate<EventData>) => {
     const event = update.event.data?.resource
-    if (!event || !update.event.data?.writable || !can('updateEvent')) return false
+    const target = event ? `${event.calendarId}:${event.id}:${event.recurrenceId ?? ''}` : ''
+    if (
+      !event ||
+      !update.event.data?.writable ||
+      !can('updateEvent') ||
+      writeError?.target === target
+    )
+      return false
     const moved = {
       title: event.title,
       attendees: event.attendees,
@@ -345,23 +391,45 @@ export function CalendarView({
       event: moved,
     })
       .then(load)
-      .catch((error: unknown) =>
-        toast.error(error instanceof Error ? error.message : 'Could not move event.'),
-      )
+      .catch((error: unknown) => {
+        if (
+          error instanceof ProviderExecutionError &&
+          ['uncertain', 'submitted'].includes(error.error.code)
+        ) {
+          setWriteError({
+            error: error.error,
+            target: `${event.calendarId}:${event.id}:${event.recurrenceId ?? ''}`,
+          })
+          return
+        }
+        toast.error(error instanceof Error ? error.message : 'Could not move event.')
+      })
     return true
   }
   const firstWritable = calendars.some((calendar) => calendar.writable && can('createEvent'))
   const editing = draft !== null
   useEffect(() => {
     setSuggestions([])
+    setContactsError(null)
     if (!editing) setAttendeeQuery('')
     if (!editing || !contacts || !attendeeQuery.trim()) return
     const controller = new AbortController()
     void contactSuggestions(remote, contacts, attendeeQuery, controller.signal)
       .then((values) => {
-        if (!controller.signal.aborted) setSuggestions(values)
+        if (!controller.signal.aborted) {
+          setSuggestions(values)
+          setContactsError(null)
+        }
       })
-      .catch(() => {})
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        setSuggestions([])
+        setContactsError(
+          error instanceof ProviderExecutionError
+            ? error.error
+            : { code: 'unavailable', message: 'Contacts could not be searched.' },
+        )
+      })
     return () => controller.abort()
   }, [contacts, remote, attendeeQuery, editing])
   const addAttendee = (address: string, name?: string) => {
@@ -371,14 +439,36 @@ export function CalendarView({
   }
   return (
     <div className="flex h-full min-w-0 flex-col">
+      {providerError && calendars.length > 0 && (
+        <>
+          <RecoveryNotice error={providerError} operation="calendar" retry={() => void load()} />
+          {events.length > 0 && (
+            <p className="type-caption px-3 py-1 text-muted-foreground">
+              Previously loaded events are shown; they may be stale.
+            </p>
+          )}
+        </>
+      )}
+      {loadError && (
+        <p role="alert" className="border-b px-3 py-2 text-destructive">
+          {loadError}
+        </p>
+      )}
       {calendars.length === 0 ? (
         <Empty className="h-full">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <CalendarDaysIcon />
             </EmptyMedia>
-            <EmptyTitle>No calendars available</EmptyTitle>
-            <EmptyDescription>No calendar service is available in this vault.</EmptyDescription>
+            {providerError ? (
+              <RecoveryNotice
+                error={providerError}
+                operation="calendar"
+                retry={() => void load()}
+              />
+            ) : loadedCalendars && !loadError ? (
+              <EmptyTitle>No calendars available</EmptyTitle>
+            ) : null}
           </EmptyHeader>
         </Empty>
       ) : (
@@ -484,6 +574,10 @@ export function CalendarView({
                 />
                 <Label htmlFor="calendar-event-all-day">All day</Label>
               </div>
+              {writeError?.target === writeTarget && (
+                <RecoveryNotice error={writeError.error} operation="calendar write" />
+              )}
+              {contactsError && <RecoveryNotice error={contactsError} operation="contacts" />}
               {editable && (
                 <>
                   <Label htmlFor="calendar-event-attendee">Guests</Label>
@@ -522,7 +616,11 @@ export function CalendarView({
           )}
           <DialogFooter>
             {draft?.eventId && writable && can('deleteEvent') && (
-              <Button variant="ghost-destructive" disabled={saving} onClick={() => void remove()}>
+              <Button
+                variant="ghost-destructive"
+                disabled={saving || writeError?.target === writeTarget}
+                onClick={() => void remove()}
+              >
                 Delete
               </Button>
             )}
@@ -539,6 +637,7 @@ export function CalendarView({
               <Button
                 disabled={
                   saving ||
+                  writeError?.target === writeTarget ||
                   !draft?.title.trim() ||
                   draft.end <= draft.start ||
                   (draft.eventId ? !can('updateEvent') : !can('createEvent'))

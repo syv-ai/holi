@@ -1,3 +1,4 @@
+import { isProviderWrite } from '@holi/shared'
 import type {
   ProviderHandler,
   ProviderOperation,
@@ -179,8 +180,16 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
       try {
         result = await handler(request, combined)
       } catch (error) {
-        if (!combined.aborted) throw error
+        if (!combined.aborted && !isProviderWrite(String(operation))) throw error
       }
+      if (
+        result &&
+        !result.ok &&
+        result.error.code === 'revoked' &&
+        callerActive() &&
+        !entry.activation.aborted
+      )
+        return { ok: false, error: { code: 'revoked', message: 'Provider access was revoked' } }
       return result &&
         !combined.aborted &&
         callerActive() &&
@@ -189,7 +198,10 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
         ? result
         : {
             ok: false,
-            error: { code: 'unavailable', message: 'Operation no longer available' },
+            error: {
+              code: isProviderWrite(String(operation)) ? 'uncertain' : 'unavailable',
+              message: 'Operation no longer available',
+            },
           }
     },
   }

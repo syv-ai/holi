@@ -1,5 +1,5 @@
 import { cap, noParams, paramsObject, stringParam, type PluginCtx } from '../../../main/plugin-api'
-import type { ProviderOperation, ProviderServiceKind } from '@holi/shared'
+import type { ProviderOperation, ProviderOperationError, ProviderServiceKind } from '@holi/shared'
 
 export const COMMUNICATIONS_NAMESPACES = ['communications', 'mail', 'calendar', 'contacts'] as const
 
@@ -221,6 +221,26 @@ export function communicationsCapabilities(host: PluginCtx) {
         return host.selectCommunication(input.kind, input.selection)
       },
     }),
+    'communications.availability': cap({
+      doors: ['ui'] as const,
+      params: noParams,
+      run: async () => {
+        const selections = await host.communicationsSelections()
+        const unavailable: Partial<Record<ProviderServiceKind, ProviderOperationError>> = {}
+        for (const kind of Object.keys(operations) as ProviderServiceKind[]) {
+          const selection = selections[kind]
+          if (!selection) continue
+          const error = await host.providerAvailability(
+            kind,
+            selection.provider,
+            selection.account,
+            selection.bindingId,
+          )
+          if (error) unavailable[kind] = error
+        }
+        return unavailable
+      },
+    }),
     'communications.list': cap({
       doors: ['ui'] as const,
       params: noParams,
@@ -256,10 +276,17 @@ export function communicationsCapabilities(host: PluginCtx) {
                     item.account === p.account &&
                     (p.bindingId === undefined || item.bindingId === p.bindingId),
                 )
-        if (
-          !service ||
-          !service.operations.includes(p.operation as ProviderOperation<typeof p.kind>)
-        ) {
+        if (!service) {
+          const error = await host.providerAvailability(p.kind, p.provider, p.account, p.bindingId)
+          return {
+            ok: false,
+            error: error ?? {
+              code: 'unsupported',
+              message: 'Provider service is unavailable',
+            },
+          }
+        }
+        if (!service.operations.includes(p.operation as ProviderOperation<typeof p.kind>)) {
           return {
             ok: false,
             error: { code: 'unsupported', message: 'Operation unavailable for this account' },

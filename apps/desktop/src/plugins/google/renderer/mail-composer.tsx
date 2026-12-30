@@ -288,7 +288,7 @@ export function MailComposer({
         if (!cancelled) {
           loadingRef.current = true
           setFailedOperation('load')
-          setFailure(describeSendFailure(error))
+          setFailure(describeSendFailure(error, 'load'))
         }
       })
     return () => {
@@ -381,10 +381,7 @@ export function MailComposer({
       if (mountedRef.current) {
         setSaveState('error')
         setFailedOperation('save')
-        setFailure({
-          message: error instanceof Error ? error.message : 'Draft could not be saved.',
-          action: 'retry',
-        })
+        setFailure(describeSendFailure(error, 'save'))
       }
       saveError = error
     } finally {
@@ -468,6 +465,7 @@ export function MailComposer({
     }
   }, [])
 
+  const unconfirmedSend = useRef(false)
   const sendingRef = useRef(false)
   const departingRef = useRef(false)
   const discardingRef = useRef(false)
@@ -519,11 +517,9 @@ export function MailComposer({
       } catch (error: unknown) {
         if (mountedRef.current) {
           setFailedOperation('send')
-          const sendFailure = describeSendFailure(error)
-          setFailure({
-            ...sendFailure,
-            action: sendFailure.action === null ? 'retry' : sendFailure.action,
-          })
+          const sendFailure = describeSendFailure(error, 'send')
+          if (sendFailure.uncertain) unconfirmedSend.current = true
+          setFailure(sendFailure)
         }
       } finally {
         sendingRef.current = false
@@ -567,7 +563,7 @@ export function MailComposer({
         if (mountedRef.current) onScheduled?.(sendAt)
         return null
       } catch (error: unknown) {
-        const described = describeSendFailure(error)
+        const described = describeSendFailure(error, 'send')
         const message =
           error instanceof Error && error.message !== '' ? described.message : NOT_SCHEDULED
         if (mountedRef.current && described.action === 'reconnect')
@@ -589,7 +585,7 @@ export function MailComposer({
       return
     }
     setConfirmingSubject(false)
-    if (mayHaveGone) setConfirmingRepeat(true)
+    if (mayHaveGone || unconfirmedSend.current) setConfirmingRepeat(true)
     else void send()
   }
   const attemptSendLater = (): void => {
@@ -633,11 +629,8 @@ export function MailComposer({
       } catch (error: unknown) {
         if (mountedRef.current) {
           setFailedOperation('discard')
-          const discardFailure = describeSendFailure(error)
-          setFailure({
-            ...discardFailure,
-            action: discardFailure.action === null ? 'retry' : discardFailure.action,
-          })
+          const discardFailure = describeSendFailure(error, 'discard')
+          setFailure(discardFailure)
         }
         discardingRef.current = false
         if (mountedRef.current) setDiscarding(false)
@@ -684,7 +677,7 @@ export function MailComposer({
         void save().catch(() => {})
         break
       case 'send':
-        void send()
+        attemptSend()
         break
       case 'discard':
         void discard()

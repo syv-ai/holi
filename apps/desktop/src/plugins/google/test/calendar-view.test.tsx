@@ -173,6 +173,7 @@ const cancelLocalEventFileMock = vi.fn()
 const finishConsentMock = vi.fn()
 
 const google: Record<string, (params: Record<string, unknown>, remote: string) => unknown> = {
+  'communications.availability': () => ({}),
   'communications.selections': () => ({
     mail: { provider: 'proton', account: 'personal' },
     calendar: { provider: 'google', account: '1' },

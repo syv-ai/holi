@@ -41,7 +41,9 @@ describe('CalDAV client', () => {
       req.on('data', (chunk) => (body += chunk))
       req.on('end', () => {
         bodies.push(`${req.headers.depth}:${req.method}:${body}`)
-        res.writeHead(403).end()
+        res
+          .writeHead(403, { 'content-type': 'application/xml' })
+          .end('<d:error xmlns:d="DAV:"><d:valid-sync-token/></d:error>')
       })
     })
     const client = createCaldavClient(home, 'ada', 'secret')

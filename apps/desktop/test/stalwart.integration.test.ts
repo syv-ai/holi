@@ -150,7 +150,27 @@ it.runIf(process.env.HOLI_STALWART_TEST === '1')(
     expect(await b.inbox()).toEqual(['Local delivery'])
     expect(
       await host.ctx().executeProvider('mail', 'open-standards', a.account('mail'), 'folders', {}),
-    ).toMatchObject({ ok: false, error: { code: 'permission-denied' } })
+    ).toMatchObject({ ok: false, error: { code: 'revoked' } })
+    expect(
+      await host
+        .ctx()
+        .executeProvider('calendar', 'open-standards', a.account('calendar'), 'calendars', {}),
+    ).toMatchObject({ ok: false, error: { code: 'revoked' } })
+    expect(
+      await host
+        .ctx()
+        .executeProvider('contacts', 'open-standards', a.account('contacts'), 'addressBooks', {}),
+    ).toMatchObject({ ok: false, error: { code: 'revoked' } })
+    const rejected = server.requests()
+    expect(await host.ctx().mailProviders()).toHaveLength(1)
+    expect(await host.ctx().calendarProviders()).toHaveLength(1)
+    expect(await host.ctx().contactProviders()).toHaveLength(1)
+    expect(
+      (await host.ctx().executeProvider('mail', 'open-standards', a.account('mail'), 'folders', {}))
+        .ok,
+    ).toBe(false)
+    expect(server.requests()).toBe(rejected)
+    expect(await b.inbox()).toEqual(['Local delivery'])
     const stale = host.ctx()
     await host.enable(false)
     const stopped = server.requests()

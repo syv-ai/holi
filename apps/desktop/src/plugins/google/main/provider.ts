@@ -7,7 +7,7 @@ import type {
   ProviderValue,
   ResourceScope,
 } from '../../../main/plugin-api'
-import { GoogleApiError } from './api'
+import { GoogleApiError, GoogleResourceTimeoutError, GoogleWriteUncertainError } from './api'
 import type { GoogleApi } from './api'
 
 export interface GoogleProvider {
@@ -42,18 +42,31 @@ export function googleOperation<K extends ProviderServiceKind, O extends Provide
 
 function safeProviderError(error: unknown, signal: AbortSignal): ProviderOperationError {
   if (signal.aborted) return { code: 'unavailable', message: 'The operation was cancelled.' }
+  if (error instanceof GoogleResourceTimeoutError)
+    return { code: 'offline', message: 'Google is temporarily unavailable.' }
+  if (error instanceof GoogleWriteUncertainError)
+    return {
+      code: 'uncertain',
+      message: 'Google may have completed this write. Check its result before trying again.',
+    }
   if (error instanceof GoogleApiError) {
-    if (error.code === 'rate-limit')
-      return { code: 'rate-limited', message: 'Google is temporarily rate-limiting requests.' }
     if (
-      error.code === 'scope' ||
-      error.code === 'reconnect' ||
-      error.status === 401 ||
-      error.status === 403
+      error.code === 'unknown' &&
+      (error.status === 0 || error.status === 408 || error.status >= 500)
     )
+      return { code: 'offline', message: 'Google is temporarily unavailable.' }
+    if (error.code === 'rate-limit')
+      return {
+        code: 'rate-limited',
+        message: 'Google is temporarily rate-limiting requests.',
+        ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
+      }
+    if (error.code === 'reconnect' || error.status === 401)
+      return { code: 'revoked', message: 'Reconnect the Google account to continue.' }
+    if (error.code === 'scope' || error.status === 403)
       return {
         code: 'permission-denied',
-        message: 'Reconnect the Google account or grant permission.',
+        message: 'This Google permission was not granted. Review the account permissions.',
       }
     if (error.status === 404)
       return { code: 'not-found', message: 'The Google resource was not found.' }

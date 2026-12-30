@@ -51,6 +51,17 @@ export function registerStandardsProviders(ctx: PluginCtx) {
             continue
           }
           if (stored.kind !== binding.kind || !stored.endpoint || !stored.config.username) continue
+          const revoke = async () => {
+            const metadata = JSON.stringify({
+              kind: stored.kind,
+              identity: stored.identity,
+              endpoint: stored.endpoint,
+              label: stored.label,
+              config: stored.config,
+            })
+            await ctx.revokeProviderAccount(binding.account, grant.revision, metadata)
+            await reconcileStandardsAccount(binding.account)
+          }
           if (binding.kind === 'contacts') {
             const existing = registrations.get(binding.account)
             if (existing?.revision === grant.revision && existing.bindingId === binding.bindingId) {
@@ -73,6 +84,7 @@ export function registerStandardsProviders(ctx: PluginCtx) {
               binding,
               client,
               ctx,
+              revoke,
               current: async () => {
                 if (closed || ctx.activationSignal.aborted) return false
                 const [current, bindings] = await Promise.all([
@@ -121,6 +133,7 @@ export function registerStandardsProviders(ctx: PluginCtx) {
                 account: binding.account,
               },
               binding,
+              revoke,
               current: async () => {
                 if (closed || ctx.activationSignal.aborted) return false
                 const current = await ctx.providerAccountSecret('calendar', binding.account)
@@ -208,7 +221,9 @@ export function registerStandardsProviders(ctx: PluginCtx) {
                     error: { code: 'unavailable', message: 'Provider grant changed' },
                   }
                 }
-                return handler!(request as never, signal)
+                const result = await handler!(request as never, signal)
+                if (!result.ok && result.error.code === 'revoked') await revoke()
+                return result
               },
             ]),
           ) as MailHandlers

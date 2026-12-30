@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dialog'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useHasCapability } from '@/plugin-api'
-import type { MailDraft, MailMessage, MailThread } from '@holi/shared'
+import type { MailDraft, MailMessage, MailThread, ProviderOperationError } from '@holi/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -19,7 +19,9 @@ import {
   createTask as createMailTask,
   execute,
   type ServiceProps,
+  ProviderExecutionError,
 } from './service-cap'
+import { RecoveryNotice } from './recovery-notice'
 
 type DraftInput = Omit<MailDraft, 'vault' | 'provider' | 'account' | 'id'>
 type MailViewProps = ServiceProps<'mail'> & { onDirtyChange?: (dirty: boolean) => void }
@@ -42,6 +44,9 @@ export function MailView(props: MailViewProps) {
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [providerError, setProviderError] = useState<ProviderOperationError | null>(null)
+  const [uncertainSends, setUncertainSends] = useState<Record<string, ProviderOperationError>>({})
+  const [contactsError, setContactsError] = useState<ProviderOperationError | null>(null)
   const [compose, setCompose] = useState(false)
   const [to, setTo] = useState('')
   const [subject, setSubject] = useState('')
@@ -54,6 +59,24 @@ export function MailView(props: MailViewProps) {
   const messageRequest = useRef(0)
   const operations = useMemo(() => new Set<string>(service.operations), [service])
   const canCreateTask = useHasCapability('tasks.create')
+  const composeDraft = (): DraftInput => ({
+    to: to
+      .split(',')
+      .map((address) => ({ address: address.trim() }))
+      .filter((address) => address.address),
+    cc: [],
+    bcc: [],
+    subject,
+    bodyText: body,
+    attachments: files.map(({ id, parentId }) => ({ id, parentId })),
+    threadId: reply,
+  })
+  const reportFailure = (reason: unknown, fallback: string) => {
+    if (reason instanceof ProviderExecutionError) {
+      setProviderError(reason.error)
+      setError(null)
+    } else setError(reason instanceof Error ? reason.message : fallback)
+  }
 
   useEffect(() => {
     mounted.current = true
@@ -89,6 +112,7 @@ export function MailView(props: MailViewProps) {
       const request = ++listRequest.current
       try {
         setError(null)
+        setProviderError(null)
         const page = await execute(remote, service, 'threads', {
           folderId,
           query: query || undefined,
@@ -100,7 +124,10 @@ export function MailView(props: MailViewProps) {
         setNextCursor(page.nextCursor)
       } catch (reason) {
         if (request !== listRequest.current) return
-        setError(reason instanceof Error ? reason.message : 'Could not load mail.')
+        if (reason instanceof ProviderExecutionError) {
+          setProviderError(reason.error)
+          setError(null)
+        } else setError(reason instanceof Error ? reason.message : 'Could not load mail.')
       }
     },
     [folderId, operations, query, remote, service],
@@ -137,7 +164,7 @@ export function MailView(props: MailViewProps) {
           })
           .catch((reason: unknown) => {
             if (current === messageRequest.current)
-              setError(reason instanceof Error ? reason.message : 'Could not open this thread.')
+              reportFailure(reason, 'Could not open this thread.')
           })
       }
       return
@@ -156,8 +183,7 @@ export function MailView(props: MailViewProps) {
       if (thread.unread && operations.has('triage'))
         await execute(remote, service, 'triage', { threadId: thread.id, action: 'read' })
     } catch (reason) {
-      if (current === messageRequest.current)
-        setError(reason instanceof Error ? reason.message : 'Could not open this thread.')
+      if (current === messageRequest.current) reportFailure(reason, 'Could not open this thread.')
     }
   }
 
@@ -173,24 +199,15 @@ export function MailView(props: MailViewProps) {
         if (selected?.id === thread.id) setSelected(null)
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update this message.')
+      reportFailure(reason, 'Could not update this message.')
     }
   }
 
   const submit = async (send: boolean) => {
     if (!has(send ? 'send' : 'createDraft')) return
-    const draft: DraftInput = {
-      to: to
-        .split(',')
-        .map((address) => ({ address: address.trim() }))
-        .filter((address) => address.address),
-      cc: [],
-      bcc: [],
-      subject,
-      bodyText: body,
-      attachments: files.map(({ id, parentId }) => ({ id, parentId })),
-      threadId: reply,
-    }
+    const draft = composeDraft()
+    const draftKey = JSON.stringify(draft)
+    if (send && uncertainSends[draftKey]) return
     if (submittingRef.current) return
     submittingRef.current = true
     setSubmitting(true)
@@ -204,8 +221,16 @@ export function MailView(props: MailViewProps) {
       setSubject('')
       setBody('')
     } catch (reason) {
-      if (mounted.current)
-        setError(reason instanceof Error ? reason.message : 'Could not send this message.')
+      const unresolved =
+        mounted.current &&
+        send &&
+        reason instanceof ProviderExecutionError &&
+        ['uncertain', 'submitted'].includes(reason.error.code)
+      if (unresolved) {
+        setUncertainSends((current) => ({ ...current, [draftKey]: reason.error }))
+        setProviderError(null)
+        setError(null)
+      } else if (mounted.current) reportFailure(reason, 'Could not send this message.')
     } finally {
       submittingRef.current = false
       if (mounted.current) setSubmitting(false)
@@ -231,6 +256,7 @@ export function MailView(props: MailViewProps) {
     suggestionsController.current = controller
     const request = ++suggestionsRequest.current
     setSuggestions([])
+    setContactsError(null)
     setTo(value)
     if (!props.contacts || value.trim() === '') {
       setSuggestions([])
@@ -238,10 +264,19 @@ export function MailView(props: MailViewProps) {
     }
     try {
       const found = await contactSuggestions(remote, props.contacts, value, controller.signal)
-      if (request === suggestionsRequest.current && !controller.signal.aborted)
+      if (request === suggestionsRequest.current && !controller.signal.aborted) {
         setSuggestions(found)
-    } catch {
-      if (request === suggestionsRequest.current) setSuggestions([])
+        setContactsError(null)
+      }
+    } catch (reason) {
+      if (request === suggestionsRequest.current) {
+        setSuggestions([])
+        setContactsError(
+          reason instanceof ProviderExecutionError
+            ? reason.error
+            : { code: 'unavailable', message: 'Contacts could not be searched.' },
+        )
+      }
     }
   }
 
@@ -263,6 +298,7 @@ export function MailView(props: MailViewProps) {
     })
   }
 
+  const currentDraftKey = JSON.stringify(composeDraft())
   return (
     <main className="flex h-full min-h-0 flex-col overflow-hidden">
       <header className="flex flex-wrap items-center gap-2 border-b p-3">
@@ -304,6 +340,16 @@ export function MailView(props: MailViewProps) {
           </IconButton>
         )}
       </header>
+      {providerError && (
+        <>
+          <RecoveryNotice error={providerError} operation="mail" retry={() => void load()} />
+          {threads.length > 0 && (
+            <p className="type-caption px-3 py-1 text-muted-foreground">
+              Previously loaded mail is shown; it may be stale.
+            </p>
+          )}
+        </>
+      )}
       {error && (
         <p role="alert" className="px-3 py-2 text-destructive">
           {error}
@@ -461,6 +507,10 @@ export function MailView(props: MailViewProps) {
                   </IconButton>
                 </div>
               ))}
+              {contactsError && <RecoveryNotice error={contactsError} operation="contacts" />}
+              {uncertainSends[currentDraftKey] && (
+                <RecoveryNotice error={uncertainSends[currentDraftKey]} operation="send" />
+              )}
               {error && (
                 <p role="alert" className="text-destructive">
                   {error}
@@ -490,7 +540,10 @@ export function MailView(props: MailViewProps) {
               </Button>
             )}
             {has('send') && (
-              <Button disabled={submitting || !to.trim()} onClick={() => void submit(true)}>
+              <Button
+                disabled={submitting || Boolean(uncertainSends[currentDraftKey]) || !to.trim()}
+                onClick={() => void submit(true)}
+              >
                 Send
               </Button>
             )}
