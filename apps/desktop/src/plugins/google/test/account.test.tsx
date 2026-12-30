@@ -2,7 +2,13 @@ import { Provider, createStore } from 'jotai'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, render, waitFor } from '@/test/render'
-import { googleConnectedAtom, refreshGoogleAtom, useGoogleAccount } from '../renderer/account'
+import {
+  calendarServiceAccountAtom,
+  googleConnectedAtom,
+  mailServiceAccountAtom,
+  refreshGoogleAtom,
+  useGoogleAccount,
+} from '../renderer/account'
 import { activeRemoteAtom, readyVaultAtom } from '@/plugin-api'
 import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
@@ -83,6 +89,40 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+test('mail and calendar selections remain independent between vaults', async () => {
+  statusMock.mockImplementation(async () => ({
+    account: { email: 'a@example.test' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    missingScopes: [],
+    needsReconnect: false,
+    accounts: [
+      { sub: 'a', email: 'a@example.test', missingScopes: [] },
+      { sub: 'b', email: 'b@example.test', missingScopes: [] },
+    ],
+  }))
+  const store = createStore()
+  const first = 'syv-ai/service-vault-one'
+  const second = 'syv-ai/service-vault-two'
+  const one = await renderProbe(store, first)
+  await waitFor(() => expect(one.getByTestId('account').textContent).toBe('a@example.test'))
+  await act(async () => {
+    expect(await store.set(mailServiceAccountAtom, { account: 'b', isCurrent: () => true })).toBe(
+      true,
+    )
+    expect(
+      await store.set(calendarServiceAccountAtom, { account: 'a', isCurrent: () => true }),
+    ).toBe(true)
+  })
+  expect(store.get(mailServiceAccountAtom)).toBe('b')
+  expect(store.get(calendarServiceAccountAtom)).toBe('a')
+  one.unmount()
+  store.set(activeRemoteAtom, second)
+  await vaultWorkflow(store).open(second)
+  expect(store.get(mailServiceAccountAtom)).toBeUndefined()
+  expect(store.get(calendarServiceAccountAtom)).toBeUndefined()
 })
 
 test('starts unknown, then reports the connected account', async () => {

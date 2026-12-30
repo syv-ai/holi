@@ -16,6 +16,7 @@ import {
   type OpenCalendarEventRequest,
   type OpenMailEventRequest,
 } from '../shared/types'
+import { contactLookupsAtom, type ContactLookup } from './contact-lookup'
 import {
   calendarServiceAccountAtom,
   mailServiceAccountAtom,
@@ -43,15 +44,6 @@ import {
   isOpenCalendarEventRequest,
 } from './calendar-navigation'
 
-let contactsLookup:
-  | ((query: string, signal?: AbortSignal) => Promise<{ address: string; name?: string }[]>)
-  | null
-  | undefined
-
-export function lookupGoogleContacts() {
-  return contactsLookup
-}
-
 export const googleRenderer: RendererPlugin & {
   recovery: typeof heldMailAtom
   navigateSource: (
@@ -67,13 +59,7 @@ export const googleRenderer: RendererPlugin & {
     account: string | null,
     current: () => boolean,
   ) => Promise<boolean>
-  setContacts: (
-    store: PluginStore,
-    lookup:
-      | ((query: string, signal?: AbortSignal) => Promise<{ address: string; name?: string }[]>)
-      | null
-      | undefined,
-  ) => void
+  setContacts: (store: PluginStore, lookup: ContactLookup | null | undefined) => void
   sidebarApps: readonly SidebarApp[]
 } = {
   info: GOOGLE_INFO,
@@ -91,8 +77,10 @@ export const googleRenderer: RendererPlugin & {
     }
     return store.set(kind === 'mail' ? mailServiceAccountAtom : calendarServiceAccountAtom, request)
   },
-  setContacts(_store, lookup) {
-    contactsLookup = lookup
+  setContacts(store, lookup) {
+    const remote = store.get(activeRemoteAtom)
+    if (remote === null) return
+    store.set(contactLookupsAtom, (lookups) => ({ ...lookups, [remote]: lookup }))
   },
   recovery: heldMailAtom,
   async navigateSource(store, source, current) {

@@ -47,8 +47,14 @@ describe('communications capabilities', () => {
     expect(executeProvider).not.toHaveBeenCalled()
   })
 
-  it('lists provider services and dispatches only a granted account operation', async () => {
-    const service = { kind: 'mail', provider: 'limited', account: 'work', operations: ['threads'] }
+  it('lists exact bindings and rejects execution with a stale binding', async () => {
+    const service = {
+      kind: 'mail',
+      provider: 'limited',
+      account: 'work',
+      bindingId: 'live-binding',
+      operations: ['threads'],
+    }
     const executeProvider = vi.fn(async () => ({
       ok: true as const,
       value: { items: [], nextCursor: null },
@@ -77,6 +83,11 @@ describe('communications capabilities', () => {
       'threads',
       input.request,
     )
+    await table['communications.execute']!.run({} as never, {
+      ...input,
+      bindingId: 'replaced-binding',
+    })
+    expect(executeProvider).toHaveBeenCalledTimes(1)
     const unavailable = await table['communications.execute']!.run({} as never, {
       ...input,
       operation: 'send',

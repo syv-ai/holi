@@ -37,13 +37,13 @@ interface ProviderAccountSummary {
   connected: boolean
 }
 
-export interface ProviderSelection {
+interface ProviderSelection {
   provider: string
   account: string
   bindingId?: string
 }
 
-export type ProviderSelections = Partial<Record<ProviderServiceKind, ProviderSelection | null>>
+type ProviderSelections = Partial<Record<ProviderServiceKind, ProviderSelection | null>>
 
 export interface ProviderAccounts {
   selections(remote: string): Promise<ProviderSelections>
@@ -51,6 +51,7 @@ export interface ProviderAccounts {
     remote: string,
     kind: ProviderServiceKind,
     selection: ProviderSelection | null,
+    active?: () => boolean,
   ): Promise<ProviderSelections>
   access(
     request: Omit<ProviderAccountBinding, 'resources' | 'bindingId' | 'lineage'>,
@@ -143,8 +144,11 @@ export function createProviderAccounts(
           selection !== null &&
           (!selection ||
             typeof selection.provider !== 'string' ||
+            !selection.provider ||
             typeof selection.account !== 'string' ||
-            (selection.bindingId !== undefined && typeof selection.bindingId !== 'string'))
+            !selection.account ||
+            (selection.bindingId !== undefined &&
+              (typeof selection.bindingId !== 'string' || !selection.bindingId)))
         )
           return false
       }
@@ -244,36 +248,28 @@ export function createProviderAccounts(
     })
   return {
     selections: async (remote) => structuredClone((await read()).selections?.[remote] ?? {}),
-    select: (remote, kind, selection) =>
-      enqueue(async () => {
-        const { data, unchanged } = await snapshot()
-        const copy = structuredClone(data.selections ?? {})
-        const current = copy[remote] ?? {}
-        current[kind] = selection ? structuredClone(selection) : null
-        copy[remote] = current
-        data.selections = copy
-        requireStorage()
-        const temp = file + '.' + randomUUID() + '.tmp'
-        try {
-          const serialized = JSON.stringify(data)
-          const encrypted = storage.encryptString(serialized)
-          await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-          await writeFile(
-            temp,
-            JSON.stringify({ v: VERSION, data: encrypted.toString('base64') }),
-            {
-              mode: 0o600,
-              flag: 'wx',
-            },
+    select: async (remote, kind, selection, active) => {
+      await transact(active, (data) => {
+        if (
+          selection &&
+          selection.bindingId &&
+          !data.bindings.some(
+            (binding) =>
+              binding.remote === remote &&
+              binding.kind === kind &&
+              binding.provider === selection.provider &&
+              binding.account === selection.account &&
+              binding.bindingId === selection.bindingId,
           )
-          if (!unchanged()) throw new Error()
-          renameSync(temp, file)
-          return structuredClone(copy[remote]!)
-        } catch {
-          await rm(temp, { force: true }).catch(() => undefined)
-          throw new Error('provider account registry unavailable')
-        }
-      }),
+        )
+          throw new Error('provider binding unavailable')
+        const current = structuredClone(data.selections?.[remote] ?? {})
+        current[kind] = selection ? structuredClone(selection) : null
+        data.selections ??= {}
+        data.selections[remote] = current
+      })
+      return structuredClone((await read()).selections?.[remote] ?? {})
+    },
     access: (request) =>
       enqueue(async () => {
         const { data } = await snapshot()

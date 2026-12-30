@@ -133,7 +133,11 @@ export function registerStandardsProviders(ctx: PluginCtx) {
               ctx,
               writable: !stored.isReadOnly,
             })
-            const dispose = ctx.registerCalendarProvider({ account: binding.account, operations })
+            const dispose = ctx.registerCalendarProvider({
+              account: binding.account,
+              label: stored.label + ' · ' + new URL(stored.endpoint).host,
+              operations,
+            })
             const registered = { revision: grant.revision, bindingId: binding.bindingId, dispose }
             registrations.set(binding.account, registered)
             live.set(binding.account, registered)
@@ -208,7 +212,11 @@ export function registerStandardsProviders(ctx: PluginCtx) {
               },
             ]),
           ) as MailHandlers
-          const dispose = ctx.registerMailProvider({ account: binding.account, operations })
+          const dispose = ctx.registerMailProvider({
+            account: binding.account,
+            label: stored.label + ' · ' + new URL(stored.endpoint).host,
+            operations,
+          })
           const registered = { revision: grant.revision, bindingId: binding.bindingId, dispose }
           registrations.set(binding.account, registered)
           live.set(binding.account, registered)

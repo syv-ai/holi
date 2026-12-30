@@ -40,7 +40,7 @@ export async function registerGoogleProviders(
     if (closed || ctx.activationSignal.aborted) return
     const live = new Map<string, { revision: string; connectionId: string }>()
     const connections = accounts.list(ctx.remote)
-    for (const { sub: connectionId } of connections) {
+    for (const { sub: connectionId, email } of connections) {
       if (changedId && connectionId !== changedId) continue
       const binding = await accounts.bindingFor(ctx.remote, connectionId)
       if (!binding || !binding.isCurrent()) continue
@@ -60,6 +60,7 @@ export async function registerGoogleProviders(
           register: () =>
             ctx.registerMailProvider({
               account: connectionId,
+              label: email,
               operations: mailOperations(provider, {
                 scheduledSends,
                 accountSub: session.accountSub,
@@ -74,7 +75,11 @@ export async function registerGoogleProviders(
         candidate.push({
           kind: 'calendar',
           register: () =>
-            ctx.registerCalendarProvider({ account: connectionId, operations: writableOperations }),
+            ctx.registerCalendarProvider({
+              account: connectionId,
+              label: email,
+              operations: writableOperations,
+            }),
         })
       }
       if (hasAnyScope(CONTACTS_SCOPES, missing))
@@ -83,6 +88,7 @@ export async function registerGoogleProviders(
           register: () =>
             ctx.registerContactProvider({
               account: connectionId,
+              label: email,
               operations: contactsOperations(
                 provider,
                 CONTACTS_SCOPES.flatMap((scope, i) =>

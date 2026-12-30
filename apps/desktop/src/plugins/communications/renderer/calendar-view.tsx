@@ -74,13 +74,16 @@ const run = <O extends ProviderOperation<'calendar'>>(
   request: ProviderRequest<'calendar', O>,
 ) => execute(remote, service, operation, request)
 
+type CalendarViewProps = ServiceProps<'calendar'> & { onDirtyChange?: (dirty: boolean) => void }
+
 export function CalendarView({
   remote,
   service,
   visible = true,
   contacts,
   source,
-}: ServiceProps<'calendar'>): React.JSX.Element {
+  onDirtyChange,
+}: CalendarViewProps): React.JSX.Element {
   const canCreateTask = useHasCapability('tasks.create')
   const [calendars, setCalendars] = useState<CalendarResource[]>([])
   const [events, setEvents] = useState<CalendarEvent[]>([])
@@ -99,7 +102,12 @@ export function CalendarView({
     [],
   )
   const openedSource = useRef<string | null>(null)
+  const draftService = useRef(service)
   const loadGeneration = useRef(0)
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
+  useEffect(() => {
+    onDirtyChange?.(draft !== null)
+  }, [draft, onDirtyChange])
   const can = (operation: 'createEvent' | 'updateEvent' | 'deleteEvent') =>
     service.operations.includes(operation)
   const load = useCallback(async () => {
@@ -162,7 +170,13 @@ export function CalendarView({
     [events, calendars, service],
   )
   useEffect(() => {
-    if (!source || source.kind !== 'calendar-event') return
+    if (
+      !source ||
+      source.kind !== 'calendar-event' ||
+      source.provider !== service.provider ||
+      source.account !== service.account
+    )
+      return
     const key = `${source.provider}:${source.account}:${source.id}:${source.calendarId}:${source.recurrenceId ?? ''}`
     if (openedSource.current === key) return
     const event = events.find(
@@ -174,6 +188,7 @@ export function CalendarView({
     if (!event) return
     openedSource.current = key
     const times = eventTimes(event)
+    draftService.current = service
     setDraft({
       calendarId: event.calendarId,
       eventId: event.id,
@@ -185,10 +200,11 @@ export function CalendarView({
       ...times,
       attendees: event.attendees,
     })
-  }, [source, events])
+  }, [source, events, service])
   const openNew = (start = new Date()) => {
     const calendar = calendars.find((entry) => entry.writable)
     if (!calendar || !can('createEvent')) return
+    draftService.current = service
     setDraft({
       calendarId: calendar.id,
       title: '',
@@ -202,6 +218,7 @@ export function CalendarView({
     const event = item.event.data?.resource
     if (!event) return
     const times = eventTimes(event)
+    draftService.current = service
     setDraft({
       calendarId: event.calendarId,
       eventId: event.id,
@@ -240,7 +257,7 @@ export function CalendarView({
     setSaving(true)
     try {
       if (draft.eventId && can('updateEvent'))
-        await run(remote, service, 'updateEvent', {
+        await run(remote, draftService.current, 'updateEvent', {
           calendarId: draft.calendarId,
           eventId: draft.eventId,
           recurrenceId: draft.recurrenceId,
@@ -248,7 +265,10 @@ export function CalendarView({
           event,
         })
       else if (!draft.eventId && can('createEvent'))
-        await run(remote, service, 'createEvent', { calendarId: draft.calendarId, event })
+        await run(remote, draftService.current, 'createEvent', {
+          calendarId: draft.calendarId,
+          event,
+        })
       else return
       setDraft(null)
       await load()
@@ -262,7 +282,7 @@ export function CalendarView({
     if (!draft?.eventId || !writable || !can('deleteEvent') || saving) return
     setSaving(true)
     try {
-      await run(remote, service, 'deleteEvent', {
+      await run(remote, draftService.current, 'deleteEvent', {
         calendarId: draft.calendarId,
         eventId: draft.eventId,
         recurrenceId: draft.recurrenceId,
@@ -280,8 +300,8 @@ export function CalendarView({
     if (!draft?.eventId || !canCreateTask) return
     try {
       await createTaskFromEvent(remote, draft.title, {
-        provider: service.provider,
-        account: service.account,
+        provider: draftService.current.provider,
+        account: draftService.current.account,
         vault: remote,
         recurrenceId: draft.recurrenceId,
         kind: 'calendar-event',

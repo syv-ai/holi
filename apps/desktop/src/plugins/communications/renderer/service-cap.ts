@@ -23,6 +23,21 @@ export type ServiceProps<K extends ProviderServiceKind> = {
 type Service = { [K in ProviderServiceKind]: ProviderService<K> }[ProviderServiceKind]
 export const communications = capClient<{
   'communications.list': UiCapability<undefined, Service[]>
+  'communications.selections': UiCapability<
+    undefined,
+    Partial<
+      Record<ProviderServiceKind, { provider: string; account: string; bindingId?: string } | null>
+    >
+  >
+  'communications.select': UiCapability<
+    {
+      kind: ProviderServiceKind
+      selection: { provider: string; account: string; bindingId?: string } | null
+    },
+    Partial<
+      Record<ProviderServiceKind, { provider: string; account: string; bindingId?: string } | null>
+    >
+  >
   'communications.execute': UiCapability<
     {
       provider: string
@@ -30,6 +45,7 @@ export const communications = capClient<{
       kind: ProviderServiceKind
       operation: string
       request: unknown
+      bindingId?: string
     },
     ProviderResult<unknown>
   >
@@ -46,6 +62,7 @@ export async function execute<K extends ProviderServiceKind, O extends ProviderO
     kind,
     provider,
     account,
+    ...(service.bindingId ? { bindingId: service.bindingId } : {}),
     operation: String(operation),
     request,
   })

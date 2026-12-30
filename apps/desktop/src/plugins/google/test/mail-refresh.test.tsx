@@ -34,6 +34,10 @@ vi.mock('@/lib/trpc', () => ({
         mutate: async (input: { name: string; remote: string; paramsJson?: string }) => {
           const params = JSON.parse(input.paramsJson ?? '{}') as Record<string, unknown>
           switch (input.name) {
+            case 'communications.selections':
+              return { mail: { provider: 'google', account: 'account-a' } }
+            case 'communications.select':
+              return { mail: params.selection }
             case 'communications.list':
               return available
                 ? [
@@ -1185,7 +1189,7 @@ test('refreshing a time-sensitive search replaces expired results without blanki
   expect(result.current.threads.map(({ id }) => id)).toEqual(['today'])
 })
 
-test('shared Mail opens scoped Google task links, replaces withdrawn Google with limited mail and clears the all-off vault', async () => {
+test('shared Mail opens scoped Google task links, requires explicit switching from withdrawn Google to limited mail and clears the all-off vault', async () => {
   const store = createStore()
   const remote = 'team/one'
   store.set(activeRemoteAtom, remote)
@@ -1195,6 +1199,9 @@ test('shared Mail opens scoped Google task links, replaces withdrawn Google with
       provider: googleRenderer.info.id,
       apps: googleRenderer.sidebarApps,
       account: googleRenderer.serviceAccount,
+      serviceAccounts: googleRenderer.serviceAccounts,
+      prepareService: googleRenderer.prepareService,
+      setContacts: googleRenderer.setContacts,
       recovery: googleRenderer.recovery,
       navigateSource: googleRenderer.navigateSource,
     },
@@ -1229,7 +1236,11 @@ test('shared Mail opens scoped Google task links, replaces withdrawn Google with
   available = 'limited'
   await act(async () => plugin.events['services-changed']({ remote, payload: null }, store))
   expect(screen.queryByText('Opened mail')).toBeNull()
-  expect(screen.getByText('Read-only inbox')).toBeInTheDocument()
+  expect(screen.queryByText('Read-only inbox')).toBeNull()
+  const user = (await import('@testing-library/user-event')).default.setup()
+  await user.click(screen.getByRole('button', { name: 'Choose account' }))
+  await user.click(await screen.findByText('limited · account-a'))
+  expect(await screen.findByText('Read-only inbox')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Compose' })).toBeNull()
   available = null
   await act(async () => plugin.events['services-changed']({ remote, payload: null }, store))

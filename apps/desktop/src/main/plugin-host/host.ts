@@ -27,7 +27,6 @@ import type {
   Mention,
   Notice,
   PluginCtx,
-  ProviderSelection,
   SafeStorageLike,
   QuitQuestion,
   UiReport,
@@ -641,12 +640,14 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           })
           if (!binding || (selection.bindingId && binding.bindingId !== selection.bindingId))
             throw new Error('provider binding unavailable')
-          return providerAccounts.select(remote, kind, {
-            ...selection,
-            bindingId: binding.bindingId,
-          })
+          return providerAccounts.select(
+            remote,
+            kind,
+            { ...selection, bindingId: binding.bindingId },
+            valid,
+          )
         }
-        return providerAccounts.select(remote, kind, null)
+        return providerAccounts.select(remote, kind, null, valid)
       },
       providerBindings: async () => {
         if (!valid()) return []
@@ -706,7 +707,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           remote,
           id,
           'mail',
-          service,
+          { ...service, label: service.label ?? infos.find((info) => info.id === id)?.label },
           valid,
           controller.signal,
         )
@@ -722,7 +723,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           remote,
           id,
           'calendar',
-          service,
+          { ...service, label: service.label ?? infos.find((info) => info.id === id)?.label },
           valid,
           controller.signal,
         )
@@ -738,7 +739,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           remote,
           id,
           'contacts',
-          service,
+          { ...service, label: service.label ?? infos.find((info) => info.id === id)?.label },
           valid,
           controller.signal,
         )
@@ -748,10 +749,39 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           notifyServicesChanged()
         })
       },
-      mailProviders: () => providerServices.list(remote, 'mail', isProviderConnected, valid),
-      calendarProviders: () =>
-        providerServices.list(remote, 'calendar', isProviderConnected, valid),
-      contactProviders: () => providerServices.list(remote, 'contacts', isProviderConnected, valid),
+      mailProviders: (includeBindingId = false) =>
+        providerServices.list(
+          remote,
+          'mail',
+          isProviderConnected,
+          valid,
+          includeBindingId
+            ? async (provider, account) =>
+                (await access('mail', provider, account))?.scope.bindingId ?? null
+            : undefined,
+        ),
+      calendarProviders: (includeBindingId = false) =>
+        providerServices.list(
+          remote,
+          'calendar',
+          isProviderConnected,
+          valid,
+          includeBindingId
+            ? async (provider, account) =>
+                (await access('calendar', provider, account))?.scope.bindingId ?? null
+            : undefined,
+        ),
+      contactProviders: (includeBindingId = false) =>
+        providerServices.list(
+          remote,
+          'contacts',
+          isProviderConnected,
+          valid,
+          includeBindingId
+            ? async (provider, account) =>
+                (await access('contacts', provider, account))?.scope.bindingId ?? null
+            : undefined,
+        ),
       executeProvider: <K extends ProviderServiceKind, O extends ProviderOperation<K>>(
         kind: K,
         provider: string,
@@ -772,9 +802,11 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           async () => {
             const lease = await access(kind, provider, accountId)
             if (bindingId && lease?.scope.bindingId !== bindingId) return null
-            return lease && selection
-              ? AbortSignal.any([lease.signal, selection])
-              : (lease?.signal ?? null)
+            if (!lease) return null
+            return {
+              signal: selection ? AbortSignal.any([lease.signal, selection]) : lease.signal,
+              bindingId: lease.scope.bindingId,
+            }
           },
           bindingId,
         ),

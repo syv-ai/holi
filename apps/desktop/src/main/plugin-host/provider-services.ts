@@ -45,6 +45,7 @@ export interface ProviderServiceCatalog {
     kind: K,
     connected: (kind: ProviderServiceKind, provider: string, account: string) => Promise<boolean>,
     callerActive: () => boolean,
+    bindingId?: (provider: string, account: string) => Promise<string | null>,
   ): Promise<ProviderService<K>[]>
   execute<K extends ProviderServiceKind, O extends ProviderOperation<K>>(
     remote: string,
@@ -54,7 +55,7 @@ export interface ProviderServiceCatalog {
     operation: O,
     request: ProviderRequest<K, O>,
     callerActive: () => boolean,
-    connected: () => Promise<AbortSignal | null>,
+    connected: () => Promise<{ signal: AbortSignal; bindingId: string } | null>,
     bindingId?: string,
   ): Promise<ProviderResult<ProviderValue<K, O>>>
 }
@@ -107,7 +108,7 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
         }
       }
     },
-    async list(remote, kind, connected, callerActive) {
+    async list(remote, kind, connected, callerActive, bindingId) {
       const entries = [...registrations.values()].filter(
         (entry) => entry.remote === remote && entry.kind === kind,
       )
@@ -119,22 +120,28 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
             (await connected(entry.kind, entry.provider, entry.account)),
         ),
       )
-      return entries.flatMap(({ provider, account, label, handlers }, index) =>
-        available[index] &&
-        callerActive() &&
-        entries[index]?.active() &&
-        registrations.get(key(remote, kind, provider, account)) === entries[index]
-          ? [
-              {
-                kind,
-                provider,
-                account,
-                ...(label ? { label } : {}),
-                operations: [...handlers.keys()] as ProviderOperation<typeof kind>[],
-              },
-            ]
-          : [],
+      const services = await Promise.all(
+        entries.map(async ({ provider, account, label, handlers }, index) => {
+          if (
+            !available[index] ||
+            !callerActive() ||
+            !entries[index]?.active() ||
+            registrations.get(key(remote, kind, provider, account)) !== entries[index]
+          )
+            return null
+          const currentBinding = bindingId ? await bindingId(provider, account) : null
+          if (bindingId && (!currentBinding || !callerActive())) return null
+          return {
+            kind,
+            provider,
+            account,
+            ...(currentBinding ? { bindingId: currentBinding } : {}),
+            ...(label ? { label } : {}),
+            operations: [...handlers.keys()] as ProviderOperation<typeof kind>[],
+          }
+        }),
       )
+      return services.filter((service) => service !== null)
     },
     async execute(
       remote,
@@ -150,12 +157,15 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
       const entry = registrations.get(key(remote, kind, provider, accountId))
       const handler = entry?.handlers.get(String(operation)) as
         ProviderHandler<typeof kind, typeof operation> | undefined
-      const signal = callerActive() && entry?.active() && handler ? await connected() : null
+      const connection = callerActive() && entry?.active() && handler ? await connected() : null
+      const signal = connection?.signal
       if (
         !entry ||
         !handler ||
+        !connection ||
         !signal ||
         signal.aborted ||
+        (bindingId !== undefined && connection.bindingId !== bindingId) ||
         !callerActive() ||
         registrations.get(key(remote, kind, provider, accountId)) !== entry ||
         !entry.active()

@@ -43,6 +43,49 @@ const run = vi.mocked(execute)
 afterEach(() => vi.clearAllMocks())
 
 describe('CalendarView', () => {
+  test('keeps an event edit bound to the account that opened it', async () => {
+    const event: CalendarEvent = {
+      id: 'event-a',
+      vault: 'owner/vault',
+      provider: 'limited',
+      account: 'account-a',
+      calendarId: 'cal-a',
+      title: 'Planning',
+      status: 'confirmed',
+      attendees: [],
+      time: {
+        kind: 'timed',
+        start: new Date().toISOString(),
+        end: new Date(Date.now() + 60 * 60_000).toISOString(),
+        timeZone: 'UTC',
+      },
+    }
+    run.mockImplementation(async (_remote, _bound, operation) => {
+      if (operation === 'calendars') return [{ id: 'cal-a', name: 'Work', writable: true }] as never
+      if (operation === 'events') return { items: [event] } as never
+      return undefined as never
+    })
+    const first = {
+      ...service,
+      operations: ['calendars', 'events', 'updateEvent'],
+    } as ProviderService<'calendar'>
+    const view = render(<CalendarView remote="owner/vault" service={first} />)
+    fireEvent.click(await screen.findByText('Planning'))
+    view.rerender(
+      <CalendarView remote="owner/vault" service={{ ...first, account: 'account-b' }} />,
+    )
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Changed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith(
+        'owner/vault',
+        first,
+        'updateEvent',
+        expect.objectContaining({ eventId: 'event-a' }),
+      ),
+    )
+  })
+
   test('shows events from a read-only non-Google calendar without create controls', async () => {
     render(<CalendarView remote="owner/vault" service={service} />)
     await waitFor(() => expect(screen.getByText('Planning')).toBeInTheDocument())

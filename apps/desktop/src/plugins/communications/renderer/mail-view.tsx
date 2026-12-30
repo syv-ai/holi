@@ -22,9 +22,12 @@ import {
 } from './service-cap'
 
 type DraftInput = Omit<MailDraft, 'vault' | 'provider' | 'account' | 'id'>
+type MailViewProps = ServiceProps<'mail'> & { onDirtyChange?: (dirty: boolean) => void }
 
-export function MailView(props: ServiceProps<'mail'>) {
-  const { service, remote } = props
+export function MailView(props: MailViewProps) {
+  const { service, remote, onDirtyChange } = props
+  const composeService = useRef(service)
+  const mounted = useRef(true)
   const has = (operation: string) => operations.has(operation)
   const [folder, setFolder] = useState<string>()
   const [files, setFiles] = useState<MailMessage['attachments']>([])
@@ -51,6 +54,18 @@ export function MailView(props: ServiceProps<'mail'>) {
   const messageRequest = useRef(0)
   const operations = useMemo(() => new Set<string>(service.operations), [service])
   const canCreateTask = useHasCapability('tasks.create')
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      onDirtyChange?.(false)
+    }
+  }, [onDirtyChange])
+
+  useEffect(() => {
+    onDirtyChange?.(compose)
+  }, [compose, onDirtyChange])
 
   useEffect(() => {
     if (!operations.has('folders')) return
@@ -180,17 +195,20 @@ export function MailView(props: ServiceProps<'mail'>) {
     submittingRef.current = true
     setSubmitting(true)
     try {
-      if (send) await execute(remote, service, 'send', { draft })
-      else await execute(remote, service, 'createDraft', { draft })
+      const target = composeService.current
+      if (send) await execute(remote, target, 'send', { draft })
+      else await execute(remote, target, 'createDraft', { draft })
+      if (!mounted.current) return
       setCompose(false)
       setTo('')
       setSubject('')
       setBody('')
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not send this message.')
+      if (mounted.current)
+        setError(reason instanceof Error ? reason.message : 'Could not send this message.')
     } finally {
       submittingRef.current = false
-      setSubmitting(false)
+      if (mounted.current) setSubmitting(false)
     }
   }
 
@@ -248,7 +266,9 @@ export function MailView(props: ServiceProps<'mail'>) {
   return (
     <main className="flex h-full min-h-0 flex-col overflow-hidden">
       <header className="flex flex-wrap items-center gap-2 border-b p-3">
-        <span className="min-w-0 flex-1 truncate font-medium">{service.account}</span>
+        <span className="min-w-0 flex-1 truncate font-medium">
+          {service.label ?? service.account}
+        </span>
         {folders.map((item) => (
           <Button
             key={item.id}
@@ -276,6 +296,7 @@ export function MailView(props: ServiceProps<'mail'>) {
               setSubject('')
               setBody('')
               setError(null)
+              composeService.current = service
               setCompose(true)
             }}
           >
@@ -351,6 +372,7 @@ export function MailView(props: ServiceProps<'mail'>) {
                       setTo(messages.at(-1)?.from.address ?? '')
                       setSubject(`Re: ${selected.subject}`)
                       setError(null)
+                      composeService.current = service
                       setCompose(true)
                     }}
                   >
@@ -368,6 +390,7 @@ export function MailView(props: ServiceProps<'mail'>) {
                       setFiles(messages.flatMap((m) => m.attachments))
                       setBody(messages.map((m) => m.bodyText ?? '').join('\n\n'))
                       setError(null)
+                      composeService.current = service
                       setCompose(true)
                     }}
                   >

@@ -73,6 +73,21 @@ beforeEach(() => {
 })
 
 describe('MailView', () => {
+  it('keeps an open compose action bound to the account that opened it', async () => {
+    const binding = props('limited')
+    binding.service = { ...binding.service, operations: [...binding.service.operations, 'send'] }
+    const view = render(<MailView {...binding} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Compose' }))
+    view.rerender(<MailView {...binding} service={{ ...binding.service, account: 'account-b' }} />)
+    fireEvent.change(screen.getByRole('combobox', { name: 'To' }), {
+      target: { value: 'recipient@example.test' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(execute).toHaveBeenCalledWith('vault', binding.service, 'send', expect.anything()),
+    )
+  })
+
   it.each(['google', 'limited'])('reads mail from the %s service binding', async (provider) => {
     const binding = props(provider)
     render(<MailView {...binding} />)

@@ -232,9 +232,9 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   registerMailProvider(service: ProviderRegistration<'mail'>): () => void
   registerCalendarProvider(service: ProviderRegistration<'calendar'>): () => void
   registerContactProvider(service: ProviderRegistration<'contacts'>): () => void
-  mailProviders(): Promise<readonly ProviderService<'mail'>[]>
-  calendarProviders(): Promise<readonly ProviderService<'calendar'>[]>
-  contactProviders(): Promise<readonly ProviderService<'contacts'>[]>
+  mailProviders(includeBindingId?: boolean): Promise<readonly ProviderService<'mail'>[]>
+  calendarProviders(includeBindingId?: boolean): Promise<readonly ProviderService<'calendar'>[]>
+  contactProviders(includeBindingId?: boolean): Promise<readonly ProviderService<'contacts'>[]>
   executeProvider<K extends ProviderServiceKind, O extends ProviderOperation<K>>(
     kind: K,
     provider: string,

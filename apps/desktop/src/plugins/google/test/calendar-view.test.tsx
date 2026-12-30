@@ -173,6 +173,7 @@ const cancelLocalEventFileMock = vi.fn()
 const finishConsentMock = vi.fn()
 
 const google: Record<string, (params: Record<string, unknown>, remote: string) => unknown> = {
+  'communications.selections': () => ({ calendar: { provider: 'google', account: '1' } }),
   'communications.list': () => [
     { kind: 'calendar', provider: 'google', account: '1', operations: ['events', 'calendars'] },
   ],
@@ -500,6 +501,9 @@ describe('the calendar view', () => {
         provider: 'google',
         apps: googleRenderer.sidebarApps,
         account: googleRenderer.serviceAccount,
+        serviceAccounts: googleRenderer.serviceAccounts,
+        prepareService: googleRenderer.prepareService,
+        setContacts: googleRenderer.setContacts,
         recovery: googleRenderer.recovery,
         navigateSource: googleRenderer.navigateSource,
       },

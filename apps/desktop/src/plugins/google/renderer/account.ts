@@ -294,9 +294,12 @@ export const selectedGoogleAccountIdAtom = atom((get) => {
   return connection?.currentSub
 })
 
-const mailServiceAccountStateAtom = atom<string | null | undefined>(undefined)
+const mailServiceAccountStateAtom = atom<Record<string, string | null>>({})
 export const mailServiceAccountAtom = atom(
-  (get) => get(mailServiceAccountStateAtom),
+  (get) => {
+    const remote = get(activeRemoteAtom)
+    return remote === null ? undefined : get(mailServiceAccountStateAtom)[remote]
+  },
   async (get, set, request: { account: string | null; isCurrent: () => boolean }) => {
     const guards = get(googleAccountLeaveGuardsAtom).filter((guard) => guard.kind === 'mail')
     const revision = get(googleAccountLeaveRevisionAtom)
@@ -307,20 +310,35 @@ export const mailServiceAccountAtom = atom(
     for (const guard of guards) {
       if (!valid() || !(await guard.prepare(valid)) || !valid()) return false
     }
-    const connection = get(currentConnectionReadAtom)?.connection
+    let connection = get(currentConnectionReadAtom)?.connection
+    if (!connection) {
+      set(refreshGoogleAtom)
+      try {
+        await get(connectionAtom)
+      } catch {
+        return false
+      }
+      connection = get(currentConnectionReadAtom)?.connection
+    }
     if (
       !valid() ||
+      connection?.remote !== get(activeRemoteAtom) ||
       (request.account !== null &&
-        !connection?.accounts.some((entry) => entry.sub === request.account))
+        !connection.accounts.some((entry) => entry.sub === request.account))
     )
       return false
-    set(mailServiceAccountStateAtom, request.account)
+    const remote = connection.remote
+    if (remote === null) return false
+    set(mailServiceAccountStateAtom, (selections) => ({ ...selections, [remote]: request.account }))
     set(googleAccountRevisionAtom, (value) => value + 1)
     return true
   },
 )
 export const calendarServiceAccountAtom = atom(
-  (get) => get(calendarServiceAccountStateAtom),
+  (get) => {
+    const remote = get(activeRemoteAtom)
+    return remote === null ? undefined : get(calendarServiceAccountStateAtom)[remote]
+  },
   async (get, set, request: { account: string | null; isCurrent: () => boolean }) => {
     const guards = get(googleAccountLeaveGuardsAtom).filter((guard) => guard.kind === 'calendar')
     const revision = get(googleAccountLeaveRevisionAtom)
@@ -331,19 +349,34 @@ export const calendarServiceAccountAtom = atom(
     for (const guard of guards) {
       if (!valid() || !(await guard.prepare(valid)) || !valid()) return false
     }
-    const connection = get(currentConnectionReadAtom)?.connection
+    let connection = get(currentConnectionReadAtom)?.connection
+    if (!connection) {
+      set(refreshGoogleAtom)
+      try {
+        await get(connectionAtom)
+      } catch {
+        return false
+      }
+      connection = get(currentConnectionReadAtom)?.connection
+    }
     if (
       !valid() ||
+      connection?.remote !== get(activeRemoteAtom) ||
       (request.account !== null &&
-        !connection?.accounts.some((entry) => entry.sub === request.account))
+        !connection.accounts.some((entry) => entry.sub === request.account))
     )
       return false
-    set(calendarServiceAccountStateAtom, request.account)
+    const remote = connection.remote
+    if (remote === null) return false
+    set(calendarServiceAccountStateAtom, (selections) => ({
+      ...selections,
+      [remote]: request.account,
+    }))
     set(googleAccountRevisionAtom, (value) => value + 1)
     return true
   },
 )
-const calendarServiceAccountStateAtom = atom<string | null | undefined>(undefined)
+const calendarServiceAccountStateAtom = atom<Record<string, string | null>>({})
 export const mailSelectedAccountIdAtom = atom((get) => {
   const selected = get(mailServiceAccountAtom)
   return selected === undefined ? get(selectedGoogleAccountIdAtom) : selected

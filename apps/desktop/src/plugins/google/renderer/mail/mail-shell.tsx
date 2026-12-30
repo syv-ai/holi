@@ -692,6 +692,7 @@ function MailAccountShell({
         accountSub={currentSub ?? undefined}
         sendAs={mail.sendAs}
         suggestions={mail.contacts}
+        contactLookup={mail.contactLookup}
         onSent={() => finishComposition(composition.identity, true)}
         onScheduled={(sendAt) => {
           finishComposition(composition.identity, false)

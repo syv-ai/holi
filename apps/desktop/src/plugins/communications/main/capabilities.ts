@@ -165,19 +165,21 @@ function operationParam(raw: unknown) {
     throw new Error('Invalid provider request')
   }
   const bindingId = p.bindingId === undefined ? undefined : stringParam(p, 'bindingId')
-  return { kind, provider, account, operation, request: p.request as Request, bindingId }
+  return {
+    kind,
+    provider,
+    account,
+    operation,
+    request: p.request as Request,
+    ...(bindingId === undefined ? {} : { bindingId }),
+  }
 }
 
 export function communicationsCapabilities(host: PluginCtx) {
   return {
     'communications.selections': cap({
       doors: ['ui'] as const,
-      params: (raw) => {
-        const p = paramsObject(raw)
-        const remote = stringParam(p, 'remote')
-        if (remote !== host.remote) throw new Error('Vault selection mismatch')
-        return remote
-      },
+      params: noParams,
       run: async () => host.communicationsSelections(),
     }),
     'communications.select': cap({
@@ -191,7 +193,8 @@ export function communicationsCapabilities(host: PluginCtx) {
           selection !== null &&
           (!object(selection) ||
             !requiredString(selection.provider) ||
-            !requiredString(selection.account))
+            !requiredString(selection.account) ||
+            (selection.bindingId !== undefined && !requiredString(selection.bindingId)))
         )
           throw new Error('Invalid provider selection')
         return {
@@ -222,9 +225,9 @@ export function communicationsCapabilities(host: PluginCtx) {
       doors: ['ui'] as const,
       params: noParams,
       run: async () => [
-        ...(await host.mailProviders()),
-        ...(await host.calendarProviders()),
-        ...(await host.contactProviders()),
+        ...(await host.mailProviders(true)),
+        ...(await host.calendarProviders(true)),
+        ...(await host.contactProviders(true)),
       ],
     }),
     'communications.execute': cap({
@@ -234,15 +237,24 @@ export function communicationsCapabilities(host: PluginCtx) {
         const p = operationParam(input)
         const service =
           p.kind === 'mail'
-            ? (await host.mailProviders()).find(
-                (item) => item.provider === p.provider && item.account === p.account,
+            ? (await host.mailProviders(true)).find(
+                (item) =>
+                  item.provider === p.provider &&
+                  item.account === p.account &&
+                  (p.bindingId === undefined || item.bindingId === p.bindingId),
               )
             : p.kind === 'calendar'
-              ? (await host.calendarProviders()).find(
-                  (item) => item.provider === p.provider && item.account === p.account,
+              ? (await host.calendarProviders(true)).find(
+                  (item) =>
+                    item.provider === p.provider &&
+                    item.account === p.account &&
+                    (p.bindingId === undefined || item.bindingId === p.bindingId),
                 )
-              : (await host.contactProviders()).find(
-                  (item) => item.provider === p.provider && item.account === p.account,
+              : (await host.contactProviders(true)).find(
+                  (item) =>
+                    item.provider === p.provider &&
+                    item.account === p.account &&
+                    (p.bindingId === undefined || item.bindingId === p.bindingId),
                 )
         if (
           !service ||

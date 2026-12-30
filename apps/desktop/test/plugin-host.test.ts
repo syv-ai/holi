@@ -30,6 +30,7 @@ import {
 } from '../src/plugins/agent/main/host/turn-coordinator'
 import { openTurnLog } from '../src/plugins/agent/main/host/turn-log'
 import type { AgentProvider } from '../src/plugins/agent/main/provider'
+import { communicationsCapabilities } from '../src/plugins/communications/main/capabilities'
 
 const SKILL = '.claude/skills/fake/SKILL.md'
 const dirs: string[] = []
@@ -224,6 +225,184 @@ const turn = (root: string, on: boolean) =>
   writeVaultSettings(root, { committed: { plugins: { fake: on } } })
 
 describe('account-scoped providers', () => {
+  it('keeps mixed-provider selections scoped through switching, disable, unlink and restart', async () => {
+    const root = await tempDir()
+    const userData = await tempDir()
+    let communications: PluginCtx
+    const accounts = new Map<string, PluginCtx>()
+    const calls: string[] = []
+    const plugins: MainPlugin[] = [
+      {
+        info: { id: 'communications', label: 'Communications', default: true },
+        activate(ctx) {
+          communications = ctx
+          ctx.register(
+            ['communications', 'mail', 'calendar', 'contacts'],
+            communicationsCapabilities(ctx),
+          )
+          return () => {}
+        },
+      },
+      {
+        info: { id: 'proton', label: 'Proton Mail', default: true },
+        async activate(ctx) {
+          accounts.set('proton', ctx)
+          for (const account of ['personal', 'work']) {
+            await ctx.registerProviderAccount(account, `${account}-secret`)
+            await ctx.bindProviderAccount('mail', account)
+            ctx.registerMailProvider({
+              account,
+              operations: {
+                folders: async () => {
+                  calls.push(account)
+                  return { ok: true, value: [] }
+                },
+              },
+            })
+          }
+          return () => {}
+        },
+      },
+      {
+        info: { id: 'open-standards', label: 'Open Standards', default: true },
+        async activate(ctx) {
+          accounts.set('open-standards', ctx)
+          if (!(await ctx.providerAccounts()).some(({ account }) => account === 'calendar'))
+            await ctx.registerProviderAccount('calendar', 'calendar-secret')
+          await ctx.bindProviderAccount('calendar', 'calendar')
+          ctx.registerCalendarProvider({
+            account: 'calendar',
+            operations: { calendars: async () => ({ ok: true, value: [] }) },
+          })
+          return () => {}
+        },
+      },
+    ]
+    const { enter, reconcile } = rig({ plugins, userData })
+    await enter(openVault('o/r', root))
+    const initial = await communications!.call('communications.list', undefined)
+    expect(await communications!.mailProviders()).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ bindingId: expect.any(String) })]),
+    )
+    expect(initial).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'mail', provider: 'proton', label: 'Proton Mail' }),
+        expect.objectContaining({
+          kind: 'calendar',
+          provider: 'open-standards',
+          label: 'Open Standards',
+        }),
+      ]),
+    )
+    const mail = (
+      initial as { kind: string; account: string; provider: string; bindingId: string }[]
+    ).find((service) => service.kind === 'mail' && service.account === 'personal')!
+    const calendar = (
+      initial as { kind: string; account: string; provider: string; bindingId: string }[]
+    ).find((service) => service.kind === 'calendar')!
+    await communications!.call('communications.select', {
+      kind: 'mail',
+      selection: { provider: mail.provider, account: mail.account, bindingId: mail.bindingId },
+    })
+    await communications!.call('communications.select', {
+      kind: 'calendar',
+      selection: {
+        provider: calendar.provider,
+        account: calendar.account,
+        bindingId: calendar.bindingId,
+      },
+    })
+    expect(await communications!.call('communications.selections', undefined)).toMatchObject({
+      mail: { provider: 'proton', account: 'personal', bindingId: mail.bindingId },
+      calendar: { provider: 'open-standards', bindingId: calendar.bindingId },
+    })
+    await communications!.call('communications.execute', {
+      kind: 'mail',
+      provider: mail.provider,
+      account: mail.account,
+      bindingId: mail.bindingId,
+      operation: 'folders',
+      request: {},
+    })
+    await communications!.call('communications.select', {
+      kind: 'mail',
+      selection: { provider: 'proton', account: 'work' },
+    })
+    await communications!.call('communications.execute', {
+      kind: 'mail',
+      provider: mail.provider,
+      account: mail.account,
+      bindingId: mail.bindingId,
+      operation: 'folders',
+      request: {},
+    })
+    expect(calls).toEqual(['personal', 'personal'])
+    await accounts.get('open-standards')!.unlinkProviderAccount('calendar', 'calendar')
+    await accounts.get('open-standards')!.bindProviderAccount('calendar', 'calendar')
+    const relinked = (
+      (await communications!.call('communications.list', undefined)) as {
+        kind: string
+        account: string
+        provider: string
+        bindingId: string
+      }[]
+    ).find((service) => service.kind === 'calendar')!
+    expect(relinked.bindingId).not.toBe(calendar.bindingId)
+    expect(
+      await communications!.call('communications.execute', {
+        kind: 'calendar',
+        provider: calendar.provider,
+        account: calendar.account,
+        bindingId: calendar.bindingId,
+        operation: 'calendars',
+        request: {},
+      }),
+    ).toMatchObject({ ok: false, error: { code: 'unsupported' } })
+    await writeVaultSettings(root, { committed: { plugins: { 'open-standards': false } } })
+    await reconcile('settings')
+    expect(await communications!.call('communications.selections', undefined)).toMatchObject({
+      calendar: { provider: 'open-standards', account: 'calendar' },
+    })
+    expect(await communications!.calendarProviders()).toEqual([])
+    expect(await accounts.get('proton')!.communicationsSelections()).toEqual({})
+    await expect(accounts.get('proton')!.selectCommunication('mail', null)).rejects.toThrow(
+      'communications access unavailable',
+    )
+    await writeVaultSettings(root, { committed: { plugins: { 'open-standards': true } } })
+    await reconcile('settings')
+    await writeVaultSettings(root, { committed: { plugins: { proton: false } } })
+    await reconcile('settings')
+    expect(await communications!.call('communications.selections', undefined)).toMatchObject({
+      mail: { provider: 'proton', account: 'work' },
+      calendar: { provider: 'open-standards', account: 'calendar' },
+    })
+    expect(
+      await communications!.call('communications.execute', {
+        kind: 'calendar',
+        provider: calendar.provider,
+        account: calendar.account,
+        bindingId: relinked.bindingId,
+        operation: 'calendars',
+        request: {},
+      }),
+    ).toEqual({ ok: true, value: [] })
+    const restarted = rig({ plugins, userData })
+    await restarted.enter(openVault('o/r', root))
+    expect(
+      (
+        await restarted.capabilities.dispatch({
+          door: 'ui',
+          remote: 'o/r',
+          name: 'communications.selections',
+          params: {},
+        })
+      ).value,
+    ).toMatchObject({
+      mail: { provider: 'proton', account: 'work' },
+      calendar: { provider: 'open-standards', account: 'calendar' },
+    })
+  })
+
   it('guards operations per account and withdraws only the disabled provider', async () => {
     const root = await tempDir()
     let consumer: PluginCtx
@@ -357,6 +536,7 @@ describe('account-scoped providers', () => {
       kind: 'mail',
       provider: 'google',
       account: 'personal',
+      label: 'Google',
       operations: ['labels'],
     })
     await enter(null)
