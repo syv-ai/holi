@@ -33,6 +33,7 @@ export const RENDERER_PLUGINS: readonly RendererPlugin[] = [
       serviceAccounts: google.serviceAccounts,
       prepareService: google.prepareService,
       setContacts: google.setContacts,
+      watchNavigation: google.watchNavigation,
       recovery: google.recovery,
       navigateSource: google.navigateSource,
     },

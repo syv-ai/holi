@@ -6,6 +6,7 @@ import {
   calendarServiceAccountAtom,
   googleConnectedAtom,
   mailServiceAccountAtom,
+  selectedGoogleAccountIdAtom,
   refreshGoogleAtom,
   useGoogleAccount,
 } from '../renderer/account'
@@ -89,6 +90,36 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+test('a selected-account subscriber starts the cold Google connection read', async () => {
+  statusMock.mockResolvedValue(
+    statusResult({
+      account: { email: 'cold@example.test' },
+      currentSub: 'cold-sub',
+      missingScopes: [],
+    }),
+  )
+  const store = createStore()
+  store.set(activeRemoteAtom, 'cold/vault')
+  await vaultWorkflow(store).open('cold/vault')
+  const unsubscribe = store.sub(selectedGoogleAccountIdAtom, () => undefined)
+
+  await vi.waitFor(() => expect(store.get(selectedGoogleAccountIdAtom)).toBe('cold-sub'))
+  expect(statusMock).toHaveBeenCalledTimes(1)
+  unsubscribe()
+})
+
+test('clearing a Google service account does not require Google status', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, 'disabled/vault')
+  await vaultWorkflow(store).open('disabled/vault')
+
+  await expect(
+    store.set(mailServiceAccountAtom, { account: null, isCurrent: () => true }),
+  ).resolves.toBe(true)
+  expect(store.get(mailServiceAccountAtom)).toBeNull()
+  expect(statusMock).not.toHaveBeenCalled()
 })
 
 test('mail and calendar selections remain independent between vaults', async () => {

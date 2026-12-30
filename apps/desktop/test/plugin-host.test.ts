@@ -253,6 +253,8 @@ describe('account-scoped providers', () => {
             ctx.registerMailProvider({
               account,
               operations: {
+                threads: async () => ({ ok: true, value: { items: [], nextCursor: null } }),
+                messages: async () => ({ ok: true, value: [] }),
                 folders: async () => {
                   calls.push(account)
                   return { ok: true, value: [] }
@@ -272,7 +274,10 @@ describe('account-scoped providers', () => {
           await ctx.bindProviderAccount('calendar', 'calendar')
           ctx.registerCalendarProvider({
             account: 'calendar',
-            operations: { calendars: async () => ({ ok: true, value: [] }) },
+            operations: {
+              events: async () => ({ ok: true, value: { items: [], nextCursor: null } }),
+              calendars: async () => ({ ok: true, value: [] }),
+            },
           })
           return () => {}
         },

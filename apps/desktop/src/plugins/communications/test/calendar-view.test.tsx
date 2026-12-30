@@ -40,7 +40,10 @@ const service = {
 
 const run = vi.mocked(execute)
 
-afterEach(() => vi.clearAllMocks())
+afterEach(() => {
+  vi.clearAllMocks()
+  run.mockReset()
+})
 
 describe('CalendarView', () => {
   test('keeps an event edit bound to the account that opened it', async () => {
@@ -55,8 +58,8 @@ describe('CalendarView', () => {
       attendees: [],
       time: {
         kind: 'timed',
-        start: new Date().toISOString(),
-        end: new Date(Date.now() + 60 * 60_000).toISOString(),
+        start: new Date(new Date().setHours(10, 0, 0, 0)).toISOString(),
+        end: new Date(new Date().setHours(11, 0, 0, 0)).toISOString(),
         timeZone: 'UTC',
       },
     }

@@ -37,7 +37,7 @@ function serviceLabel(service: Services[number], duplicates: boolean): string {
 
 export function AccountSettings({ services, selections, choose, busy }: Props) {
   return (
-    <div className="grid gap-3 sm:grid-cols-3">
+    <div className="grid gap-2">
       {kinds.map(({ kind, label }) => {
         const options = services.filter((service) => service.kind === kind)
         const counts = new Map<string, number>()
@@ -53,7 +53,7 @@ export function AccountSettings({ services, selections, choose, busy }: Props) {
             : '__none__'
         const unavailable = selection && !options.some((service) => serviceKey(service) === value)
         return (
-          <label key={kind} className="grid min-w-0 gap-1.5">
+          <label key={kind} className="flex min-w-0 items-center justify-between gap-3">
             <span className="type-label">{label}</span>
             <Select
               value={value}
@@ -64,7 +64,9 @@ export function AccountSettings({ services, selections, choose, busy }: Props) {
               }}
             >
               <SelectTrigger size="sm" aria-label={label}>
-                <SelectValue />
+                <span className="max-w-64 truncate">
+                  <SelectValue />
+                </span>
               </SelectTrigger>
               <SelectContent>
                 {value === 'matching' && (

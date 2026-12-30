@@ -36,8 +36,13 @@ type Extension = {
     account: string | null,
     current: () => boolean,
   ) => Promise<boolean>
+  watchNavigation: (
+    store: PluginStore,
+    route: (kind: Kind, account: string, current: () => boolean) => void,
+  ) => () => void
   setContacts: (
     store: PluginStore,
+    kind: Kind,
     lookup:
       | ((query: string, signal?: AbortSignal) => Promise<{ address: string; name?: string }[]>)
       | null
@@ -85,11 +90,9 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
   const saved = atom<Saved>({})
   const busy = atom(false)
   const dirty = { mail: atom(false), calendar: atom(false) }
-  type Route = { target: Selection; source: TaskSource; request: number }
+  type Route = { target: Selection; source?: TaskSource; request: number }
   const routes = atom<Partial<Record<Kind, Route>>>({})
   const active = atom<ReturnType<typeof session> | null>(null)
-  const selected = (store: PluginStore, kind: Kind) =>
-    store.get(routes)[kind]?.target ?? store.get(saved)[kind]
   const recovery = atom((get) =>
     extensions
       .find((e) => get(enabledPluginsAtom).has(e.provider) && get(e.recovery))
@@ -112,25 +115,34 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
         }
       })
     }
+    const subscriptions = new Map<Extension, () => void>()
     function updateContacts(items: Services, choices: Saved) {
-      const service = items.find(
-        (s): s is ProviderService<'contacts'> => s.kind === 'contacts' && same(s, choices.contacts),
-      )
       for (const extension of extensions)
-        extension.setContacts(
-          store,
-          choices.contacts === undefined
-            ? undefined
-            : service
-              ? (query, signal) => contactSuggestions(remote, service, query, signal)
-              : null,
-        )
+        for (const kind of ['mail', 'calendar'] as const) {
+          const account = store.get(extension.serviceAccounts[kind])
+          const service = items.find(
+            (s): s is ProviderService<'contacts'> =>
+              s.kind === 'contacts' &&
+              (choices.contacts === undefined
+                ? s.provider === extension.provider && s.account === account
+                : same(s, choices.contacts)),
+          )
+          extension.setContacts(
+            store,
+            kind,
+            service ? (query, signal) => contactSuggestions(remote, service, query, signal) : null,
+          )
+        }
     }
     async function prepare(kind: Kind, service: Service | null, current: () => boolean) {
-      const previous = selected(store, kind)
       for (const extension of extensions) {
         const next = service?.provider === extension.provider ? service.account : null
-        if (next === null && previous?.provider !== extension.provider) continue
+        if (
+          next === null &&
+          !subscriptions.has(extension) &&
+          store.get(extension.serviceAccounts[kind]) === undefined
+        )
+          continue
         if (store.get(extension.serviceAccounts[kind]) === next) continue
         if (!current() || !(await extension.prepareService(store, kind, next, current)))
           return false
@@ -145,15 +157,28 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
         ])
         if (!live) return
         const items = list.filter(usable)
+        for (const extension of extensions) {
+          if (items.some((s) => s.provider === extension.provider)) {
+            if (!subscriptions.has(extension))
+              subscriptions.set(
+                extension,
+                store.sub(extension.account, () => {
+                  if (live && store.get(extension.account)) refresh()
+                }),
+              )
+          } else {
+            subscriptions.get(extension)?.()
+            subscriptions.delete(extension)
+          }
+        }
         for (const kind of ['mail', 'calendar'] as const) {
           const options = items.filter((s) => s.kind === kind)
           if (choices[kind] === undefined) {
-            const legacy = options.find((s) =>
+            const candidate = options.find((s) =>
               extensions.some(
                 (e) => e.provider === s.provider && store.get(e.account) === s.account,
               ),
             )
-            const candidate = legacy ?? (options.length === 1 ? options[0] : undefined)
             if (candidate) {
               const result = await communications.select(remote, {
                 kind,
@@ -165,7 +190,8 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
           }
           const target = store.get(routes)[kind]?.target ?? choices[kind]
           const service = options.find((s) => same(s, target))
-          if (service) await prepare(kind, service, () => live)
+          if (!(await prepare(kind, service ?? null, () => live)) && live)
+            toast.error('Could not open this account.')
           if (!live) return
         }
         updateContacts(items, choices)
@@ -194,6 +220,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
             ...old,
             [kind]: { target: identity(service), source, request: ++request },
           }))
+          updateContacts(store.get(services), store.get(saved))
           store.set(openTabAtom, { kind: 'app', id: kind })
           return
         }
@@ -206,7 +233,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
             if (live) toast.error('Finish the open edit before switching accounts.')
             return
           }
-          if (kind === 'contacts') updateContacts(store.get(services), next)
+          updateContacts(store.get(services), next)
           store.set(saved, next)
           if (kind !== 'contacts') store.set(routes, (old) => ({ ...old, [kind]: undefined }))
         } catch (error) {
@@ -215,12 +242,32 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
         }
       })
     }
+    const watchers = extensions.map((extension) =>
+      extension.watchNavigation(store, (kind, account, current) =>
+        run(async () => {
+          const valid = () => live && current() && !store.get(dirty[kind])
+          const service = store
+            .get(services)
+            .find(
+              (s) => s.kind === kind && s.provider === extension.provider && s.account === account,
+            )
+          if (!service || !valid() || !(await prepare(kind, service, valid)) || !valid()) return
+          store.set(routes, (old) => ({
+            ...old,
+            [kind]: { target: identity(service), request: ++request },
+          }))
+          updateContacts(store.get(services), store.get(saved))
+          store.set(openTabAtom, { kind: 'app', id: kind })
+        }),
+      ),
+    )
     return {
       remote,
       refresh,
       choose,
       stop: () => {
         live = false
+        for (const stop of [...subscriptions.values(), ...watchers]) stop()
       },
     }
   }

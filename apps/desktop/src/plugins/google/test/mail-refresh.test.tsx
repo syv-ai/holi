@@ -1202,6 +1202,7 @@ test('shared Mail opens scoped Google task links, requires explicit switching fr
       serviceAccounts: googleRenderer.serviceAccounts,
       prepareService: googleRenderer.prepareService,
       setContacts: googleRenderer.setContacts,
+      watchNavigation: googleRenderer.watchNavigation,
       recovery: googleRenderer.recovery,
       navigateSource: googleRenderer.navigateSource,
     },
@@ -1237,7 +1238,9 @@ test('shared Mail opens scoped Google task links, requires explicit switching fr
   await act(async () => plugin.events['services-changed']({ remote, payload: null }, store))
   expect(screen.queryByText('Opened mail')).toBeNull()
   expect(screen.queryByText('Read-only inbox')).toBeNull()
-  const user = (await import('@testing-library/user-event')).default.setup()
+  vi.useRealTimers()
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'Choose account' }))
   await user.click(await screen.findByText('limited · account-a'))
   expect(await screen.findByText('Read-only inbox')).toBeInTheDocument()

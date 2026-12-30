@@ -22,9 +22,6 @@ test('removes unavailable apps and ignores discovery completing after vault tear
     { kind: 'mail', account: 'one', provider: 'limited', operations: ['messages', 'threads'] },
   ])
   vi.mocked(communications.selections).mockResolvedValueOnce({})
-  vi.mocked(communications.select).mockImplementation(async (_remote, input) => ({
-    [input.kind]: input.selection,
-  }))
   const stop = plugin.vault(remote, store)
   await waitFor(() => expect(apps()).toEqual(['mail']))
   vi.mocked(communications.list).mockResolvedValueOnce([])

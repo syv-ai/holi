@@ -16,7 +16,7 @@ import {
   type OpenCalendarEventRequest,
   type OpenMailEventRequest,
 } from '../shared/types'
-import { contactLookupsAtom, type ContactLookup } from './contact-lookup'
+import { calendarLookupsAtom, contactLookupsAtom, type ContactLookup } from './contact-lookup'
 import {
   calendarServiceAccountAtom,
   mailServiceAccountAtom,
@@ -29,6 +29,7 @@ import {
   announceHeldScheduled,
   scheduledSendNotice,
   scheduledSendsChanged,
+  scheduledReviewAtom,
   heldMailAtom,
   mailVisibleAtom,
 } from './mail/use-scheduled-sends'
@@ -37,7 +38,12 @@ import { CalendarView } from './calendar/calendar-view'
 import { CalendarSettingsSection } from './calendar/calendar-settings-section'
 import { MailShell } from './mail/mail-shell'
 import { mailAttentionChanged, mailUnreadAtom, startMailAttention } from './mail-attention-state'
-import { taskThreadAtom, requestMailNavigationAtom } from './mail-navigation'
+import {
+  taskThreadAtom,
+  requestMailNavigationAtom,
+  mailNavigationRequestAtom,
+} from './mail-navigation'
+import { calendarNavigationRequestAtom } from './calendar-navigation'
 import {
   requestCalendarNavigationAtom,
   openCalendarEventAtom,
@@ -59,7 +65,15 @@ export const googleRenderer: RendererPlugin & {
     account: string | null,
     current: () => boolean,
   ) => Promise<boolean>
-  setContacts: (store: PluginStore, lookup: ContactLookup | null | undefined) => void
+  setContacts: (
+    store: PluginStore,
+    kind: 'mail' | 'calendar',
+    lookup: ContactLookup | null | undefined,
+  ) => void
+  watchNavigation: (
+    store: PluginStore,
+    route: (kind: 'mail' | 'calendar', account: string, current: () => boolean) => void,
+  ) => () => void
   sidebarApps: readonly SidebarApp[]
 } = {
   info: GOOGLE_INFO,
@@ -77,10 +91,70 @@ export const googleRenderer: RendererPlugin & {
     }
     return store.set(kind === 'mail' ? mailServiceAccountAtom : calendarServiceAccountAtom, request)
   },
-  setContacts(store, lookup) {
+  watchNavigation(store, route) {
+    const remote = store.get(activeRemoteAtom)
+    const revision = store.get(activeRemoteRevisionValueAtom)
+    const routed = new WeakSet<object>()
+    const inspect = () => {
+      if (remote === null || store.get(activeRemoteAtom) !== remote) return
+      const mail = store.get(mailNavigationRequestAtom)
+      if (mail?.remote === remote && !routed.has(mail)) {
+        routed.add(mail)
+        route(
+          'mail',
+          mail.expectedAccountSub,
+          () =>
+            store.get(activeRemoteAtom) === remote &&
+            store.get(activeRemoteRevisionValueAtom) === revision &&
+            store.get(mailNavigationRequestAtom) === mail,
+        )
+      }
+      const calendar = store.get(calendarNavigationRequestAtom)
+      if (
+        calendar?.remote === remote &&
+        calendar.expectedBindingRevision !== undefined &&
+        !routed.has(calendar)
+      ) {
+        routed.add(calendar)
+        route(
+          'calendar',
+          calendar.expectedAccountSub,
+          () =>
+            store.get(activeRemoteAtom) === remote &&
+            store.get(activeRemoteRevisionValueAtom) === revision &&
+            store.get(calendarNavigationRequestAtom) === calendar,
+        )
+      }
+      const review = store.get(scheduledReviewAtom)
+      if (review?.remote === remote && !routed.has(review)) {
+        routed.add(review)
+        route(
+          'mail',
+          review.connectionId,
+          () =>
+            store.get(activeRemoteAtom) === remote &&
+            store.get(activeRemoteRevisionValueAtom) === revision &&
+            store.get(scheduledReviewAtom) === review,
+        )
+      }
+    }
+    const unsubscribers = [
+      store.sub(mailNavigationRequestAtom, inspect),
+      store.sub(calendarNavigationRequestAtom, inspect),
+      store.sub(scheduledReviewAtom, inspect),
+      store.sub(activeRemoteAtom, inspect),
+      store.sub(activeRemoteRevisionValueAtom, inspect),
+    ]
+    inspect()
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe())
+  },
+  setContacts(store, kind, lookup) {
     const remote = store.get(activeRemoteAtom)
     if (remote === null) return
-    store.set(contactLookupsAtom, (lookups) => ({ ...lookups, [remote]: lookup }))
+    store.set(kind === 'mail' ? contactLookupsAtom : calendarLookupsAtom, (lookups) => ({
+      ...lookups,
+      [remote]: lookup,
+    }))
   },
   recovery: heldMailAtom,
   async navigateSource(store, source, current) {

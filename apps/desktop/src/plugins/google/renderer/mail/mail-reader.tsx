@@ -50,7 +50,7 @@ import { cn, toast } from '@/plugin-api'
 export interface AddressActions {
   compose: (address: MailAddress) => void
   filter: (email: string) => void
-  newEvent: (address: MailAddress) => void
+  newEvent: ((address: MailAddress) => void) | null
   startSession: ((address: MailAddress) => void) | null
 }
 
@@ -361,7 +361,7 @@ function AddressMenu({
             Filter inbox to {name}
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem onSelect={() => actions.newEvent(address)}>
+        <DropdownMenuItem disabled={!actions.newEvent} onSelect={() => actions.newEvent?.(address)}>
           New event with {name}
         </DropdownMenuItem>
         {plain && actions.startSession !== null && (

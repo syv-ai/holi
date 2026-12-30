@@ -5,7 +5,12 @@ import userEvent from '@testing-library/user-event'
 import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { atom, createStore, getDefaultStore, Provider } from 'jotai'
-import { activeRemoteAtom, saveBeforeClosing, sessionAtom } from '@/plugin-api'
+import {
+  activeRemoteAtom,
+  activeRemoteRevisionValueAtom,
+  saveBeforeClosing,
+  sessionAtom,
+} from '@/plugin-api'
 import { refreshGoogleAtom } from '../renderer/account'
 import {
   announceHeldScheduled,
@@ -16,11 +21,70 @@ import { SCHEDULED_SEND_NOTICE_EVENT } from '../shared/scheduled-send'
 import { MailShell } from '../renderer/mail/mail-shell'
 import { CalendarView } from '../renderer/calendar/calendar-view'
 import { googleRenderer } from '../renderer'
+import { requestMailNavigationAtom } from '../renderer/mail-navigation'
+import { requestCalendarNavigationAtom } from '../renderer/calendar-navigation'
 import { OPEN_CALENDAR_EVENT, OPEN_MAIL_EVENT } from '../shared/types'
 import type { googleCap } from '../renderer/google-cap'
 import { mailCatchUpByVaultAtom } from '../renderer/mail/mail-catch-up'
 import { ConnectionsSection } from '../renderer/connections-section'
 import { resetMailImagesForTests } from '../renderer/mail-images'
+
+test('held scheduled review routes to its originating account', () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  const routes: Array<{ kind: string; account: string; current: () => boolean }> = []
+  const stop = googleRenderer.watchNavigation(store, (kind, account, current) => {
+    routes.push({ kind, account, current })
+  })
+  store.set(scheduledReviewAtom, { remote: 'syv-ai/vault', connectionId: 'held-account' })
+
+  expect(routes).toHaveLength(1)
+  expect(routes[0]).toMatchObject({ kind: 'mail', account: 'held-account' })
+  expect(routes[0]?.current()).toBe(true)
+  store.set(activeRemoteAtom, 'other/vault')
+  expect(routes[0]?.current()).toBe(false)
+  stop()
+})
+
+test('calendar notification routes to its originating account', () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  const routes: Array<{ kind: string; account: string }> = []
+  const stop = googleRenderer.watchNavigation(store, (kind, account) => {
+    routes.push({ kind, account })
+  })
+  store.set(requestCalendarNavigationAtom, {
+    remote: 'syv-ai/vault',
+    remoteRevision: store.get(activeRemoteRevisionValueAtom),
+    expectedAccountSub: 'calendar-account',
+    expectedBindingRevision: 'calendar-binding',
+    eventId: 'event-1',
+    calendarId: 'calendar-1',
+    start: '2027-01-01T10:00:00Z',
+    allDay: false,
+  })
+
+  expect(routes).toEqual([{ kind: 'calendar', account: 'calendar-account' }])
+  stop()
+})
+
+test('mail notification routes to its originating account', () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  const routes: Array<{ kind: string; account: string }> = []
+  const stop = googleRenderer.watchNavigation(store, (kind, account) => {
+    routes.push({ kind, account })
+  })
+  store.set(requestMailNavigationAtom, {
+    remote: 'syv-ai/vault',
+    mailbox: 'inbox',
+    expectedAccountSub: 'notification-account',
+    expectedBindingRevision: 'binding-1',
+  })
+
+  expect(routes).toEqual([{ kind: 'mail', account: 'notification-account' }])
+  stop()
+})
 
 const searchMock = vi.fn()
 const listDetailsMock = vi.fn()

@@ -62,6 +62,7 @@ import {
   googleAccountLeaveRevisionAtom,
   registerGoogleAccountLeaveGuardAtom,
   selectGoogleAccountGuardedAtom,
+  calendarServiceAccountAtom,
   useGoogleAccount,
 } from '../account'
 import {
@@ -454,6 +455,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       return
     }
     if (calendarNavigation.expectedAccountSub !== currentSub) {
+      if (store.get(calendarServiceAccountAtom) !== undefined) return
       if (selectedNavigation.current !== calendarNavigation.id) {
         selectedNavigation.current = calendarNavigation.id
         void selectGoogleAccount({

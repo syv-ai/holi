@@ -34,7 +34,9 @@ import {
   googleAccountLeaveRevisionAtom,
   registerGoogleAccountLeaveGuardAtom,
   selectGoogleAccountGuardedAtom,
+  mailServiceAccountAtom,
   mailSelectedAccountIdAtom,
+  calendarSelectedAccountIdAtom,
   useGoogleAccount,
 } from '../account'
 import { MailAccountPending } from '../mail-account-pending'
@@ -283,6 +285,7 @@ function MailAccountShell({
   const handledMailNavigation = useRef(0)
   const leaveRevision = useAtomValue(googleAccountLeaveRevisionAtom)
   const requestNewEvent = useSetAtom(requestNewEventAtom)
+  const calendarAccount = useAtomValue(calendarSelectedAccountIdAtom)
 
   const openConnections = () => openSettingsSection('connections')
   const thread = mail.reader.kind === 'ready' ? mail.reader.thread : null
@@ -358,6 +361,7 @@ function MailAccountShell({
       return
     }
     if (currentSub !== review.connectionId) {
+      if (store.get(mailServiceAccountAtom) !== undefined) return
       void store.set(selectGoogleAccountGuardedAtom, {
         sub: review.connectionId,
         isCurrent: () =>
@@ -416,6 +420,11 @@ function MailAccountShell({
       mailNavigation.remoteRevision !== store.get(activeRemoteRevisionValueAtom) ||
       mailNavigation.mailbox !== 'inbox' ||
       handledMailNavigation.current === mailNavigation.id
+    )
+      return
+    if (
+      mailNavigation.expectedAccountSub !== store.get(mailSelectedAccountIdAtom) &&
+      store.get(mailServiceAccountAtom) !== undefined
     )
       return
     handledMailNavigation.current = mailNavigation.id
@@ -625,9 +634,11 @@ function MailAccountShell({
   const addressActions: AddressActions = {
     compose: (address) => beginComposition({ kind: 'new', to: [address] }),
     filter: (email) => guardedMail.search(`from:${email} OR to:${email}`),
-    newEvent: (guest) => {
-      if (remote !== null) requestNewEvent({ remote, sub: currentSub, guest })
-    },
+    newEvent: !calendarAccount
+      ? null
+      : (guest) => {
+          if (remote !== null) requestNewEvent({ remote, sub: calendarAccount, guest })
+        },
     startSession:
       agent === null
         ? null

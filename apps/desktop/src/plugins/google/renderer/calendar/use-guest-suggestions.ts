@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai'
 import { activeRemoteRevisionValueAtom, activeRemoteAtom } from '@/plugin-api'
 import { googleAccountRevisionAtom } from '../account'
 import { googleCap } from '../google-cap'
-import { contactLookupsAtom } from '../contact-lookup'
+import { calendarLookupsAtom } from '../contact-lookup'
 import type { MailAddress } from '../mail-types'
 
 interface GuestSuggestions {
@@ -21,10 +21,14 @@ export function useGuestSuggestions(
   const remote = useAtomValue(activeRemoteAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
-  const lookups = useAtomValue(contactLookupsAtom)
+  const lookups = useAtomValue(calendarLookupsAtom)
   const externalLookup = identityRemote === null ? undefined : lookups[identityRemote]
   const [generation, setGeneration] = useState(0)
-  const [result, setResult] = useState<{ key: string; value: GuestSuggestions } | null>(null)
+  const [result, setResult] = useState<{
+    lookup: typeof externalLookup
+    key: string
+    value: GuestSuggestions
+  } | null>(null)
   const key =
     enabled && identityRemote && sub && remote === identityRemote
       ? JSON.stringify([identityRemote, sub, vaultRevision, accountRevision, generation, query])
@@ -37,7 +41,11 @@ export function useGuestSuggestions(
     const requestKey = key
     if (externalLookup !== undefined) {
       if (externalLookup === null) {
-        setResult({ key: requestKey, value: { people: [], limited: false, failed: false } })
+        setResult({
+          lookup: externalLookup,
+          key: requestKey,
+          value: { people: [], limited: false, failed: false },
+        })
         return () => {
           live = false
           controller.abort()
@@ -47,6 +55,7 @@ export function useGuestSuggestions(
         (people) => {
           if (live)
             setResult({
+              lookup: externalLookup,
               key: requestKey,
               value: {
                 people: people.map(({ address, name }) => ({
@@ -60,7 +69,11 @@ export function useGuestSuggestions(
         },
         () => {
           if (live && !controller.signal.aborted)
-            setResult({ key: requestKey, value: { people: [], limited: false, failed: true } })
+            setResult({
+              lookup: externalLookup,
+              key: requestKey,
+              value: { people: [], limited: false, failed: true },
+            })
         },
       )
       return () => {
@@ -75,11 +88,15 @@ export function useGuestSuggestions(
       })
       .then(
         (value) => {
-          if (live) setResult({ key: requestKey, value })
+          if (live) setResult({ lookup: externalLookup, key: requestKey, value })
         },
         () => {
           if (live)
-            setResult({ key: requestKey, value: { people: [], limited: false, failed: true } })
+            setResult({
+              lookup: externalLookup,
+              key: requestKey,
+              value: { people: [], limited: false, failed: true },
+            })
         },
       )
     return () => {
@@ -87,7 +104,8 @@ export function useGuestSuggestions(
       controller.abort()
     }
   }, [key, identityRemote, sub, remote, generation, query, externalLookup])
-  const current = key && result?.key === key ? result.value : null
+  const current =
+    key && result?.key === key && result.lookup === externalLookup ? result.value : null
   return {
     people: current?.people ?? [],
     loading: Boolean(key) && current === null,
