@@ -32,9 +32,15 @@ export interface ProviderOperationError {
 }
 
 export function isProviderWrite(operation: string): boolean {
-  return ['send', 'createDraft', 'triage', 'createEvent', 'updateEvent', 'deleteEvent'].includes(
-    operation,
-  )
+  return [
+    'send',
+    'createDraft',
+    'updateDraft',
+    'triage',
+    'createEvent',
+    'updateEvent',
+    'deleteEvent',
+  ].includes(operation)
 }
 
 export function providerRecovery(
@@ -159,6 +165,10 @@ export interface MailOperations {
   messages: { request: { threadId: string }; result: MailMessage[] }
   labels: { request: Record<string, never>; result: MailLabel[] }
   createDraft: { request: { draft: DraftInput }; result: MailDraft }
+  updateDraft: {
+    request: { draftId: string; draft: Omit<DraftInput, 'attachments' | 'threadId'> }
+    result: MailDraft
+  }
   reviewDraft: {
     request: { draftId: string }
     result: {

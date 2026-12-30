@@ -4,8 +4,9 @@ import { PROTON_INFO } from '../info'
 import { validProfile } from '../shared/cli'
 import { protonMail } from './cli'
 import { mailReads } from './mail-read'
+import { mailWrites } from './mail-write'
 
-export function protonIdentity(metadata: string | undefined, account: string) {
+export function protonIdentity(metadata: string | null | undefined, account: string) {
   if (!metadata) return
   try {
     const { profile, id, email } = JSON.parse(metadata)
@@ -72,7 +73,7 @@ export function registerProtonMail(ctx: PluginCtx) {
           dispose: ctx.registerMailProvider({
             account: binding.account,
             label: identity.email + ' · Proton',
-            operations: mailReads(scope, run),
+            operations: { ...mailReads(scope, run), ...mailWrites(scope, run) },
           }),
         }
       })

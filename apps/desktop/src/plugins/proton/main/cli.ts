@@ -97,7 +97,7 @@ function run(
     }, timeout)
     timer.unref()
     signal?.addEventListener('abort', abort, { once: true })
-    child.stdout.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
       size += chunk.length
       if (size > limit) {
         stop()
@@ -206,7 +206,17 @@ export async function protonMail(
   )
   if (options.binary) return output
   try {
-    return JSON.parse(output.toString('utf8')) as unknown
+    const text = output.toString('utf8')
+    if (args[1] === 'get' && args.includes('--dry-run')) {
+      const [document, ...previews] = text.trim().split(/(?<=\n[}])\n(?=[{])/u)
+      for (const preview of previews) {
+        const receipt = JSON.parse(preview)
+        if (receipt.dry_run !== true || receipt.action !== 'updated' || receipt.kind !== 'event')
+          throw new Error('Unexpected read preview')
+      }
+      return JSON.parse(document!) as unknown
+    }
+    return JSON.parse(text) as unknown
   } catch {
     throw new ProviderSyncError(
       options.write

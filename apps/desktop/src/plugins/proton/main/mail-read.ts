@@ -160,7 +160,9 @@ export function mailReads(
           ? readCursor(request.cursor, request.query, request.folderId, limit)
           : 0
         const args = ['conversations', 'list', '--page', String(page), '--limit', String(limit)]
-        args.push('--folder=' + (request.folderId || (request.query ? 'all' : 'inbox')))
+        const folder = request.folderId
+        const builtIn = builtInFolders.find(([id]) => id === folder)
+        args.push('--folder=' + (builtIn?.[2] ?? folder ?? (request.query ? 'all' : 'inbox')))
         if (request.query) args.push('--keyword=' + request.query)
         const listed = await run(args, signal)
         const conversations = rows<ConversationRow>(listed, 'conversations')
@@ -174,7 +176,9 @@ export function mailReads(
           subject: item.subject,
           messageIds: [],
           folderIds: item.labels.filter((id) => folderIds.has(id)),
-          labelIds: item.labels.filter((id) => !folderIds.has(id)),
+          labelIds: item.labels.filter(
+            (id) => !folderIds.has(id) && /^[A-Za-z0-9_-]{86}==$/.test(id),
+          ),
           unread: item.num_unread > 0,
         }))
         return {
@@ -187,7 +191,10 @@ export function mailReads(
       }),
     messages: async (request, signal) =>
       result(async () => {
-        const output = await run(['conversations', 'get', '--', mailId(request.threadId)], signal)
+        const output = await run(
+          ['conversations', 'get', '--dry-run', '--', mailId(request.threadId)],
+          signal,
+        )
         const object = record(output)
         const messages = rows<FullMessage>(object, 'messages')
         return messages.map((message) => ({

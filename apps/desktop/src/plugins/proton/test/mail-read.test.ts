@@ -7,7 +7,13 @@ test('reads zero-based Proton pages without losing Unicode or requesting an extr
   const reads = mailReads(scope, async (args) => {
     if (args[0] === 'settings') return { [args[1]!]: [] }
     const page = args[args.indexOf('--page') + 1]
-    if (args[0] !== 'conversations' || args[1] !== 'list' || !args.includes('--limit'))
+    if (
+      args[0] !== 'conversations' ||
+      args[1] !== 'list' ||
+      !args.includes('--limit') ||
+      !args.includes('--folder=inbox') ||
+      !args.includes('--keyword=idéer')
+    )
       throw new Error('Unsupported CLI invocation')
     return {
       conversations: [
@@ -25,7 +31,7 @@ test('reads zero-based Proton pages without losing Unicode or requesting an extr
     }
   })
   const signal = new AbortController().signal
-  const first = await reads.threads({ query: 'idéer', limit: 1 }, signal)
+  const first = await reads.threads({ query: 'idéer', folderId: '0', limit: 1 }, signal)
   expect(first).toMatchObject({
     ok: true,
     value: {
@@ -35,7 +41,7 @@ test('reads zero-based Proton pages without losing Unicode or requesting an extr
   })
   if (!first.ok || !first.value.nextCursor) throw new Error('Missing first page')
   const second = await reads.threads(
-    { query: 'idéer', limit: 1, cursor: first.value.nextCursor },
+    { query: 'idéer', folderId: '0', limit: 1, cursor: first.value.nextCursor },
     signal,
   )
   expect(second).toMatchObject({

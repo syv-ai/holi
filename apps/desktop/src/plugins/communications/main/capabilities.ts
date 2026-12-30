@@ -10,6 +10,7 @@ const operations: Record<ProviderServiceKind, readonly string[]> = {
     'messages',
     'labels',
     'createDraft',
+    'updateDraft',
     'send',
     'triage',
     'historyCheckpoint',
@@ -103,6 +104,14 @@ export function validRequest(
         return requiredString(value.threadId)
       case 'createDraft':
         return validDraft(value.draft)
+      case 'updateDraft':
+        return (
+          requiredString(value.draftId) &&
+          object(value.draft) &&
+          !('attachments' in value.draft) &&
+          !('threadId' in value.draft) &&
+          validDraft({ ...value.draft, attachments: [] })
+        )
       case 'reviewDraft':
         return requiredString(value.draftId)
       case 'send':
