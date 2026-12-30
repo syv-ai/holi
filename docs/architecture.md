@@ -706,7 +706,7 @@ bounded half-block QR output and verifies the approved profile's account identit
 separate operation. Cancellation and activation shutdown remain active through the
 guarded registry commit; no arbitrary command or credentials are exposed. A single
 verified identity covers mail, calendar and contacts, replaced or disconnected as one
-observed binding group. No service fetching is registered. See
+observed binding group. It registers mail operations for the verified, active binding;calendar, contacts and mail history fetching are not registered. See
 [Proton](features/proton-cli.md) and [ADR 0116](adr/0116-proton-cli-profile-adapter.md).
 The [Google plugin](features/google.md#shared-provider-operations) registers these services
 per vault connection. Its account reference points to the existing Google session rather

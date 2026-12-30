@@ -120,6 +120,22 @@ const operations: readonly CliOperation[] = [
   },
   {
     kind: 'mail',
+    operation: 'updateDraft',
+    verb: 'draft-update',
+    cli: {
+      args: ['draft'],
+      values: [...selector, 'subject'],
+      many: ['to', 'cc', 'bcc'],
+      summary: 'replace a mail draft’s recipients and plain-text content from stdin',
+      stdin: 'body',
+    },
+    request: (p) => {
+      const { to, cc, bcc, subject, bodyText } = draftFrom(p)
+      return { draftId: required(p, 'draft'), draft: { to, cc, bcc, subject, bodyText } }
+    },
+  },
+  {
+    kind: 'mail',
     operation: 'reviewDraft',
     verb: 'review',
     cli: {
@@ -569,6 +585,16 @@ async function execute(
         account,
         'createDraft',
         request as ProviderRequest<'mail', 'createDraft'>,
+        undefined,
+        bindingId,
+      )
+    if (operation === 'updateDraft')
+      return host.executeProvider(
+        'mail',
+        provider,
+        account,
+        'updateDraft',
+        request as ProviderRequest<'mail', 'updateDraft'>,
         undefined,
         bindingId,
       )

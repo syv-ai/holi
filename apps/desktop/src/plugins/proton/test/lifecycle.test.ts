@@ -46,7 +46,13 @@ describe('Proton profile binding lifecycle', () => {
     let generation = 0
     let table: CapabilityTable | undefined
     const controller = new AbortController()
+    const registered = new Set<string>()
     const ctx = {
+      log: () => undefined,
+      registerMailProvider: ({ account }: { account: string }) => {
+        registered.add(account)
+        return () => registered.delete(account)
+      },
       activationSignal: controller.signal,
       register: (_namespaces: readonly string[], value: CapabilityTable) => {
         table = value
@@ -95,9 +101,11 @@ describe('Proton profile binding lifecycle', () => {
     const first = bindings.find((binding) => binding.kind === 'mail')!
     expect(bindings.map((binding) => binding.kind).sort()).toEqual(['calendar', 'contacts', 'mail'])
     expect(new Set(bindings.map((binding) => binding.account))).toEqual(new Set([first.account]))
+    expect([...registered]).toEqual([first.account])
     await connect('replacement')
     expect(bindings).toHaveLength(3)
     expect(bindings.every((binding) => binding.account !== first.account)).toBe(true)
+    expect([...registered]).toEqual([bindings[0]!.account])
     await expect(
       table!['proton.unlink']!.run(
         {} as never,

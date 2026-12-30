@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { cap, paramsObject, stringParam, type MainPlugin } from '../../../main/plugin-api'
 import { PROTON_INFO } from '../info'
 import { createQrLogin } from './qr-login'
+import { protonIdentity, registerProtonMail } from './mail-registration'
 
 const namespace = ['proton'] as const
 const kinds = ['mail', 'calendar', 'contacts'] as const
@@ -11,6 +12,7 @@ type Kind = (typeof kinds)[number]
 export const protonMain: MainPlugin = {
   info: PROTON_INFO,
   activate(ctx) {
+    const refreshMail = registerProtonMail(ctx)
     const login = createQrLogin(ctx.activationSignal)
     const register = ctx.register(namespace, {
       'proton.qrBegin': cap({
@@ -49,6 +51,7 @@ export const protonMain: MainPlugin = {
               },
               signal,
             )
+            await refreshMail()
             return account
           })
         },
@@ -71,6 +74,7 @@ export const protonMain: MainPlugin = {
             throw new Error('Choose valid service bindings.')
           if (ctx.activationSignal.aborted) throw new Error('Proton is disabled.')
           await ctx.replaceProviderAccountGroup(bindingIds, null)
+          await refreshMail()
           return { unlinked: true }
         },
       }),
@@ -83,23 +87,9 @@ export const protonMain: MainPlugin = {
           for (const binding of bindings) {
             if (!kinds.includes(binding.kind as Kind)) continue
             const metadata = await ctx.providerAccountMetadata(binding.account)
-            if (!metadata) continue
-            try {
-              const identity: unknown = JSON.parse(metadata)
-              if (
-                identity &&
-                typeof identity === 'object' &&
-                'profile' in identity &&
-                typeof identity.profile === 'string' &&
-                'id' in identity &&
-                typeof identity.id === 'string' &&
-                'email' in identity &&
-                typeof identity.email === 'string' &&
-                createHash('sha256').update(`${identity.profile}\0${identity.id}`).digest('hex') ===
-                  binding.account
-              )
-                result.push({ ...binding, profile: identity.profile, email: identity.email })
-            } catch {}
+            const identity = protonIdentity(metadata ?? undefined, binding.account)
+            if (identity)
+              result.push({ ...binding, profile: identity.profile, email: identity.email })
           }
           return result
         },
