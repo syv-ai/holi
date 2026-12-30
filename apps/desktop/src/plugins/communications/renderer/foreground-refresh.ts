@@ -1,61 +1,71 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 
 const interval = 60_000
 const maxBackoff = 5 * 60_000
 
+type RefreshResult = number | null | undefined
+
 export function useForegroundRefresh(
   enabled: boolean,
-  refresh: () => Promise<number | null | undefined>,
+  refresh: (signal: AbortSignal) => Promise<RefreshResult>,
   ready = true,
 ) {
   const refreshRef = useRef(refresh)
+  const scheduleRef = useRef<() => void>(() => {})
+  const due = useRef(0)
+  const failures = useRef(0)
+  const running = useRef<AbortController | undefined>(undefined)
   refreshRef.current = refresh
+  const record = useCallback((retryAfter: RefreshResult) => {
+    failures.current = retryAfter === undefined ? 0 : failures.current + 1
+    const backoff = failures.current
+      ? Math.min(interval * 2 ** (failures.current - 1), maxBackoff)
+      : interval
+    due.current = Date.now() + Math.max(interval, retryAfter ?? backoff)
+    scheduleRef.current()
+  }, [])
+
   useEffect(() => {
     if (!enabled || !ready) return
+    if (!due.current) due.current = Date.now() + interval
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    let inFlight = false
-    let failures = 0
-    let due = Date.now() + interval
     const visible = () => document.visibilityState === 'visible'
     const schedule = () => {
-      if (timer) clearTimeout(timer)
-      if (!stopped && visible() && !inFlight)
-        timer = setTimeout(() => void run(), Math.max(0, due - Date.now()))
+      clearTimeout(timer)
+      if (!stopped && visible() && !running.current)
+        timer = setTimeout(() => void run(), Math.max(0, due.current - Date.now()))
     }
     const run = async () => {
-      if (stopped || !visible() || inFlight) return
-      inFlight = true
+      if (stopped || !visible() || running.current) return
+      const controller = new AbortController()
+      running.current = controller
+      due.current = Date.now() + interval
       try {
-        const retryAfter = await refreshRef.current()
-        failures = retryAfter === undefined ? 0 : failures + 1
-        const delay =
-          typeof retryAfter === 'number'
-            ? retryAfter
-            : failures
-              ? Math.min(interval * 2 ** (failures - 1), maxBackoff)
-              : interval
-        due = Date.now() + Math.max(interval, delay)
+        const retryAfter = await refreshRef.current(controller.signal)
+        if (!controller.signal.aborted || typeof retryAfter === 'number') record(retryAfter)
       } catch {
-        failures++
-        due = Date.now() + Math.min(interval * 2 ** (failures - 1), maxBackoff)
+        if (!controller.signal.aborted) record(null)
       } finally {
-        inFlight = false
-        schedule()
+        running.current = undefined
+        scheduleRef.current()
       }
     }
     const onVisibility = () => {
-      if (!visible()) {
-        if (timer) clearTimeout(timer)
-        timer = undefined
-      } else schedule()
+      if (!visible()) running.current?.abort()
+      schedule()
     }
+    scheduleRef.current = schedule
     document.addEventListener('visibilitychange', onVisibility)
     schedule()
     return () => {
       stopped = true
-      if (timer) clearTimeout(timer)
+      clearTimeout(timer)
+      running.current?.abort()
+      scheduleRef.current = () => {}
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [enabled, ready])
+  }, [enabled, ready, record])
+
+  return record
 }

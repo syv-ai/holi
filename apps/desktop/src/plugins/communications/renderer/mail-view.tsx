@@ -109,7 +109,7 @@ export function MailView(props: MailViewProps) {
 
   const folderId = folder ?? folders.find((item) => item.role === 'inbox')?.id ?? folders[0]?.id
   const load = useCallback(
-    async (after?: string) => {
+    async (after?: string, signal?: AbortSignal) => {
       if (!operations.has('threads')) return
       const request = ++listRequest.current
       try {
@@ -121,11 +121,13 @@ export function MailView(props: MailViewProps) {
           cursor: after,
           limit: 30,
         })
-        if (request !== listRequest.current) return
+        if (signal?.aborted || request !== listRequest.current) return
         setThreads((current) => (after ? [...current, ...page.items] : page.items))
         setNextCursor(page.nextCursor)
       } catch (reason) {
         if (request !== listRequest.current) return
+        if (signal?.aborted)
+          return reason instanceof ProviderExecutionError ? reason.error.retryAfterMs : undefined
         if (reason instanceof ProviderExecutionError) {
           setProviderError(reason.error)
           setError(null)
@@ -137,21 +139,26 @@ export function MailView(props: MailViewProps) {
     },
     [folderId, operations, query, remote, service],
   )
-  useForegroundRefresh(
+  const recordRefresh = useForegroundRefresh(
     service.provider === 'proton' && props.visible !== false && operations.has('threads'),
-    async () => {
+    async (signal) => {
       const next = listRequest.current + 1
-      const retry = await load()
-      if (retry !== undefined || listRequest.current !== next || !mounted.current) return retry
+      const selection = messageRequest.current
+      const retry = await load(undefined, signal)
+      if (retry !== undefined || signal.aborted || listRequest.current !== next || !mounted.current)
+        return retry
+      if (selection !== messageRequest.current) return
       if (!selected || !operations.has('messages')) return
       const current = ++messageRequest.current
       try {
         const items = await execute(remote, service, 'messages', { threadId: selected.id })
-        if (current !== messageRequest.current || !mounted.current) return
-        if (!items.length) setSelected(null)
+        if (signal.aborted || current !== messageRequest.current || !mounted.current) return
+        setSelected(items.length ? { ...selected, subject: items[0]!.subject } : null)
         setMessages(items)
       } catch (reason) {
         if (current !== messageRequest.current || !mounted.current) return
+        if (signal.aborted)
+          return reason instanceof ProviderExecutionError ? reason.error.retryAfterMs : undefined
         if (reason instanceof ProviderExecutionError && reason.error.code === 'not-found') {
           setSelected(null)
           setMessages([])
@@ -167,8 +174,13 @@ export function MailView(props: MailViewProps) {
   useEffect(() => {
     setThreads([])
     setNextCursor(null)
-    void load().finally(() => setInitialLoadComplete(true))
-  }, [load])
+    const next = listRequest.current + 1
+    void load().then((retry) => {
+      if (next !== listRequest.current) return
+      recordRefresh(retry)
+      setInitialLoadComplete(true)
+    })
+  }, [load, recordRefresh])
   useEffect(() => {
     const current = ++messageRequest.current
     if (props.source?.kind === 'mail-thread') {

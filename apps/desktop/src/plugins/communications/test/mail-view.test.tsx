@@ -258,3 +258,52 @@ it('forwards the selected attachment references without changing their message i
     }),
   )
 })
+
+it('keeps the newly opened message when an older list refresh finishes', async () => {
+  vi.useFakeTimers()
+  const binding = props('proton')
+  const first = { ...thread, unread: false }
+  const second = { ...first, id: 'thread-2', subject: 'Another note' }
+  const page = { items: [first, second], nextCursor: null }
+  let finish: ((value: typeof page) => void) | undefined
+  let pause = false
+  execute.mockImplementation(async (_remote, _service, operation, request) => {
+    if (operation === 'threads')
+      return pause
+        ? new Promise<typeof page>((resolve) => {
+            finish = resolve
+          })
+        : page
+    if (operation === 'folders') return [{ ...scope, id: 'inbox', name: 'Inbox', role: 'inbox' }]
+    if (operation === 'messages') {
+      if (request.threadId === first.id) return [message]
+      return [
+        {
+          ...message,
+          id: 'message-2',
+          threadId: 'thread-2',
+          subject: 'Another note',
+          bodyText: 'Second message body',
+        },
+      ]
+    }
+    return undefined
+  })
+  try {
+    render(<MailView {...binding} />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'A note' }))
+    await act(async () => {})
+    expect(screen.getByText('Hello there')).toBeVisible()
+    pause = true
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    fireEvent.click(screen.getByRole('button', { name: 'Another note' }))
+    await act(async () => {
+      finish!(page)
+    })
+    expect(screen.getByText('Second message body')).toBeVisible()
+    expect(screen.queryByText('Hello there')).not.toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
+})

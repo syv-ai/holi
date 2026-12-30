@@ -28,6 +28,7 @@ import { AccountSettings } from './account-settings'
 import { communications, contactSuggestions } from './service-cap'
 import { CalendarView } from './calendar-view'
 import { MailView } from './mail-view'
+import { RecoveryNotice } from './recovery-notice'
 
 type Services = Awaited<ReturnType<typeof communications.list>>
 type Extension = {
@@ -358,6 +359,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       const selections = useAtomValue(saved)
       const pending = useAtomValue(busy)
       const held = useAtomValue(recovery)
+      const unavailable = useAtomValue(availability)[kind]
       if (!remote || controller?.remote !== remote) return null
       const options = items.filter((s) => s.kind === kind)
       const contacts = items.filter((s): s is ProviderService<'contacts'> => s.kind === 'contacts')
@@ -418,6 +420,12 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
             {!value ? (
               mail && held && !options.length ? (
                 <held.render {...props} />
+              ) : selections[kind]?.provider === 'proton' && unavailable ? (
+                <RecoveryNotice
+                  error={unavailable}
+                  operation={kind === 'mail' ? 'threads' : 'events'}
+                  retry={controller.refresh}
+                />
               ) : (
                 <p className="type-label p-4">Choose an available account.</p>
               )

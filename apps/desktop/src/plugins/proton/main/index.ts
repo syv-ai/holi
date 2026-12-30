@@ -18,6 +18,7 @@ export const protonMain: MainPlugin = {
     const refreshCalendar = registerProtonCalendar(ctx)
     const refreshContacts = registerProtonContacts(ctx)
     const login = createQrLogin(ctx.activationSignal)
+    let preparing: { attempt: string } | undefined
     let approval:
       { attempt: string; bindings: Awaited<ReturnType<typeof ctx.providerBindings>> } | undefined
     const register = ctx.register(namespace, {
@@ -25,16 +26,26 @@ export const protonMain: MainPlugin = {
         doors: ['ui'],
         params: (raw) => ({ attempt: stringParam(paramsObject(raw), 'attempt') }),
         run: async (_call, { attempt }) => {
-          const bindings = await ctx.providerBindings()
-          const started = await login.begin(attempt)
-          approval = { attempt, bindings }
-          return started
+          if (preparing) throw new Error('Proton sign-in is already in progress.')
+          const pending = { attempt }
+          preparing = pending
+          try {
+            const bindings = await ctx.providerBindings()
+            if (preparing !== pending) throw new Error('Proton sign-in was cancelled.')
+            const started = await login.begin(attempt)
+            if (preparing !== pending) throw new Error('Proton sign-in was cancelled.')
+            approval = { attempt, bindings }
+            return started
+          } finally {
+            if (preparing === pending) preparing = undefined
+          }
         },
       }),
       'proton.qrCancel': cap({
         doors: ['ui'],
         params: (raw) => ({ attempt: stringParam(paramsObject(raw), 'attempt') }),
         run: async (_call, { attempt }) => {
+          if (preparing?.attempt === attempt) preparing = undefined
           login.cancel(attempt)
           if (approval?.attempt === attempt) approval = undefined
           return { cancelled: true }

@@ -122,16 +122,21 @@ function run(
       output.push(chunk)
     })
     child.once('error', () => finish(new Error('Could not start proton-cli.')))
-    child.once('close', (code) =>
-      code === 0
+    child.once('close', (code) => {
+      const at = args.indexOf('--profile')
+      const profile = at >= 0 ? args[at + 1] : undefined
+      const diagnostic = stderr.trimStart().split(/\r?\n/u, 1)[0]
+      const expired =
+        profile &&
+        (diagnostic === 'Error: Profile "' + profile + '" is not signed in.' ||
+          diagnostic === 'Error: The session of profile "' + profile + '" has expired.')
+      return code === 0
         ? finish()
         : finish(
             failed(
               'Proton CLI command failed.',
               code === 2
-                ? /^(?:Error: )?(?:Profile "[a-z0-9-]+" is not signed in\.|The session of profile "[a-z0-9-]+" has expired\.|Your session has expired\.)$/imu.test(
-                    stderr,
-                  )
+                ? expired
                   ? 'revoked'
                   : 'permission-denied'
                 : code === 3
@@ -144,8 +149,8 @@ function run(
                         : 'offline'
                       : 'unavailable',
             ),
-          ),
-    )
+          )
+    })
   })
 }
 
