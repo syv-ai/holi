@@ -21,7 +21,7 @@ afterEach(async () => {
 async function installCli(body: string): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'holi-proton-'))
   directories.push(directory)
-  const binary = join(directory, 'proton')
+  const binary = join(directory, 'proton-cli')
   await writeFile(binary, `#!/bin/sh\n${body}\n`)
   await chmod(binary, 0o700)
   process.env.PATH = `${directory}${delimiter}${originalPath ?? ''}`
@@ -65,7 +65,7 @@ printf '%s' '${account}'
     const directory = await mkdtemp(join(tmpdir(), 'holi-proton-version-'))
     directories.push(directory)
     const marker = join(directory, 'account-read')
-    const binary = join(directory, 'proton')
+    const binary = join(directory, 'proton-cli')
     await writeFile(
       binary,
       `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 'proton version 5.12.0'; exit; fi\ntouch '${marker}'\n`,
@@ -105,7 +105,7 @@ printf '{broken'
     const directory = await mkdtemp(join(tmpdir(), 'holi-proton-'))
     directories.push(directory)
     const log = join(directory, 'calls')
-    const binary = join(directory, 'proton')
+    const binary = join(directory, 'proton-cli')
     await writeFile(
       binary,
       `#!/bin/sh\necho "$1" >> '${log}'\nif [ "$1" = "--version" ]; then echo 'proton version 5.11.0'; exit; fi\nexec sleep 10\n`,

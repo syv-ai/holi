@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { access, realpath } from 'node:fs/promises'
-import { delimiter, join } from 'node:path'
+import { delimiter, isAbsolute, join } from 'node:path'
 import { homedir } from 'node:os'
 import {
   PROTON_CLI_VERSION,
@@ -14,11 +14,12 @@ const timeout = 8_000
 const maxBuffer = 65_536
 
 async function executable(): Promise<string> {
-  const names = process.platform === 'win32' ? ['proton.exe', 'proton'] : ['proton']
+  const names =
+    process.platform === 'win32' ? ['proton-cli.exe', 'proton.exe'] : ['proton-cli', 'proton']
   const paths = [
     ...(process.env.PATH ?? '')
       .split(delimiter)
-      .filter(Boolean)
+      .filter(isAbsolute)
       .flatMap((dir) => names.map((name) => join(dir, name))),
     ...names.map((name) => join(homedir(), '.local', 'bin', name)),
     ...names.map((name) => join(homedir(), '.cargo', 'bin', name)),

@@ -11,7 +11,7 @@ Enable Proton CLI in Settings → Plugins. Install the exact compatible
 then create and sign in to a dedicated profile in your own terminal:
 
 ```sh
-proton --profile work account login
+proton-cli --profile work account login
 ```
 
 In Settings → Connections → Proton CLI, enter `work`, choose the service kinds to bind

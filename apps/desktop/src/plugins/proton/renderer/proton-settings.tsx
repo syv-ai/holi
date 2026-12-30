@@ -105,7 +105,8 @@ export function ProtonSettings(): React.JSX.Element {
           disabled={busy}
         />
         <p className="type-body text-muted-foreground">
-          In your terminal, run <code>proton --profile work account login</code>. Ctrl+C cancels.
+          In your terminal, run <code>proton-cli --profile work account login</code>. Ctrl+C
+          cancels.
         </p>
       </div>
       <fieldset className="space-y-2" disabled={busy}>

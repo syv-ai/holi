@@ -19,7 +19,7 @@ afterEach(async () => {
 async function installCli(): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), 'holi-proton-lifecycle-'))
   directories.push(directory)
-  const binary = join(directory, 'proton')
+  const binary = join(directory, 'proton-cli')
   await writeFile(
     binary,
     `#!/bin/sh
