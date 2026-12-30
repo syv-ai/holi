@@ -17,12 +17,23 @@ const RATE_LIMITED: SendFailure = {
   action: 'retry',
 }
 
-export function describeSendFailure(error: unknown): SendFailure {
+export function describeSendFailure(
+  error: unknown,
+  operation: 'load' | 'save' | 'send' | 'discard' = 'send',
+): SendFailure {
+  const message = error instanceof Error ? error.message : ''
+  if (operation === 'send' && /may have sent.*check sent/i.test(message))
+    return { message, action: 'retry' }
   switch (codeOf(error)) {
     case 'uncertain':
       return {
-        message: 'Google may have sent this message. Check Sent before trying again.',
-        action: null,
+        message:
+          operation === 'send'
+            ? 'Google may have sent this message. Check Sent before trying again.'
+            : operation === 'save'
+              ? 'Google may have saved this draft. Check Drafts before trying again.'
+              : 'Google may have completed this action. Check its result before trying again.',
+        action: 'retry',
       }
     case 'FORBIDDEN':
       return RECONNECT
@@ -36,11 +47,20 @@ export function describeSendFailure(error: unknown): SendFailure {
       return RATE_LIMITED
   }
 
-  const message = error instanceof Error ? error.message : ''
   if (/permission|scope|insufficient/i.test(message)) return RECONNECT
   if (/rate limit/i.test(message)) return RATE_LIMITED
+  if (codeOf(error) !== null)
+    return { message: message === '' ? 'That didn’t complete.' : message, action: null }
+  if (operation === 'save' || operation === 'discard' || operation === 'load')
+    return {
+      message: message === '' ? 'That didn’t complete. Your message is still here.' : message,
+      action: 'retry',
+    }
   return {
-    message: message === '' ? 'That didn’t send. Your message is still here.' : message,
-    action: null,
+    message:
+      message === ''
+        ? 'The send outcome may be unknown. Check Sent before trying again.'
+        : `${message} The send outcome may be unknown. Check Sent before trying again.`,
+    action: 'retry',
   }
 }

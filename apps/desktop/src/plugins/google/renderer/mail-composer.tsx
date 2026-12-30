@@ -288,7 +288,7 @@ export function MailComposer({
         if (!cancelled) {
           loadingRef.current = true
           setFailedOperation('load')
-          setFailure(describeSendFailure(error))
+          setFailure(describeSendFailure(error, 'load'))
         }
       })
     return () => {
@@ -381,7 +381,7 @@ export function MailComposer({
       if (mountedRef.current) {
         setSaveState('error')
         setFailedOperation('save')
-        setFailure(describeSendFailure(error))
+        setFailure(describeSendFailure(error, 'save'))
       }
       saveError = error
     } finally {
@@ -516,7 +516,7 @@ export function MailComposer({
       } catch (error: unknown) {
         if (mountedRef.current) {
           setFailedOperation('send')
-          const sendFailure = describeSendFailure(error)
+          const sendFailure = describeSendFailure(error, 'send')
           setFailure(sendFailure)
         }
       } finally {
@@ -561,7 +561,7 @@ export function MailComposer({
         if (mountedRef.current) onScheduled?.(sendAt)
         return null
       } catch (error: unknown) {
-        const described = describeSendFailure(error)
+        const described = describeSendFailure(error, 'send')
         const message =
           error instanceof Error && error.message !== '' ? described.message : NOT_SCHEDULED
         if (mountedRef.current && described.action === 'reconnect')
@@ -627,7 +627,7 @@ export function MailComposer({
       } catch (error: unknown) {
         if (mountedRef.current) {
           setFailedOperation('discard')
-          const discardFailure = describeSendFailure(error)
+          const discardFailure = describeSendFailure(error, 'discard')
           setFailure(discardFailure)
         }
         discardingRef.current = false

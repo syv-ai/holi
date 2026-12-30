@@ -62,7 +62,7 @@ export function createJmapClient(options: JmapClientOptions): JmapClient {
           const write = method.endsWith('/set') || method === 'EmailSubmission/set'
           const code =
             error.failure === 'credentials'
-              ? 'permission-denied'
+              ? 'revoked'
               : error.failure === 'revoked'
                 ? 'revoked'
                 : error.failure === 'permission-denied'

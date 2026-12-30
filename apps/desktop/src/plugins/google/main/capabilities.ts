@@ -17,7 +17,13 @@ import { vaultAttachments } from './attachments'
 import { readMailFiles } from './mail-local-attachments'
 import { saveAttachment } from './attachment-save'
 import { addMailEvent, readMailEvents } from './mail-events'
-import { GoogleApi, GoogleApiError, untilGoogleAbort, type GoogleErrorCode } from './api'
+import {
+  GoogleApi,
+  GoogleApiError,
+  GoogleWriteUncertainError,
+  untilGoogleAbort,
+  type GoogleErrorCode,
+} from './api'
 import {
   createEvent,
   deleteEvent,
@@ -178,6 +184,11 @@ async function google<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work()
   } catch (error) {
+    if (error instanceof GoogleWriteUncertainError)
+      throw new CapabilityError(
+        'UNAVAILABLE',
+        'Google may have sent this message. Check Sent before trying again.',
+      )
     if (error instanceof GoogleReconnectRequiredError) {
       throw new CapabilityError('UNAUTHORIZED', error.message, RECONNECT)
     }

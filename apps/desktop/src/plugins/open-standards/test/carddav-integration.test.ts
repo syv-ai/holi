@@ -293,7 +293,7 @@ it('registers address-book-only accounts, preserves vCards, scopes contacts, and
   offline = true
   expect(await operations.contacts!({ addressBookId: bookId }, signal)).toMatchObject({
     ok: false,
-    error: { code: 'unavailable' },
+    error: { code: 'offline' },
   })
   offline = false
   const recovered = await operations.contacts!({ addressBookId: bookId }, signal)

@@ -120,6 +120,7 @@ describe('MailView', () => {
     expect(await screen.findAllByText(/may have completed/i)).toHaveLength(2)
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Keep this draft')
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect(execute.mock.calls.filter((call) => call[2] === 'send')).toHaveLength(1)
   })
 

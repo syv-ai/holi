@@ -56,6 +56,21 @@ describe('Google mail provider', () => {
     ])
   })
 
+  it('surfaces a missing Gmail send acknowledgement as an uncertain failure', async () => {
+    const api = new GoogleApi({
+      accessToken: async () => 'opaque-token',
+      fetch: async () => Response.json({}),
+    })
+    const operations = mailOperations({ scope, api: () => api })
+
+    expect(
+      await operations.send!({ draftId: 'draft-unknown' }, new AbortController().signal),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'uncertain' },
+    })
+  })
+
   it('routes provider draft sends through the scheduled-send leave guard', async () => {
     const requests: string[] = []
     const api = new GoogleApi({

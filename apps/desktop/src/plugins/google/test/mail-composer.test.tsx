@@ -1038,13 +1038,18 @@ describe('operation-specific retries', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('explicitly retries a send whose outcome is unknown', async () => {
+  it('offers a deliberate send retry with Sent guidance when the outcome is unknown', async () => {
     const user = setup()
-    send.mockRejectedValueOnce(new Error('offline'))
+    send.mockRejectedValueOnce(
+      Object.assign(new Error('Google may have completed this write.'), {
+        data: { code: 'uncertain' },
+      }),
+    )
     await mount()
 
     await user.click(screen.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument())
+    expect(screen.getByText(/check sent before trying again/i)).toBeVisible()
     expect(send).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole('button', { name: 'Retry' }))
@@ -1216,7 +1221,11 @@ describe('sending', () => {
 
     await user.click(screen.getByRole('button', { name: 'Send' }))
 
-    await waitFor(() => expect(screen.getByText('something went wrong')).toBeVisible())
+    await waitFor(() =>
+      expect(
+        screen.getByText(/something went wrong.*check sent before trying again/i),
+      ).toBeVisible(),
+    )
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
     expect(send).toHaveBeenCalledTimes(1)
 

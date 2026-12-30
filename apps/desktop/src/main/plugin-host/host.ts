@@ -615,11 +615,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         return providerAccounts.selections(remote)
       },
       providerAvailability: async (kind, provider, account, bindingId) => {
-        if (!valid()) return { code: 'offline', message: 'Provider unavailable' }
+        if ((id !== 'communications' && id !== provider) || !valid())
+          return { code: 'unsupported', message: 'Provider unavailable' }
         if (!(await enabled(root)).has(provider))
           return { code: 'disabled', message: 'Provider is disabled' }
         const binding = await providerAccounts.binding({ remote, kind, provider, account })
-        if (!binding) return { code: 'offline', message: 'Provider account is not connected' }
+        if (!binding) return { code: 'revoked', message: 'Provider account is not connected' }
         if (bindingId && binding.bindingId !== bindingId)
           return { code: 'stale', message: 'Provider selection changed' }
         if (!(await providerAccounts.secret({ remote, kind, provider, account })))

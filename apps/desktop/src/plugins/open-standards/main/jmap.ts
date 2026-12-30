@@ -27,14 +27,14 @@ export interface JmapProvider {
 
 export type MailHandlers = ProviderRegistration<'mail'>['operations']
 
-export class JmapError extends Error {
+export class JmapError extends ProviderSyncError {
   constructor(
     readonly type: string,
     readonly code: ProviderOperationErrorCode = 'unavailable',
     message = 'JMAP request failed',
     readonly retryAfterMs?: number,
   ) {
-    super(message)
+    super({ code, message: message, retryAfterMs })
   }
 }
 

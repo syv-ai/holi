@@ -29,6 +29,11 @@ vi.mock('../renderer/service-cap', () => ({
   ),
   createTask: vi.fn(),
   contactSuggestions: vi.fn(async () => []),
+  ProviderExecutionError: class ProviderExecutionError extends Error {
+    constructor(readonly error: { code: string; message: string }) {
+      super(error.message)
+    }
+  },
 }))
 
 const service = {
@@ -195,6 +200,32 @@ describe('CalendarView', () => {
         expect.objectContaining({ expectedRevision: 'etag:1' }),
       ),
     )
+  })
+
+  test('keeps an uncertain write visible and prevents an immediate replay', async () => {
+    run.mockImplementation(async (_remote, _service, operation) => {
+      if (operation === 'calendars') return [{ id: 'cal-a', name: 'Work', writable: true }] as never
+      if (operation === 'events') return { items: [] } as never
+      if (operation === 'createEvent')
+        throw new (await import('../renderer/service-cap')).ProviderExecutionError({
+          code: 'uncertain',
+          message: 'Save status uncertain',
+        })
+      return undefined as never
+    })
+    render(
+      <CalendarView
+        remote="owner/vault"
+        service={{ ...service, operations: ['calendars', 'events', 'createEvent'] }}
+      />,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'New event' }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'New plan' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText(/may have completed/i)).toBeInTheDocument()
+    expect(screen.getByLabelText('Title')).toHaveValue('New plan')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(run.mock.calls.filter((call) => call[2] === 'createEvent')).toHaveLength(1)
   })
 
   test('allows manually entered attendees when contacts are unavailable', async () => {

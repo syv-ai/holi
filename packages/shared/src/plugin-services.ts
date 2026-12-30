@@ -30,6 +30,12 @@ export interface ProviderOperationError {
   retryAfterMs?: number
 }
 
+export function isProviderWrite(operation: string): boolean {
+  return ['send', 'createDraft', 'triage', 'createEvent', 'updateEvent', 'deleteEvent'].includes(
+    operation,
+  )
+}
+
 export function providerRecovery(
   error: ProviderOperationError,
   operation: string,
@@ -65,7 +71,18 @@ export function providerRecovery(
         next: 'Enable it in plugin settings to continue.',
       }
     case 'offline':
+      return {
+        message: 'This service is offline.',
+        action: 'retry',
+        next: 'Retry when the connection is restored.',
+      }
     case 'unavailable':
+      if (isProviderWrite(operation))
+        return {
+          message: 'The result could not be confirmed.',
+          action: 'verify',
+          next: 'Check the destination before trying again.',
+        }
       return {
         message: 'The provider is temporarily unavailable.',
         action: 'retry',
@@ -77,9 +94,27 @@ export function providerRecovery(
         action: 'retry',
         next: 'Refresh when the provider is available.',
       }
-    default:
+    case 'conflict':
       return {
-        message: 'This operation is unavailable.',
+        message: 'The remote item changed.',
+        action: 'none',
+        next: 'Refresh and review the current item before editing.',
+      }
+    case 'invalid-input':
+      return {
+        message: 'The provider rejected the request.',
+        action: 'none',
+        next: 'Check the supplied details.',
+      }
+    case 'not-found':
+      return {
+        message: 'This item is no longer available.',
+        action: 'none',
+        next: 'Refresh and select an existing item.',
+      }
+    case 'unsupported':
+      return {
+        message: 'This operation is not supported.',
         action: 'none',
         next: 'Choose a supported operation.',
       }

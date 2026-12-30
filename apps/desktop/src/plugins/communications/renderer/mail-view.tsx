@@ -45,6 +45,7 @@ export function MailView(props: MailViewProps) {
   const [query, setQuery] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [providerError, setProviderError] = useState<ProviderOperationError | null>(null)
+  const [uncertainSend, setUncertainSend] = useState<ProviderOperationError | null>(null)
   const [compose, setCompose] = useState(false)
   const [to, setTo] = useState('')
   const [subject, setSubject] = useState('')
@@ -190,7 +191,7 @@ export function MailView(props: MailViewProps) {
   }
 
   const submit = async (send: boolean) => {
-    if (!has(send ? 'send' : 'createDraft')) return
+    if (!has(send ? 'send' : 'createDraft') || (send && uncertainSend)) return
     const draft: DraftInput = {
       to: to
         .split(',')
@@ -216,6 +217,13 @@ export function MailView(props: MailViewProps) {
       setSubject('')
       setBody('')
     } catch (reason) {
+      if (
+        mounted.current &&
+        send &&
+        reason instanceof ProviderExecutionError &&
+        reason.error.code === 'uncertain'
+      )
+        setUncertainSend(reason.error)
       if (mounted.current) reportFailure(reason, 'Could not send this message.')
     } finally {
       submittingRef.current = false
@@ -316,7 +324,14 @@ export function MailView(props: MailViewProps) {
         )}
       </header>
       {providerError && (
-        <RecoveryNotice error={providerError} operation="mail" retry={() => void load()} />
+        <>
+          <RecoveryNotice error={providerError} operation="mail" retry={() => void load()} />
+          {threads.length > 0 && (
+            <p className="type-caption px-3 py-1 text-muted-foreground">
+              Previously loaded mail is shown; it may be stale.
+            </p>
+          )}
+        </>
       )}
       {error && (
         <p role="alert" className="px-3 py-2 text-destructive">
@@ -475,7 +490,9 @@ export function MailView(props: MailViewProps) {
                   </IconButton>
                 </div>
               ))}
-              {providerError && <RecoveryNotice error={providerError} operation="send" />}
+              {(uncertainSend ?? providerError) && (
+                <RecoveryNotice error={uncertainSend ?? providerError!} operation="send" />
+              )}
               {error && (
                 <p role="alert" className="text-destructive">
                   {error}
@@ -505,7 +522,10 @@ export function MailView(props: MailViewProps) {
               </Button>
             )}
             {has('send') && (
-              <Button disabled={submitting || !to.trim()} onClick={() => void submit(true)}>
+              <Button
+                disabled={submitting || Boolean(uncertainSend) || !to.trim()}
+                onClick={() => void submit(true)}
+              >
                 Send
               </Button>
             )}

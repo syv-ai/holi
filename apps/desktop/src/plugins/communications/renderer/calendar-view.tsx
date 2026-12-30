@@ -93,6 +93,9 @@ export function CalendarView({
     import('@holi/shared').ProviderOperationError | null
   >(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [writeError, setWriteError] = useState<
+    import('@holi/shared').ProviderOperationError | null
+  >(null)
   const [date, setDate] = useState(() =>
     source?.kind === 'calendar-event'
       ? source.allDay
@@ -284,6 +287,7 @@ export function CalendarView({
       setDraft(null)
       await load()
     } catch (error) {
+      if (error instanceof ProviderExecutionError) setWriteError(error.error)
       toast.error(error instanceof Error ? error.message : 'Could not save event.')
     } finally {
       setSaving(false)
@@ -302,6 +306,7 @@ export function CalendarView({
       setDraft(null)
       await load()
     } catch (error) {
+      if (error instanceof ProviderExecutionError) setWriteError(error.error)
       toast.error(error instanceof Error ? error.message : 'Could not delete event.')
     } finally {
       setSaving(false)
@@ -383,7 +388,14 @@ export function CalendarView({
   return (
     <div className="flex h-full min-w-0 flex-col">
       {providerError && (
-        <RecoveryNotice error={providerError} operation="calendar" retry={() => void load()} />
+        <>
+          <RecoveryNotice error={providerError} operation="calendar" retry={() => void load()} />
+          {events.length > 0 && (
+            <p className="type-caption px-3 py-1 text-muted-foreground">
+              Previously loaded events are shown; they may be stale.
+            </p>
+          )}
+        </>
       )}
       {loadError && (
         <p role="alert" className="border-b px-3 py-2 text-destructive">
@@ -503,6 +515,7 @@ export function CalendarView({
                 />
                 <Label htmlFor="calendar-event-all-day">All day</Label>
               </div>
+              {writeError && <RecoveryNotice error={writeError} operation="calendar write" />}
               {editable && (
                 <>
                   <Label htmlFor="calendar-event-attendee">Guests</Label>
@@ -558,6 +571,7 @@ export function CalendarView({
               <Button
                 disabled={
                   saving ||
+                  writeError?.code === 'uncertain' ||
                   !draft?.title.trim() ||
                   draft.end <= draft.start ||
                   (draft.eventId ? !can('updateEvent') : !can('createEvent'))

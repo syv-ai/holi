@@ -243,6 +243,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
           }
           updateContacts(store.get(services), next)
           store.set(saved, next)
+          store.set(availability, (old) => ({ ...old, [kind]: undefined }))
           if (kind !== 'contacts') store.set(routes, (old) => ({ ...old, [kind]: undefined }))
         } catch (error) {
           refresh()

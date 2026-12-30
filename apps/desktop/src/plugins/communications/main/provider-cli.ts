@@ -2,6 +2,7 @@ import { validRequest } from './capabilities'
 import {
   fenceUntrusted,
   providerRecovery,
+  isProviderWrite,
   type ProviderOperationError,
   type UntrustedSource,
 } from '@holi/shared'
@@ -290,7 +291,11 @@ function providerFailure(error: ProviderOperationError, operation: string): Capa
             : error.code === 'invalid-input'
               ? 'BAD_REQUEST'
               : 'UNAVAILABLE'
-  return new CapabilityError(code, recovery.message, recovery.next)
+  const next =
+    recovery.action === 'wait' && error.retryAfterMs !== undefined
+      ? 'Wait at least ' + Math.ceil(error.retryAfterMs / 1000) + ' seconds before retrying.'
+      : recovery.next
+  return new CapabilityError(code, recovery.message, next)
 }
 
 function listFor(host: PluginCtx, kind: Kind) {
@@ -324,11 +329,26 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
                 (selector.provider === undefined || service.provider === selector.provider) &&
                 (selector.account === undefined || service.account === selector.account),
             )
-            if (matches.length === 0)
+            if (matches.length === 0) {
+              const selected = (await host.communicationsSelections())[entry.kind]
+              if (
+                selected &&
+                (selector.provider === undefined || selector.provider === selected.provider) &&
+                (selector.account === undefined || selector.account === selected.account)
+              ) {
+                const availability = await host.providerAvailability(
+                  entry.kind,
+                  selected.provider,
+                  selected.account,
+                  selected.bindingId,
+                )
+                if (availability) throw providerFailure(availability, entry.operation)
+              }
               throw new CapabilityError(
                 'UNAVAILABLE',
                 `No connected ${entry.kind} provider matches this selection; connect or select an account explicitly`,
               )
+            }
             if (matches.length !== 1)
               throw new CapabilityError(
                 'BAD_REQUEST',
@@ -362,7 +382,7 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
             ).catch(() => {
               throw providerFailure(
                 {
-                  code: entry.outgoing ? 'uncertain' : 'offline',
+                  code: isProviderWrite(operation) ? 'uncertain' : 'offline',
                   message: 'Provider operation failed',
                 },
                 operation,

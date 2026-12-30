@@ -157,7 +157,7 @@ export async function request(
   }
   if (method === 'REPORT' && [403, 405, 501].includes(response.status)) return response
   if ((method === 'PUT' || method === 'DELETE') && response.status === 412) return response
-  if (response.status === 401) throw new DiscoveryError('revoked')
+  if (response.status === 401) throw new DiscoveryError('credentials')
   if (response.status === 403) throw new DiscoveryError('permission-denied')
   if (response.status === 404 || response.status === 410) throw new DiscoveryError('missing')
   if (response.status === 429) {

@@ -8,7 +8,7 @@ import { CapabilityError } from '../../../main/capabilities/error'
 import { createCapabilityRegistry, type Door } from '../../../main/capabilities/registry'
 import { noCoreServices } from '../../../main/capabilities/services'
 import type { GoogleAccountsManager, GoogleAccountsOverview } from '../main/accounts'
-import { GoogleApiError } from '../main/api'
+import { GoogleApiError, GoogleWriteUncertainError } from '../main/api'
 import {
   disposeGoogleCapabilities,
   googleCapabilities,
@@ -329,6 +329,24 @@ describe('vault mail attachment selection', () => {
       }
     },
   )
+})
+
+it('preserves uncertain send outcomes through the rich composer capability', async () => {
+  const subject = rig({
+    data: {
+      sendMail: async () => {
+        throw new GoogleWriteUncertainError(new Error('socket closed'))
+      },
+    },
+  })
+
+  await expect(
+    subject.call('send', { expectedAccountSub: 'sub-1', mail: MAIL }),
+  ).rejects.toMatchObject({
+    code: 'UNAVAILABLE',
+    message: expect.stringMatching(/may have sent.*check sent/i),
+  })
+  subject.dispose()
 })
 
 it('accepts and persists an attachment at the selectable file-size limit', async () => {

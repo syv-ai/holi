@@ -1,4 +1,4 @@
-import type { ProviderOperationErrorCode } from '../../../main/plugin-api'
+import { ProviderSyncError, type ProviderOperationErrorCode } from '../../../main/plugin-api'
 import { URL } from 'node:url'
 import { davChild, davDescendants, davHref, davProps, parseDav } from './caldav-xml'
 import { DiscoveryError, request } from './http'
@@ -10,7 +10,7 @@ const propfind = (properties: string) =>
 const prop =
   '<d:resourcetype/><d:displayname/><c:supported-calendar-component-set/><d:sync-token/><d:current-user-privilege-set/>'
 
-export class CaldavError extends Error {
+export class CaldavError extends ProviderSyncError {
   constructor(
     readonly code: ProviderOperationErrorCode,
     message = code === 'conflict'
@@ -20,7 +20,7 @@ export class CaldavError extends Error {
         : 'CalDAV request failed',
     readonly retryAfterMs?: number,
   ) {
-    super(message)
+    super({ code, message: message, retryAfterMs })
   }
 }
 
@@ -31,7 +31,7 @@ function safeError(error: unknown): CaldavError {
       error.failure === 'missing'
         ? 'not-found'
         : error.failure === 'credentials'
-          ? 'permission-denied'
+          ? 'revoked'
           : error.failure === 'revoked'
             ? 'revoked'
             : error.failure === 'permission-denied'

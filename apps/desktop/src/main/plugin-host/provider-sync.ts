@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { renameSync } from 'node:fs'
 import { ProviderSyncError, type SafeStorageLike } from '../plugin-api'
-import type { ProviderOperationError } from '@holi/shared'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -216,16 +215,8 @@ export function createProviderSyncCache<T>(
           )
           return committed ? structuredClone(result.value) : null
         } catch (error) {
-          if (error instanceof ProviderSyncError) throw error
-          if (
-            error &&
-            typeof error === 'object' &&
-            'code' in error &&
-            typeof error.code === 'string' &&
-            'message' in error &&
-            typeof error.message === 'string'
-          )
-            throw new ProviderSyncError(error as ProviderOperationError)
+          if (!controller.signal.aborted && valid(check) && error instanceof ProviderSyncError)
+            throw error
           return null
         }
       })()

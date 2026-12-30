@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { PluginCtx } from '../src/main/plugin-api'
 import { providerCliCapabilities } from '../src/plugins/communications/main/provider-cli'
+import {
+  communicationsCapabilities,
+  COMMUNICATIONS_NAMESPACES,
+} from '../src/plugins/communications/main/capabilities'
 
 import { googleCapabilities, GOOGLE_NAMESPACES } from '../src/plugins/google/main/capabilities'
 import type { GoogleAccountsManager } from '../src/plugins/google/main/accounts'
@@ -26,6 +30,7 @@ function communicationCli(
     calendarProviders: async () => services.filter(({ kind }) => kind === 'calendar'),
     contactProviders: async () => services.filter(({ kind }) => kind === 'contacts'),
     executeProvider,
+    communicationsSelections: async () => ({}),
     providerAvailability: async () => null,
   } as unknown as PluginCtx
   return { cli: providerCliCapabilities(host, ask), ask }
@@ -199,6 +204,93 @@ describe('vault communication commands', () => {
       next: 'Enable it in plugin settings to continue.',
     })
     expect(executeProvider).not.toHaveBeenCalled()
+  })
+
+  it('reports a disabled saved provider when it is absent from live services', async () => {
+    const host = {
+      mailProviders: async () => [],
+      calendarProviders: async () => [],
+      contactProviders: async () => [],
+      communicationsSelections: async () => ({
+        mail: { provider: 'google', account: 'work', bindingId: 'binding-1' },
+      }),
+      providerAvailability: async () => ({ code: 'disabled', message: 'not active' }),
+      executeProvider: vi.fn(async () => ({ ok: true as const, value: {} })),
+    } as unknown as PluginCtx
+    const cli = providerCliCapabilities(
+      host,
+      vi.fn(async () => {}),
+    )
+    await expect(
+      cli['mail.search']!.run({} as never, {
+        provider: 'google',
+        account: 'work',
+        folder: 'INBOX',
+        query: 'quarterly',
+      }),
+    ).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+      next: 'Enable it in plugin settings to continue.',
+    })
+    expect(host.executeProvider).not.toHaveBeenCalled()
+  })
+
+  it('reports only unavailable saved choices through the UI capability', async () => {
+    const host = {
+      communicationsSelections: async () => ({
+        mail: { provider: 'google', account: 'work', bindingId: 'binding-1' },
+        calendar: { provider: 'caldav', account: 'personal', bindingId: 'binding-2' },
+      }),
+      providerAvailability: async (_kind: string, provider: string) =>
+        provider === 'google' ? { code: 'disabled' as const, message: 'not active' } : null,
+    } as unknown as PluginCtx
+    const registry = createCapabilityRegistry()
+    registry.register(COMMUNICATIONS_NAMESPACES, communicationsCapabilities(host))
+    const availability = await registry.run(
+      'communications.availability',
+      'ui',
+      {
+        remote: 'owner/b',
+        root: 'owner/b',
+        bundle: null,
+        snapshot: async () => emptyVaultSnapshot(),
+        claims: async () => [],
+        core: noCoreServices(),
+      },
+      {},
+    )
+    expect(availability).toMatchObject({
+      value: { mail: { code: 'disabled', message: 'not active' } },
+    })
+  })
+
+  it('preserves the availability state when a saved service is missing at execution', async () => {
+    const host = {
+      mailProviders: async () => [],
+      calendarProviders: async () => [],
+      contactProviders: async () => [],
+      communicationsSelections: async () => ({}),
+      providerAvailability: async () => ({ code: 'revoked' as const, message: 'expired grant' }),
+      executeProvider: vi.fn(async () => ({ ok: true as const, value: {} })),
+    } as unknown as PluginCtx
+    const registry = createCapabilityRegistry()
+    registry.register(COMMUNICATIONS_NAMESPACES, communicationsCapabilities(host))
+    const result = await registry.run(
+      'communications.execute',
+      'ui',
+      {
+        remote: 'owner/b',
+        root: 'owner/b',
+        bundle: null,
+        snapshot: async () => emptyVaultSnapshot(),
+        claims: async () => [],
+        core: noCoreServices(),
+      },
+      { kind: 'mail', provider: 'google', account: 'work', operation: 'threads', request: {} },
+    )
+    expect(result).toMatchObject({
+      value: { ok: false, error: { code: 'revoked', message: 'expired grant' } },
+    })
   })
 
   it('requires verification rather than retry after an interrupted send', async () => {

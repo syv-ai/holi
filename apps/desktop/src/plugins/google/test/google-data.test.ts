@@ -575,7 +575,7 @@ describe('mutations', () => {
 })
 
 describe('composer writes', () => {
-  function composer({ writesFail = false } = {}) {
+  function composer({ writesFail = false, sendWithoutId = false } = {}) {
     const calls: { method: string; url: string }[] = []
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
       const ok = (body: unknown) => ({
@@ -598,7 +598,7 @@ describe('composer writes', () => {
               JSON.stringify({ error: { errors: [{ reason: 'insufficientPermissions' }] } }),
           }
         }
-        return ok({ id: 'x-1' })
+        return ok(sendWithoutId ? {} : { id: 'x-1' })
       }
 
       calls.push({ method, url })
@@ -655,6 +655,14 @@ describe('composer writes', () => {
     await subject.saveDraft({ mail: MAIL, threadId: 't1' })
 
     expect((await subject.threads({})).threads[0]!.hasDraft).toBe(true)
+  })
+
+  it('does not acknowledge a send whose Gmail response omitted the message id', async () => {
+    const { data: subject } = composer({ sendWithoutId: true })
+
+    await expect(subject.sendMail({ mail: MAIL })).rejects.toMatchObject({
+      name: 'GoogleWriteUncertainError',
+    })
   })
 
   it('sending clears the thread’s draft flag', async () => {

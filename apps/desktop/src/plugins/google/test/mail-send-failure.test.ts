@@ -19,16 +19,35 @@ describe('describeSendFailure', () => {
     expect(describeSendFailure(withCode('TOO_MANY_REQUESTS')).action).toBe('retry')
   })
 
-  it('offers no retry when a send may already have completed', () => {
+  it('allows only a deliberate send retry after checking Sent when the outcome is unknown', () => {
     const failure = describeSendFailure(withCode('uncertain'))
 
     expect(failure.message).toMatch(/check.*sent/i)
-    expect(failure.action).toBeNull()
+    expect(failure.action).toBe('retry')
   })
 
-  it('offers no action for a failure nobody has diagnosed', () => {
+  it('recognizes the rich composer IPC error for an uncertain Gmail send', () => {
+    const failure = describeSendFailure(
+      Object.assign(
+        new Error('Google may have sent this message. Check Sent before trying again.'),
+        { data: { code: 'PRECONDITION_FAILED' } },
+      ),
+    )
+
+    expect(failure.action).toBe('retry')
+    expect(failure.message).toMatch(/check sent before trying again/i)
+  })
+
+  it('offers explicit retries for failed draft reads, saves and discards', () => {
+    const offline = new Error('offline')
+
+    expect(describeSendFailure(offline, 'load').action).toBe('retry')
+    expect(describeSendFailure(offline, 'save').action).toBe('retry')
+    expect(describeSendFailure(offline, 'discard').action).toBe('retry')
+  })
+
+  it('does not offer retry for a structured failure without a recovery path', () => {
     expect(describeSendFailure(withCode('INTERNAL_SERVER_ERROR')).action).toBeNull()
-    expect(describeSendFailure(new Error('boom')).action).toBeNull()
   })
 
   it('falls back to the message when the code was lost in transit', () => {
@@ -36,11 +55,11 @@ describe('describeSendFailure', () => {
     expect(describeSendFailure(new Error('rate limit reached')).action).toBe('retry')
   })
 
-  it('says the message survived, when it has nothing else to say', () => {
-    const failure = describeSendFailure({})
+  it('warns to check Sent before retrying an unclassified send failure', () => {
+    const failure = describeSendFailure(new Error('boom'))
 
-    expect(failure.message).toMatch(/still here/i)
-    expect(failure.action).toBeNull()
+    expect(failure.message).toMatch(/check sent before trying again/i)
+    expect(failure.action).toBe('retry')
   })
 
   it('prefers the code over the prose', () => {
