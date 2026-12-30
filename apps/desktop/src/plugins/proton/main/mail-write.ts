@@ -121,7 +121,7 @@ async function forwarded<T>(
     }
     return await submit(args)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true, maxRetries: 2 }).catch(() => undefined)
   }
 }
 
