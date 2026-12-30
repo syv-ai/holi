@@ -80,6 +80,7 @@ export function protonCalendarReads(scope: ResourceScope, run: Run, email?: stri
                 writable:
                   item.kind === 'personal' || (item.kind === 'shared' && item.access === 'editor'),
                 supportsReminders: true,
+                guestChanges: 'create',
               }) satisfies CalendarResource,
           ),
         }
@@ -172,6 +173,9 @@ export function decodeEvent(scope: ResourceScope, input: unknown, email?: string
   const eventId = required(item.event_id)
   const occurrence =
     typeof item.occurrence === 'string' && item.occurrence ? item.occurrence : undefined
+  const expectedRef = protonEventReference({ calendarId, id: eventId, recurrenceId: occurrence })
+  if ((item.id !== undefined && item.id !== expectedRef) || item.skipped)
+    throw new Error('Proton returned incomplete or mismatched calendar data.')
   const allDay = item.all_day === true
   const start = required(item.start)
   const end = required(item.end)
@@ -251,6 +255,11 @@ export function decodeEvent(scope: ResourceScope, input: unknown, email?: string
         organizer,
         reminders: reminderRows,
         attendees: item.attendees,
+        storedId: item.stored_id,
+        uid: item.uid,
+        signature: item.signature,
+        location: item.location,
+        description: item.description,
       }),
     )
     .digest('hex')
@@ -261,15 +270,16 @@ export function decodeEvent(scope: ResourceScope, input: unknown, email?: string
       revision,
       seriesId: eventId,
       recurrenceId: occurrence,
-      originalStart: allDay
-        ? { kind: 'all-day', startDate: occurrence.slice(0, 10) }
-        : {
-            kind: 'timed',
-            start: new Date(
-              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(occurrence) ? `${occurrence}Z` : occurrence,
-            ).toISOString(),
-            timeZone: typeof item.zone === 'string' && item.zone ? item.zone : 'UTC',
-          },
+      originalStart:
+        occurrence.length === 10
+          ? { kind: 'all-day', startDate: occurrence.slice(0, 10) }
+          : {
+              kind: 'timed',
+              start: new Date(
+                /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(occurrence) ? `${occurrence}Z` : occurrence,
+              ).toISOString(),
+              timeZone: typeof item.zone === 'string' && item.zone ? item.zone : 'UTC',
+            },
     }
   return { ...common, id: identity, revision }
 }

@@ -121,6 +121,7 @@ export function CalendarView({
   const [range, setRange] = useState<{ from: Date; to: Date } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [saving, setSaving] = useState(false)
+  const [reminderMethod, setReminderMethod] = useState<CalendarReminder['method']>('device')
   const [attendeeQuery, setAttendeeQuery] = useState('')
   const [suggestions, setSuggestions] = useState<import('@holi/shared').ResourceContactAddress[]>(
     [],
@@ -278,6 +279,10 @@ export function CalendarView({
     : undefined
   const writable = selectedCalendar?.writable === true && selectedEvent?.writable !== false
   const editable = writable && (draft?.eventId ? can('updateEvent') : can('createEvent'))
+  const canEditGuests =
+    editable &&
+    selectedCalendar?.guestChanges !== 'none' &&
+    !(draft?.eventId && selectedCalendar?.guestChanges === 'create')
   const writeTarget = draft
     ? `${draft.calendarId}:${draft.eventId ?? 'new'}:${draft.recurrenceId ?? ''}`
     : ''
@@ -366,6 +371,7 @@ export function CalendarView({
     if (
       !draft?.eventId ||
       !draft.invitation ||
+      !selectedCalendar?.writable ||
       !service.operations.includes('respondEvent') ||
       saving ||
       writeError?.target === writeTarget
@@ -472,7 +478,7 @@ export function CalendarView({
     setSuggestions([])
     setContactsError(null)
     if (!editing) setAttendeeQuery('')
-    if (!editing || !contacts || !attendeeQuery.trim()) return
+    if (!editing || !canEditGuests || !contacts || !attendeeQuery.trim()) return
     const controller = new AbortController()
     void contactSuggestions(remote, contacts, attendeeQuery, controller.signal)
       .then((values) => {
@@ -491,7 +497,7 @@ export function CalendarView({
         )
       })
     return () => controller.abort()
-  }, [contacts, remote, attendeeQuery, editing, writable])
+  }, [contacts, remote, attendeeQuery, editing, canEditGuests])
   const addAttendee = (address: string, name?: string) => {
     if (!draft || draft.attendees.some((attendee) => attendee.address === address)) return
     setDraft({ ...draft, attendees: [...draft.attendees, { address, ...(name ? { name } : {}) }] })
@@ -666,15 +672,9 @@ export function CalendarView({
                       <Label htmlFor="calendar-event-reminder">Reminders</Label>
                       <div className="flex items-center gap-2">
                         <Select
-                          value={draft.reminders[0]?.method ?? 'device'}
+                          value={reminderMethod}
                           onValueChange={(method) =>
-                            setDraft({
-                              ...draft,
-                              reminders: draft.reminders.map((reminder) => ({
-                                ...reminder,
-                                method: method as CalendarReminder['method'],
-                              })),
-                            })
+                            setReminderMethod(method as CalendarReminder['method'])
                           }
                         >
                           <SelectTrigger aria-label="Reminder method">
@@ -694,7 +694,7 @@ export function CalendarView({
                                 ...draft.reminders,
                                 {
                                   minutesBefore: Number(minutesBefore),
-                                  method: draft.reminders[0]?.method ?? 'device',
+                                  method: reminderMethod,
                                 },
                               ],
                             })
@@ -739,6 +739,10 @@ export function CalendarView({
                       </div>
                     </div>
                   )}
+                </>
+              )}
+              {canEditGuests && (
+                <>
                   <Label htmlFor="calendar-event-attendee">Guests</Label>
                   <Input
                     disabled={!editable || saving}
@@ -774,31 +778,34 @@ export function CalendarView({
             </div>
           )}
           <DialogFooter>
-            {draft?.eventId && draft.invitation && service.operations.includes('respondEvent') && (
-              <>
-                <Button
-                  variant="outline"
-                  disabled={saving || writeError?.target === writeTarget}
-                  onClick={() => void respond('accept')}
-                >
-                  Accept
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={saving || writeError?.target === writeTarget}
-                  onClick={() => void respond('tentative')}
-                >
-                  Maybe
-                </Button>
-                <Button
-                  variant="ghost-destructive"
-                  disabled={saving || writeError?.target === writeTarget}
-                  onClick={() => void respond('decline')}
-                >
-                  Decline
-                </Button>
-              </>
-            )}
+            {draft?.eventId &&
+              draft.invitation &&
+              selectedCalendar?.writable &&
+              service.operations.includes('respondEvent') && (
+                <>
+                  <Button
+                    variant="outline"
+                    disabled={saving || writeError?.target === writeTarget}
+                    onClick={() => void respond('accept')}
+                  >
+                    Accept
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={saving || writeError?.target === writeTarget}
+                    onClick={() => void respond('tentative')}
+                  >
+                    Maybe
+                  </Button>
+                  <Button
+                    variant="ghost-destructive"
+                    disabled={saving || writeError?.target === writeTarget}
+                    onClick={() => void respond('decline')}
+                  >
+                    Decline
+                  </Button>
+                </>
+              )}
             {draft?.eventId && writable && can('deleteEvent') && (
               <Button
                 variant="ghost-destructive"
@@ -828,7 +835,9 @@ export function CalendarView({
                 }
                 onClick={() => void save()}
               >
-                {!draft?.eventId && draft?.attendees.length ? 'Save and invite' : 'Save'}
+                {canEditGuests && !draft?.eventId && draft?.attendees.length
+                  ? 'Save and invite'
+                  : 'Save'}
               </Button>
             )}
           </DialogFooter>

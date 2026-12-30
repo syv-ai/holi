@@ -116,6 +116,7 @@ export interface CalendarResource extends ScopedResource {
   timeZone?: string
   writable: boolean
   supportsReminders?: boolean
+  guestChanges?: 'none' | 'create'
 }
 
 export type ResourceEventTime =

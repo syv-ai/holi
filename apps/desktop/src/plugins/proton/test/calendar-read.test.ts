@@ -17,7 +17,8 @@ test('maps Proton calendars and zero-based event pages with stable moved-occurre
     return {
       events: [
         {
-          id: 'moved-instance-id',
+          id: 'cal-id/master-event-id@2026-07-13T15:00',
+          stored_id: 'moved-instance-id',
           event_id: 'master-event-id',
           calendar_id: 'cal-id',
           title: 'Moved',
@@ -25,7 +26,7 @@ test('maps Proton calendars and zero-based event pages with stable moved-occurre
           end: '2026-07-14T17:00:00Z',
           all_day: false,
           zone: 'UTC',
-          occurrence: '2026-07-13T15:00:00Z',
+          occurrence: '2026-07-13T15:00',
           rrule: 'FREQ=WEEKLY',
           attendees: [{ email: 'a@example.test', role: 'required' }],
         },
@@ -56,16 +57,16 @@ test('maps Proton calendars and zero-based event pages with stable moved-occurre
       nextCursor: expect.any(String),
       items: [
         {
-          id: 'master-event-id\u00002026-07-13T15:00:00Z',
+          id: 'master-event-id\u00002026-07-13T15:00',
           seriesId: 'master-event-id',
-          recurrenceId: '2026-07-13T15:00:00Z',
+          recurrenceId: '2026-07-13T15:00',
         },
       ],
     },
   })
   if (!first.ok) throw new Error('Expected event page')
   expect(protonEventReference(first.value.items[0]!)).toBe(
-    'cal-id/master-event-id@2026-07-13T15:00:00Z',
+    'cal-id/master-event-id@2026-07-13T15:00',
   )
   expect(calls[1]).toEqual([
     'events',
@@ -83,7 +84,7 @@ test('accepts RFC3339 windows and filters exact exclusive overlap', async () => 
   const reads = protonCalendarReads(scope, async () => ({
     events: [
       {
-        id: 'outside',
+        id: 'cal-id/outside',
         event_id: 'outside',
         calendar_id: 'cal-id',
         title: 'Outside',
@@ -92,7 +93,7 @@ test('accepts RFC3339 windows and filters exact exclusive overlap', async () => 
         all_day: false,
       },
       {
-        id: 'inside',
+        id: 'cal-id/inside',
         event_id: 'inside',
         calendar_id: 'cal-id',
         title: 'Inside',

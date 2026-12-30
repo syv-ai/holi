@@ -39,6 +39,40 @@ function receipt(value: unknown, action: string, id: string) {
     rejected('uncertain', 'Proton did not confirm the change. Check Proton before trying again.')
 }
 
+function matches(event: SharedCalendarEvent, requested: Partial<EventInput>) {
+  if (requested.title !== undefined && requested.title !== event.title) return false
+  const time = requested.time
+  if (
+    time?.kind === 'all-day' &&
+    (event.time.kind !== 'all-day' ||
+      time.startDate !== event.time.startDate ||
+      time.endDate !== event.time.endDate)
+  )
+    return false
+  if (
+    time?.kind === 'timed' &&
+    (event.time.kind !== 'timed' ||
+      Date.parse(time.start) !== Date.parse(event.time.start) ||
+      Date.parse(time.end) !== Date.parse(event.time.end))
+  )
+    return false
+  const addresses = (values: EventInput['attendees']) =>
+    values
+      .map(({ address }) => address.toLowerCase())
+      .sort()
+      .join(',')
+  if (requested.attendees && addresses(requested.attendees) !== addresses(event.attendees))
+    return false
+  const alarms = (values: EventInput['reminders']) =>
+    values
+      ?.map(({ minutesBefore, method }) => minutesBefore + ':' + method)
+      .sort()
+      .join(',')
+  return (
+    requested.reminders === undefined || alarms(requested.reminders) === alarms(event.reminders)
+  )
+}
+
 function timeArgs(time: EventInput['time']) {
   if (time.kind === 'all-day') {
     const start = Date.parse(`${time.startDate}T00:00:00Z`)
@@ -156,10 +190,15 @@ export function protonCalendarWrites(scope: ResourceScope, run: Run, email?: str
     }
     return { event, ref }
   }
-  const verifyReadback = async (ref: string, signal: AbortSignal) => {
+  const verifyReadback = async (
+    ref: string,
+    signal: AbortSignal,
+    requested: Partial<EventInput>,
+  ) => {
     try {
       const event = decodeEvent(scope, await get(ref, signal), email)
-      if (protonEventReference(event) !== ref) throw new Error('Mismatched event')
+      if (protonEventReference(event) !== ref || !matches(event, requested))
+        throw new Error('Mismatched event')
       return event
     } catch {
       return rejected(
@@ -212,6 +251,8 @@ export function protonCalendarWrites(scope: ResourceScope, run: Run, email?: str
             answer.kind !== 'event' ||
             answer.count !== 1 ||
             answer.dry_run !== false ||
+            answer.skipped ||
+            answer.refused ||
             !Array.isArray(answer.ids) ||
             answer.ids.length !== 1 ||
             typeof id !== 'string' ||
@@ -221,7 +262,7 @@ export function protonCalendarWrites(scope: ResourceScope, run: Run, email?: str
               'uncertain',
               'Proton did not confirm the change. Check Proton before trying again.',
             )
-          return await verifyReadback(id, signal)
+          return await verifyReadback(id, signal, event)
         } catch {
           return rejected(
             'uncertain',
@@ -283,7 +324,7 @@ export function protonCalendarWrites(scope: ResourceScope, run: Run, email?: str
             'Proton may have changed the event. Check Proton before trying again.',
           )
         }
-        return await verifyReadback(ref, signal)
+        return await verifyReadback(ref, signal, patch)
       } catch (error) {
         throw error
       }
@@ -333,7 +374,7 @@ export function protonCalendarWrites(scope: ResourceScope, run: Run, email?: str
       try {
         receipt(
           await run(
-            ['events', 'respond', '--zone=UTC', ref, `--answer=${request.response}`],
+            ['events', 'respond', '--zone=UTC', `--answer=${request.response}`, '--', ref],
             signal,
             {
               write: true,

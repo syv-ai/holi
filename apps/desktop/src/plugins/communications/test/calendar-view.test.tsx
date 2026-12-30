@@ -209,7 +209,7 @@ describe('CalendarView', () => {
     run.mockImplementation(
       async (_remote, _service, operation) =>
         (operation === 'calendars'
-          ? [{ id: 'cal-a', name: 'Work', writable: false }]
+          ? [{ id: 'cal-a', name: 'Work', writable: true }]
           : { items: [event] }) as never,
     )
     render(
