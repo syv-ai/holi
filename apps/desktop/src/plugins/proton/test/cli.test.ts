@@ -1,8 +1,8 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { inspectProfile } from '../main/cli'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { inspectProfile, protonMail } from '../main/cli'
 import { parseAccount, parseVersion, validProfile } from '../shared/cli'
 
 const originalPath = process.env.PATH
@@ -10,6 +10,7 @@ const originalProton = process.env.PROTON_PROFILE
 const directories: string[] = []
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   process.env.PATH = originalPath
   if (originalProton === undefined) delete process.env.PROTON_PROFILE
   else process.env.PROTON_PROFILE = originalProton
@@ -51,6 +52,43 @@ printf '%s' '${account}'
       id: 'user-id',
       email: 'person@example.test',
     })
+  })
+
+  it('removes only the generated profile cache, leaving sessions untouched', async () => {
+    const root = await installCli('exit 1')
+    const profile = 'holi-0123456789abcdef01234567'
+    const home = join(root, 'home')
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('XDG_CONFIG_HOME', home)
+    const config = join(
+      home,
+      ...(process.platform === 'darwin' ? ['Library', 'Application Support'] : []),
+      'proton-cli',
+    )
+    const cache = join(config, 'idcache')
+    await mkdir(cache, { recursive: true })
+    const own = join(cache, profile + '.json')
+    const other = join(cache, 'other.json')
+    const session = join(config, profile + '.session')
+    await writeFile(other, 'other profile')
+    await writeFile(session, 'session')
+    await writeFile(
+      join(root, 'proton-cli'),
+      [
+        '#!/bin/sh',
+        'if [ "$1" = "--version" ]; then echo "proton version 5.11.0"; exit; fi',
+        `if [ "$7" = "account" ]; then printf '%s' '${account.replace('work', profile)}'; exit; fi`,
+        "printf '%s' 'completion metadata' > '" + own + "'",
+        "printf '{}'",
+      ].join('\n'),
+      { mode: 0o700 },
+    )
+    await expect(
+      protonMail({ profile, id: 'user-id' }, ['labels', 'list'], new AbortController().signal),
+    ).resolves.toEqual({})
+    await expect(readFile(own)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(other, 'utf8')).resolves.toBe('other profile')
+    await expect(readFile(session, 'utf8')).resolves.toBe('session')
   })
 
   it('rejects hostile profile values before starting a process', async () => {

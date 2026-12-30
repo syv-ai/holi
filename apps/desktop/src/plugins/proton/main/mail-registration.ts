@@ -6,6 +6,7 @@ import { validProfile } from '../shared/cli'
 import { protonMail } from './cli'
 import { mailReads } from './mail-read'
 import { mailWrites } from './mail-write'
+import { guardProtonDispatch } from './send-recovery'
 
 export function protonIdentity(metadata: string | null | undefined, account: string) {
   if (!metadata) return
@@ -58,6 +59,11 @@ export function registerProtonMail(ctx: PluginCtx) {
             identity,
             signal,
             (requestSignal) => protonMail(identity, args, requestSignal, options),
+            args[1] === 'get' && args.includes('--dry-run')
+              ? 'calendar'
+              : args[1] === 'send' || (args[1] === 'reply' && !args.includes('--draft'))
+                ? 'contacts'
+                : undefined,
           )
         }
         registration = {
@@ -65,7 +71,10 @@ export function registerProtonMail(ctx: PluginCtx) {
           dispose: ctx.registerMailProvider({
             account: binding.account,
             label: identity.email + ' · Proton',
-            operations: { ...mailReads(scope, run), ...mailWrites(scope, run) },
+            operations: {
+              ...mailReads(scope, run),
+              ...mailWrites(scope, run, identity.email, guardProtonDispatch(ctx, binding)),
+            },
           }),
         }
       })

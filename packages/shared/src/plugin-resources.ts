@@ -98,6 +98,7 @@ export interface MailThread extends ScopedResource {
 
 export interface MailDraft extends ScopedResource {
   threadId?: string
+  replyToMessageId?: string
   to: ResourceContactAddress[]
   cc: ResourceContactAddress[]
   bcc: ResourceContactAddress[]

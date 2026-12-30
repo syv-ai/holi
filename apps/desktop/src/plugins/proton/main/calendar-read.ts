@@ -81,7 +81,7 @@ export function protonCalendarReads(scope: ResourceScope, run: Run, email?: stri
                 writable:
                   item.kind === 'personal' || (item.kind === 'shared' && item.access === 'editor'),
                 supportsReminders: true,
-                guestChanges: 'create',
+                guestChanges: 'none',
               }) satisfies CalendarResource,
           ),
         }
@@ -152,7 +152,9 @@ export function protonCalendarReads(scope: ResourceScope, run: Run, email?: stri
           throw new Error('Proton omitted unreadable calendar events from this range.')
         const eventRows = rows(response, 'events')
         if (
-          eventRows.length > limit ||
+          metadata.count !== eventRows.length ||
+          eventRows.length !==
+            Math.max(0, Math.min(limit, (metadata.total as number) - page * limit)) ||
           new Set(eventRows.map((item) => item.id)).size !== eventRows.length
         )
           throw new Error('Proton returned duplicate or excessive calendar events.')
@@ -162,7 +164,7 @@ export function protonCalendarReads(scope: ResourceScope, run: Run, email?: stri
         if (items.some((item) => item.calendarId !== request.calendarId))
           throw new Error('Proton returned an event from another calendar.')
         const hasMore = metadata.has_more === true
-        if (hasMore !== page * limit + eventRows.length < (metadata.total as number))
+        if (hasMore !== (page + 1) * limit < (metadata.total as number))
           throw new Error('Proton returned inconsistent calendar page metadata.')
         return {
           ok: true as const,

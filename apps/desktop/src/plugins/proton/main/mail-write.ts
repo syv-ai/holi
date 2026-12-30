@@ -16,13 +16,50 @@ type Run = (
   options?: Parameters<typeof protonMail>[3],
 ) => Promise<unknown>
 
-type SendAdmission = (request: {
-  kind: 'compose' | 'reply'
-  recipients: string[]
-  target?: string
-  subject: string
-  body: string
-}) => Promise<void>
+type Dispatch = (
+  draft: Draft,
+  submit: (admit: () => Promise<void>) => Promise<void>,
+) => Promise<void>
+
+function checkEnvelope(value: unknown, draft: Draft, sender: string, preview: boolean) {
+  const envelope = value as Record<string, unknown> | null
+  const matches = (key: 'to' | 'cc' | 'bcc') => {
+    const received = envelope?.[key]
+    return (
+      Array.isArray(received) &&
+      received.length === draft[key].length &&
+      draft[key].every((item, index) => received[index] === item.address)
+    )
+  }
+  if (
+    envelope?.action !== 'sent' ||
+    envelope.kind !== 'message' ||
+    envelope.count !== 1 ||
+    envelope.dry_run !== preview ||
+    envelope.refused ||
+    envelope.skipped ||
+    envelope.limited ||
+    envelope.from !== sender ||
+    envelope.name !== draft.subject ||
+    !matches('to') ||
+    !matches('cc') ||
+    !matches('bcc')
+  )
+    rejected(
+      preview ? 'conflict' : 'uncertain',
+      preview
+        ? 'The Proton preview did not match this message. Nothing was sent.'
+        : 'Proton did not confirm the change. Check Proton before trying again.',
+    )
+  if (!preview) {
+    try {
+      if (!Array.isArray(envelope.ids) || envelope.ids.length !== 1) throw new Error()
+      mailId(envelope.ids[0])
+    } catch {
+      rejected('uncertain', 'Proton did not confirm the change. Check Proton before trying again.')
+    }
+  }
+}
 
 function rejected(
   code: 'invalid-input' | 'unsupported' | 'conflict' | 'uncertain',
@@ -133,7 +170,49 @@ async function forwarded<T>(
   }
 }
 
-export function mailWrites(scope: ResourceScope, run: Run, admitSend?: SendAdmission) {
+export function mailWrites(scope: ResourceScope, run: Run, sender: string, dispatch?: Dispatch) {
+  const send = async (draft: Draft, args: string[], signal: AbortSignal) => {
+    const stop = args.indexOf('--')
+    const at = stop < 0 ? args.length : stop
+    const tail = args.slice(at)
+    const flags = args.slice(0, at)
+    const from = (email: string) => '--from=' + recipient({ address: email })
+    const preview = await run(
+      [...flags, ...(draft.threadId ? [] : [from(sender)]), '--dry-run', ...tail],
+      signal,
+      { input: draft.bodyText },
+    )
+    const approvedSender = draft.threadId ? (preview as { from?: unknown } | null)?.from : sender
+    if (typeof approvedSender !== 'string')
+      rejected('conflict', 'Proton could not identify the reply address. Nothing was sent.')
+    checkEnvelope(preview, draft, approvedSender, true)
+    const submit = async (beforeDispatch?: () => Promise<void>) => {
+      checkEnvelope(
+        await run([...flags, from(approvedSender), ...tail], signal, {
+          write: true,
+          input: draft.bodyText,
+          beforeDispatch,
+        }),
+        draft,
+        approvedSender,
+        false,
+      )
+    }
+    if (dispatch) await dispatch(draft, submit)
+    else await submit()
+  }
+  const replyTarget = async (draft: Draft, signal: AbortSignal) => {
+    const thread = mailId(draft.threadId)
+    const parentId = mailId(draft.replyToMessageId)
+    const conversation = (await run(
+      ['conversations', 'get', '--dry-run', '--', thread],
+      signal,
+    )) as { messages?: FullMessage[]; skipped?: unknown }
+    const parent = conversation.messages?.find((message) => message.id === parentId)
+    if (!parent || conversation.skipped)
+      rejected('conflict', 'The message you replied to is not available. Nothing was sent.')
+    return { parent, parentId }
+  }
   const update = async (
     id: string,
     draft: DraftText,
@@ -158,12 +237,12 @@ export function mailWrites(scope: ResourceScope, run: Run, admitSend?: SendAdmis
   const create = async (draft: Draft, signal: AbortSignal) => {
     const flags = compose(draft)
     if (draft.threadId) {
-      const thread = mailId(draft.threadId)
+      const { parentId } = await replyTarget(draft, signal)
       if (!draft.to.length) rejected('invalid-input', 'Choose a To recipient for the reply.')
       const id = draftWritten(
         await run(
           [
-            'conversations',
+            'messages',
             'reply',
             '--draft',
             '--no-quote',
@@ -172,7 +251,7 @@ export function mailWrites(scope: ResourceScope, run: Run, admitSend?: SendAdmis
             '--body=-',
             ...recipients(draft),
             '--',
-            thread,
+            parentId,
           ],
           signal,
           { write: true, input: draft.bodyText },
@@ -240,44 +319,18 @@ export function mailWrites(scope: ResourceScope, run: Run, admitSend?: SendAdmis
             rejected('invalid-input', 'Choose at least one recipient.')
           if (!draft.subject) rejected('invalid-input', 'Enter a subject before sending.')
           if (!draft.threadId) {
-            await forwarded(draft, run, signal, async (attachments) => {
-              const args = ['messages', 'send', '--no-signature', ...compose(draft), ...attachments]
-              const envelope = (await run([...args, '--dry-run'], signal, {
-                input: draft.bodyText,
-              })) as {
-                action?: string
-                count?: number
-                dry_run?: boolean
-                refused?: unknown
-                skipped?: unknown
-              }
-              if (
-                envelope?.action !== 'sent' ||
-                envelope.count !== 1 ||
-                envelope.dry_run !== true ||
-                envelope.refused ||
-                envelope.skipped
-              )
-                rejected('uncertain', 'Proton could not safely preview this message.')
-              await admitSend?.({
-                kind: 'compose',
-                recipients: [...draft.to, ...draft.cc, ...draft.bcc].map((item) => item.address),
-                subject: draft.subject,
-                body: draft.bodyText,
-              })
-              confirmed(await run(args, signal, { write: true, input: draft.bodyText }), 'sent')
-            })
+            if (draft.replyToMessageId) rejected('invalid-input', 'Choose a reply thread.')
+            await forwarded(draft, run, signal, (attachments) =>
+              send(
+                draft,
+                ['messages', 'send', '--no-signature', ...compose(draft), ...attachments],
+                signal,
+              ),
+            )
             return
           }
           if (!draft.to.length) rejected('invalid-input', 'Choose a To recipient for the reply.')
-          const thread = mailId(draft.threadId)
-          const conversation = (await run(
-            ['conversations', 'get', '--dry-run', '--', thread],
-            signal,
-          )) as { messages?: FullMessage[]; skipped?: unknown }
-          const parent = conversation.messages?.at(-1)
-          if (!parent || conversation.skipped)
-            rejected('invalid-input', 'The reply target could not be read.')
+          const { parent, parentId } = await replyTarget(draft, signal)
           const subject = /^re:/iu.test(parent.subject.trim())
             ? parent.subject
             : parent.subject
@@ -296,33 +349,9 @@ export function mailWrites(scope: ResourceScope, run: Run, admitSend?: SendAdmis
               ...recipients(draft),
               ...attachments,
               '--',
-              mailId(parent.id),
+              parentId,
             ]
-            const envelope = (await run([...args, '--dry-run'], signal, {
-              input: draft.bodyText,
-            })) as {
-              action?: string
-              count?: number
-              dry_run?: boolean
-              refused?: unknown
-              skipped?: unknown
-            }
-            if (
-              envelope?.action !== 'sent' ||
-              envelope.count !== 1 ||
-              envelope.dry_run !== true ||
-              envelope.refused ||
-              envelope.skipped
-            )
-              rejected('uncertain', 'Proton could not safely preview this reply.')
-            await admitSend?.({
-              kind: 'reply',
-              recipients: [...draft.to, ...draft.cc, ...draft.bcc].map((item) => item.address),
-              target: mailId(parent.id),
-              subject: draft.subject,
-              body: draft.bodyText,
-            })
-            confirmed(await run(args, signal, { write: true, input: draft.bodyText }), 'sent')
+            await send(draft, args, signal)
           })
           return
         }

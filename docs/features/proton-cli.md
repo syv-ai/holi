@@ -14,8 +14,12 @@ One verified Proton identity covers mail, calendar and contacts in the vault. Ho
 replaces those observed bindings and the verified grant together; canceling before the
 registry commit leaves the prior connection unchanged. If the bindings are incomplete or
 mixed, Settings offers repair. Disconnect removes the observed group in one action and
-does not sign out or revoke a Proton session. Holi exposes no arbitrary CLI command or
-Pass integration.
+does not sign out or revoke a Proton session. After each profile command exits, Holi tries to
+remove only the generated profile's plaintext completion file. It leaves the session,
+other profiles and any encrypted indexes alone. The CLI can still write plaintext during
+a command, and a crash, unsafe cache path or filesystem error can leave the file behind.
+To revoke access, revoke the specific session in Proton. Holi exposes no arbitrary CLI
+command or Pass integration.
 
 ## Mail
 
@@ -27,9 +31,19 @@ subject and body with `holi mail draft-update` while keeping existing attachment
 HTML drafts in Proton Mail. Send saved drafts there too: the CLI cannot bind a send
 to the version Holi reviewed. In Holi, send directly from Compose or Reply.
 
-Holi does not retry an unconfirmed send or route it through another provider. Check Sent
-or Drafts in Proton Mail before trying again. Proton does not expose a Gmail-style history
-cursor here.
+Holi pins a reply to the message shown at compose time and checks the CLI's dry-run sender,
+subject and To, Cc and Bcc groups against the outgoing message. Compose pins the connected
+address; Reply keeps the address resolved by Proton for that message, including aliases. It requires the same account's
+Contacts binding when sending, and keeps Proton's recipient security checks intact. Mail
+message reads use dry-run to prevent invitation updates and require the same account's
+Calendar binding: 5.11.0 can still inspect Calendar when reading an invitation reply. The
+session itself is not restricted to individual services by Proton.
+
+Before dispatch Holi stores a digest in its encrypted local provider state. With no valid
+receipt, Holi refuses an identical submission even after restarting or reapproving that
+connection. Check Sent or Drafts in Proton Mail and resolve any uncertainty there. Holi
+never replays an unconfirmed send or tries another provider. Proton does not expose an
+atomic reviewed-draft send, an idempotency key, or a query for a dispatch outcome.
 
 ## Calendar
 
@@ -38,11 +52,11 @@ calendars, keeps all-day dates separate from timed events, and displays moved re
 occurrences on their new dates. A shared calendar without edit permission stays read-only.
 
 Create, edit or delete personal events on writable calendars. Holi supports device and
-email reminders, inviting guests when creating an event, and responding to a non-recurring
-invitation when it matches the connected address. A change to one recurring occurrence
-targets its original slot, not the series. Use Proton Calendar for whole-series changes,
-changing the time type of a recurring occurrence, editing or deleting events with guests,
-and recurring invitations. The CLI reports a recorded response, not email delivery.
+email reminders. A change to one recurring occurrence targets its original slot, not the
+series. Use Proton Calendar for whole-series changes, changing the time type of a recurring
+occurrence, events with guests, and invitation replies. Holi does not invoke Calendar
+commands that are known to send invitations or replies through Mail without its normal
+recipient security lookups.
 
 Before editing, Holi checks that the currently loaded event still matches the reviewed
 version. Proton does not offer a conditional calendar write, so this does not lock the
@@ -57,7 +71,7 @@ connected Proton profile, including when Google is off. A search sends a bounded
 keyword to the fixed `contacts list` command and asks only for page zero with a bounded
 limit. Holi never invokes `contacts export`, asks for an unfiltered listing, or pages
 through the address book. proton-cli 5.11.0 internally decrypts the whole address book
-before filtering and can retain completion metadata for the matching rows in its profile.
+before filtering and can temporarily write completion metadata for the matching rows.
 Holi uses only names and email addresses and does not cache them. The CLI searches contact
 names and primary email addresses. Matching contacts include their aliases, but a search
 for an alias alone may return no result. Different addresses stay distinct even for
@@ -74,9 +88,17 @@ refresh starts at the first page; load more to see older results. Calendar refre
 after 12 event-page reads; narrow the range or reopen it for a larger read. This is not
 push sync, an offline store, or a full account mirror. Contact suggestions stay on demand.
 
-If a read fails, previously loaded content can stay visible in the same view, marked
-stale. Automatic retries slow down after failures and wait at least two minutes after a
-reported rate limit. Restarting does not restore mail or events from disk. If Proton
+A changed page total, duplicate item or incomplete result is not proof of deletion. If a
+read fails, previously loaded content stays visible in the same view, marked stale. Manual
+and automatic calls on a throttled binding honor the two-minute fallback cooldown.
+Automatic retries slow down after failures. Equal-total replacements may still go unnoticed
+until the next read: numbered pages do not provide a stable snapshot.
+
+A refresh uses six CLI processes for a Mail page, nine with a selected thread, or at most
+39 for a 12-page Calendar round, including version and identity checks. Dedicated signed-out
+macOS arm64 measurements (30 launches each) returned in about 17–18 ms at the median and
+22–23 ms at the 95th percentile. This measures startup and signed-out rejection, not live
+network time, decryption or Proton's allowed polling rate. Restarting does not restore mail or events from disk. If Proton
 reports that the session has ended, approve it again in **Settings → Connections**.
 Reapproving the same Proton identity restores the selected connection. Another account
 is not selected automatically. Disabling Proton stops its operations and automatic

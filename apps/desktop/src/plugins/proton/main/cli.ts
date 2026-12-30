@@ -1,6 +1,6 @@
 import { ProviderSyncError } from '../../../main/plugin-api'
 import { spawn } from 'node:child_process'
-import { access, realpath } from 'node:fs/promises'
+import { access, realpath, unlink } from 'node:fs/promises'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { homedir } from 'node:os'
 import {
@@ -36,6 +36,28 @@ async function executable(): Promise<string> {
   throw new Error('Install proton-cli 5.11.0, then try again.')
 }
 
+export function protonEnvironment() {
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) if (/^PROTON_/iu.test(key)) delete env[key]
+  env.PROTON_NO_UPDATE_CHECK = '1'
+  return env
+}
+
+export async function clearCompletionCache(profile: string, env: NodeJS.ProcessEnv) {
+  if (!/^holi-[a-f0-9]{24}$/u.test(profile)) return
+  const base =
+    process.platform === 'darwin'
+      ? env.HOME && join(env.HOME, 'Library', 'Application Support')
+      : process.platform === 'win32'
+        ? env.APPDATA
+        : env.XDG_CONFIG_HOME || (env.HOME && join(env.HOME, '.config'))
+  if (!base || !isAbsolute(base)) return
+  try {
+    const directory = join(await realpath(base), 'proton-cli', 'idcache')
+    if ((await realpath(directory)) === directory) await unlink(join(directory, profile + '.json'))
+  } catch {}
+}
+
 function run(
   file: string,
   args: string[],
@@ -49,8 +71,7 @@ function run(
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('Proton profile check was cancelled.'))
-    const env = { ...process.env }
-    for (const key of Object.keys(env)) if (key.startsWith('PROTON_')) delete env[key]
+    const env = protonEnvironment()
     const child = spawn(file, args, {
       env,
       stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
@@ -80,6 +101,7 @@ function run(
               ? {
                   code: 'uncertain',
                   message: 'Proton did not confirm the change. Check Proton before trying again.',
+                  ...(code === 'rate-limited' ? { retryAfterMs: 120_000 } : {}),
                 }
               : {
                   code,
@@ -89,50 +111,51 @@ function run(
           )
         : new Error(message)
     let size = 0
-    let settled = false
-    const stop = () => {
+    let failure: Error | undefined
+    let killer: ReturnType<typeof setTimeout> | undefined
+    const stop = (error: Error) => {
+      if (failure) return
+      failure = error
       child.kill('SIGTERM')
-      const killer = setTimeout(() => child.kill('SIGKILL'), 250)
+      killer = setTimeout(() => {
+        child.kill('SIGKILL')
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+      }, 250)
       killer.unref()
     }
-    const finish = (error?: Error) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', abort)
-      error ? reject(error) : resolve(Buffer.concat(output, size))
-    }
-    const abort = () => {
-      stop()
-      finish(failed('Proton request was cancelled.'))
-    }
-    const timer = setTimeout(() => {
-      stop()
-      finish(failed('Proton CLI timed out.'))
-    }, timeout)
+    const abort = () => stop(failed('Proton request was cancelled.'))
+    const timer = setTimeout(() => stop(failed('Proton CLI timed out.')), timeout)
     timer.unref()
     signal?.addEventListener('abort', abort, { once: true })
     child.stdout?.on('data', (chunk: Buffer) => {
+      if (failure) return
       size += chunk.length
       if (size > limit) {
-        stop()
-        finish(failed('Proton CLI returned too much data.'))
+        stop(failed('Proton CLI returned too much data.'))
         return
       }
       output.push(chunk)
     })
-    child.once('error', () => finish(new Error('Could not start proton-cli.')))
-    child.once('close', (code) => {
+    child.once('error', () => {
+      failure ??= failed('Could not start proton-cli.')
+    })
+    child.once('close', async (code) => {
+      clearTimeout(timer)
+      clearTimeout(killer)
+      signal?.removeEventListener('abort', abort)
       const at = args.indexOf('--profile')
       const profile = at >= 0 ? args[at + 1] : undefined
+      if (profile) await clearCompletionCache(profile, env)
+      if (failure) return reject(failure)
       const diagnostic = stderr.trimStart().split(/\r?\n/u, 1)[0]
       const expired =
         profile &&
         (diagnostic === 'Error: Profile "' + profile + '" is not signed in.' ||
           diagnostic === 'Error: The session of profile "' + profile + '" has expired.')
       return code === 0
-        ? finish()
-        : finish(
+        ? resolve(Buffer.concat(output, size))
+        : reject(
             failed(
               'Proton CLI command failed.',
               code === 2
@@ -209,11 +232,18 @@ async function inspectWith(
   return account
 }
 
+type CommandOptions = {
+  input?: string
+  write?: boolean
+  binary?: boolean
+  beforeDispatch?: () => Promise<void>
+}
+
 export async function protonMail(
   identity: Pick<ProtonAccount, 'profile' | 'id'>,
   args: string[],
   signal: AbortSignal,
-  options: { input?: string; write?: boolean; binary?: boolean } = {},
+  options: CommandOptions = {},
 ): Promise<unknown> {
   return protonCommand(identity, 'mail', args, signal, options)
 }
@@ -223,7 +253,7 @@ export async function protonCommand(
   service: 'mail' | 'calendar' | 'contacts',
   args: string[],
   signal: AbortSignal,
-  options: { input?: string; write?: boolean; binary?: boolean } = {},
+  options: CommandOptions = {},
 ): Promise<unknown> {
   const file = await verifyCliVersion(signal)
   const account = await inspectWith(file, identity.profile, signal)
@@ -232,6 +262,8 @@ export async function protonCommand(
       code: 'revoked',
       message: 'The Proton profile identity changed. Reconnect Proton.',
     })
+  if (signal.aborted) throw new Error('Proton request was cancelled.')
+  await options.beforeDispatch?.()
   const output = await run(
     file,
     [

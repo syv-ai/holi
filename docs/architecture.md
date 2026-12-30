@@ -716,7 +716,12 @@ than names and email addresses. The CLI matches only each row's primary name and
 so a query matching only an alias can be omitted; when a row matches, Holi offers its
 valid email aliases and preserves distinct addresses for namesakes. Disabling Proton or
 replacing its binding cancels the scoped operation and discards late results. Calendar
-reads use the verified profile rather than public feeds. Writes verify the current
+reads use the verified profile rather than public feeds. Mail detail dry-runs require the
+matching Calendar binding; dispatch requires the matching Contacts binding and preserves
+recipient security lookups. A generated profile's plaintext CLI completion file is removed
+on a best-effort basis after commands, separately from session revocation. A Mail dispatch
+stores an encrypted non-replayable marker while its outcome is uncertain; same-account
+reapproval preserves that pending state but invalidates old binding IDs. Calendar writes verify the current
 calendar role, event revision and exact target; a recurring occurrence keeps its original
 identity even after moving. Visible Proton Mail and Calendar views perform bounded,
 read-only refreshes; they do not persist data snapshots or replay writes. Expired

@@ -1,4 +1,4 @@
-import type { CalendarResponse, ResourceScope } from '@holi/shared'
+import type { ResourceScope } from '@holi/shared'
 import type { CalendarEvent as SharedCalendarEvent } from '@holi/shared'
 type EventInput = Pick<
   SharedCalendarEvent,
@@ -236,13 +236,7 @@ export function protonCalendarWrites(scope: ResourceScope, run: Run, email?: str
           ...timeArgs(event.time),
           ...reminderArgs(event.reminders, event.reminders !== undefined),
         ]
-        if (
-          event.attendees.some(
-            (person) => person.address.includes('\n') || person.address.includes('\0'),
-          )
-        )
-          rejected('invalid-input', 'Invalid Proton invitee address.')
-        args.push(...event.attendees.map((person) => `--attendee=${person.address}`))
+        if (event.attendees.length) rejected('unsupported', 'Invite guests in Proton Calendar.')
         try {
           const answer = row(await run(args, signal, { write: true }))
           const id = Array.isArray(answer.ids) ? answer.ids[0] : undefined
@@ -351,42 +345,6 @@ export function protonCalendarWrites(scope: ResourceScope, run: Run, email?: str
         return rejected(
           'uncertain',
           'Proton may have deleted the event. Check Proton before trying again.',
-        )
-      }
-    },
-    respondEvent: async (
-      request: {
-        calendarId: string
-        eventId: string
-        recurrenceId?: string
-        expectedRevision?: string
-        response: CalendarResponse
-      },
-      signal: AbortSignal,
-    ) => {
-      const { event, ref } = await target(request, signal)
-      if (
-        !event.invitation ||
-        request.recurrenceId ||
-        !['accept', 'tentative', 'decline'].includes(request.response)
-      )
-        rejected('unsupported', 'This Proton invitation cannot be answered here.')
-      try {
-        receipt(
-          await run(
-            ['events', 'respond', '--zone=UTC', `--answer=${request.response}`, '--', ref],
-            signal,
-            {
-              write: true,
-            },
-          ),
-          'responded',
-          ref,
-        )
-      } catch {
-        return rejected(
-          'uncertain',
-          'Proton may have recorded the response. Check Proton before trying again.',
         )
       }
     },

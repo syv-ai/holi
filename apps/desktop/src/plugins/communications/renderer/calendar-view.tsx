@@ -151,6 +151,7 @@ export function CalendarView({
         const readCalendar = async (calendar: CalendarResource) => {
           const items: CalendarEvent[] = []
           const seen = new Set<string>()
+          const occurrences = new Set<string>()
           let cursor: string | undefined
           do {
             if (signal?.aborted || generation !== loadGeneration.current) return []
@@ -162,6 +163,14 @@ export function CalendarView({
               to: to.toISOString(),
               cursor,
             })
+            if (service.provider === 'proton') {
+              for (const event of page.items) {
+                const key = JSON.stringify([event.id, event.recurrenceId])
+                if (occurrences.has(key))
+                  throw new Error('The Proton calendar changed while refreshing.')
+                occurrences.add(key)
+              }
+            }
             items.push(...page.items)
             if (!page.nextCursor) break
             if (seen.has(page.nextCursor))

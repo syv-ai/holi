@@ -734,14 +734,17 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           selection ? AbortSignal.any([selection, lease.signal]) : lease.signal,
         )
       },
-      providerSyncPending: async (kind, account) => {
+      providerSyncPending: async (kind, account, bindingId) => {
         const lease = await access(kind, id, account)
+        if (bindingId !== undefined && lease?.scope.bindingId !== bindingId)
+          throw new Error('Provider binding unavailable')
         return lease ? providerSync.pending(lease.scope, lease.live) : []
       },
-      setProviderSyncPending: async (kind, account, items) => {
+      setProviderSyncPending: async (kind, account, items, bindingId) => {
         const copy = structuredClone(items)
         const lease = await access(kind, id, account)
-        if (!lease) throw new Error('Provider binding unavailable')
+        if (!lease || (bindingId !== undefined && lease.scope.bindingId !== bindingId))
+          throw new Error('Provider binding unavailable')
         await providerSync.setPending(lease.scope, copy, lease.live)
       },
       registerMailProvider: (service) => {

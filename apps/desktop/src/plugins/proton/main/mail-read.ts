@@ -176,8 +176,10 @@ export function mailReads(
           !Number.isSafeInteger(metadata.total) ||
           (metadata.total as number) < 0 ||
           typeof metadata.has_more !== 'boolean' ||
-          conversations.length > limit ||
-          metadata.has_more !== page * limit + conversations.length < (metadata.total as number)
+          metadata.count !== conversations.length ||
+          conversations.length !==
+            Math.max(0, Math.min(limit, (metadata.total as number) - page * limit)) ||
+          metadata.has_more !== (page + 1) * limit < (metadata.total as number)
         )
           throw new Error('Proton returned invalid mail page metadata.')
         if (continuation && continuation.total !== metadata.total)

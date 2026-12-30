@@ -48,7 +48,6 @@ export function registerProtonCalendar(ctx: PluginCtx) {
               createEvent: (request, signal) => result(() => writes.createEvent(request, signal)),
               updateEvent: (request, signal) => result(() => writes.updateEvent(request, signal)),
               deleteEvent: (request, signal) => result(() => writes.deleteEvent(request, signal)),
-              respondEvent: (request, signal) => result(() => writes.respondEvent(request, signal)),
             },
           }),
         }

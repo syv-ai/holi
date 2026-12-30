@@ -376,16 +376,15 @@ export function createProviderAccounts(
         }
         for (const kind of ['mail', 'calendar', 'contacts'] as const) {
           const bindingId = randomUUID()
+          const previous = existing.find(
+            (binding) => binding.kind === kind && binding.account === replacement.account,
+          )
           const selected = data.selections?.[remote]?.[kind]
           if (
+            previous &&
             selected?.provider === plugin &&
             selected.account === replacement.account &&
-            existing.some(
-              (binding) =>
-                binding.kind === kind &&
-                binding.account === selected.account &&
-                binding.bindingId === selected.bindingId,
-            )
+            selected.bindingId === previous.bindingId
           )
             selected.bindingId = bindingId
           data.bindings.push({
@@ -395,7 +394,7 @@ export function createProviderAccounts(
             account: replacement.account,
             resources: {},
             bindingId,
-            lineage: randomUUID(),
+            lineage: previous?.lineage ?? randomUUID(),
           })
         }
       }),
