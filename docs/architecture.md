@@ -699,7 +699,14 @@ must propagate cancellation to network calls and subprocesses. Consumers abort t
 previous selection when switching accounts. See
 [ADR 0113](adr/0113-guarded-provider-operations.md),
 [ADR 0114](adr/0114-host-owned-provider-account-registry.md) and
-[ADR 0115](adr/0115-provider-sync-lifetimes.md).
+[ADR 0115](adr/0115-provider-sync-lifetimes.md). Proton CLI is an independent,
+default-off plugin, not a Google dependency. Its main-only adapter pins
+`proton-cli` 5.11.0, validates a single explicitly selected profile, and invokes only
+bounded noninteractive JSON `account get` after `--version`. Login remains outside
+Holi. Disconnect clears only the local binding; it does not sign out. Cancellation
+aborts child processes and prevents a follow-up command after disablement. No raw API,
+arbitrary command, Pass or mail/calendar/contacts provider is exposed
+([Proton CLI](features/proton-cli.md), [ADR 0116](adr/0116-proton-cli-profile-adapter.md)).
 The [Google plugin](features/google.md#shared-provider-operations) registers these services
 per vault connection. Its account reference points to the existing Google session rather
 than copying its refresh token. The host discards late results; the plugin waits for
@@ -760,7 +767,8 @@ Holis ([holis](features/holis.md)), PDF ([pdf](features/pdf.md)), Read all the t
 ([browser](features/browser.md)), Google ([google](features/google.md)), vault apps
 ([vault apps](features/vault-apps.md)) and community plugins
 ([community plugins](features/community-plugins.md)), which hosts
-plugins from other repositories as processes it runs, never as code it loads. A renderer
+plugins from other repositories as processes it runs, never as code it loads, and
+Proton CLI ([proton-cli](features/proton-cli.md)). A renderer
 plugin may give its claims and sidebar apps as atoms, for contributions that follow what main
 tells it, and may register a frame origin with the window guard (`ctx.frameOrigin`).
 Running community folder claims can offer a New action. Main copies an installed
