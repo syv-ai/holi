@@ -144,7 +144,7 @@ export async function registerGoogleProviders(
       const state = states.find((item) => item.account === account)
       if (state === undefined)
         await ctx.registerProviderAccount(account, `google-account:${account}`)
-      else if (!state.connected)
+      else if (!state.connected && reason === 'connected' && changedId === account)
         await ctx.reconnectProviderAccount(account, `google-account:${account}`)
     }
     for (const serviceKey of live.keys()) {

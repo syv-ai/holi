@@ -35,13 +35,34 @@ export const automationsMain: MainPlugin = {
       activationSignal: ctx.activationSignal,
       store: schedulesStore(ctx.userData, ctx.log),
       provider: readDefaultAgent,
-      googleAccounts: async () => {
-        const result = (await ctx.call('google.allAccounts', {})) as {
-          accounts: Array<{ sub: string }>
-        } | null
-        return result && Array.isArray(result.accounts)
-          ? new Set(result.accounts.map((account) => account.sub))
-          : null
+      googleServices: async () => {
+        const [mail, calendar] = await Promise.all([
+          ctx.mailProviders(true),
+          ctx.calendarProviders(true),
+        ])
+        return {
+          mail: new Set(
+            mail
+              .filter(
+                (service) =>
+                  service.provider === 'google' &&
+                  service.operations.includes('threads') &&
+                  service.operations.includes('historyCheckpoint') &&
+                  service.operations.includes('historyChanges'),
+              )
+              .map((service) => service.account),
+          ),
+          calendar: new Set(
+            calendar
+              .filter(
+                (service) =>
+                  service.provider === 'google' &&
+                  service.operations.includes('calendars') &&
+                  service.operations.includes('events'),
+              )
+              .map((service) => service.account),
+          ),
+        }
       },
       sessions: {
         launch: async ({ provider, allow, ...args }) =>

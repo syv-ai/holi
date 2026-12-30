@@ -101,7 +101,7 @@ function sendTiming(sendAt: number, now: number): 'early' | 'due' | 'missed' {
 const addresses = (list: readonly { email: string }[]): string[] =>
   list.map((address) => address.email.trim().toLowerCase()).sort()
 
-function draftFingerprint(draft: DraftBody): string {
+export function draftFingerprint(draft: DraftBody): string {
   return createHash('sha256')
     .update(
       JSON.stringify([

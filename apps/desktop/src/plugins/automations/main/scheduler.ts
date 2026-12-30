@@ -293,7 +293,10 @@ export interface SchedulerDeps {
   signApproval: import('../../../main/plugin-api').SignApproval
   store: JsonFileStore<SchedulesFile>
   provider(root: string): Promise<AgentProviderId>
-  googleAccounts?: (vault: SchedulerVault) => Promise<ReadonlySet<string> | null>
+  googleServices(vault: SchedulerVault): Promise<{
+    mail: ReadonlySet<string>
+    calendar: ReadonlySet<string>
+  } | null>
   sessions: {
     launch(args: {
       name: string
@@ -795,10 +798,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           (trigger) => trigger.source === 'mail' || trigger.source === 'calendar',
         ),
     )
-    const accounts =
-      !needsGoogle || deps.googleAccounts === undefined
-        ? null
-        : await deps.googleAccounts(vault).catch(() => null)
+    const services = needsGoogle ? await deps.googleServices(vault).catch(() => null) : null
     const agent = await deps.provider(vault.root).then(
       (provider) => ({ provider }),
       (error: unknown) => {
@@ -808,15 +808,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     )
     return Promise.all(
       entries.map(async (e) => {
-        if (e.parsed.ok && accounts !== null) {
+        if (e.parsed.ok && services !== null) {
           const accountError = e.parsed.def.on
-            .map((t) => triggerAccountError(t, accounts))
+            .map((trigger) =>
+              trigger.source === 'mail' || trigger.source === 'calendar'
+                ? triggerAccountError(trigger, services[trigger.source])
+                : null,
+            )
             .find(Boolean)
           if (accountError) return { ...e, holi: { error: accountError } }
         }
         if (
           e.parsed.ok &&
-          accounts === null &&
+          services === null &&
           e.parsed.def.on.some((t) => t.source === 'mail' || t.source === 'calendar')
         )
           e = { ...e, accountsUnavailable: true }
@@ -1111,6 +1115,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return recordRun(skipped('Missed by more than its catch-up window.'))
     const finalRefusal = check(finalStatus)
     if (finalRefusal !== null) return refuse(finalRefusal)
+    if (!(await stillApproved().catch(() => false)) || !admittedNow())
+      return skipped('Schedule was cancelled.')
     if (trigger !== 'manual' && def.on.length > 0) {
       sweep(entry, state, at)
       batch = router.batch(entry.path)
