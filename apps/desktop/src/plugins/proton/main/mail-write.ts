@@ -16,6 +16,14 @@ type Run = (
   options?: Parameters<typeof protonMail>[3],
 ) => Promise<unknown>
 
+type SendAdmission = (request: {
+  kind: 'compose' | 'reply'
+  recipients: string[]
+  target?: string
+  subject: string
+  body: string
+}) => Promise<void>
+
 function rejected(
   code: 'invalid-input' | 'unsupported' | 'conflict' | 'uncertain',
   message: string,
@@ -125,7 +133,7 @@ async function forwarded<T>(
   }
 }
 
-export function mailWrites(scope: ResourceScope, run: Run) {
+export function mailWrites(scope: ResourceScope, run: Run, admitSend?: SendAdmission) {
   const update = async (
     id: string,
     draft: DraftText,
@@ -227,20 +235,37 @@ export function mailWrites(scope: ResourceScope, run: Run) {
     send: (request, signal) =>
       result(async () => {
         if (request.draft) {
-          const draft = request.draft
+          const draft = structuredClone(request.draft)
           if (!draft.to.length && !draft.cc.length && !draft.bcc.length)
             rejected('invalid-input', 'Choose at least one recipient.')
           if (!draft.subject) rejected('invalid-input', 'Enter a subject before sending.')
           if (!draft.threadId) {
             await forwarded(draft, run, signal, async (attachments) => {
-              confirmed(
-                await run(
-                  ['messages', 'send', '--no-signature', ...compose(draft), ...attachments],
-                  signal,
-                  { write: true, input: draft.bodyText },
-                ),
-                'sent',
+              const args = ['messages', 'send', '--no-signature', ...compose(draft), ...attachments]
+              const envelope = (await run([...args, '--dry-run'], signal, {
+                input: draft.bodyText,
+              })) as {
+                action?: string
+                count?: number
+                dry_run?: boolean
+                refused?: unknown
+                skipped?: unknown
+              }
+              if (
+                envelope?.action !== 'sent' ||
+                envelope.count !== 1 ||
+                envelope.dry_run !== true ||
+                envelope.refused ||
+                envelope.skipped
               )
+                rejected('uncertain', 'Proton could not safely preview this message.')
+              await admitSend?.({
+                kind: 'compose',
+                recipients: [...draft.to, ...draft.cc, ...draft.bcc].map((item) => item.address),
+                subject: draft.subject,
+                body: draft.bodyText,
+              })
+              confirmed(await run(args, signal, { write: true, input: draft.bodyText }), 'sent')
             })
             return
           }
@@ -261,25 +286,43 @@ export function mailWrites(scope: ResourceScope, run: Run) {
           if (draft.subject !== subject)
             rejected('unsupported', 'Use the original reply subject or send a new message.')
           await forwarded(draft, run, signal, async (attachments) => {
-            confirmed(
-              await run(
-                [
-                  'messages',
-                  'reply',
-                  '--no-quote',
-                  '--no-signature',
-                  '--html=false',
-                  '--body=-',
-                  ...recipients(draft),
-                  ...attachments,
-                  '--',
-                  mailId(parent.id),
-                ],
-                signal,
-                { write: true, input: draft.bodyText },
-              ),
-              'sent',
+            const args = [
+              'messages',
+              'reply',
+              '--no-quote',
+              '--no-signature',
+              '--html=false',
+              '--body=-',
+              ...recipients(draft),
+              ...attachments,
+              '--',
+              mailId(parent.id),
+            ]
+            const envelope = (await run([...args, '--dry-run'], signal, {
+              input: draft.bodyText,
+            })) as {
+              action?: string
+              count?: number
+              dry_run?: boolean
+              refused?: unknown
+              skipped?: unknown
+            }
+            if (
+              envelope?.action !== 'sent' ||
+              envelope.count !== 1 ||
+              envelope.dry_run !== true ||
+              envelope.refused ||
+              envelope.skipped
             )
+              rejected('uncertain', 'Proton could not safely preview this reply.')
+            await admitSend?.({
+              kind: 'reply',
+              recipients: [...draft.to, ...draft.cc, ...draft.bcc].map((item) => item.address),
+              target: mailId(parent.id),
+              subject: draft.subject,
+              body: draft.bodyText,
+            })
+            confirmed(await run(args, signal, { write: true, input: draft.bodyText }), 'sent')
           })
           return
         }
