@@ -61,7 +61,7 @@ describe('contactSuggestions', () => {
           ...contacts,
           operations: ['suggestions'] as const,
         },
-        'ada',
+        '  İpek  ',
       ),
     ).resolves.toEqual(suggestions)
     expect(execute).toHaveBeenCalledTimes(1)
@@ -70,7 +70,7 @@ describe('contactSuggestions', () => {
       provider: 'dav',
       account: 'account-a',
       operation: 'suggestions',
-      request: { query: 'ada' },
+      request: { query: 'İpek' },
     })
   })
 

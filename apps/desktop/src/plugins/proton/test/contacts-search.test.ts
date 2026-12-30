@@ -17,11 +17,14 @@ describe('Proton contact suggestions', () => {
       has_more: true,
     }))
     const controller = new AbortController()
-    const result = await protonContactSuggestions(run)({ query: '  main  ' }, controller.signal)
+    const result = await protonContactSuggestions(run)(
+      { query: '  Same Name  ' },
+      controller.signal,
+    )
 
     expect(run).toHaveBeenCalledWith(
-      ['list', '--keyword=main', '--page', '0', '--limit', '50'],
-      controller.signal,
+      ['list', '--keyword=Same Name', '--page', '0', '--limit', '50'],
+      expect.any(AbortSignal),
     )
     expect(result).toEqual({
       ok: true,
@@ -41,6 +44,25 @@ describe('Proton contact suggestions', () => {
     await expect(search({ query: '  ' }, signal)).resolves.toMatchObject({ ok: false })
     await expect(search({ query: 'x'.repeat(121) }, signal)).resolves.toMatchObject({ ok: false })
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('cancels the older CLI lookup when a new one starts for the same binding', async () => {
+    let olderSignal: AbortSignal | undefined
+    let resolveOlder: (value: unknown) => void = () => {}
+    const run = vi.fn((_args: string[], signal: AbortSignal) => {
+      if (olderSignal) return Promise.resolve({ contacts: [] })
+      olderSignal = signal
+      return new Promise<unknown>((resolve) => {
+        resolveOlder = resolve
+      })
+    })
+    const search = protonContactSuggestions(run)
+    const signal = new AbortController().signal
+    const pending = search({ query: 'él' }, signal)
+    await expect(search({ query: 'élodie' }, signal)).resolves.toEqual({ ok: true, value: [] })
+    expect(olderSignal?.aborted).toBe(true)
+    resolveOlder({ contacts: [{ name: 'Élodie', email: 'elodie@example.test' }] })
+    await expect(pending).resolves.toMatchObject({ ok: false })
   })
 
   it('discards a response after cancellation', async () => {

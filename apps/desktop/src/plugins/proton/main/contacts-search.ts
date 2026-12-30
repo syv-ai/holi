@@ -14,15 +14,20 @@ function rows(value: unknown): Row[] {
 }
 
 export function protonContactSuggestions(run: Run) {
+  let pending: AbortController | undefined
   return async (
     request: { query: string },
-    signal: AbortSignal,
+    bindingSignal: AbortSignal,
   ): Promise<ProviderResult<ResourceContactAddress[]>> => {
     const query = request.query.trim()
     if (!query || query.length > 120 || /\p{Cc}/u.test(query))
       return { ok: false, error: { code: 'invalid-input', message: 'Enter a contact search.' } }
-    if (signal.aborted)
+    if (bindingSignal.aborted)
       return { ok: false, error: { code: 'unavailable', message: 'Contact search was cancelled.' } }
+    pending?.abort()
+    const controller = new AbortController()
+    pending = controller
+    const signal = AbortSignal.any([bindingSignal, controller.signal])
     try {
       const output = rows(
         await run(
@@ -41,9 +46,10 @@ export function protonContactSuggestions(run: Run) {
         const addresses = [row.email, ...(Array.isArray(row.emails) ? row.emails : [])]
         for (const raw of addresses) {
           if (typeof raw !== 'string') continue
-          const address = raw.includes(':')
-            ? raw.slice(raw.lastIndexOf(':') + 1).trim()
-            : raw.trim()
+          const address = raw
+            .trim()
+            .replace(/^(home|work|other):/iu, '')
+            .trim()
           if (!emailPattern.test(address)) continue
           const normalized = address.toLowerCase()
           if (!found.has(normalized)) found.set(normalized, { address, ...(name ? { name } : {}) })
@@ -59,6 +65,8 @@ export function protonContactSuggestions(run: Run) {
         }
       if (error instanceof ProviderSyncError) return { ok: false, error: error.error }
       return { ok: false, error: { code: 'unavailable', message: 'Proton contact search failed.' } }
+    } finally {
+      if (pending === controller) pending = undefined
     }
   }
 }

@@ -57,12 +57,13 @@ connected Proton profile, including when Google is off. A search sends a bounded
 keyword to the fixed `contacts list` command and asks only for page zero with a bounded
 limit. Holi never invokes `contacts export`, asks for an unfiltered listing, or pages
 through the address book. proton-cli 5.11.0 internally decrypts the whole address book
-before filtering; Holi parses only names and email addresses and retains no contact data.
-The CLI matches a contact's primary name or email, not aliases, so a search matching only
-an alias may have no result. For a matching row, Holi offers its valid aliases and keeps
-different addresses for people with the same name. Empty searches are not sent, canceled
-or stale results are discarded, and failed lookup never routes through another provider;
-manual recipient entry remains available.
+before filtering and can retain completion metadata for the matching rows in its profile.
+Holi uses only names and email addresses and does not cache them. The CLI searches contact
+names and primary email addresses. Matching contacts include their aliases, but a search
+for an alias alone may return no result. Different addresses stay distinct even for
+people with the same name. Holi skips empty searches and discards stale results. A new
+search on the same connection cancels the previous one. If lookup fails, enter the address
+manually; Holi does not try another provider.
 
 See the [plugin architecture](../architecture.md#plugins) and
 [ADR 0116](../adr/0116-proton-cli-profile-adapter.md) and
