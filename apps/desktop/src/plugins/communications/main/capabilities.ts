@@ -164,18 +164,70 @@ function operationParam(raw: unknown) {
   if (!validRequest(kind, operation, p.request)) {
     throw new Error('Invalid provider request')
   }
-  return { kind, provider, account, operation, request: p.request as Request }
+  const bindingId = p.bindingId === undefined ? undefined : stringParam(p, 'bindingId')
+  return {
+    kind,
+    provider,
+    account,
+    operation,
+    request: p.request as Request,
+    ...(bindingId === undefined ? {} : { bindingId }),
+  }
 }
 
 export function communicationsCapabilities(host: PluginCtx) {
   return {
+    'communications.selections': cap({
+      doors: ['ui'] as const,
+      params: noParams,
+      run: async () => host.communicationsSelections(),
+    }),
+    'communications.select': cap({
+      doors: ['ui'] as const,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const kind = stringParam(p, 'kind') as ProviderServiceKind
+        if (!Object.hasOwn(operations, kind)) throw new Error('Invalid service kind')
+        const selection = p.selection
+        if (
+          selection !== null &&
+          (!object(selection) ||
+            !requiredString(selection.provider) ||
+            !requiredString(selection.account) ||
+            (selection.bindingId !== undefined && !requiredString(selection.bindingId)))
+        )
+          throw new Error('Invalid provider selection')
+        return {
+          kind,
+          selection: selection as { provider: string; account: string; bindingId?: string } | null,
+        }
+      },
+      run: async (_ctx, input) => {
+        const kindProviders =
+          input.kind === 'mail'
+            ? await host.mailProviders()
+            : input.kind === 'calendar'
+              ? await host.calendarProviders()
+              : await host.contactProviders()
+        if (
+          input.selection &&
+          !kindProviders.some(
+            (service) =>
+              service.provider === input.selection!.provider &&
+              service.account === input.selection!.account,
+          )
+        )
+          throw new Error('Provider service unavailable')
+        return host.selectCommunication(input.kind, input.selection)
+      },
+    }),
     'communications.list': cap({
       doors: ['ui'] as const,
       params: noParams,
       run: async () => [
-        ...(await host.mailProviders()),
-        ...(await host.calendarProviders()),
-        ...(await host.contactProviders()),
+        ...(await host.mailProviders(true)),
+        ...(await host.calendarProviders(true)),
+        ...(await host.contactProviders(true)),
       ],
     }),
     'communications.execute': cap({
@@ -185,15 +237,24 @@ export function communicationsCapabilities(host: PluginCtx) {
         const p = operationParam(input)
         const service =
           p.kind === 'mail'
-            ? (await host.mailProviders()).find(
-                (item) => item.provider === p.provider && item.account === p.account,
+            ? (await host.mailProviders(true)).find(
+                (item) =>
+                  item.provider === p.provider &&
+                  item.account === p.account &&
+                  (p.bindingId === undefined || item.bindingId === p.bindingId),
               )
             : p.kind === 'calendar'
-              ? (await host.calendarProviders()).find(
-                  (item) => item.provider === p.provider && item.account === p.account,
+              ? (await host.calendarProviders(true)).find(
+                  (item) =>
+                    item.provider === p.provider &&
+                    item.account === p.account &&
+                    (p.bindingId === undefined || item.bindingId === p.bindingId),
                 )
-              : (await host.contactProviders()).find(
-                  (item) => item.provider === p.provider && item.account === p.account,
+              : (await host.contactProviders(true)).find(
+                  (item) =>
+                    item.provider === p.provider &&
+                    item.account === p.account &&
+                    (p.bindingId === undefined || item.bindingId === p.bindingId),
                 )
         if (
           !service ||
@@ -204,13 +265,23 @@ export function communicationsCapabilities(host: PluginCtx) {
             error: { code: 'unsupported', message: 'Operation unavailable for this account' },
           }
         }
-        return host.executeProvider(
-          p.kind,
-          p.provider,
-          p.account,
-          p.operation as never,
-          p.request as never,
-        )
+        return p.bindingId
+          ? host.executeProvider(
+              p.kind,
+              p.provider,
+              p.account,
+              p.operation as never,
+              p.request as never,
+              undefined,
+              p.bindingId,
+            )
+          : host.executeProvider(
+              p.kind,
+              p.provider,
+              p.account,
+              p.operation as never,
+              p.request as never,
+            )
       },
     }),
   }

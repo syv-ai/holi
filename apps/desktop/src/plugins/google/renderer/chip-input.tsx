@@ -6,11 +6,13 @@ import { InputGroupInput } from '@/components/ui/input-group'
 import { SuggestionField } from '@/composites/suggestion-field'
 import type { MailAddress as ChipAddress } from './mail-types'
 import { recipientSuggestions } from './recipient-suggestions'
+import type { ContactLookup } from './contact-lookup'
 
 export interface ChipInputProps {
   value: ChipAddress[]
   onChange: (next: ChipAddress[]) => void
   suggestions?: ChipAddress[]
+  lookup?: ContactLookup | null
   matchingMode?: 'substring' | 'fuzzy'
   placeholder?: string
   label: string
@@ -50,6 +52,7 @@ export function ChipInput({
   value,
   onChange,
   suggestions = [],
+  lookup,
   matchingMode = 'substring',
   placeholder,
   label,
@@ -69,8 +72,40 @@ export function ChipInput({
   const vim = useVimField(vimIdentity, text)
   const [invalid, setInvalid] = React.useState(false)
   const inputId = React.useId()
+  const [external, setExternal] = React.useState<{
+    query: string
+    lookup: ContactLookup
+    people: ChipAddress[]
+  } | null>(null)
+  React.useEffect(() => {
+    if (lookup === undefined || lookup === null || text.trim() === '') return
+    const query = text
+    const controller = new AbortController()
+    void lookup(query, controller.signal).then(
+      (people) => {
+        if (!controller.signal.aborted)
+          setExternal({
+            query,
+            lookup,
+            people: people.map(({ address, name }) => ({ email: address, name: name ?? address })),
+          })
+      },
+      () => {
+        if (!controller.signal.aborted) setExternal({ query, lookup, people: [] })
+      },
+    )
+    return () => controller.abort()
+  }, [lookup, text])
 
-  const matches = disabled ? [] : recipientSuggestions(suggestions, value, text, matchingMode)
+  const matches = disabled
+    ? []
+    : lookup === null
+      ? []
+      : lookup !== undefined
+        ? external?.query === text && external.lookup === lookup
+          ? recipientSuggestions(external.people, value, text, matchingMode)
+          : []
+        : recipientSuggestions(suggestions, value, text, matchingMode)
 
   const add = (address: ChipAddress): void => {
     if (!has(value, address.email)) onChange([...value, address])

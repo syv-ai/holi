@@ -161,6 +161,50 @@ function setup() {
 }
 
 describe('composer focus', () => {
+  it('uses query-driven external contacts in To, Cc and Bcc without losing typed text', async () => {
+    const user = setup()
+    const lookup = vi.fn(async (query: string) => [
+      { address: `${query}@example.com`, name: 'External Contact' },
+    ])
+    await mount({ intent: { kind: 'new' }, contactLookup: lookup })
+
+    const recipient = screen.getByRole('combobox', { name: 'To' })
+    await user.type(recipient, 'ada')
+    await waitFor(() => expect(screen.getByText('External Contact')).toBeInTheDocument())
+    expect(recipient).toHaveValue('ada')
+    expect(lookup).toHaveBeenCalledWith('ada', expect.any(AbortSignal))
+
+    await user.click(screen.getByRole('button', { name: 'Cc' }))
+    const cc = screen.getByRole('combobox', { name: 'Cc' })
+    await user.type(cc, 'bo')
+    await waitFor(() => expect(lookup).toHaveBeenCalledWith('bo', expect.any(AbortSignal)))
+
+    await user.click(screen.getByRole('button', { name: 'Bcc' }))
+    const bcc = screen.getByRole('combobox', { name: 'Bcc' })
+    await user.type(bcc, 'cy')
+    await waitFor(() => expect(lookup).toHaveBeenCalledWith('cy', expect.any(AbortSignal)))
+  })
+
+  it('disables external contact lookup while retaining legacy local suggestions', async () => {
+    const user = setup()
+    const lookup = vi.fn()
+    const { unmount } = await mount({
+      intent: { kind: 'new' },
+      contactLookup: null,
+      suggestions: [{ name: 'Legacy Contact', email: 'legacy@example.com' }],
+    })
+    await user.type(screen.getByRole('combobox', { name: 'To' }), 'legacy')
+    expect(screen.queryByText('Legacy Contact')).not.toBeInTheDocument()
+    expect(lookup).not.toHaveBeenCalled()
+    unmount()
+
+    await mount({
+      intent: { kind: 'new' },
+      suggestions: [{ name: 'Legacy Contact', email: 'legacy@example.com' }],
+    })
+    await user.type(screen.getByRole('combobox', { name: 'To' }), 'legacy')
+    expect(screen.getByText('Legacy Contact')).toBeInTheDocument()
+  })
   it('keeps the composer open when Escape only dismisses recipient suggestions', async () => {
     const user = setup()
     const { onClose } = await mount({

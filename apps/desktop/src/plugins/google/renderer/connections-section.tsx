@@ -62,7 +62,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
     selectAccount,
     refresh: refreshGoogle,
     refreshAndWait,
-  } = useGoogleAccount()
+  } = useGoogleAccount('default')
   const accounts = linked.map((entry) =>
     entry.clientId ? { ...entry, email: entry.email + ' · ' + entry.clientId } : entry,
   )

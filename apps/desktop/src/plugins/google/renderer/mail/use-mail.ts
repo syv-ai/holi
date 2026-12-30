@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { activeRemoteAtom } from '@/plugin-api'
 import { googleCap } from '../google-cap'
+import { contactLookupsAtom } from '../contact-lookup'
 import { useMailMarkers } from '../use-mail-markers'
 import { useMailMarkerActions } from '../use-mail-marker-actions'
 import { explainWriteFailure, messageOf } from '../google-errors'
@@ -40,6 +41,7 @@ export function replyTarget(thread: Thread, sendAs: readonly string[]): ThreadMe
 
 export function useMail(account: string | null, visible = true) {
   const remote = useAtomValue(activeRemoteAtom)
+  const contactLookups = useAtomValue(contactLookupsAtom)
   const call = useCallback(
     <T>(work: (remote: string) => Promise<T>): Promise<T> =>
       remote === null ? Promise.reject(new Error('No vault is open.')) : work(remote),
@@ -138,13 +140,21 @@ export function useMail(account: string | null, visible = true) {
       setSendAs([])
       return
     }
-    void call((r) => googleCap.contacts(r, { expectedAccountSub: account }))
-      .then(setContacts)
-      .catch(() => setContacts([]))
+    let live = true
+    if (remote === null || contactLookups[remote] === undefined) {
+      void call((r) => googleCap.contacts(r, { expectedAccountSub: account }))
+        .then((result) => live && setContacts(result))
+        .catch(() => live && setContacts([]))
+    } else {
+      setContacts([])
+    }
     void call((r) => googleCap.sendAs(r, { expectedAccountSub: account }))
-      .then(setSendAs)
-      .catch(() => setSendAs([]))
-  }, [call, account])
+      .then((result) => live && setSendAs(result))
+      .catch(() => live && setSendAs([]))
+    return () => {
+      live = false
+    }
+  }, [call, account, contactLookups, remote])
 
   const refresh = () => {
     if (showsDrafts) setDraftsGeneration((n) => n + 1)
@@ -261,6 +271,7 @@ export function useMail(account: string | null, visible = true) {
     retryPartial,
     counts,
     contacts,
+    contactLookup: remote === null ? undefined : contactLookups[remote],
     sendAs,
     writeError,
     dismissWriteError: () => setWriteError(null),

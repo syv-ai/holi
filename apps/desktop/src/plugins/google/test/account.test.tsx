@@ -2,7 +2,14 @@ import { Provider, createStore } from 'jotai'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, render, waitFor } from '@/test/render'
-import { googleConnectedAtom, refreshGoogleAtom, useGoogleAccount } from '../renderer/account'
+import {
+  calendarServiceAccountAtom,
+  googleConnectedAtom,
+  mailServiceAccountAtom,
+  selectedGoogleAccountIdAtom,
+  refreshGoogleAtom,
+  useGoogleAccount,
+} from '../renderer/account'
 import { activeRemoteAtom, readyVaultAtom } from '@/plugin-api'
 import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
@@ -83,6 +90,70 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+test('a selected-account subscriber starts the cold Google connection read', async () => {
+  statusMock.mockResolvedValue(
+    statusResult({
+      account: { email: 'cold@example.test' },
+      currentSub: 'cold-sub',
+      missingScopes: [],
+    }),
+  )
+  const store = createStore()
+  store.set(activeRemoteAtom, 'cold/vault')
+  await vaultWorkflow(store).open('cold/vault')
+  const unsubscribe = store.sub(selectedGoogleAccountIdAtom, () => undefined)
+
+  await vi.waitFor(() => expect(store.get(selectedGoogleAccountIdAtom)).toBe('cold-sub'))
+  expect(statusMock).toHaveBeenCalledTimes(1)
+  unsubscribe()
+})
+
+test('clearing a Google service account does not require Google status', async () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, 'disabled/vault')
+  await vaultWorkflow(store).open('disabled/vault')
+
+  await expect(
+    store.set(mailServiceAccountAtom, { account: null, isCurrent: () => true }),
+  ).resolves.toBe(true)
+  expect(store.get(mailServiceAccountAtom)).toBeNull()
+  expect(statusMock).not.toHaveBeenCalled()
+})
+
+test('mail and calendar selections remain independent between vaults', async () => {
+  statusMock.mockImplementation(async () => ({
+    account: { email: 'a@example.test' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    missingScopes: [],
+    needsReconnect: false,
+    accounts: [
+      { sub: 'a', email: 'a@example.test', missingScopes: [] },
+      { sub: 'b', email: 'b@example.test', missingScopes: [] },
+    ],
+  }))
+  const store = createStore()
+  const first = 'syv-ai/service-vault-one'
+  const second = 'syv-ai/service-vault-two'
+  const one = await renderProbe(store, first)
+  await waitFor(() => expect(one.getByTestId('account').textContent).toBe('a@example.test'))
+  await act(async () => {
+    expect(await store.set(mailServiceAccountAtom, { account: 'b', isCurrent: () => true })).toBe(
+      true,
+    )
+    expect(
+      await store.set(calendarServiceAccountAtom, { account: 'a', isCurrent: () => true }),
+    ).toBe(true)
+  })
+  expect(store.get(mailServiceAccountAtom)).toBe('b')
+  expect(store.get(calendarServiceAccountAtom)).toBe('a')
+  one.unmount()
+  store.set(activeRemoteAtom, second)
+  await vaultWorkflow(store).open(second)
+  expect(store.get(mailServiceAccountAtom)).toBeUndefined()
+  expect(store.get(calendarServiceAccountAtom)).toBeUndefined()
 })
 
 test('starts unknown, then reports the connected account', async () => {

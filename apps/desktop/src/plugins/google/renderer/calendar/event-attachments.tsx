@@ -127,7 +127,7 @@ export function EventAttachments({
     currentSub,
     loading: accountLoading,
     readError: accountReadError,
-  } = useGoogleAccount()
+  } = useGoogleAccount('calendar')
   const currentAccount = currentSub === expectedAccountSub && !accountLoading && !accountReadError
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const store = useStore()

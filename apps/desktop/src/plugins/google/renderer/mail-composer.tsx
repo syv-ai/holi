@@ -86,6 +86,7 @@ export interface MailComposerProps {
   draftId?: string
   sendAs?: string[]
   suggestions?: MailAddress[]
+  contactLookup?: import('./contact-lookup').ContactLookup | null
   onSent: (draft: { id: string | null }) => void
   onScheduled?: (sendAt: number) => void
   scheduledNote?: string
@@ -118,6 +119,7 @@ export function MailComposer({
   draftId,
   sendAs = [],
   suggestions = [],
+  contactLookup,
   onSent,
   onScheduled,
   scheduledNote,
@@ -807,6 +809,7 @@ export function MailComposer({
             if (markDirty({ to: next })) setTo(next)
           }}
           suggestions={suggestions}
+          lookup={contactLookup}
           vimIdentity={`google-to:${fieldIdentity}`}
         />
         {!showCc && (
@@ -842,6 +845,7 @@ export function MailComposer({
               if (markDirty({ cc: next })) setCc(next)
             }}
             suggestions={suggestions}
+            lookup={contactLookup}
             vimIdentity={`google-cc:${fieldIdentity}`}
           />
         </div>
@@ -858,6 +862,7 @@ export function MailComposer({
               if (markDirty({ bcc: next })) setBcc(next)
             }}
             suggestions={suggestions}
+            lookup={contactLookup}
             vimIdentity={`google-bcc:${fieldIdentity}`}
           />
         </div>

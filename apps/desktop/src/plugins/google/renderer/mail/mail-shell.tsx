@@ -34,7 +34,9 @@ import {
   googleAccountLeaveRevisionAtom,
   registerGoogleAccountLeaveGuardAtom,
   selectGoogleAccountGuardedAtom,
-  selectedGoogleAccountIdAtom,
+  mailServiceAccountAtom,
+  mailSelectedAccountIdAtom,
+  calendarSelectedAccountIdAtom,
   useGoogleAccount,
 } from '../account'
 import { MailAccountPending } from '../mail-account-pending'
@@ -283,6 +285,7 @@ function MailAccountShell({
   const handledMailNavigation = useRef(0)
   const leaveRevision = useAtomValue(googleAccountLeaveRevisionAtom)
   const requestNewEvent = useSetAtom(requestNewEventAtom)
+  const calendarAccount = useAtomValue(calendarSelectedAccountIdAtom)
 
   const openConnections = () => openSettingsSection('connections')
   const thread = mail.reader.kind === 'ready' ? mail.reader.thread : null
@@ -324,6 +327,7 @@ function MailAccountShell({
     const owner = {}
     return store.set(registerGoogleAccountLeaveGuardAtom, {
       owner,
+      kind: 'mail',
       prepare: (isCurrent) => {
         if (!isCurrent()) return false
         const handle = composerRef.current
@@ -357,6 +361,7 @@ function MailAccountShell({
       return
     }
     if (currentSub !== review.connectionId) {
+      if (store.get(mailServiceAccountAtom) !== undefined) return
       void store.set(selectGoogleAccountGuardedAtom, {
         sub: review.connectionId,
         isCurrent: () =>
@@ -417,6 +422,11 @@ function MailAccountShell({
       handledMailNavigation.current === mailNavigation.id
     )
       return
+    if (
+      mailNavigation.expectedAccountSub !== store.get(mailSelectedAccountIdAtom) &&
+      store.get(mailServiceAccountAtom) !== undefined
+    )
+      return
     handledMailNavigation.current = mailNavigation.id
     let active = true
     const isCurrent = () =>
@@ -442,7 +452,7 @@ function MailAccountShell({
           handledMailNavigation.current = 0
           return
         }
-        if (mailNavigation.expectedAccountSub === store.get(selectedGoogleAccountIdAtom)) {
+        if (mailNavigation.expectedAccountSub === store.get(mailSelectedAccountIdAtom)) {
           await googleCap.validateNotificationBinding(mailNavigation.remote, {
             expectedAccountSub: mailNavigation.expectedAccountSub,
             expectedBindingRevision: mailNavigation.expectedBindingRevision,
@@ -624,9 +634,11 @@ function MailAccountShell({
   const addressActions: AddressActions = {
     compose: (address) => beginComposition({ kind: 'new', to: [address] }),
     filter: (email) => guardedMail.search(`from:${email} OR to:${email}`),
-    newEvent: (guest) => {
-      if (remote !== null) requestNewEvent({ remote, sub: currentSub, guest })
-    },
+    newEvent: !calendarAccount
+      ? null
+      : (guest) => {
+          if (remote !== null) requestNewEvent({ remote, sub: calendarAccount, guest })
+        },
     startSession:
       agent === null
         ? null
@@ -691,6 +703,7 @@ function MailAccountShell({
         accountSub={currentSub ?? undefined}
         sendAs={mail.sendAs}
         suggestions={mail.contacts}
+        contactLookup={mail.contactLookup}
         onSent={() => finishComposition(composition.identity, true)}
         onScheduled={(sendAt) => {
           finishComposition(composition.identity, false)

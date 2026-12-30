@@ -29,6 +29,80 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
+it('persists independent explicit service selections per vault', async () => {
+  const accounts = await store()
+  await accounts.register('google', 'work', 'google-secret')
+  await accounts.register('proton', 'personal', 'proton-secret')
+  const google = { remote: 'a/repo', kind: 'mail' as const, provider: 'google', account: 'work' }
+  const proton = {
+    remote: 'b/repo',
+    kind: 'mail' as const,
+    provider: 'proton',
+    account: 'personal',
+  }
+  await accounts.bind({ ...google, resources: {} })
+  await accounts.bind({ ...proton, resources: {} })
+  await accounts.select('a/repo', 'mail', {
+    provider: 'google',
+    account: 'work',
+    bindingId: (await accounts.binding(google))!.bindingId,
+  })
+  await accounts.select('a/repo', 'calendar', null)
+  await accounts.select('b/repo', 'mail', {
+    provider: 'proton',
+    account: 'personal',
+    bindingId: (await accounts.binding(proton))!.bindingId,
+  })
+  const restarted = createProviderAccounts(join(dirs[0]!, 'accounts.enc'), storage)
+  expect(await restarted.selections('a/repo')).toEqual({
+    mail: {
+      provider: 'google',
+      account: 'work',
+      bindingId: (await accounts.binding(google))!.bindingId,
+    },
+    calendar: null,
+  })
+  expect(await restarted.selections('b/repo')).toEqual({
+    mail: {
+      provider: 'proton',
+      account: 'personal',
+      bindingId: (await accounts.binding(proton))!.bindingId,
+    },
+  })
+})
+
+it('rejects stale binding selections and preserves them as unavailable after unlink', async () => {
+  const accounts = await store()
+  await accounts.register('proton', 'personal', 'secret')
+  const binding = {
+    remote: 'a/repo',
+    kind: 'mail' as const,
+    provider: 'proton',
+    account: 'personal',
+    resources: {},
+  }
+  await accounts.bind(binding)
+  const bindingId = (await accounts.binding(binding))!.bindingId
+  await expect(
+    accounts.select('a/repo', 'mail', {
+      provider: 'proton',
+      account: 'personal',
+      bindingId: 'stale-binding',
+    }),
+  ).rejects.toThrow('provider binding unavailable')
+  await accounts.select('a/repo', 'mail', {
+    provider: 'proton',
+    account: 'personal',
+    bindingId,
+  })
+  await accounts.unlink(binding)
+  const restarted = createProviderAccounts(join(dirs[0]!, 'accounts.enc'), storage)
+  expect(await restarted.selections('a/repo')).toEqual({
+    mail: { provider: 'proton', account: 'personal', bindingId },
+  })
+  expect(await restarted.binding(binding)).toBeNull()
+})
+
 it('keeps vault service bindings independent and separates unlink from removal', async () => {
   const accounts = await store()
   await accounts.register('google', 'identity', 'secret')

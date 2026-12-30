@@ -11,38 +11,78 @@ export function ConnectionsPage({ remote, visible }: { remote: string; visible?:
   const installed = useAtomValue(installedPluginsAtom)
   const runningIds = new Set(useAtomValue(runningPluginsAtom).map((plugin) => plugin.info.id))
   const selectSection = useSetAtom(settingsSectionAtom)
-  const providers = installed.flatMap((plugin) =>
-    (plugin.settingsSections ?? [])
-      .filter((section) => section.within === 'connections')
-      .map((section) => ({ plugin, section })),
+  const sections = installed.flatMap((plugin) =>
+    (plugin.settingsSections ?? []).map((section) => ({ plugin, section })),
   )
+  const accountSections = sections.filter(
+    ({ plugin, section }) =>
+      section.within === 'service-accounts' && runningIds.has(plugin.info.id),
+  )
+  const providers = sections.filter(({ section }) => section.within === 'connections')
 
   const first = providers.find(({ plugin }) => runningIds.has(plugin.info.id)) ?? providers[0]
-  if (!first) return <p className="type-label">No providers installed.</p>
-  return (
-    <Tabs key={remote} defaultValue={first.section.id}>
-      <TabsList aria-label="Provider">
-        {providers.map(({ plugin, section }) => (
-          <TabsTrigger key={section.id} value={section.id}>
-            {plugin.info.label}
-            {!runningIds.has(plugin.info.id) && ' · Off'}
-          </TabsTrigger>
-        ))}
-      </TabsList>
-      {providers.map(({ plugin, section }) => (
-        <TabsContent key={section.id} value={section.id}>
-          <ProviderSection
+  if (!first)
+    return accountSections.length ? (
+      <div className="space-y-4">
+        {accountSections.map(({ plugin, section }) => (
+          <SettingsContribution
+            key={`${plugin.info.id}:${section.id}`}
+            section={section}
             remote={remote}
             visible={visible}
-            section={section}
-            provider={plugin.info.label}
-            enabled={runningIds.has(plugin.info.id)}
-            onManage={() => selectSection('plugins')}
           />
-        </TabsContent>
+        ))}
+      </div>
+    ) : (
+      <p className="type-label">No providers installed.</p>
+    )
+  return (
+    <div className="space-y-4">
+      {accountSections.map(({ plugin, section }) => (
+        <SettingsContribution
+          key={`${plugin.info.id}:${section.id}`}
+          section={section}
+          remote={remote}
+          visible={visible}
+        />
       ))}
-    </Tabs>
+      <Tabs key={remote} defaultValue={first.section.id}>
+        <TabsList aria-label="Provider">
+          {providers.map(({ plugin, section }) => (
+            <TabsTrigger key={section.id} value={section.id}>
+              {plugin.info.label}
+              {!runningIds.has(plugin.info.id) && ' · Off'}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {providers.map(({ plugin, section }) => (
+          <TabsContent key={section.id} value={section.id}>
+            <ProviderSection
+              remote={remote}
+              visible={visible}
+              section={section}
+              provider={plugin.info.label}
+              enabled={runningIds.has(plugin.info.id)}
+              onManage={() => selectSection('plugins')}
+            />
+          </TabsContent>
+        ))}
+      </Tabs>
+    </div>
   )
+}
+
+function SettingsContribution({
+  section,
+  remote,
+  visible,
+}: {
+  section: SettingsSection
+  remote: string
+  visible?: boolean
+}) {
+  const Section = section.Component
+  return <Section remote={remote} visible={visible} />
 }
 
 function ProviderSection({

@@ -173,7 +173,12 @@ const cancelLocalEventFileMock = vi.fn()
 const finishConsentMock = vi.fn()
 
 const google: Record<string, (params: Record<string, unknown>, remote: string) => unknown> = {
+  'communications.selections': () => ({
+    mail: { provider: 'proton', account: 'personal' },
+    calendar: { provider: 'google', account: '1' },
+  }),
   'communications.list': () => [
+    { kind: 'mail', provider: 'proton', account: 'personal', operations: ['messages', 'threads'] },
     { kind: 'calendar', provider: 'google', account: '1', operations: ['events', 'calendars'] },
   ],
   'google.status': (_p, remote) => statusMock(remote),
@@ -492,7 +497,7 @@ describe('the calendar view', () => {
     expect(within(dialog).queryByRole('button', { name: 'Delete' })).toBeNull()
   })
 
-  test('reopens the linked event when the same task is followed twice', async () => {
+  test('reopens the linked Google event twice with Proton Mail selected', async () => {
     const user = userEvent.setup()
     agendaMock.mockResolvedValue([FOCUS])
     const plugin = communicationsRenderer([
@@ -500,6 +505,10 @@ describe('the calendar view', () => {
         provider: 'google',
         apps: googleRenderer.sidebarApps,
         account: googleRenderer.serviceAccount,
+        serviceAccounts: googleRenderer.serviceAccounts,
+        prepareService: googleRenderer.prepareService,
+        setContacts: googleRenderer.setContacts,
+        watchNavigation: googleRenderer.watchNavigation,
         recovery: googleRenderer.recovery,
         navigateSource: googleRenderer.navigateSource,
       },
@@ -528,12 +537,14 @@ describe('the calendar view', () => {
       claimed: { [TASKS_CLAIM]: { items: [task], broken: [] } },
     })
     const stop = plugin.vault(NOTES, store)
-    await waitFor(() => expect(store.get(plugin.sidebarApps)).toHaveLength(1))
+    await waitFor(() =>
+      expect(store.get(plugin.sidebarApps).map((app) => app.id)).toEqual(['mail', 'calendar']),
+    )
     const { Workspace, openDocument } = documentActionsHost(
       store,
       plugin,
       task.path,
-      store.get(plugin.sidebarApps)[0]!,
+      store.get(plugin.sidebarApps).find((app) => app.id === 'calendar')!,
     )
     const view = render(<Workspace />)
     for (let i = 0; i < 2; i++) {

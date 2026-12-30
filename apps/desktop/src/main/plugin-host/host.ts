@@ -610,6 +610,45 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         const result = await providerAccounts.accountBindings(id, account)
         return valid() ? result : []
       },
+      communicationsSelections: async () => {
+        if (id !== 'communications' || !valid()) return {}
+        return providerAccounts.selections(remote)
+      },
+      selectCommunication: async (kind, selection) => {
+        if (id !== 'communications' || !valid())
+          throw new Error('communications access unavailable')
+        if (selection) {
+          const available =
+            kind === 'mail'
+              ? await providerServices.list(remote, 'mail', isProviderConnected, valid)
+              : kind === 'calendar'
+                ? await providerServices.list(remote, 'calendar', isProviderConnected, valid)
+                : await providerServices.list(remote, 'contacts', isProviderConnected, valid)
+          if (
+            !valid() ||
+            !available.some(
+              (service) =>
+                service.provider === selection.provider && service.account === selection.account,
+            )
+          )
+            throw new Error('provider service unavailable')
+          const binding = await providerAccounts.binding({
+            remote,
+            kind,
+            provider: selection.provider,
+            account: selection.account,
+          })
+          if (!binding || (selection.bindingId && binding.bindingId !== selection.bindingId))
+            throw new Error('provider binding unavailable')
+          return providerAccounts.select(
+            remote,
+            kind,
+            { ...selection, bindingId: binding.bindingId },
+            valid,
+          )
+        }
+        return providerAccounts.select(remote, kind, null, valid)
+      },
       providerBindings: async () => {
         if (!valid()) return []
         const result = await providerAccounts.bindings(remote, id)
@@ -668,7 +707,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           remote,
           id,
           'mail',
-          service,
+          { ...service, label: service.label ?? infos.find((info) => info.id === id)?.label },
           valid,
           controller.signal,
         )
@@ -684,7 +723,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           remote,
           id,
           'calendar',
-          service,
+          { ...service, label: service.label ?? infos.find((info) => info.id === id)?.label },
           valid,
           controller.signal,
         )
@@ -700,7 +739,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           remote,
           id,
           'contacts',
-          service,
+          { ...service, label: service.label ?? infos.find((info) => info.id === id)?.label },
           valid,
           controller.signal,
         )
@@ -710,10 +749,39 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           notifyServicesChanged()
         })
       },
-      mailProviders: () => providerServices.list(remote, 'mail', isProviderConnected, valid),
-      calendarProviders: () =>
-        providerServices.list(remote, 'calendar', isProviderConnected, valid),
-      contactProviders: () => providerServices.list(remote, 'contacts', isProviderConnected, valid),
+      mailProviders: (includeBindingId = false) =>
+        providerServices.list(
+          remote,
+          'mail',
+          isProviderConnected,
+          valid,
+          includeBindingId
+            ? async (provider, account) =>
+                (await access('mail', provider, account))?.scope.bindingId ?? null
+            : undefined,
+        ),
+      calendarProviders: (includeBindingId = false) =>
+        providerServices.list(
+          remote,
+          'calendar',
+          isProviderConnected,
+          valid,
+          includeBindingId
+            ? async (provider, account) =>
+                (await access('calendar', provider, account))?.scope.bindingId ?? null
+            : undefined,
+        ),
+      contactProviders: (includeBindingId = false) =>
+        providerServices.list(
+          remote,
+          'contacts',
+          isProviderConnected,
+          valid,
+          includeBindingId
+            ? async (provider, account) =>
+                (await access('contacts', provider, account))?.scope.bindingId ?? null
+            : undefined,
+        ),
       executeProvider: <K extends ProviderServiceKind, O extends ProviderOperation<K>>(
         kind: K,
         provider: string,
@@ -721,6 +789,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         operation: O,
         request: ProviderRequest<K, O>,
         selection?: AbortSignal,
+        bindingId?: string,
       ) =>
         providerServices.execute(
           remote,
@@ -732,10 +801,14 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           valid,
           async () => {
             const lease = await access(kind, provider, accountId)
-            return lease && selection
-              ? AbortSignal.any([lease.signal, selection])
-              : (lease?.signal ?? null)
+            if (bindingId && lease?.scope.bindingId !== bindingId) return null
+            if (!lease) return null
+            return {
+              signal: selection ? AbortSignal.any([lease.signal, selection]) : lease.signal,
+              bindingId: lease.scope.bindingId,
+            }
           },
+          bindingId,
         ),
       emit: (at, name, payload, guard) => {
         if (valid() || draining()) eventBus.emit(at, name, payload, guard)

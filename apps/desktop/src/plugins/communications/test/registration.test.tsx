@@ -8,7 +8,10 @@ import { render, screen, waitFor } from '@/test/render'
 import { communicationsRenderer } from '../renderer'
 import { execute, communications } from '../renderer/service-cap'
 
-vi.mock('../renderer/service-cap', () => ({ execute: vi.fn(), communications: { list: vi.fn() } }))
+vi.mock('../renderer/service-cap', () => ({
+  execute: vi.fn(),
+  communications: { list: vi.fn(), selections: vi.fn(), select: vi.fn() },
+}))
 
 test('removes unavailable apps and ignores discovery completing after vault teardown', async () => {
   const store = createStore()
@@ -18,15 +21,19 @@ test('removes unavailable apps and ignores discovery completing after vault tear
   vi.mocked(communications.list).mockResolvedValueOnce([
     { kind: 'mail', account: 'one', provider: 'limited', operations: ['messages', 'threads'] },
   ])
+  vi.mocked(communications.selections).mockResolvedValueOnce({})
   const stop = plugin.vault(remote, store)
   await waitFor(() => expect(apps()).toEqual(['mail']))
   vi.mocked(communications.list).mockResolvedValueOnce([])
+  vi.mocked(communications.selections).mockResolvedValueOnce({})
   plugin.events['services-changed']({ remote, payload: null }, store)
   await waitFor(() => expect(apps()).toEqual([]))
   vi.mocked(communications.list).mockResolvedValueOnce([
     { kind: 'calendar', account: 'two', provider: 'limited', operations: ['events', 'calendars'] },
   ])
+  vi.mocked(communications.selections).mockResolvedValueOnce({})
   plugin.events['services-changed']({ remote, payload: null }, store)
+  await Promise.resolve()
   stop()
   await Promise.resolve()
   expect(apps()).toEqual([])
@@ -52,6 +59,9 @@ test('mail uses only the explicitly selected independent contacts account', asyn
       operations: ['addressBooks', 'contacts'],
     },
   ])
+  vi.mocked(communications.selections).mockResolvedValueOnce({
+    mail: { provider: 'jmap', account: 'mail@example.com' },
+  })
   vi.mocked(execute).mockImplementation(async (_remote, _service, operation) =>
     operation === 'addressBooks'
       ? ['book']
@@ -109,6 +119,7 @@ test('a linked thread with a colliding id opens in the source account only', asy
       operations: ['messages', 'threads'],
     })),
   )
+  vi.mocked(communications.selections).mockResolvedValueOnce({})
   vi.mocked(execute).mockImplementation(async (_remote, service, op) =>
     op === 'messages'
       ? [
@@ -141,5 +152,60 @@ test('a linked thread with a colliding id opens in the source account only', asy
   expect(await screen.findByText('Message in two')).toBeInTheDocument()
   expect(screen.queryByText('Message in one')).toBeNull()
   view.unmount()
+  stop()
+})
+
+test('settings remember a second mailbox without switching to the first when it disappears', async () => {
+  const remote = 'owner/home'
+  const store = createStore()
+  store.set(activeRemoteAtom, remote)
+  const user = userEvent.setup()
+  const plugin = communicationsRenderer([])
+  const mail = ['ada', 'bea'].map((account) => ({
+    kind: 'mail' as const,
+    provider: 'proton',
+    account,
+    bindingId: account + '-binding',
+    label: account + '@example.org',
+    operations: ['messages', 'threads', 'createDraft'] as const,
+  }))
+  let available = mail
+  let saved: Awaited<ReturnType<typeof communications.selections>> = {
+    mail: { provider: 'proton', account: 'ada', bindingId: 'ada-binding' },
+  }
+  vi.mocked(communications.list).mockImplementation(async () => available)
+  vi.mocked(communications.selections).mockImplementation(async () => saved)
+  vi.mocked(communications.select).mockImplementation(
+    async (_remote, input) => (saved = { ...saved, [input.kind]: input.selection }),
+  )
+  vi.mocked(execute).mockResolvedValue({ items: [], nextCursor: null })
+  let stop = plugin.vault(remote, store)
+  await waitFor(() => expect(store.get(plugin.sidebarApps)).toHaveLength(1))
+  const Settings = plugin.settingsSections[0]!.Component
+  const App = store.get(plugin.sidebarApps)[0]!.render
+  const view = render(
+    <Provider store={store}>
+      <Settings remote={remote} />
+      <App />
+    </Provider>,
+  )
+  const picker = () => screen.getByRole('combobox', { name: 'Mail' })
+  await user.click(picker())
+  await user.click(await screen.findByRole('option', { name: /bea@example/ }))
+  await waitFor(() => expect(picker()).toHaveTextContent('bea@example.org'))
+  view.unmount()
+  stop()
+  available = mail.slice(0, 1)
+  stop = plugin.vault(remote, store)
+  await waitFor(() => expect(store.get(plugin.sidebarApps)).toHaveLength(1))
+  const restarted = render(
+    <Provider store={store}>
+      <Settings remote={remote} />
+      <App />
+    </Provider>,
+  )
+  expect(picker()).toHaveTextContent(/Unavailable/)
+  expect(screen.queryByRole('button', { name: 'Compose' })).toBeNull()
+  restarted.unmount()
   stop()
 })

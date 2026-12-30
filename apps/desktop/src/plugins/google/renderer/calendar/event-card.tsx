@@ -626,6 +626,7 @@ function EventForm({
     identity?.remote ?? null,
     identity?.sub ?? null,
     mode === 'create',
+    guestText,
   )
   useEffect(() => {
     if (!guestSuggestions.failed) return

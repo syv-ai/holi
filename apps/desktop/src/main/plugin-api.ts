@@ -59,6 +59,9 @@ export type {
 } from '@holi/shared'
 export { resourceKey } from '@holi/shared'
 
+export type ProviderSelection = { provider: string; account: string; bindingId?: string }
+export type ProviderSelections = Partial<Record<ProviderServiceKind, ProviderSelection | null>>
+
 export type Disposer = () => void | Promise<void>
 
 export type AgentRunStatus =
@@ -183,6 +186,11 @@ export interface PluginCtx extends LiveVault, SchemeContext {
       bindingId: string
     }[]
   >
+  communicationsSelections(): Promise<ProviderSelections>
+  selectCommunication(
+    kind: ProviderServiceKind,
+    selection: ProviderSelection | null,
+  ): Promise<ProviderSelections>
   providerBindings(): Promise<
     readonly {
       kind: ProviderServiceKind
@@ -224,9 +232,9 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   registerMailProvider(service: ProviderRegistration<'mail'>): () => void
   registerCalendarProvider(service: ProviderRegistration<'calendar'>): () => void
   registerContactProvider(service: ProviderRegistration<'contacts'>): () => void
-  mailProviders(): Promise<readonly ProviderService<'mail'>[]>
-  calendarProviders(): Promise<readonly ProviderService<'calendar'>[]>
-  contactProviders(): Promise<readonly ProviderService<'contacts'>[]>
+  mailProviders(includeBindingId?: boolean): Promise<readonly ProviderService<'mail'>[]>
+  calendarProviders(includeBindingId?: boolean): Promise<readonly ProviderService<'calendar'>[]>
+  contactProviders(includeBindingId?: boolean): Promise<readonly ProviderService<'contacts'>[]>
   executeProvider<K extends ProviderServiceKind, O extends ProviderOperation<K>>(
     kind: K,
     provider: string,
@@ -234,6 +242,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     operation: O,
     request: ProviderRequest<K, O>,
     signal?: AbortSignal,
+    bindingId?: string,
   ): Promise<ProviderResult<ProviderValue<K, O>>>
   emit(remote: string, name: string, payload: unknown, guard?: () => boolean): void
   on(

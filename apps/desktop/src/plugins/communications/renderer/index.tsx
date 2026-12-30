@@ -1,6 +1,6 @@
-import { atom, useAtomValue, useSetAtom, useStore, type Atom } from 'jotai'
+import { atom, useAtomValue, useSetAtom, type Atom } from 'jotai'
 import { CalendarDays, CheckIcon, Mail, Users, ContactRound } from 'lucide-react'
-import type { TaskSource, ProviderService } from '@holi/shared'
+import type { TaskSource, ProviderService, ProviderServiceKind } from '@holi/shared'
 import { IconButton } from '@/composites/icon-button'
 import {
   DropdownMenu,
@@ -19,7 +19,8 @@ import {
   type SidebarApp,
 } from '@/plugin-api'
 import { COMMUNICATIONS_INFO } from '../info'
-import { communications } from './service-cap'
+import { AccountSettings } from './account-settings'
+import { communications, contactSuggestions } from './service-cap'
 import { CalendarView } from './calendar-view'
 import { MailView } from './mail-view'
 
@@ -28,6 +29,25 @@ type Extension = {
   provider: string
   apps: readonly SidebarApp[]
   account: Atom<string | null | undefined>
+  serviceAccounts: Record<Kind, Atom<string | null | undefined>>
+  prepareService: (
+    store: PluginStore,
+    kind: Kind,
+    account: string | null,
+    current: () => boolean,
+  ) => Promise<boolean>
+  watchNavigation: (
+    store: PluginStore,
+    route: (kind: Kind, account: string, current: () => boolean) => void,
+  ) => () => void
+  setContacts: (
+    store: PluginStore,
+    kind: Kind,
+    lookup:
+      | ((query: string, signal?: AbortSignal) => Promise<{ address: string; name?: string }[]>)
+      | null
+      | undefined,
+  ) => void
   recovery: Atom<boolean>
   navigateSource: (
     store: PluginStore,
@@ -45,74 +65,243 @@ function matches(service: Services[number], source: TaskSource) {
   )
 }
 
+type Saved = Awaited<ReturnType<typeof communications.selections>>
+type Service = Services[number]
+type Selection = NonNullable<Saved['mail']>
+function identity({ provider, account, bindingId }: Service): Selection {
+  return { provider, account, ...(bindingId ? { bindingId } : {}) }
+}
+function same(item: Service, target: Selection | null | undefined) {
+  return (
+    item.provider === target?.provider &&
+    item.account === target.account &&
+    item.bindingId === target.bindingId
+  )
+}
+function usable(item: Service) {
+  return item.kind === 'mail'
+    ? item.operations.includes('threads') && item.operations.includes('messages')
+    : item.kind === 'calendar'
+      ? item.operations.includes('events') && item.operations.includes('calendars')
+      : item.operations.includes('addressBooks') && item.operations.includes('contacts')
+}
 export function communicationsRenderer(extensions: readonly Extension[]) {
   const services = atom<Services>([])
-  const active = atom<{ remote: string; refresh: () => void } | null>(null)
-  type Choice = { provider: string; account?: string; source?: TaskSource; request?: number }
-  const choices = atom<Partial<Record<Kind, Choice>>>({})
-  const contactKey = (service: Services[number]) =>
-    JSON.stringify([service.kind, service.provider, service.account])
-  const contactChoice = atom<Record<string, Choice>>({})
-  const requestId = atom(0)
+  const saved = atom<Saved>({})
+  const busy = atom(false)
+  const dirty = { mail: atom(false), calendar: atom(false) }
+  type Route = { target: Selection; source?: TaskSource; request: number }
+  const routes = atom<Partial<Record<Kind, Route>>>({})
+  const active = atom<ReturnType<typeof session> | null>(null)
   const recovery = atom((get) =>
     extensions
       .find((e) => get(enabledPluginsAtom).has(e.provider) && get(e.recovery))
       ?.apps.find((a) => a.id === 'mail'),
   )
-  function vault(remote: string, store: PluginStore) {
-    let generation = 0
+  function session(remote: string, store: PluginStore) {
+    let live = true,
+      request = 0
+    let queue = Promise.resolve()
+    function run(action: () => Promise<void>) {
+      queue = queue.then(async () => {
+        if (!live) return
+        store.set(busy, true)
+        try {
+          await action()
+        } catch {
+          if (live) toast.error('Could not update service accounts.')
+        } finally {
+          if (live) store.set(busy, false)
+        }
+      })
+    }
+    const subscriptions = new Map<Extension, () => void>()
+    function updateContacts(items: Services, choices: Saved) {
+      for (const extension of extensions)
+        for (const kind of ['mail', 'calendar'] as const) {
+          const account = store.get(extension.serviceAccounts[kind])
+          const service = items.find(
+            (s): s is ProviderService<'contacts'> =>
+              s.kind === 'contacts' &&
+              (choices.contacts === undefined
+                ? s.provider === extension.provider && s.account === account
+                : same(s, choices.contacts)),
+          )
+          extension.setContacts(
+            store,
+            kind,
+            service ? (query, signal) => contactSuggestions(remote, service, query, signal) : null,
+          )
+        }
+    }
+    async function prepare(kind: Kind, service: Service | null, current: () => boolean) {
+      for (const extension of extensions) {
+        const next = service?.provider === extension.provider ? service.account : null
+        if (
+          next === null &&
+          !subscriptions.has(extension) &&
+          store.get(extension.serviceAccounts[kind]) === undefined
+        )
+          continue
+        if (store.get(extension.serviceAccounts[kind]) === next) continue
+        if (!current() || !(await extension.prepareService(store, kind, next, current)))
+          return false
+      }
+      return current()
+    }
     function refresh() {
-      const request = ++generation
-      void communications
-        .list(remote)
-        .catch(() => [])
-        .then((items) => {
-          if (request !== generation) return
-          const available = items.filter((item) =>
-            item.kind === 'mail'
-              ? item.operations.includes('threads') && item.operations.includes('messages')
-              : item.kind === 'calendar'
-                ? item.operations.includes('events') && item.operations.includes('calendars')
-                : item.operations.includes('addressBooks') && item.operations.includes('contacts'),
-          )
-          store.set(contactChoice, (previous) =>
-            Object.fromEntries(
-              Object.entries(previous).filter(([kind, choice]) =>
-                available.some(
-                  (item) =>
-                    item.kind === 'contacts' &&
-                    item.provider === choice.provider &&
-                    item.account === choice.account &&
-                    available.some((service) => contactKey(service) === kind),
-                ),
+      run(async () => {
+        const [list, choices] = await Promise.all([
+          communications.list(remote),
+          communications.selections(remote),
+        ])
+        if (!live) return
+        const items = list.filter(usable)
+        for (const extension of extensions) {
+          if (items.some((s) => s.provider === extension.provider)) {
+            if (!subscriptions.has(extension))
+              subscriptions.set(
+                extension,
+                store.sub(extension.account, () => {
+                  if (live && store.get(extension.account)) refresh()
+                }),
+              )
+          } else {
+            subscriptions.get(extension)?.()
+            subscriptions.delete(extension)
+          }
+        }
+        for (const kind of ['mail', 'calendar'] as const) {
+          const options = items.filter((s) => s.kind === kind)
+          if (choices[kind] === undefined) {
+            const candidate = options.find((s) =>
+              extensions.some(
+                (e) => e.provider === s.provider && store.get(e.account) === s.account,
               ),
-            ),
-          )
-          store.set(choices, (previous) =>
-            Object.fromEntries(
-              Object.entries(previous).filter(([kind, choice]) =>
-                available.some(
-                  (s) =>
-                    s.kind === kind &&
-                    s.provider === choice.provider &&
-                    (!choice.account || s.account === choice.account),
-                ),
-              ),
-            ),
-          )
-          store.set(services, available)
-        })
+            )
+            if (candidate) {
+              const result = await communications.select(remote, {
+                kind,
+                selection: identity(candidate),
+              })
+              if (!live) return
+              choices[kind] = result[kind]
+            }
+          }
+          const target = store.get(routes)[kind]?.target ?? choices[kind]
+          const service = options.find((s) => same(s, target))
+          if (!(await prepare(kind, service ?? null, () => live)) && live)
+            toast.error('Could not open this account.')
+          if (!live) return
+        }
+        updateContacts(items, choices)
+        store.set(saved, choices)
+        store.set(services, items)
+      })
     }
-    store.set(active, { remote, refresh })
-    refresh()
+    function choose(kind: ProviderServiceKind, service: Service | null, source?: TaskSource) {
+      run(async () => {
+        if (service && !store.get(services).some((s) => s.kind === kind && same(s, service))) return
+        const current = () => live && (kind === 'contacts' || !store.get(dirty[kind]))
+        if (!current()) {
+          toast.error('Finish the open edit before switching accounts.')
+          return
+        }
+        if (kind !== 'contacts' && !(await prepare(kind, service, current))) {
+          if (live) toast.error('Could not switch accounts.')
+          return
+        }
+        if (!current()) return
+        if (source && service && kind !== 'contacts') {
+          const extension = extensions.find((e) => e.provider === service.provider)
+          if (extension && !(await extension.navigateSource(store, source, current))) return
+          if (!current()) return
+          store.set(routes, (old) => ({
+            ...old,
+            [kind]: { target: identity(service), source, request: ++request },
+          }))
+          updateContacts(store.get(services), store.get(saved))
+          store.set(openTabAtom, { kind: 'app', id: kind })
+          return
+        }
+        try {
+          const next = await communications.select(remote, {
+            kind,
+            selection: service ? identity(service) : null,
+          })
+          if (!current()) {
+            if (live) toast.error('Finish the open edit before switching accounts.')
+            return
+          }
+          updateContacts(store.get(services), next)
+          store.set(saved, next)
+          if (kind !== 'contacts') store.set(routes, (old) => ({ ...old, [kind]: undefined }))
+        } catch (error) {
+          refresh()
+          throw error
+        }
+      })
+    }
+    const watchers = extensions.map((extension) =>
+      extension.watchNavigation(store, (kind, account, current) =>
+        run(async () => {
+          const valid = () => live && current() && !store.get(dirty[kind])
+          const service = store
+            .get(services)
+            .find(
+              (s) => s.kind === kind && s.provider === extension.provider && s.account === account,
+            )
+          if (!service || !valid() || !(await prepare(kind, service, valid)) || !valid()) return
+          store.set(routes, (old) => ({
+            ...old,
+            [kind]: { target: identity(service), request: ++request },
+          }))
+          updateContacts(store.get(services), store.get(saved))
+          store.set(openTabAtom, { kind: 'app', id: kind })
+        }),
+      ),
+    )
+    return {
+      remote,
+      refresh,
+      choose,
+      stop: () => {
+        live = false
+        for (const stop of [...subscriptions.values(), ...watchers]) stop()
+      },
+    }
+  }
+  function vault(remote: string, store: PluginStore) {
+    const controller = session(remote, store)
+    store.set(active, controller)
+    controller.refresh()
     return () => {
-      generation++
+      controller.stop()
+      if (store.get(active) !== controller) return
       store.set(active, null)
-      store.set(choices, {})
-      store.set(contactChoice, {})
-      store.set(requestId, (n) => n + 1)
       store.set(services, [])
+      store.set(saved, {})
+      store.set(routes, {})
+      store.set(busy, false)
+      store.set(dirty.mail, false)
+      store.set(dirty.calendar, false)
     }
+  }
+  function Settings({ remote }: { remote: string }) {
+    const controller = useAtomValue(active)
+    const items = useAtomValue(services)
+    const selections = useAtomValue(saved)
+    const pending = useAtomValue(busy)
+    return controller?.remote === remote ? (
+      <AccountSettings
+        services={items}
+        selections={selections}
+        busy={pending}
+        choose={controller.choose}
+      />
+    ) : (
+      <></>
+    )
   }
   function TaskAction({
     path,
@@ -122,179 +311,108 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
     afterClose: (action: () => void) => void
   }) {
     const source = useAtomValue(tasksAtom).get(path)?.source
-    const remote = useAtomValue(activeRemoteAtom)
+    const controller = useAtomValue(active)
     const items = useAtomValue(services)
-    const open = useSetAtom(openTabAtom)
-    const store = useStore()
-    if (!source || source.vault !== remote || !items.some((item) => matches(item, source)))
-      return null
-    return (
+    if (!source || source.vault !== controller?.remote) return null
+    const service = items.find((item) => matches(item, source))
+    return service ? (
       <DropdownMenuItem
-        onSelect={() => {
-          const request = store.get(requestId) + 1
-          store.set(requestId, request)
-          const current = () =>
-            store.get(requestId) === request &&
-            store.get(active)?.remote === remote &&
-            store.get(services).some((item) => matches(item, source))
-          afterClose(async () => {
-            if (!current()) return
-            const extension = extensions.find((e) => e.provider === source.provider)
-            const kind = kindOf(source)
-            if (extension && !(await extension.navigateSource(store, source, current))) {
-              if (current()) toast.error('Could not open this account.')
-              return
-            }
-            if (!current()) return
-            store.set(choices, (old) => ({
-              ...old,
-              [kind]: extension
-                ? { provider: source.provider }
-                : { provider: source.provider, account: source.account, source, request },
-            }))
-            open({ kind: 'app', id: kind })
-          })
-        }}
+        onSelect={() => afterClose(() => controller.choose(kindOf(source), service, source))}
       >
         Open source
       </DropdownMenuItem>
-    )
+    ) : null
   }
   function app(kind: Kind): SidebarApp {
     const mail = kind === 'mail'
     const binding = atom((get) => {
-      const items = get(services)
-      const choice = get(choices)[kind]
-      const available = items.filter((s) => s.kind === kind)
-      const first = available.find((s) => s.provider === choice?.provider) ?? available[0]
-      if (!first) return null
-      const extension = extensions.find((e) => e.provider === first.provider)
-      const selected = extension ? get(extension.account) : choice?.account
-      const service =
-        available.find((s) => s.provider === first.provider && s.account === selected) ?? first
-      if (service.kind === 'contacts') return null
-      const rich =
-        selected == null || selected === service.account
-          ? extension?.apps.find((a) => a.id === kind)
-          : undefined
-      const linked = choice?.source && matches(service, choice.source) ? choice.source : undefined
-      const contacts = items.find(
-        (s): s is ProviderService<'contacts'> =>
-          s.kind === 'contacts' && s.provider === service.provider && s.account === service.account,
-      )
-      const options = available.filter(
-        (s, i) =>
-          !extensions.some((e) => e.provider === s.provider) ||
-          available.findIndex((other) => other.provider === s.provider) === i,
-      )
-      return { service, rich, contacts, source: linked, request: choice?.request, options }
+      const route = get(routes)[kind]
+      const target = route?.target ?? get(saved)[kind]
+      const service = get(services).find((item) => item.kind === kind && same(item, target))
+      if (!service || service.kind === 'contacts') return null
+      const extension = extensions.find((e) => e.provider === service.provider)
+      if (extension && get(extension.serviceAccounts[kind]) !== service.account) return null
+      const rich = extension?.apps.find((a) => a.id === kind)
+      return { service, rich, route }
     })
     function View(props: { visible?: boolean; focused?: boolean }) {
       const remote = useAtomValue(activeRemoteAtom)
+      const controller = useAtomValue(active)
       const value = useAtomValue(binding)
-      const choose = useSetAtom(choices)
-      const chooseContacts = useSetAtom(contactChoice)
-      const selections = useAtomValue(contactChoice)
-      const allServices = useAtomValue(services)
+      const onDirtyChange = useSetAtom(dirty[kind])
+      const items = useAtomValue(services)
+      const selections = useAtomValue(saved)
+      const pending = useAtomValue(busy)
       const held = useAtomValue(recovery)
-      if (!remote) return null
-      if (!value) return mail && held ? <held.render {...props} /> : null
-      const { service, source, rich, options, request } = value
-      const key = JSON.stringify([remote, service, request])
-      const target = contactKey(service)
-      const selectedContacts = selections[target]
-      const availableContacts = allServices.filter(
-        (item): item is ProviderService<'contacts'> => item.kind === 'contacts',
+      if (!remote || controller?.remote !== remote) return null
+      const options = items.filter((s) => s.kind === kind)
+      const contacts = items.filter((s): s is ProviderService<'contacts'> => s.kind === 'contacts')
+      const service = value?.service
+      const selectedContacts = contacts.find((item) =>
+        selections.contacts === undefined
+          ? item.provider === service?.provider && item.account === service.account
+          : same(item, selections.contacts),
       )
-      const contacts = selectedContacts
-        ? availableContacts.find(
-            (item) =>
-              item.provider === selectedContacts.provider &&
-              item.account === selectedContacts.account,
-          )
-        : value.contacts
-      const common = { ...props, contacts, source, remote }
+      const common = {
+        ...props,
+        contacts: selectedContacts,
+        source: value?.route?.source,
+        remote,
+        onDirtyChange,
+      }
+      const key = JSON.stringify([remote, service && identity(service), value?.route?.request])
+      function menu(list: Services, which: ProviderServiceKind, selected?: Service) {
+        const people = which === 'contacts'
+        return (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton
+                disabled={pending}
+                label={people ? 'Choose contacts account' : 'Choose account'}
+              >
+                {people ? <ContactRound /> : <Users />}
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              {list.map((item) => (
+                <DropdownMenuItem
+                  key={JSON.stringify(identity(item))}
+                  onSelect={() => controller?.choose(which, item)}
+                >
+                  {item.label ?? item.provider + ' · ' + item.account}
+                  {item.label &&
+                    list.some((other) => other !== item && other.label === item.label) &&
+                    ' · ' + item.account.slice(-8)}
+                  {same(item, selected) && (
+                    <CheckIcon aria-hidden="true" className="ml-auto size-4" />
+                  )}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )
+      }
       return (
         <div className="flex h-full min-h-0 flex-col">
-          {!rich && availableContacts.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton label="Choose contacts account">
-                  <ContactRound />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent>
-                <DropdownMenuItem
-                  onSelect={() =>
-                    chooseContacts((previous) => {
-                      const next = { ...previous }
-                      delete next[target]
-                      return next
-                    })
-                  }
-                >
-                  Use matching account
-                  {!selectedContacts && <CheckIcon aria-hidden="true" className="ml-auto size-4" />}
-                </DropdownMenuItem>
-                {availableContacts.map((item) => (
-                  <DropdownMenuItem
-                    key={JSON.stringify([item.provider, item.account])}
-                    onSelect={() =>
-                      chooseContacts((previous) => ({
-                        ...previous,
-                        [target]: { provider: item.provider, account: item.account },
-                      }))
-                    }
-                  >
-                    {item.label ?? item.provider + ' · ' + item.account}
-                    {item.label &&
-                      availableContacts.some(
-                        (other) => other !== item && other.label === item.label,
-                      ) &&
-                      ' · ' + item.account.slice(-8)}
-                    {selectedContacts?.provider === item.provider &&
-                      selectedContacts.account === item.account && (
-                        <CheckIcon aria-hidden="true" className="ml-auto size-4" />
-                      )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-          {options.length > 1 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton label="Choose account">
-                  <Users />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent>
-                {options.map((item) => (
-                  <DropdownMenuItem
-                    key={JSON.stringify([item.provider, item.account])}
-                    onSelect={() =>
-                      choose((previous) => ({
-                        ...previous,
-                        [kind]: { provider: item.provider, account: item.account },
-                      }))
-                    }
-                  >
-                    {item.provider} · {item.account}
-                    {service.provider === item.provider && service.account === item.account && (
-                      <CheckIcon aria-hidden="true" className="ml-auto size-4" />
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+          <div className="flex gap-1">
+            {!value?.rich && contacts.length > 0 && menu(contacts, 'contacts', selectedContacts)}
+            {(options.length > 1 || !value || value.route) &&
+              options.length > 0 &&
+              menu(options, kind, service)}
+          </div>
           <div className="min-h-0 flex-1">
-            {rich ? (
-              <rich.render {...props} />
-            ) : service.kind === 'mail' ? (
-              <MailView key={key} {...common} service={service} />
+            {!value ? (
+              mail && held && !options.length ? (
+                <held.render {...props} />
+              ) : (
+                <p className="type-label p-4">Choose an available account.</p>
+              )
+            ) : value.rich ? (
+              <value.rich.render {...props} />
+            ) : value.service.kind === 'mail' ? (
+              <MailView key={key} {...common} service={value.service} />
             ) : (
-              <CalendarView key={key} {...common} service={service} />
+              <CalendarView key={key} {...common} service={value.service} />
             )}
           </div>
         </div>
@@ -318,6 +436,16 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
   const apps = [app('mail'), app('calendar')]
   return {
     info: COMMUNICATIONS_INFO,
+    settingsSections: [
+      {
+        id: 'service-accounts',
+        within: 'service-accounts',
+        label: 'Accounts',
+        files: [],
+        headings: [],
+        Component: Settings,
+      },
+    ],
     vault,
     events: {
       'services-changed': ({ remote }, store) => {
