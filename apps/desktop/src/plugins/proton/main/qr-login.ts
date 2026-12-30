@@ -125,7 +125,13 @@ export function createQrLogin(activation: AbortSignal) {
       }
     },
     cancel,
-    async finish(id: string) {
+    async finish<T>(
+      id: string,
+      commit: (
+        account: Awaited<ReturnType<typeof inspectProfile>>,
+        signal: AbortSignal,
+      ) => Promise<T>,
+    ) {
       const attempt = current
       if (!attempt || attempt.id !== id || !attempt.approval || attempt.finishing)
         throw new Error(expired)
@@ -134,7 +140,12 @@ export function createQrLogin(activation: AbortSignal) {
       try {
         await attempt.approval
         if (signal.aborted) throw new Error(cancelled)
-        return await inspectProfile(attempt.profile, signal)
+        const account = await inspectProfile(attempt.profile, signal)
+        if (signal.aborted) throw new Error(cancelled)
+        return await commit(account, signal)
+      } catch (error) {
+        if (signal.aborted) throw new Error(cancelled)
+        throw error
       } finally {
         attempt.dispose()
       }

@@ -87,6 +87,13 @@ export interface ProviderAccounts {
   secret(
     binding: Omit<ProviderAccountBinding, 'resources' | 'bindingId' | 'lineage'>,
   ): Promise<Grant | null>
+  replaceGroup(
+    remote: string,
+    plugin: string,
+    expectedBindingIds: readonly string[],
+    replacement: { account: string; secret: string; metadata?: string } | null,
+    active?: () => boolean,
+  ): Promise<void>
   bind(
     binding: Omit<ProviderAccountBinding, 'bindingId' | 'lineage'>,
     active?: () => boolean,
@@ -349,6 +356,35 @@ export function createProviderAccounts(
       const grant = data.accounts[key(request.provider, request.account)]
       return grant?.secret ? grant : null
     },
+    replaceGroup: (remote, plugin, expectedBindingIds, replacement, active) =>
+      transact(active, (data) => {
+        const existing = data.bindings.filter(
+          (binding) => binding.remote === remote && binding.provider === plugin,
+        )
+        const actual = existing.map((binding) => binding.bindingId).sort()
+        if (!isDeepStrictEqual(actual, [...expectedBindingIds].sort()))
+          throw new Error('provider account impact changed')
+        data.bindings = data.bindings.filter(
+          (binding) => binding.remote !== remote || binding.provider !== plugin,
+        )
+        if (!replacement) return
+        if (!replacement.account || !replacement.secret) throw new Error('invalid provider account')
+        data.accounts[key(plugin, replacement.account)] = {
+          secret: replacement.secret,
+          revision: randomUUID(),
+          ...(replacement.metadata === undefined ? {} : { metadata: replacement.metadata }),
+        }
+        for (const kind of ['mail', 'calendar', 'contacts'] as const)
+          data.bindings.push({
+            remote,
+            kind,
+            provider: plugin,
+            account: replacement.account,
+            resources: {},
+            bindingId: randomUUID(),
+            lineage: randomUUID(),
+          })
+      }),
     bind: (input, active) => {
       const binding: ProviderAccountBinding = {
         ...structuredClone(input),

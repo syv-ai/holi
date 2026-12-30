@@ -43,7 +43,7 @@ describe('Proton QR approval', () => {
     const login = createQrLogin(controller.signal)
     const started = await login.begin('attempt')
     expect(started.qr).toContain('<svg')
-    const account = await login.finish(started.attempt)
+    const account = await login.finish(started.attempt, async (verified) => verified)
     expect(account).toMatchObject({ profile: expect.stringMatching(/^holi-/), session: 'valid' })
   })
 
@@ -52,7 +52,9 @@ describe('Proton QR approval', () => {
     const controller = new AbortController()
     const login = createQrLogin(controller.signal)
     const started = await login.begin('attempt')
-    await expect(login.finish(started.attempt)).rejects.toThrow('did not complete')
+    await expect(login.finish(started.attempt, async (verified) => verified)).rejects.toThrow(
+      'did not complete',
+    )
   })
 
   it('aborts approval on disable after the code is already visible', async () => {
@@ -60,10 +62,36 @@ describe('Proton QR approval', () => {
     const controller = new AbortController()
     const login = createQrLogin(controller.signal)
     const started = await login.begin('attempt')
-    const completion = login.finish(started.attempt)
+    const completion = login.finish(started.attempt, async (verified, signal) => {
+      signal.throwIfAborted()
+      return verified
+    })
     controller.abort()
     await expect(completion).rejects.toThrow('cancelled')
     await expect(login.begin('next attempt')).rejects.toThrow('cancelled')
+  })
+
+  it('keeps cancellation active until the verified account is committed', async () => {
+    await installCli('success')
+    const controller = new AbortController()
+    const login = createQrLogin(controller.signal)
+    const started = await login.begin('attempt')
+    let received: AbortSignal | undefined
+    let entered!: () => void
+    const reachedCommit = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const completion = login.finish(started.attempt, async (_verified, signal) => {
+      received = signal
+      entered()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      signal.throwIfAborted()
+      return 'committed'
+    })
+    await reachedCommit
+    controller.abort()
+    await expect(completion).rejects.toThrow('cancelled')
+    expect(received?.aborted).toBe(true)
   })
 
   it('cancels the pending child and rejects a later verification', async () => {
@@ -72,6 +100,8 @@ describe('Proton QR approval', () => {
     const login = createQrLogin(controller.signal)
     const started = await login.begin('attempt')
     login.cancel(started.attempt)
-    await expect(login.finish(started.attempt)).rejects.toThrow('expired')
+    await expect(login.finish(started.attempt, async (verified) => verified)).rejects.toThrow(
+      'expired',
+    )
   })
 })

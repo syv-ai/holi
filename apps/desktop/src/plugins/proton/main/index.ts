@@ -30,49 +30,47 @@ export const protonMain: MainPlugin = {
         doors: ['ui'],
         params: (raw) => ({ attempt: stringParam(paramsObject(raw), 'attempt') }),
         run: async (_call, { attempt }) => {
-          if (ctx.activationSignal.aborted) throw new Error('Proton is disabled.')
-          const account = await login.finish(attempt)
-          if (ctx.activationSignal.aborted) throw new Error('Proton is disabled.')
-          const key = createHash('sha256').update(`${account.profile}\0${account.id}`).digest('hex')
-          const metadata = JSON.stringify({
-            profile: account.profile,
-            id: account.id,
-            email: account.email,
+          return login.finish(attempt, async (account, signal) => {
+            const key = createHash('sha256')
+              .update(`${account.profile}\0${account.id}`)
+              .digest('hex')
+            const metadata = JSON.stringify({
+              profile: account.profile,
+              id: account.id,
+              email: account.email,
+            })
+            const observed = await ctx.providerBindings()
+            await ctx.replaceProviderAccountGroup(
+              observed.map((binding) => binding.bindingId),
+              {
+                account: key,
+                secret: `proton-cli-profile:${account.profile}`,
+                metadata,
+              },
+              signal,
+            )
+            return account
           })
-          const known = await ctx.providerAccounts()
-          if (!known.some((entry) => entry.account === key))
-            await ctx.registerProviderAccount(
-              key,
-              `proton-cli-profile:${account.profile}`,
-              metadata,
-            )
-          for (const kind of kinds) {
-            if (ctx.activationSignal.aborted) throw new Error('Proton is disabled.')
-            const previous = (await ctx.providerBindings()).filter(
-              (binding) => binding.kind === kind && binding.account !== key,
-            )
-            for (const binding of previous)
-              await ctx.unlinkProviderAccount(kind, binding.account, binding.bindingId)
-            await ctx.bindProviderAccount(kind, key)
-          }
-          return account
         },
       }),
       'proton.unlink': cap({
         doors: ['ui'],
         params: (raw) => {
           const value = paramsObject(raw)
-          const kind = stringParam(value, 'kind')
-          if (!kinds.includes(kind as Kind)) throw new Error('Choose a valid service binding.')
-          return {
-            kind: kind as Kind,
-            account: stringParam(value, 'account'),
-            bindingId: stringParam(value, 'bindingId'),
-          }
+          const bindingIds = value['bindingIds']
+          if (
+            !Array.isArray(bindingIds) ||
+            !bindingIds.length ||
+            !bindingIds.every((id) => typeof id === 'string')
+          )
+            throw new Error('Choose valid service bindings.')
+          return { bindingIds: bindingIds as string[] }
         },
-        run: async (_call, { kind, account, bindingId }) => {
+        run: async (_call, { bindingIds }) => {
+          if (!Array.isArray(bindingIds) || !bindingIds.every((id) => typeof id === 'string'))
+            throw new Error('Choose valid service bindings.')
           if (ctx.activationSignal.aborted) throw new Error('Proton is disabled.')
-          await ctx.unlinkProviderAccount(kind, account, bindingId)
+          await ctx.replaceProviderAccountGroup(bindingIds, null)
           return { unlinked: true }
         },
       }),

@@ -13,7 +13,7 @@ import {
 const timeout = 8_000
 const maxBuffer = 65_536
 
-export async function executable(): Promise<string> {
+async function executable(): Promise<string> {
   const names =
     process.platform === 'win32' ? ['proton-cli.exe', 'proton.exe'] : ['proton-cli', 'proton']
   const paths = [

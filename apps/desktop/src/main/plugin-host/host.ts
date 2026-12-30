@@ -696,6 +696,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         const secret = await providerAccounts.secret({ remote, kind, provider: id, account })
         return valid() ? secret : null
       },
+      replaceProviderAccountGroup: async (observedBindingIds, replacement, signal) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        const active = () => valid() && !signal?.aborted
+        await providerAccounts.replaceGroup(remote, id, observedBindingIds, replacement, active)
+        if (valid()) notifyServicesChanged()
+      },
       bindProviderAccount: async (kind, account, resources = {}) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         await providerAccounts.bind({ remote, kind, provider: id, account, resources }, valid)

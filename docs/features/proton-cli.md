@@ -10,10 +10,13 @@ transcript. The QR expires after nine minutes; canceling or disabling Proton sto
 attempt. Missing or incompatible CLI installations and failed approvals can be retried
 manually.
 
-One verified Proton identity covers mail, calendar and contacts in the vault, with one
-disconnect action. Disconnect removes only the vault's observed bindings; it does not
-sign out or revoke a Proton session. Holi exposes no arbitrary CLI command or Pass
-integration. Actual mail, calendar and contacts fetching is not part of this connection.
+One verified Proton identity covers mail, calendar and contacts in the vault. Holi
+replaces those observed bindings and the verified grant together; canceling before the
+registry commit leaves the prior connection unchanged. If the bindings are incomplete or
+mixed, Settings offers repair. Disconnect removes the observed group in one action and
+does not sign out or revoke a Proton session. Holi exposes no arbitrary CLI command or
+Pass integration. Actual mail, calendar and contacts fetching is not part of this
+connection.
 
 See the [plugin architecture](../architecture.md#plugins) and
 [ADR 0116](../adr/0116-proton-cli-profile-adapter.md).

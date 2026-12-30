@@ -59,14 +59,25 @@ describe('Proton profile binding lifecycle', () => {
       },
       providerAccountMetadata: async (account: string) => metadata.get(account) ?? null,
       providerBindings: async () => bindings,
-      bindProviderAccount: async (kind: string, account: string) => {
-        bindings = bindings.filter((binding) => binding.kind !== kind)
-        bindings.push({ kind, account, bindingId: `binding-${++generation}` })
-      },
-      unlinkProviderAccount: async (kind: string, account: string, bindingId?: string) => {
-        const binding = bindings.find((item) => item.kind === kind && item.account === account)
-        if (binding?.bindingId !== bindingId) throw new Error('provider account impact changed')
-        bindings = bindings.filter((item) => item !== binding)
+      replaceProviderAccountGroup: async (
+        observed: string[],
+        replacement: { account: string; secret: string; metadata?: string } | null,
+      ) => {
+        if (
+          bindings
+            .map(({ bindingId }) => bindingId)
+            .sort()
+            .join() !== [...observed].sort().join()
+        )
+          throw new Error('provider account impact changed')
+        if (replacement?.metadata) metadata.set(replacement.account, replacement.metadata)
+        bindings = replacement
+          ? ['mail', 'calendar', 'contacts'].map((kind) => ({
+              kind,
+              account: replacement.account,
+              bindingId: `binding-${++generation}`,
+            }))
+          : []
       },
     } as unknown as PluginCtx
     if (!protonMain.activate) throw new Error('Proton plugin is not activatable.')
@@ -90,11 +101,7 @@ describe('Proton profile binding lifecycle', () => {
     await expect(
       table!['proton.unlink']!.run(
         {} as never,
-        table!['proton.unlink']!.params({
-          kind: 'mail',
-          account: first.account,
-          bindingId: first.bindingId,
-        }),
+        table!['proton.unlink']!.params({ bindingIds: [first.bindingId] }),
       ),
     ).rejects.toThrow('impact changed')
     expect(bindings).toHaveLength(3)

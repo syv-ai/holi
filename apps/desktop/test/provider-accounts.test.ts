@@ -218,6 +218,74 @@ it('refuses insecure storage and prevents backend errors from disclosing grants'
   expect(await createProviderAccounts(file, storage).list('provider')).toEqual([])
 })
 
+it('atomically replaces one vault binding group and rejects stale disconnects', async () => {
+  const accounts = await store()
+  await accounts.register('proton', 'old', 'old-grant')
+  await accounts.register('proton', 'elsewhere', 'other-vault-grant')
+  for (const kind of ['mail', 'calendar', 'contacts'] as const)
+    await accounts.bind({
+      remote: 'a/vault',
+      kind,
+      provider: 'proton',
+      account: 'old',
+      resources: {},
+    })
+  await accounts.bind({
+    remote: 'b/vault',
+    kind: 'mail',
+    provider: 'proton',
+    account: 'elsewhere',
+    resources: {},
+  })
+  const observed = await accounts.bindings('a/vault', 'proton')
+  const ids = observed.map(({ bindingId }) => bindingId)
+  await accounts.replaceGroup('a/vault', 'proton', ids, {
+    account: 'new',
+    secret: 'verified-grant',
+    metadata: 'verified identity',
+  })
+  expect(
+    (await accounts.bindings('a/vault', 'proton')).map(({ kind, account }) => [kind, account]),
+  ).toEqual([
+    ['mail', 'new'],
+    ['calendar', 'new'],
+    ['contacts', 'new'],
+  ])
+  expect((await accounts.bindings('b/vault', 'proton'))[0]?.account).toBe('elsewhere')
+  expect(await accounts.metadata('proton', 'new')).toBe('verified identity')
+  await expect(accounts.replaceGroup('a/vault', 'proton', ids, null)).rejects.toThrow(
+    'provider account impact changed',
+  )
+  const current = (await accounts.bindings('a/vault', 'proton')).map(({ bindingId }) => bindingId)
+  let active = true
+  const pending = accounts.replaceGroup(
+    'a/vault',
+    'proton',
+    current,
+    { account: 'cancelled', secret: 'uncommitted' },
+    () => active,
+  )
+  active = false
+  await expect(pending).rejects.toThrow()
+  expect((await accounts.bindings('a/vault', 'proton')).map(({ account }) => account)).toEqual([
+    'new',
+    'new',
+    'new',
+  ])
+  await accounts.replaceGroup('a/vault', 'proton', current, null)
+  expect(await accounts.bindings('a/vault', 'proton')).toEqual([])
+  expect(
+    (
+      await accounts.secret({
+        remote: 'b/vault',
+        kind: 'mail',
+        provider: 'proton',
+        account: 'elsewhere',
+      })
+    )?.secret,
+  ).toBe('other-vault-grant')
+})
+
 it('does not publish an account change after activation ends', async () => {
   const accounts = await store()
   await accounts.register('provider', 'a', 'grant')

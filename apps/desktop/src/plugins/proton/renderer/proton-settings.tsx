@@ -6,12 +6,12 @@ import { protonCap } from './proton-cap'
 
 type Binding = Awaited<ReturnType<typeof protonCap.bindings>>[number]
 
-export function ProtonSettings(): React.JSX.Element | null {
+export function ProtonSettings(): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
-  return remote ? <Connection key={remote} remote={remote} /> : null
+  return <Connection key={remote ?? 'none'} remote={remote} />
 }
 
-function Connection({ remote }: { remote: string }): React.JSX.Element {
+function Connection({ remote }: { remote: string | null }): React.JSX.Element {
   const [bindings, setBindings] = useState<Binding[]>([])
   const [signIn, setSignIn] = useState<{ id: string; qr?: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -19,6 +19,10 @@ function Connection({ remote }: { remote: string }): React.JSX.Element {
   const active = useRef<string | null>(null)
 
   const refresh = useCallback(async () => {
+    if (!remote) {
+      setBindings([])
+      return
+    }
     try {
       setBindings(await protonCap.bindings(remote, {}))
     } catch {
@@ -31,12 +35,12 @@ function Connection({ remote }: { remote: string }): React.JSX.Element {
     return () => {
       const attempt = active.current
       active.current = null
-      if (attempt) void protonCap.qrCancel(remote, { attempt }).catch(() => undefined)
+      if (attempt && remote) void protonCap.qrCancel(remote, { attempt }).catch(() => undefined)
     }
   }, [refresh, remote])
 
   const connect = async () => {
-    if (active.current) return
+    if (!remote || active.current) return
     const id = crypto.randomUUID()
     active.current = id
     setSignIn({ id })
@@ -59,11 +63,11 @@ function Connection({ remote }: { remote: string }): React.JSX.Element {
   }
 
   const disconnect = async () => {
+    if (!remote) return
     setBusy(true)
     setError(null)
     try {
-      for (const { kind, account, bindingId } of bindings)
-        await protonCap.unlink(remote, { kind, account, bindingId })
+      await protonCap.unlink(remote, { bindingIds: bindings.map(({ bindingId }) => bindingId) })
     } catch {
       setError('The Proton connection changed. Try disconnecting again.')
     } finally {
@@ -72,16 +76,23 @@ function Connection({ remote }: { remote: string }): React.JSX.Element {
     }
   }
 
-  const identity = bindings[0]
+  const identities = new Set(bindings.map(({ account }) => account))
+  const kinds = new Set(bindings.map(({ kind }) => kind))
+  const identity =
+    bindings.length === 3 && identities.size === 1 && kinds.size === 3 ? bindings[0] : undefined
   return (
     <div className="space-y-4">
-      {identity && <p role="status">{identity.email} · Linked for Mail, Calendar and Contacts</p>}
+      {identity ? (
+        <p role="status">{identity.email} · Linked for Mail, Calendar and Contacts</p>
+      ) : bindings.length ? (
+        <p role="status">Proton connection needs repair.</p>
+      ) : null}
       {!signIn && (
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void connect()} disabled={busy}>
-            {identity ? 'Reconnect Proton' : 'Connect Proton'}
+            {bindings.length ? 'Repair Proton connection' : 'Connect Proton'}
           </Button>
-          {identity ? (
+          {bindings.length ? (
             <Button variant="quiet" disabled={busy} onClick={() => void disconnect()}>
               Disconnect
             </Button>
@@ -115,7 +126,8 @@ function Connection({ remote }: { remote: string }): React.JSX.Element {
             onClick={() => {
               active.current = null
               setSignIn(null)
-              void protonCap.qrCancel(remote, { attempt: signIn.id }).catch(() => undefined)
+              if (remote)
+                void protonCap.qrCancel(remote, { attempt: signIn.id }).catch(() => undefined)
             }}
           >
             Cancel
