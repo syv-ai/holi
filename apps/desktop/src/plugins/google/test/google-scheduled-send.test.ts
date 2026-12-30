@@ -6,6 +6,7 @@ import { GoogleApiError, GoogleWriteUncertainError } from '../main/api'
 import type { DraftBody } from '../main/gmail'
 import {
   createScheduledSends,
+  draftFingerprint,
   ScheduledSendNotDispatched,
   SEND_GRACE_MS,
   UNCONFIRMED_SETTLE_MS,
@@ -566,6 +567,30 @@ describe('scheduled sends', () => {
     world.now = AT
     await sends.runDue(VAULT)
     expect(world.sent).toEqual([])
+    expect(await sends.list(VAULT)).toEqual([])
+  })
+
+  it('rejects an agent schedule when the draft changed after review', async () => {
+    const { world, sends } = await rig()
+    const fingerprint = draftFingerprint(draft())
+    world.drafts.set('r1', draft({ text: 'changed after review' }))
+
+    await expect(
+      sends.schedule(VAULT, {
+        connectionId: ACCOUNT,
+        draftId: 'r1',
+        origin: 'agent',
+        confirmed: {
+          at: '2026-12-22T08:00',
+          zone: 'Europe/Copenhagen',
+          to: ['ada@syv.ai'],
+          cc: [],
+          bcc: [],
+          replace: false,
+          expectedFingerprint: fingerprint,
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
     expect(await sends.list(VAULT)).toEqual([])
   })
 

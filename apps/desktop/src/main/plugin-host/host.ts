@@ -639,6 +639,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           return { code: 'unsupported', message: 'Provider service is unavailable' }
         return null
       },
+      assertProviderExecution: async (kind, account, bindingId) => {
+        if (!valid()) throw new Error('plugin activation was cancelled')
+        const availability = await ctx.providerAvailability(kind, id, account, bindingId)
+        if (availability !== null || !valid())
+          throw new Error(availability?.message ?? 'Provider execution is no longer available')
+      },
       selectCommunication: async (kind, selection) => {
         if (id !== 'communications' || !valid())
           throw new Error('communications access unavailable')

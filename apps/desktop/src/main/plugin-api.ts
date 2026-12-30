@@ -205,6 +205,11 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     account: string,
     bindingId?: string,
   ): Promise<ProviderOperationError | null>
+  assertProviderExecution(
+    kind: ProviderServiceKind,
+    account: string,
+    bindingId: string,
+  ): Promise<void>
   selectCommunication(
     kind: ProviderServiceKind,
     selection: ProviderSelection | null,

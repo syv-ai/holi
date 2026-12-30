@@ -57,6 +57,7 @@ export interface AgentConfirmation {
   cc: readonly string[]
   bcc: readonly string[]
   replace: boolean
+  expectedFingerprint?: string
 }
 
 type ScheduleRequest = { connectionId: string; draftId: string } & (
@@ -595,6 +596,14 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       let sendAt: number
       if (request.origin === 'agent') {
         const { confirmed } = request
+        if (
+          confirmed.expectedFingerprint !== undefined &&
+          draftFingerprint(draft) !== confirmed.expectedFingerprint
+        )
+          throw new CapabilityError(
+            'CONFLICT',
+            'The reviewed draft has changed. Review it again before scheduling.',
+          )
         if (confirmed.zone !== timeZone)
           throw new CapabilityError(
             'BAD_REQUEST',

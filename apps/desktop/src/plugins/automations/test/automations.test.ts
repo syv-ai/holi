@@ -2160,7 +2160,7 @@ describe('a start that launched and could not be kept', () => {
         },
       },
       {
-        googleServices: async () => ({ mail: accounts, calendar: accounts }),
+        googleServices: async () => accounts && { mail: accounts, calendar: accounts },
         store: {
           ...store,
           read: () => {
@@ -2505,7 +2505,7 @@ describe('a moment that already ran, while something else is still held', () => 
           return { ok: true, sessionId: id }
         },
       },
-      { googleServices: async () => ({ mail: accounts, calendar: accounts }) },
+      { googleServices: async () => accounts && { mail: accounts, calendar: accounts } },
     )
 
   it.each([
@@ -2553,7 +2553,9 @@ describe('a moment that already ran, while something else is still held', () => 
 it('leaves a watermark where it was at a check that cannot read the connections', async () => {
   let accounts: Set<string> | null = new Set(['a'])
   const restarted = () =>
-    make(undefined, { googleServices: async () => ({ mail: accounts, calendar: accounts }) })
+    make(undefined, {
+      googleServices: async () => accounts && { mail: accounts, calendar: accounts },
+    })
   const publish = () =>
     scheduler.hear({
       type: 'upcoming',

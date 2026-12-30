@@ -17,6 +17,7 @@ const allowedOperations: { [K in ProviderServiceKind]: Record<ProviderOperation<
     messages: true,
     labels: true,
     createDraft: true,
+    reviewDraft: true,
     send: true,
     triage: true,
     historyCheckpoint: true,

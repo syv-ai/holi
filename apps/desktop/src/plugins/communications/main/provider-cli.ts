@@ -138,12 +138,14 @@ const operations: readonly CliOperation[] = [
       values: [...selector, 'subject', 'draft', 'review'],
       many: ['to', 'cc'],
       summary:
-        'send a mail using --to, --cc, --subject and plain-text body on stdin; holi mail send --draft <id> sends an existing draft only',
+        'send a mail using --to, --cc, --subject and plain-text body on stdin; use --provider and --account, or --draft <id> --review <value> from holi mail review',
       stdin: 'body',
       stdinUnless: 'draft',
     },
     request: (p) => {
       if (p.draft === undefined) {
+        if (p.review !== undefined)
+          throw new CapabilityError('BAD_REQUEST', '--review requires --draft')
         if (p.bcc !== undefined)
           throw new CapabilityError('BAD_REQUEST', '--bcc is only available when creating a draft')
         return { draft: draftFrom(p) }
@@ -467,6 +469,8 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
                 const review = binding as Record<string, unknown> | null
                 if (
                   !review ||
+                  typeof review.fingerprint !== 'string' ||
+                  !review.fingerprint ||
                   review.remote !== ctx.remote ||
                   review.provider !== service.provider ||
                   review.account !== service.account ||
@@ -525,7 +529,8 @@ async function execute(
         account,
         operation,
         request as ProviderRequest<'mail', 'folders' | 'labels'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
     if (operation === 'threads')
       return host.executeProvider(
@@ -534,7 +539,8 @@ async function execute(
         account,
         'threads',
         request as ProviderRequest<'mail', 'threads'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
     if (operation === 'messages')
       return host.executeProvider(
@@ -543,7 +549,8 @@ async function execute(
         account,
         'messages',
         request as ProviderRequest<'mail', 'messages'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
     if (operation === 'createDraft')
       return host.executeProvider(
@@ -552,7 +559,8 @@ async function execute(
         account,
         'createDraft',
         request as ProviderRequest<'mail', 'createDraft'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
     if (operation === 'reviewDraft')
       return host.executeProvider(
@@ -561,7 +569,8 @@ async function execute(
         account,
         'reviewDraft',
         request as ProviderRequest<'mail', 'reviewDraft'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
     if (operation === 'send')
       return host.executeProvider(
@@ -570,7 +579,8 @@ async function execute(
         account,
         'send',
         request as ProviderRequest<'mail', 'send'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
     if (operation === 'triage')
       return host.executeProvider(
@@ -579,7 +589,8 @@ async function execute(
         account,
         'triage',
         request as ProviderRequest<'mail', 'triage'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
   }
   if (kind === 'calendar') {
@@ -590,7 +601,8 @@ async function execute(
         account,
         'calendars',
         request as ProviderRequest<'calendar', 'calendars'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
     if (operation === 'events')
       return host.executeProvider(
@@ -599,7 +611,8 @@ async function execute(
         account,
         'events',
         request as ProviderRequest<'calendar', 'events'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
   }
   if (kind === 'contacts') {
@@ -610,7 +623,8 @@ async function execute(
         account,
         'addressBooks',
         request as ProviderRequest<'contacts', 'addressBooks'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
     if (operation === 'contacts')
       return host.executeProvider(
@@ -619,7 +633,8 @@ async function execute(
         account,
         'contacts',
         request as ProviderRequest<'contacts', 'contacts'>,
-        ...(bindingId ? ([undefined, bindingId] as const) : []),
+        undefined,
+        bindingId,
       )
   }
   throw new CapabilityError('BAD_REQUEST', 'Unsupported operation')

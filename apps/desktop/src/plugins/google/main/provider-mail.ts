@@ -152,7 +152,7 @@ export function mailOperations(
         throw new GoogleWriteUncertainError(new Error('Google did not return a draft ID'))
       return { ...request.draft, id: saved.id, ...provider.scope }
     }),
-    reviewDraft: googleOperation(provider, async (api, request: { draftId: string }) => {
+    reviewDraft: googleOperation(provider, async (api, request) => {
       const draft = await readDraft(api, request.draftId)
       return {
         fingerprint: draftFingerprint(draft),
@@ -168,13 +168,12 @@ export function mailOperations(
     send: googleOperation(provider, async (api, request) => {
       if (typeof request.draftId === 'string') {
         const draftId = request.draftId
-        const expectedFingerprint = (request as { expectedFingerprint?: string })
-          .expectedFingerprint
+        const { expectedFingerprint } = request
         const work = async () => {
-          if (expectedFingerprint === undefined)
-            throw new Error('A reviewed draft fingerprint is required to send a Gmail draft')
-          const currentDraft = await readDraft(api, draftId)
-          if (draftFingerprint(currentDraft) !== expectedFingerprint)
+          if (
+            expectedFingerprint !== undefined &&
+            draftFingerprint(await readDraft(api, draftId)) !== expectedFingerprint
+          )
             throw new Error('The Gmail draft changed after review; review it again before sending')
           const sent = await sendDraft(api, draftId)
           if (!sent.id)
