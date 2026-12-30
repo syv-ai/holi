@@ -115,11 +115,16 @@ export interface CalendarResource extends ScopedResource {
   name: string
   timeZone?: string
   writable: boolean
+  supportsReminders?: boolean
 }
 
 export type ResourceEventTime =
   | { kind: 'timed'; start: string; end: string; timeZone: string }
   | { kind: 'all-day'; startDate: string; endDate: string }
+
+export type CalendarReminder = { minutesBefore: number; method: 'device' | 'email' }
+
+export type CalendarResponse = 'accept' | 'tentative' | 'decline'
 
 export type CalendarEvent = ScopedResource & {
   revision?: string
@@ -130,6 +135,9 @@ export type CalendarEvent = ScopedResource & {
 
   status?: 'confirmed' | 'tentative' | 'cancelled'
   attendees: ResourceContactAddress[]
+  reminders?: CalendarReminder[]
+  writable?: boolean
+  invitation?: { organizer: string; response?: CalendarResponse }
 } & (
     | { seriesId?: never; recurrenceId?: never; originalStart?: never }
     | {

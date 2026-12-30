@@ -22,11 +22,34 @@ function required(value: unknown): string {
   return value
 }
 
-function date(value: unknown): string {
+function bound(value: unknown): { cli: string; instant: number; allDay: boolean } {
   const result = required(value)
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(result) || Number.isNaN(Date.parse(`${result}T00:00:00Z`)))
+  if (/^\d{4}-\d{2}-\d{2}$/u.test(result)) {
+    const instant = Date.parse(`${result}T00:00:00Z`)
+    if (!Number.isFinite(instant) || new Date(instant).toISOString().slice(0, 10) !== result)
+      throw new Error('Invalid Proton calendar date.')
+    return { cli: result, instant, allDay: true }
+  }
+  const instant = Date.parse(result)
+  if (
+    !Number.isFinite(instant) ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/u.test(result)
+  )
     throw new Error('Invalid Proton calendar date.')
-  return result
+  return { cli: new Date(instant).toISOString(), instant, allDay: false }
+}
+
+function overlaps(
+  item: CalendarEvent,
+  from: ReturnType<typeof bound>,
+  to: ReturnType<typeof bound>,
+) {
+  if (item.time.kind === 'all-day') {
+    const start = Date.parse(`${item.time.startDate}T00:00:00Z`)
+    const end = Date.parse(`${item.time.endDate}T00:00:00Z`)
+    return start < to.instant && end > from.instant
+  }
+  return Date.parse(item.time.start) < to.instant && Date.parse(item.time.end) > from.instant
 }
 
 function error(error: unknown) {
@@ -39,7 +62,7 @@ function error(error: unknown) {
   }
 }
 
-export function protonCalendarReads(scope: ResourceScope, run: Run) {
+export function protonCalendarReads(scope: ResourceScope, run: Run, email?: string) {
   return {
     calendars: async (_request: Record<string, never>, signal: AbortSignal) => {
       try {
@@ -56,6 +79,7 @@ export function protonCalendarReads(scope: ResourceScope, run: Run) {
                 name: required(item.name),
                 writable:
                   item.kind === 'personal' || (item.kind === 'shared' && item.access === 'editor'),
+                supportsReminders: true,
               }) satisfies CalendarResource,
           ),
         }
@@ -68,21 +92,38 @@ export function protonCalendarReads(scope: ResourceScope, run: Run) {
       signal: AbortSignal,
     ) => {
       try {
-        const from = date(request.from)
-        const to = date(request.to)
+        const from = bound(request.from)
+        const to = bound(request.to)
         const limit = request.limit ?? 100
-        if (from >= to || !Number.isInteger(limit) || limit < 1 || limit > 1000)
+        if (from.instant >= to.instant || !Number.isInteger(limit) || limit < 1 || limit > 1000)
           throw new Error('Invalid Proton calendar range or page size.')
-        const page = request.cursor === undefined ? 0 : Number(request.cursor)
-        if (!Number.isSafeInteger(page) || page < 0)
-          throw new Error('Invalid Proton calendar cursor.')
+        let page = 0
+        if (request.cursor !== undefined) {
+          try {
+            const cursor = JSON.parse(Buffer.from(request.cursor, 'base64url').toString('utf8'))
+            if (
+              !Array.isArray(cursor) ||
+              cursor.length !== 5 ||
+              cursor[0] !== request.calendarId ||
+              cursor[1] !== from.cli ||
+              cursor[2] !== to.cli ||
+              cursor[3] !== limit ||
+              !Number.isSafeInteger(cursor[4]) ||
+              cursor[4] < 0
+            )
+              throw new Error()
+            page = cursor[4]
+          } catch {
+            throw new Error('Invalid Proton calendar cursor.')
+          }
+        }
         const response = await run(
           [
             'events',
             'list',
             `--calendar=${request.calendarId}`,
-            `--after=${from}`,
-            `--before=${to}`,
+            `--after=${from.allDay ? from.cli : from.cli.slice(0, 10)}`,
+            `--before=${to.allDay ? to.cli : to.cli.slice(0, 10)}`,
             '--zone=UTC',
             `--page=${page}`,
             `--limit=${limit}`,
@@ -90,13 +131,33 @@ export function protonCalendarReads(scope: ResourceScope, run: Run) {
           signal,
         )
         const metadata = row(response)
+        if (
+          metadata.page !== page ||
+          metadata.page_size !== limit ||
+          !Number.isSafeInteger(metadata.total) ||
+          (metadata.skipped !== undefined &&
+            (!Number.isSafeInteger(metadata.skipped) || (metadata.skipped as number) < 0)) ||
+          typeof metadata.has_more !== 'boolean'
+        )
+          throw new Error('Proton returned invalid calendar page metadata.')
         if (typeof metadata.skipped === 'number' && metadata.skipped > 0)
           throw new Error('Proton omitted unreadable calendar events from this range.')
-        const items = rows(response, 'events').map((item) => decodeEvent(scope, item))
+        const items = rows(response, 'events')
+          .map((item) => decodeEvent(scope, item, email))
+          .filter((item) => overlaps(item, from, to))
+        if (items.some((item) => item.calendarId !== request.calendarId))
+          throw new Error('Proton returned an event from another calendar.')
         const hasMore = metadata.has_more === true
         return {
           ok: true as const,
-          value: { items, nextCursor: hasMore ? String(page + 1) : null },
+          value: {
+            items,
+            nextCursor: hasMore
+              ? Buffer.from(
+                  JSON.stringify([request.calendarId, from.cli, to.cli, limit, page + 1]),
+                ).toString('base64url')
+              : null,
+          },
         }
       } catch (cause) {
         return error(cause)
@@ -105,7 +166,7 @@ export function protonCalendarReads(scope: ResourceScope, run: Run) {
   }
 }
 
-export function decodeEvent(scope: ResourceScope, input: unknown): CalendarEvent {
+export function decodeEvent(scope: ResourceScope, input: unknown, email?: string): CalendarEvent {
   const item = row(input)
   const calendarId = required(item.calendar_id)
   const eventId = required(item.event_id)
@@ -132,6 +193,39 @@ export function decodeEvent(scope: ResourceScope, input: unknown): CalendarEvent
         return [{ address: attendee.email }]
       })
     : []
+  const reminderRows = Array.isArray(item.reminders) ? item.reminders : []
+  const reminders = reminderRows.flatMap((value) => {
+    if (typeof value !== 'string') return []
+    const [duration, method] = value.split(':')
+    const parts = /^(?:(\d+)d|(?:(\d+)h)?(?:(\d+)m)?)$/u.exec(duration ?? '')
+    const minutesBefore =
+      parts && Number(parts[1] ?? 0) * 1440 + Number(parts[2] ?? 0) * 60 + Number(parts[3] ?? 0)
+    if (!minutesBefore || !Number.isSafeInteger(minutesBefore)) return []
+    return [
+      { minutesBefore, method: method === 'email' ? ('email' as const) : ('device' as const) },
+    ]
+  })
+  const organizer = typeof item.organizer === 'string' ? item.organizer : undefined
+  const ownAddress = email?.toLowerCase()
+  const ownAttendee =
+    ownAddress &&
+    Array.isArray(item.attendees) &&
+    item.attendees
+      .map(row)
+      .find(({ email }) => typeof email === 'string' && email.toLowerCase() === ownAddress)
+  const answer = ownAttendee ? ownAttendee.answer : undefined
+  const response =
+    answer === 'accepted'
+      ? ('accept' as const)
+      : answer === 'declined'
+        ? ('decline' as const)
+        : answer === 'tentative'
+          ? ('tentative' as const)
+          : undefined
+  const invitation =
+    organizer && organizer.toLowerCase() !== ownAddress && ownAttendee && !item.rrule && !occurrence
+      ? { organizer, response }
+      : undefined
   const common = {
     ...scope,
     calendarId,
@@ -139,10 +233,26 @@ export function decodeEvent(scope: ResourceScope, input: unknown): CalendarEvent
     time,
     status,
     attendees,
+    ...(reminders.length === reminderRows.length ? { reminders } : {}),
+    ...(invitation ? { invitation } : {}),
+    ...(attendees.length ||
+    (organizer && organizer.toLowerCase() !== ownAddress) ||
+    (item.rrule && !occurrence) ||
+    reminders.length !== reminderRows.length
+      ? { writable: false }
+      : {}),
     ...(typeof item.rrule === 'string' && item.rrule ? { recurrence: [item.rrule] } : {}),
   }
   const revision = createHash('sha256')
-    .update(JSON.stringify({ id: identity, ...common }))
+    .update(
+      JSON.stringify({
+        id: identity,
+        ...common,
+        organizer,
+        reminders: reminderRows,
+        attendees: item.attendees,
+      }),
+    )
     .digest('hex')
   if (occurrence)
     return {
@@ -155,7 +265,9 @@ export function decodeEvent(scope: ResourceScope, input: unknown): CalendarEvent
         ? { kind: 'all-day', startDate: occurrence.slice(0, 10) }
         : {
             kind: 'timed',
-            start: new Date(occurrence).toISOString(),
+            start: new Date(
+              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(occurrence) ? `${occurrence}Z` : occurrence,
+            ).toISOString(),
             timeZone: typeof item.zone === 'string' && item.zone ? item.zone : 'UTC',
           },
     }

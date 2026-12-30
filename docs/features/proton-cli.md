@@ -33,13 +33,22 @@ cursor here.
 
 ## Calendar
 
-Proton calendars are available independently of Google. Holi lists calendars with their
-write permission and reads events in the requested date range using bounded, zero-based
-pages. The CLI's date bounds include both endpoint days and return events overlapping
-the range. A moved recurring occurrence keeps its master event and original occurrence
-identity; skipped or unreadable events make the page incomplete instead of silently
-claiming a complete result. Event creation and changes are not registered yet. Contacts
-fetching is not registered.
+Select the Proton account in Calendar. Google is not required. Holi reads private
+calendars, keeps all-day dates separate from timed events, and displays moved recurring
+occurrences on their new dates. A shared calendar without edit permission stays read-only.
+
+Create, edit or delete personal events on writable calendars. Holi supports device and
+email reminders, inviting guests when creating an event, and responding to a non-recurring
+invitation when it matches the connected address. A change to one recurring occurrence
+targets its original slot, not the series. Use Proton Calendar for whole-series changes,
+changing the time type of a recurring occurrence, editing or deleting events with guests,
+and recurring invitations. The CLI reports a recorded response, not email delivery.
+
+Before editing, Holi checks that the currently loaded event still matches the reviewed
+version. Proton does not offer a conditional calendar write, so this does not lock the
+event against simultaneous edits. If a change is unconfirmed, check Proton before trying
+again. Disabling Proton withdraws its operations; Holi does not fall back to another
+provider. Contacts fetching is not registered.
 
 See the [plugin architecture](../architecture.md#plugins) and
 [ADR 0116](../adr/0116-proton-cli-profile-adapter.md) and

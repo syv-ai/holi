@@ -3,6 +3,8 @@ import { PROTON_INFO } from '../info'
 import { protonCommand } from './cli'
 import { protonIdentity } from './mail-registration'
 import { protonCalendarReads } from './calendar-read'
+import { protonCalendarWrites } from './calendar-write'
+import { result } from './mail-read'
 
 export function registerProtonCalendar(ctx: PluginCtx) {
   let registration: { bindingId: string; dispose: () => void } | undefined
@@ -21,7 +23,7 @@ export function registerProtonCalendar(ctx: PluginCtx) {
           binding.account,
         )
         if (!identity || ctx.activationSignal.aborted) return
-        const run = async (args: string[], signal: AbortSignal) => {
+        const run = async (args: string[], signal: AbortSignal, options?: { write?: boolean }) => {
           const [grant, bindings] = await Promise.all([
             ctx.providerAccountSecret('calendar', binding.account),
             ctx.providerBindings(),
@@ -43,15 +45,24 @@ export function registerProtonCalendar(ctx: PluginCtx) {
             'calendar',
             args,
             AbortSignal.any([signal, ctx.activationSignal]),
+            options,
           )
         }
         const scope = { vault: ctx.remote, provider: PROTON_INFO.id, account: binding.account }
+        const reads = protonCalendarReads(scope, run, identity.email)
+        const writes = protonCalendarWrites(scope, run, identity.email)
         registration = {
           bindingId: binding.bindingId,
           dispose: ctx.registerCalendarProvider({
             account: binding.account,
             label: `${identity.email} · Proton`,
-            operations: protonCalendarReads(scope, run),
+            operations: {
+              ...reads,
+              createEvent: (request, signal) => result(() => writes.createEvent(request, signal)),
+              updateEvent: (request, signal) => result(() => writes.updateEvent(request, signal)),
+              deleteEvent: (request, signal) => result(() => writes.deleteEvent(request, signal)),
+              respondEvent: (request, signal) => result(() => writes.respondEvent(request, signal)),
+            },
           }),
         }
       })

@@ -33,6 +33,7 @@ test('maps Proton calendars and zero-based event pages with stable moved-occurre
       page: 0,
       page_size: 1,
       total: 2,
+      skipped: 0,
       has_more: true,
     }
   })
@@ -52,7 +53,7 @@ test('maps Proton calendars and zero-based event pages with stable moved-occurre
   expect(first).toMatchObject({
     ok: true,
     value: {
-      nextCursor: '1',
+      nextCursor: expect.any(String),
       items: [
         {
           id: 'master-event-id\u00002026-07-13T15:00:00Z',
@@ -76,4 +77,43 @@ test('maps Proton calendars and zero-based event pages with stable moved-occurre
     '--page=0',
     '--limit=1',
   ])
+})
+
+test('accepts RFC3339 windows and filters exact exclusive overlap', async () => {
+  const reads = protonCalendarReads(scope, async () => ({
+    events: [
+      {
+        id: 'outside',
+        event_id: 'outside',
+        calendar_id: 'cal-id',
+        title: 'Outside',
+        start: '2026-07-01T10:00:00Z',
+        end: '2026-07-01T11:00:00Z',
+        all_day: false,
+      },
+      {
+        id: 'inside',
+        event_id: 'inside',
+        calendar_id: 'cal-id',
+        title: 'Inside',
+        start: '2026-07-01T11:00:00Z',
+        end: '2026-07-01T12:00:00Z',
+        all_day: false,
+      },
+    ],
+    page: 0,
+    page_size: 100,
+    total: 2,
+    skipped: 0,
+    has_more: false,
+  }))
+  const result = await reads.events(
+    {
+      calendarId: 'cal-id',
+      from: '2026-07-01T11:00:00Z',
+      to: '2026-07-01T12:00:00Z',
+    },
+    new AbortController().signal,
+  )
+  expect(result).toMatchObject({ ok: true, value: { items: [{ id: 'inside' }], nextCursor: null } })
 })
