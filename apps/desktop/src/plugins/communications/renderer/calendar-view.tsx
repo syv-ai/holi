@@ -22,7 +22,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { CalendarDaysIcon, PlusIcon } from 'lucide-react'
 import {
   localDate,
@@ -87,7 +87,8 @@ export function CalendarView({
   onDirtyChange,
 }: CalendarViewProps): React.JSX.Element {
   const canCreateTask = useHasCapability('tasks.create')
-  const [calendars, setCalendars] = useState<CalendarResource[]>([])
+  const [loadedCalendars, setCalendars] = useState<CalendarResource[] | null>(null)
+  const calendars = useMemo(() => loadedCalendars ?? [], [loadedCalendars])
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [providerError, setProviderError] = useState<
     import('@holi/shared').ProviderOperationError | null
@@ -438,7 +439,7 @@ export function CalendarView({
   }
   return (
     <div className="flex h-full min-w-0 flex-col">
-      {providerError && (
+      {providerError && calendars.length > 0 && (
         <>
           <RecoveryNotice error={providerError} operation="calendar" retry={() => void load()} />
           {events.length > 0 && (
@@ -459,8 +460,15 @@ export function CalendarView({
             <EmptyMedia variant="icon">
               <CalendarDaysIcon />
             </EmptyMedia>
-            <EmptyTitle>No calendars available</EmptyTitle>
-            <EmptyDescription>No calendar service is available in this vault.</EmptyDescription>
+            {providerError ? (
+              <RecoveryNotice
+                error={providerError}
+                operation="calendar"
+                retry={() => void load()}
+              />
+            ) : loadedCalendars && !loadError ? (
+              <EmptyTitle>No calendars available</EmptyTitle>
+            ) : null}
           </EmptyHeader>
         </Empty>
       ) : (

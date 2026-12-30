@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event'
 import { format } from 'date-fns'
 import { fireEvent, render, screen, waitFor } from '@/test/render'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -51,6 +52,22 @@ afterEach(() => {
 })
 
 describe('CalendarView', () => {
+  test('distinguishes an outage from an empty account and recovers by keyboard', async () => {
+    const user = userEvent.setup()
+    run.mockRejectedValueOnce(
+      new (await import('../renderer/service-cap')).ProviderExecutionError({
+        code: 'offline',
+        message: 'Offline',
+      }),
+    )
+    render(<CalendarView remote="owner/vault" service={service} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/offline/i)
+    expect(screen.queryByText(/no calendars available/i)).toBeNull()
+    screen.getByRole('button', { name: 'Retry' }).focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByText('Planning')).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
   test('keeps an event edit bound to the account that opened it', async () => {
     const event: CalendarEvent = {
       id: 'event-a',
