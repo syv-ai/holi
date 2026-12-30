@@ -68,6 +68,21 @@ export const googleMain: MainPlugin = {
     const owner = await ownerPromise
     const { accounts, dataForSession, mailInvitations, mailAttention, mailLabels, scheduledSends } =
       owner
+    owner.setExecutionGuard(ctx.remote, {
+      bindingId: async (account) => {
+        const binding = (await ctx.providerBindings()).find(
+          (item) => item.kind === 'mail' && item.account === account,
+        )
+        return binding?.bindingId ?? null
+      },
+      assert: async (account, expectedBindingId) => {
+        const bindings = await ctx.providerBindings()
+        const binding = bindings.find((item) => item.kind === 'mail' && item.account === account)
+        if (!binding || (expectedBindingId && binding.bindingId !== expectedBindingId))
+          throw new Error('The approved mail account binding is no longer active.')
+        await ctx.assertProviderExecution('mail', account, binding.bindingId)
+      },
+    })
     ctx.guardQuit(async () => {
       try {
         const pending = (await scheduledSends.list(ctx.remote)).filter(
@@ -261,6 +276,7 @@ export const googleMain: MainPlugin = {
       stopped = true
       ctx.activationSignal.removeEventListener('abort', onAbort)
       disposeGoogleCapabilities(capabilities)
+      owner.setExecutionGuard(ctx.remote, null)
       stopScheduled()
       await Promise.all([
         stopTriggers(),

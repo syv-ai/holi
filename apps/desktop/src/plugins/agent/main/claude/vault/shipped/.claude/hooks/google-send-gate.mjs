@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// holi-revision: 36
+// holi-revision: 37
 
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
@@ -105,8 +105,8 @@ const DRAFT_AND_MORE =
 const PLAIN_CHAR = /[\p{L}\p{N}@._+:/,=%-]/u
 const HARMLESS_REDIRECT = /^2>(?:&1|\/dev\/null)(?=[ \t\n]|$)/
 const HERE_TAG = /^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|\\([\w.-]+)|([\w.-]+))(?=[ \t\n]|$)/
-const SEND_OPTIONS = {"values":["to","subject","draft","at","zone","account","body"],"many":["attach","cc","bcc"],"flags":["replace"]}
-const MAIL_OPTIONS = { values: ['subject','draft','provider','account','body'], many: ['to','cc'], flags: [] }
+const SEND_OPTIONS = {"values":["to","subject","draft","at","zone","fingerprint","account","body"],"many":["attach","cc","bcc"],"flags":["replace"]}
+const MAIL_OPTIONS = { values: ['subject','draft','review','provider','account','body'], many: ['to','cc'], flags: [] }
 const EVERY_COMMAND = { values: ['vault', 'fields'], flags: ['json'] }
 
 function literalSend(command) {
@@ -293,10 +293,14 @@ const MAIL_PROMPT = (command, _next, verb) => {
     return schedulePrompt(scheduleIn(plain))
   const drafted = Object.hasOwn(options, 'draft')
   const addresses = (name) => (options[name] ?? []).flatMap((value) => value.split(',')).map((address) => address.trim()).filter(Boolean)
-  const shown = generic ? [...SHOWN, 'provider', 'account'] : SHOWN
+  const shown = generic ? [...SHOWN, 'provider', 'account', 'review'] : [...SHOWN, 'account', 'fingerprint']
   if (Object.keys(options).some((name) => !shown.includes(name)) || !(drafted || addresses('to').length > 0)) {
     report = { kind: 'send-or-schedule' }
     return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`) + NOT_PLAIN
+  }
+  if (drafted && !generic && !options.fingerprint) {
+    report = { kind: 'send-or-schedule' }
+    return SENDS_MAIL(plainAudience(options, generic), TEXT_IN_DRAFT) + NOT_PLAIN
   }
   if (drafted && (plain.body || BESIDE_A_DRAFT.some((name) => Object.hasOwn(options, name)))) {
     report = { kind: 'send-or-schedule' }

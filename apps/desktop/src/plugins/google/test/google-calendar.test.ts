@@ -1,3 +1,4 @@
+import { GoogleReconnectRequiredError } from '../main/session'
 import { describe, expect, it, vi } from 'vitest'
 import { GoogleApi } from '../main/api'
 import {
@@ -700,7 +701,7 @@ describe('refusals are classified, not passed through raw', () => {
     const fetchImpl = vi.fn() as unknown as typeof globalThis.fetch
     const api = new GoogleApi({
       accessToken: async () => {
-        throw new Error('connect Google again')
+        throw new GoogleReconnectRequiredError()
       },
       fetch: fetchImpl,
     })

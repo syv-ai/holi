@@ -123,10 +123,18 @@ describe('vault communication commands', () => {
     expect((generic as typeof result).value.items[0]?.subject).toContain(
       'source=\"mail\">Quarterly plan<',
     )
-    expect(executeProvider).toHaveBeenCalledWith('mail', 'google', 'work', 'threads', {
-      folderId: 'INBOX',
-      query: 'quarterly',
-    })
+    expect(executeProvider).toHaveBeenCalledWith(
+      'mail',
+      'google',
+      'work',
+      'threads',
+      {
+        folderId: 'INBOX',
+        query: 'quarterly',
+      },
+      undefined,
+      undefined,
+    )
   })
 
   it('requires an explicit account when providers compete and never retries a revoked binding', async () => {
@@ -169,11 +177,19 @@ describe('vault communication commands', () => {
       }),
     ).rejects.toThrow(/No connected/)
     expect(executeProvider).toHaveBeenCalledTimes(1)
-    expect(executeProvider).toHaveBeenCalledWith('calendar', 'google', 'work', 'events', {
-      calendarId: 'primary',
-      from: '2026-01-01T00:00:00Z',
-      to: '2026-01-02T00:00:00Z',
-    })
+    expect(executeProvider).toHaveBeenCalledWith(
+      'calendar',
+      'google',
+      'work',
+      'events',
+      {
+        calendarId: 'primary',
+        from: '2026-01-01T00:00:00Z',
+        to: '2026-01-02T00:00:00Z',
+      },
+      undefined,
+      undefined,
+    )
   })
 
   it('reports disabled providers with activation guidance without dispatching', async () => {
@@ -352,8 +368,16 @@ describe('vault communication commands', () => {
     ).rejects.toThrow('send refused')
     expect(refusal).toHaveBeenCalledOnce()
     expect(executeProvider).toHaveBeenCalledOnce()
-    expect(executeProvider).toHaveBeenCalledWith('contacts', 'google', 'work', 'contacts', {
-      addressBookId: 'people',
-    })
+    expect(executeProvider).toHaveBeenCalledWith(
+      'contacts',
+      'google',
+      'work',
+      'contacts',
+      {
+        addressBookId: 'people',
+      },
+      undefined,
+      undefined,
+    )
   })
 })

@@ -158,10 +158,18 @@ describe('provider CLI', () => {
     ).resolves.toMatchObject({
       ok: true,
     })
-    expect(executeProvider).toHaveBeenCalledWith('mail', 'google', 'work', 'send', {
-      draftId: 'existing-id',
-      expectedFingerprint: 'fingerprint',
-    })
+    expect(executeProvider).toHaveBeenCalledWith(
+      'mail',
+      'google',
+      'work',
+      'send',
+      {
+        draftId: 'existing-id',
+        expectedFingerprint: 'fingerprint',
+      },
+      undefined,
+      undefined,
+    )
   })
 
   it('binds draft reviews to the exact provider, account and binding', async () => {

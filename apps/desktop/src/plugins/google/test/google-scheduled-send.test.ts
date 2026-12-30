@@ -61,6 +61,8 @@ async function rig() {
     now: START,
     connected: true,
     current: true,
+    bindingId: 'binding-1',
+    executionEnabled: true,
     drafts: new Map<string, DraftBody>([['r1', draft()]]),
     sent: [] as string[],
     reads: [] as string[],
@@ -117,6 +119,11 @@ async function rig() {
       userData,
       mailbox: async (remote, connectionId) =>
         world.connected && remote === VAULT && connectionId === ACCOUNT ? mailbox : null,
+      bindingId: async () => world.bindingId,
+      assertExecution: async (_remote, _account, bindingId) => {
+        if (!world.executionEnabled || bindingId !== world.bindingId)
+          throw new Error('mail binding unavailable')
+      },
       now: () => {
         world.onClock?.()
         return world.now
@@ -150,6 +157,30 @@ describe('scheduled sends', () => {
     expect(
       (await readdir(dirname(file))).filter((name) => name.includes('.unreadable-')),
     ).toHaveLength(1)
+  })
+
+  it('does not send a scheduled draft after its approved binding is revoked', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.executionEnabled = false
+    world.now = AT
+
+    await sends.runDue(VAULT)
+
+    expect(world.sent).toEqual([])
+    expect((await only())?.state).toBe('held')
+  })
+
+  it('does not send a scheduled draft through a replacement binding', async () => {
+    const { world, sends, schedule, only } = await rig()
+    await schedule()
+    world.bindingId = 'binding-2'
+    world.now = AT
+
+    await sends.runDue(VAULT)
+
+    expect(world.sent).toEqual([])
+    expect((await only())?.state).toBe('held')
   })
 
   it('sends an approved draft once its time comes, and not before', async () => {

@@ -326,10 +326,10 @@ function providerFailure(error: ProviderOperationError, operation: string): Capa
 
 function listFor(host: PluginCtx, kind: Kind) {
   return kind === 'mail'
-    ? host.mailProviders()
+    ? host.mailProviders(true)
     : kind === 'calendar'
-      ? host.calendarProviders()
-      : host.contactProviders()
+      ? host.calendarProviders(true)
+      : host.contactProviders(true)
 }
 
 export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBeforeSend) {
@@ -357,8 +357,9 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
                 (selector.account === undefined || service.account === selector.account) &&
                 (selector.provider !== undefined ||
                   selector.account !== undefined ||
-                  !saved ||
-                  (service.provider === saved.provider &&
+                  saved === undefined ||
+                  (saved &&
+                    service.provider === saved.provider &&
                     service.account === saved.account &&
                     service.bindingId === saved.bindingId)),
             )

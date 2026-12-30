@@ -67,6 +67,8 @@ type ScheduleRequest = { connectionId: string; draftId: string } & (
 interface ScheduledSendsDeps {
   userData: string
   mailbox(remote: string, connectionId: string): Promise<ScheduledMailbox | null>
+  bindingId(remote: string, connectionId: string): Promise<string | null>
+  assertExecution(remote: string, connectionId: string, bindingId?: string): Promise<void>
   now?: () => number
   zone?: () => string
   log?: (message: string) => void
@@ -497,7 +499,15 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
     }
     try {
       try {
-        await mailbox.sendDraft(seen.draftId, ready, options.signal, () => notifyChanged(remote))
+        await mailbox.sendDraft(
+          seen.draftId,
+          async () => {
+            await deps.assertExecution(remote, seen.connectionId, seen.bindingId)
+            await ready()
+          },
+          options.signal,
+          () => notifyChanged(remote),
+        )
       } catch (error) {
         const reason = stopped
         const cancelled =
@@ -632,12 +642,16 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
           )
         sendAt = local.instant
       } else sendAt = request.sendAt
+      const bindingId = await deps.bindingId(remote, request.connectionId)
+      if (bindingId === null) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      await deps.assertExecution(remote, request.connectionId, bindingId)
       if (!Number.isFinite(sendAt) || sendAt <= now())
         throw new CapabilityError('BAD_REQUEST', 'Choose a time in the future.')
       if (changed() || !mailbox.isCurrent()) throw new CapabilityError('UNAVAILABLE', RECONNECT)
       const entry: ScheduledSend = {
         id: randomUUID(),
         connectionId: request.connectionId,
+        ...(bindingId === undefined ? {} : { bindingId }),
         draftId: request.draftId,
         fingerprint: draftFingerprint(draft),
         sendAt,
