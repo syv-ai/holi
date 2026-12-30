@@ -29,7 +29,18 @@ to the version Holi reviewed. In Holi, send directly from Compose or Reply.
 
 Holi does not retry an unconfirmed send or route it through another provider. Check Sent
 or Drafts in Proton Mail before trying again. Proton does not expose a Gmail-style history
-cursor here. Calendar and contacts fetching are not yet registered.
+cursor here.
+
+## Calendar
+
+Proton calendars are available independently of Google. Holi lists calendars with their
+write permission and reads events in the requested date range using bounded, zero-based
+pages. The CLI's date bounds include both endpoint days and return events overlapping
+the range. A moved recurring occurrence keeps its master event and original occurrence
+identity; skipped or unreadable events make the page incomplete instead of silently
+claiming a complete result. Event creation and changes are not registered yet. Contacts
+fetching is not registered.
 
 See the [plugin architecture](../architecture.md#plugins) and
-[ADR 0116](../adr/0116-proton-cli-profile-adapter.md).
+[ADR 0116](../adr/0116-proton-cli-profile-adapter.md) and
+[ADR 0117](../adr/0117-proton-calendar-reads.md).
