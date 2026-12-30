@@ -56,7 +56,13 @@ export interface ProviderAccounts {
   access(
     request: Omit<ProviderAccountBinding, 'resources' | 'bindingId' | 'lineage'>,
   ): Promise<{ bindingId: string; lineage: string; signal: AbortSignal } | null>
-  register(plugin: string, account: string, secret: string, active?: () => boolean): Promise<void>
+  register(
+    plugin: string,
+    account: string,
+    secret: string,
+    active?: () => boolean,
+    metadata?: string,
+  ): Promise<void>
   reconnect(
     plugin: string,
     account: string,
@@ -289,13 +295,13 @@ export function createProviderAccounts(
         leases.set(bindingId, lease)
         return { bindingId, lineage: found.lineage, signal: lease.signal }
       }),
-    register: (plugin, account, secret, active) =>
+    register: (plugin, account, secret, active, metadata) =>
       transact(active, (data) => {
         const id = key(plugin, account)
         if (Object.hasOwn(data.accounts, id))
           throw new Error('provider account is already registered')
         if (!account || !secret) throw new Error('invalid provider account')
-        data.accounts[id] = { secret, revision: randomUUID() }
+        data.accounts[id] = { secret, revision: randomUUID(), ...(metadata ? { metadata } : {}) }
       }),
     reconnect: (plugin, account, secret, active, expectedBindingIds) =>
       transact(active, (data) => {

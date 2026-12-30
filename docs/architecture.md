@@ -705,8 +705,12 @@ default-off plugin, not a Google dependency. Its main-only adapter pins
 bounded noninteractive JSON `account get` after `--version`. Login remains outside
 Holi. Disconnect clears only the local binding; it does not sign out. Cancellation
 aborts child processes and prevents a follow-up command after disablement. No raw API,
-arbitrary command, Pass or mail/calendar/contacts provider is exposed
-([Proton CLI](features/proton-cli.md), [ADR 0116](adr/0116-proton-cli-profile-adapter.md)).
+arbitrary command, Pass or mail/calendar/contacts provider is exposed. Verified account
+identity is keyed by account ID and profile in the host-owned encrypted provider account
+registry. Selected service bindings are per vault, and disconnect compares the observed
+binding ID. The CLI profile name is never rendered into a terminal command. See
+[Proton CLI](features/proton-cli.md) and
+[ADR 0116](adr/0116-proton-cli-profile-adapter.md).
 The [Google plugin](features/google.md#shared-provider-operations) registers these services
 per vault connection. Its account reference points to the existing Google session rather
 than copying its refresh token. The host discards late results; the plugin waits for

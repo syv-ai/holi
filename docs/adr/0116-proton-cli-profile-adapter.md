@@ -29,11 +29,13 @@ state before exposing an identity. Login stays an interactive command the person
 outside Holi. No profile enumeration, credential read, raw API, Pass or arbitrary
 command is available.
 
-The selected profile name is a local plugin setting, not a credential. Disconnect clears
-only that binding and never calls Proton logout. Activation cancellation aborts child
-processes and blocks subsequent commands after disablement. This plugin is independent
-of Google and registers no mail, calendar or contacts provider operations; those are
-separate work.
+The selected profile identity is stored in the host-owned encrypted provider account
+registry, keyed by the verified account ID and profile. Each vault explicitly binds the
+account to selected service kinds; disconnect compares the observed binding ID and removes
+only that vault's binding. Registry metadata contains verified identity fields, not CLI
+credentials. Activation cancellation aborts child processes and blocks subsequent
+commands after disablement. This plugin is independent of Google and registers no mail,
+calendar or contacts provider operations; those are separate work.
 
 ## Consequences
 

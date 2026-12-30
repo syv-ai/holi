@@ -182,7 +182,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   userData: string
   credentials: SafeStorageLike
   register(namespaces: readonly string[], table: CapabilityTable): () => void
-  registerProviderAccount(account: string, secret: string): Promise<void>
+  registerProviderAccount(account: string, secret: string, metadata?: string): Promise<void>
   reconnectProviderAccount(
     account: string,
     secret: string,

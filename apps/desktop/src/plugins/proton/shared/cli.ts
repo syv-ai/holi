@@ -9,10 +9,6 @@ export type ProtonAccount = {
   username: string
 }
 
-export type ProtonStatus =
-  | { kind: 'ready'; version: typeof PROTON_CLI_VERSION; account: ProtonAccount }
-  | { kind: 'missing' | 'incompatible' | 'signed-out' | 'invalid'; message: string }
-
 export function parseVersion(output: string): string | null {
   const match = output.trim().match(/^proton(?:-cli)?(?:\s+version)?\s+v?(\d+\.\d+\.\d+)$/i)
   return match?.[1] ?? null
@@ -32,9 +28,12 @@ export function parseAccount(output: string, expectedProfile: string): ProtonAcc
     if (
       typeof record.id !== 'string' ||
       !record.id ||
+      record.id.length > 256 ||
       typeof record.email !== 'string' ||
       !record.email ||
-      (record.username !== undefined && typeof record.username !== 'string')
+      record.email.length > 320 ||
+      (record.username !== undefined &&
+        (typeof record.username !== 'string' || record.username.length > 256))
     )
       return null
     return {

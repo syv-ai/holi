@@ -1,51 +1,81 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Cable, Link2Off } from 'lucide-react'
-import { Item, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { activeRemoteAtom } from '@/plugin-api'
 import { useAtomValue } from 'jotai'
-import { usePluginSetting } from '@/plugin-api'
-import { PROTON_INFO } from '../info'
-import type { ProtonAccount } from '../shared/cli'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Input } from '@/components/ui/input'
+import { Item, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item'
+import { Label } from '@/components/ui/label'
 import { protonCap } from './proton-cap'
+
+const services = [
+  { kind: 'mail', label: 'Mail' },
+  { kind: 'calendar', label: 'Calendar' },
+  { kind: 'contacts', label: 'Contacts' },
+] as const
+
+type Kind = (typeof services)[number]['kind']
+type Binding = { kind: Kind; account: string; bindingId: string; profile: string; email: string }
 
 export function ProtonSettings(): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
-  const saved = usePluginSetting(PROTON_INFO, 'profile')
-  const [profile, setProfile] = useState(
-    Array.isArray(saved) && typeof saved[0] === 'string' ? saved[0] : '',
-  )
-  const [account, setAccount] = useState<ProtonAccount | null>(null)
+  const [profile, setProfile] = useState('')
+  const [selected, setSelected] = useState<Kind[]>(['mail'])
+  const [bindings, setBindings] = useState<Binding[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const activeRemote = useRef<string | null>(remote)
+
+  const refresh = async (target: string) => {
+    try {
+      const next = await protonCap.bindings(target, {})
+      if (activeRemote.current === target) setBindings(next)
+    } catch (reason) {
+      if (activeRemote.current === target)
+        setError(reason instanceof Error ? reason.message : 'Could not load Proton bindings.')
+    }
+  }
+
+  useEffect(() => {
+    activeRemote.current = remote
+    setProfile('')
+    setBindings([])
+    setError(null)
+    if (remote) void refresh(remote)
+  }, [remote])
 
   const bind = async () => {
     if (!remote) return
     setBusy(true)
     setError(null)
     try {
-      const next = await protonCap.bind(remote, { profile: profile.trim() })
-      setAccount(next)
+      await protonCap.bind(remote, { profile: profile.trim(), services: selected })
+      if (activeRemote.current === remote) await refresh(remote)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not connect this Proton profile.')
+      if (activeRemote.current === remote)
+        setError(
+          reason instanceof Error ? reason.message : 'Could not connect this Proton profile.',
+        )
     } finally {
       setBusy(false)
     }
   }
-  const unlink = async () => {
+
+  const unlink = async (binding: Binding) => {
     if (!remote) return
     setBusy(true)
     setError(null)
     try {
-      await protonCap.unlink(remote, { profile: profile.trim() })
-      setAccount(null)
-      setProfile('')
+      await protonCap.unlink(remote, {
+        kind: binding.kind,
+        account: binding.account,
+        bindingId: binding.bindingId,
+      })
+      if (activeRemote.current === remote) await refresh(remote)
     } catch (reason) {
-      setError(
-        reason instanceof Error ? reason.message : 'Could not disconnect this Proton profile.',
-      )
+      if (activeRemote.current === remote)
+        setError(reason instanceof Error ? reason.message : 'Could not disconnect this binding.')
     } finally {
       setBusy(false)
     }
@@ -59,7 +89,7 @@ export function ProtonSettings(): React.JSX.Element {
           <ItemTitle>Connect a Proton CLI profile</ItemTitle>
           <ItemDescription>
             Install proton-cli 5.11.0 from the tagged release at
-            https://github.com/roman-16/proton-cli/releases/tag/v5.11.0, then sign in to a dedicated
+            https://github.com/roman-16/proton-cli/releases/tag/v5.11.0. Sign in to a dedicated
             profile in your own terminal. Holi never starts login or opens a browser.
           </ItemDescription>
         </ItemContent>
@@ -75,34 +105,56 @@ export function ProtonSettings(): React.JSX.Element {
           disabled={busy}
         />
         <p className="type-body text-muted-foreground">
-          To sign in outside Holi: run{' '}
-          <code>proton --profile {profile || 'work'} account login</code> in a terminal; Ctrl+C
-          cancels.
+          In your terminal, run <code>proton --profile work account login</code>. Ctrl+C cancels.
         </p>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={bind} disabled={busy || profile.trim().length === 0}>
-          <Cable /> Connect profile
-        </Button>
-        {Array.isArray(saved) && saved[0] === profile && (
-          <Button variant="quiet" onClick={unlink} disabled={busy}>
+      <fieldset className="space-y-2" disabled={busy}>
+        <legend className="type-label">Bind services in this vault</legend>
+        {services.map(({ kind, label }) => (
+          <div key={kind} className="flex items-center gap-2">
+            <Checkbox
+              id={`proton-service-${kind}`}
+              checked={selected.includes(kind)}
+              onCheckedChange={(checked) =>
+                setSelected((current) =>
+                  checked
+                    ? [...new Set([...current, kind])]
+                    : current.filter((value) => value !== kind),
+                )
+              }
+            />
+            <Label htmlFor={`proton-service-${kind}`}>{label}</Label>
+          </div>
+        ))}
+      </fieldset>
+      <Button
+        onClick={bind}
+        disabled={busy || profile.trim().length === 0 || selected.length === 0}
+      >
+        <Cable /> Connect profile
+      </Button>
+      {bindings.map((binding) => (
+        <div
+          key={`${binding.kind}:${binding.account}`}
+          className="flex items-center justify-between gap-2"
+        >
+          <p role="status">
+            {services.find(({ kind }) => kind === binding.kind)?.label}: {binding.email} (profile{' '}
+            {binding.profile})
+          </p>
+          <Button variant="quiet" disabled={busy} onClick={() => void unlink(binding)}>
             <Link2Off /> Disconnect
           </Button>
-        )}
-      </div>
-      {account && (
-        <p role="status">
-          Connected to {account.email} (profile {account.profile}).
-        </p>
-      )}
+        </div>
+      ))}
       {error && (
         <p role="alert" className="text-destructive">
           {error}
         </p>
       )}
       <p className="type-body text-muted-foreground">
-        Disconnect removes this local Holi binding only. It does not sign out or change the Proton
-        profile.
+        Disconnect removes only this vault’s selected service binding. It does not sign out or
+        change the Proton profile.
       </p>
     </div>
   )

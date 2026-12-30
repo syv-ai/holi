@@ -14,10 +14,12 @@ then create and sign in to a dedicated profile in your own terminal:
 proton --profile work account login
 ```
 
-In Settings → Connections → Proton CLI, enter `work` and choose **Connect profile**.
-Holi checks the installed version and asks that explicit profile for its account
-identity. It does not list profiles, inspect another profile, run login, open a
-browser or store CLI credentials. The selected profile name is a local plugin setting.
+In Settings → Connections → Proton CLI, enter `work`, choose the service kinds to bind
+in the active vault, and choose **Connect profile**. Holi checks the installed version and
+asks that explicit profile for its account identity. It does not list profiles, inspect
+another profile, run login, open a browser or store CLI credentials. The verified identity
+is kept in the host-owned encrypted provider account registry, keyed by account ID and
+profile; service bindings are independent per vault.
 
 The supported read is `account get` using JSON output, no logging and no interactive
 input. Main verifies the response belongs to the selected profile, has a valid unlocked
@@ -25,8 +27,9 @@ session, and contains only the account identity fields Holi uses. Malformed outp
 expired sessions, missing or incompatible CLI versions and timeouts are recoverable:
 follow the message, fix the installation or sign-in in your terminal, and retry.
 
-Disconnect removes only Holi's local profile binding. It does not call Proton logout or
-revoke a session and cannot affect another profile. Turning the plugin off leaves the
+Disconnect removes only the selected service binding in the active vault, comparing its
+observed binding ID before unlinking. It does not call Proton logout or revoke a session
+and cannot affect another profile. Turning the plugin off leaves the
 CLI profile and session untouched; no new process starts while disabled. Holi exposes no
 arbitrary shell, raw API, Pass, or unrelated Proton commands.
 
