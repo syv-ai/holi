@@ -48,7 +48,22 @@ Before editing, Holi checks that the currently loaded event still matches the re
 version. Proton does not offer a conditional calendar write, so this does not lock the
 event against simultaneous edits. If a change is unconfirmed, check Proton before trying
 again. Disabling Proton withdraws its operations; Holi does not fall back to another
-provider. Contacts fetching is not registered.
+provider.
+
+## Contacts
+
+Mail and Calendar recipient fields can use recipient suggestions from the explicitly
+connected Proton profile, including when Google is off. A search sends a bounded, nonblank
+keyword to the fixed `contacts list` command and asks only for page zero with a bounded
+limit. Holi never invokes `contacts export`, asks for an unfiltered listing, or pages
+through the address book. proton-cli 5.11.0 internally decrypts the whole address book
+before filtering and can retain completion metadata for the matching rows in its profile.
+Holi uses only names and email addresses and does not cache them. The CLI searches contact
+names and primary email addresses. Matching contacts include their aliases, but a search
+for an alias alone may return no result. Different addresses stay distinct even for
+people with the same name. Holi skips empty searches and discards stale results. A new
+search on the same connection cancels the previous one. If lookup fails, enter the address
+manually; Holi does not try another provider.
 
 See the [plugin architecture](../architecture.md#plugins) and
 [ADR 0116](../adr/0116-proton-cli-profile-adapter.md) and

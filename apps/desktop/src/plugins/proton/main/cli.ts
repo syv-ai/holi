@@ -184,7 +184,7 @@ export async function protonMail(
 
 export async function protonCommand(
   identity: Pick<ProtonAccount, 'profile' | 'id'>,
-  service: 'mail' | 'calendar',
+  service: 'mail' | 'calendar' | 'contacts',
   args: string[],
   signal: AbortSignal,
   options: { input?: string; write?: boolean; binary?: boolean } = {},
@@ -243,7 +243,9 @@ export async function protonCommand(
             message:
               service === 'mail'
                 ? 'Proton returned invalid mail data.'
-                : 'Proton returned invalid calendar data.',
+                : service === 'calendar'
+                  ? 'Proton returned invalid calendar data.'
+                  : 'Proton returned invalid contact data.',
           },
     )
   }

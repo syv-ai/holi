@@ -105,8 +105,15 @@ export async function contactSuggestions(
   query: string,
   signal?: AbortSignal,
 ): Promise<ResourceContactAddress[]> {
-  const term = query.trim().toLowerCase()
-  if (!term || signal?.aborted) return []
+  const keyword = query.trim()
+  if (!keyword || signal?.aborted) return []
+  if (contacts.operations.includes('suggestions')) {
+    if (signal) await new Promise<void>((resolve) => setTimeout(resolve, 250))
+    if (signal?.aborted) return []
+    const suggestions = await execute(remote, contacts, 'suggestions', { query: keyword })
+    return signal?.aborted ? [] : suggestions
+  }
+  const term = keyword.toLowerCase()
   const found = new Map<string, ResourceContactAddress>()
   const addressBooks = await execute(remote, contacts, 'addressBooks', {})
   if (signal?.aborted) return []

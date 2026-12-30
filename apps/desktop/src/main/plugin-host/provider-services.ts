@@ -32,7 +32,7 @@ const allowedOperations: { [K in ProviderServiceKind]: Record<ProviderOperation<
     deleteEvent: true,
     respondEvent: true,
   },
-  contacts: { contacts: true, addressBooks: true },
+  contacts: { suggestions: true, contacts: true, addressBooks: true },
 }
 
 export interface ProviderServiceCatalog {
