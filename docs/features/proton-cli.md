@@ -65,6 +65,24 @@ people with the same name. Holi skips empty searches and discards stale results.
 search on the same connection cancels the previous one. If lookup fails, enter the address
 manually; Holi does not try another provider.
 
+## Freshness and recovery
+
+Visible Proton Mail and Calendar views reread the current mail page or calendar range
+about a minute after an automatic refresh finishes. Successful results replace the
+previous results, so remote edits and deletes appear without reopening the view. Mail
+refresh starts at the first page; load more to see older results. Calendar refresh stops
+after 12 event-page reads; narrow the range or reopen it for a larger read. This is not
+push sync, an offline store, or a full account mirror. Contact suggestions stay on demand.
+
+If a read fails, previously loaded content can stay visible in the same view, marked
+stale. Automatic retries slow down after failures and wait at least two minutes after a
+reported rate limit. Restarting does not restore mail or events from disk. If Proton
+reports that the session has ended, approve it again in **Settings → Connections**.
+Reapproving the same Proton identity restores the selected connection. Another account
+is not selected automatically. Disabling Proton stops its operations and automatic
+refresh. Holi never replays a queued send, draft, or calendar edit.
+
 See the [plugin architecture](../architecture.md#plugins) and
 [ADR 0116](../adr/0116-proton-cli-profile-adapter.md) and
-[ADR 0117](../adr/0117-proton-calendar-reads.md).
+[ADR 0117](../adr/0117-proton-calendar-reads.md), and
+[ADR 0118](../adr/0118-proton-foreground-refresh.md).

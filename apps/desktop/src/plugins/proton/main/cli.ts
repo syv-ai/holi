@@ -53,15 +53,26 @@ function run(
     for (const key of Object.keys(env)) if (key.startsWith('PROTON_')) delete env[key]
     const child = spawn(file, args, {
       env,
-      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
     const output: Buffer[] = []
+    let stderr = ''
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < 4096) stderr += chunk.toString('utf8').slice(0, 4096 - stderr.length)
+    })
     child.stdin?.on('error', () => {})
     child.stdin?.end(input)
     const failed = (
       message: string,
-      code: 'unavailable' | 'not-found' | 'conflict' = 'unavailable',
+      code:
+        | 'unavailable'
+        | 'not-found'
+        | 'conflict'
+        | 'revoked'
+        | 'permission-denied'
+        | 'offline'
+        | 'rate-limited' = 'unavailable',
     ) =>
       mail
         ? new ProviderSyncError(
@@ -70,7 +81,11 @@ function run(
                   code: 'uncertain',
                   message: 'Proton did not confirm the change. Check Proton before trying again.',
                 }
-              : { code, message },
+              : {
+                  code,
+                  message: code === 'revoked' ? 'Reconnect Proton to resume.' : message,
+                  ...(code === 'rate-limited' ? { retryAfterMs: 120_000 } : {}),
+                },
           )
         : new Error(message)
     let size = 0
@@ -107,16 +122,35 @@ function run(
       output.push(chunk)
     })
     child.once('error', () => finish(new Error('Could not start proton-cli.')))
-    child.once('close', (code) =>
-      code === 0
+    child.once('close', (code) => {
+      const at = args.indexOf('--profile')
+      const profile = at >= 0 ? args[at + 1] : undefined
+      const diagnostic = stderr.trimStart().split(/\r?\n/u, 1)[0]
+      const expired =
+        profile &&
+        (diagnostic === 'Error: Profile "' + profile + '" is not signed in.' ||
+          diagnostic === 'Error: The session of profile "' + profile + '" has expired.')
+      return code === 0
         ? finish()
         : finish(
             failed(
               'Proton CLI command failed.',
-              code === 3 ? 'not-found' : code === 4 ? 'conflict' : 'unavailable',
+              code === 2
+                ? expired
+                  ? 'revoked'
+                  : 'permission-denied'
+                : code === 3
+                  ? 'not-found'
+                  : code === 4
+                    ? 'conflict'
+                    : code === 5
+                      ? /\[HTTP 429\]|rate.?limit|too many requests|retry-after/iu.test(stderr)
+                        ? 'rate-limited'
+                        : 'offline'
+                      : 'unavailable',
             ),
-          ),
-    )
+          )
+    })
   })
 }
 
@@ -156,10 +190,12 @@ async function inspectWith(
         file,
         ['--no-log', '--no-input', '--output', 'json', '--profile', profile, 'account', 'get'],
         signal,
+        { mail: true },
       )
     ).toString('utf8')
   } catch (error) {
     if (signal?.aborted) throw new Error('Proton profile check was cancelled.')
+    if (error instanceof ProviderSyncError) throw error
     if (error instanceof Error && error.message.includes('timed out')) throw error
     throw new Error(
       'This Proton profile is signed out or its session expired. Connect Proton again.',
@@ -193,7 +229,7 @@ export async function protonCommand(
   const account = await inspectWith(file, identity.profile, signal)
   if (account.id !== identity.id)
     throw new ProviderSyncError({
-      code: 'permission-denied',
+      code: 'revoked',
       message: 'The Proton profile identity changed. Reconnect Proton.',
     })
   const output = await run(
@@ -214,7 +250,7 @@ export async function protonCommand(
     signal,
     {
       ...options,
-      mail: service === 'mail',
+      mail: true,
       limit: options.binary ? 25 * 1024 * 1024 : 4 * 1024 * 1024,
     },
   )

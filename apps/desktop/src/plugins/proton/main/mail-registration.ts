@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { ProviderSyncError, type PluginCtx } from '../../../main/plugin-api'
+import { type PluginCtx } from '../../../main/plugin-api'
+import { protonRequest } from './request'
 import { PROTON_INFO } from '../info'
 import { validProfile } from '../shared/cli'
 import { protonMail } from './cli'
@@ -9,18 +10,20 @@ import { mailWrites } from './mail-write'
 export function protonIdentity(metadata: string | null | undefined, account: string) {
   if (!metadata) return
   try {
-    const { profile, id, email } = JSON.parse(metadata)
+    const { profile, id, email, originProfile = profile } = JSON.parse(metadata)
     if (
       typeof profile !== 'string' ||
       !validProfile(profile) ||
       typeof id !== 'string' ||
       typeof email !== 'string' ||
+      typeof originProfile !== 'string' ||
+      !validProfile(originProfile) ||
       createHash('sha256')
-        .update(profile + '\0' + id)
+        .update(originProfile + '\0' + id)
         .digest('hex') !== account
     )
       return
-    return { profile, id, email }
+    return { profile, id, email, originProfile }
   } catch {}
 }
 
@@ -47,25 +50,14 @@ export function registerProtonMail(ctx: PluginCtx) {
           signal: AbortSignal,
           options?: Parameters<typeof protonMail>[3],
         ) => {
-          const [grant, bindings] = await Promise.all([
-            ctx.providerAccountSecret('mail', binding.account),
-            ctx.providerBindings(),
-          ])
-          if (
-            signal.aborted ||
-            ctx.activationSignal.aborted ||
-            grant?.secret !== 'proton-cli-profile:' + identity.profile ||
-            !bindings.some((item) => item.kind === 'mail' && item.bindingId === binding.bindingId)
-          )
-            throw new ProviderSyncError({
-              code: 'unavailable',
-              message: 'The Proton mail binding is no longer available.',
-            })
-          return protonMail(
+          return protonRequest(
+            ctx,
+            'mail',
+            binding.account,
+            binding.bindingId,
             identity,
-            args,
-            AbortSignal.any([signal, ctx.activationSignal]),
-            options,
+            signal,
+            (requestSignal) => protonMail(identity, args, requestSignal, options),
           )
         }
         registration = {

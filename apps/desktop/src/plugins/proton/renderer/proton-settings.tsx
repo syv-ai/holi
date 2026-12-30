@@ -83,14 +83,21 @@ function Connection({ remote }: { remote: string | null }): React.JSX.Element {
   return (
     <div className="space-y-4">
       {identity ? (
-        <p role="status">{identity.email} · Linked for Mail, Calendar and Contacts</p>
+        <p role="status">
+          {identity.email} ·{' '}
+          {identity.connected ? 'Linked for Mail, Calendar and Contacts' : 'Reconnect Proton'}
+        </p>
       ) : bindings.length ? (
         <p role="status">Proton connection needs repair.</p>
       ) : null}
       {!signIn && (
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => void connect()} disabled={busy}>
-            {bindings.length ? 'Repair Proton connection' : 'Connect Proton'}
+            {identity && !identity.connected
+              ? 'Reconnect'
+              : bindings.length
+                ? 'Repair Proton connection'
+                : 'Connect Proton'}
           </Button>
           {bindings.length ? (
             <Button variant="quiet" disabled={busy} onClick={() => void disconnect()}>

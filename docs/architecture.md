@@ -718,9 +718,13 @@ valid email aliases and preserves distinct addresses for namesakes. Disabling Pr
 replacing its binding cancels the scoped operation and discards late results. Calendar
 reads use the verified profile rather than public feeds. Writes verify the current
 calendar role, event revision and exact target; a recurring occurrence keeps its original
-identity even after moving. See [Proton](features/proton-cli.md),
+identity even after moving. Visible Proton Mail and Calendar views perform bounded,
+read-only refreshes; they do not persist data snapshots or replay writes. Expired
+sessions revoke only the observed grant. An approved same-identity replacement migrates
+exact prior service selections in the group transaction. See [Proton](features/proton-cli.md),
 [ADR 0116](adr/0116-proton-cli-profile-adapter.md) and
-[ADR 0117](adr/0117-proton-calendar-reads.md).
+[ADR 0117](adr/0117-proton-calendar-reads.md), and
+[ADR 0118](adr/0118-proton-foreground-refresh.md).
 The [Google plugin](features/google.md#shared-provider-operations) registers these services
 per vault connection. Its account reference points to the existing Google session rather
 than copying its refresh token. The host discards late results; the plugin waits for

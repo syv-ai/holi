@@ -374,16 +374,30 @@ export function createProviderAccounts(
           revision: randomUUID(),
           ...(replacement.metadata === undefined ? {} : { metadata: replacement.metadata }),
         }
-        for (const kind of ['mail', 'calendar', 'contacts'] as const)
+        for (const kind of ['mail', 'calendar', 'contacts'] as const) {
+          const bindingId = randomUUID()
+          const selected = data.selections?.[remote]?.[kind]
+          if (
+            selected?.provider === plugin &&
+            selected.account === replacement.account &&
+            existing.some(
+              (binding) =>
+                binding.kind === kind &&
+                binding.account === selected.account &&
+                binding.bindingId === selected.bindingId,
+            )
+          )
+            selected.bindingId = bindingId
           data.bindings.push({
             remote,
             kind,
             provider: plugin,
             account: replacement.account,
             resources: {},
-            bindingId: randomUUID(),
+            bindingId,
             lineage: randomUUID(),
           })
+        }
       }),
     bind: (input, active) => {
       const binding: ProviderAccountBinding = {

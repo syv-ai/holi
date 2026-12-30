@@ -53,6 +53,7 @@ function overlaps(
 }
 
 function error(error: unknown) {
+  if (error instanceof ProviderSyncError) return { ok: false as const, error: error.error }
   return {
     ok: false as const,
     error: {

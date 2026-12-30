@@ -17,10 +17,12 @@ afterEach(async () => {
   )
 })
 
-async function installCli(): Promise<void> {
+async function installCli(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'holi-proton-lifecycle-'))
   directories.push(directory)
   const binary = join(directory, 'proton-cli')
+  const state = join(directory, 'state')
+  await writeFile(state, 'initial')
   await writeFile(
     binary,
     `#!/bin/sh
@@ -31,22 +33,30 @@ if [ "$6" = "login" ]; then
   while [ "$i" -lt 11 ]; do printf '%s\\n' "$row" >&2; i=$((i + 1)); done
   exit 0
 fi
+state=$(cat '${state}')
 if [ "$9" = "contacts" ]; then
+  if [ "$state" = throttled ]; then printf '[HTTP 429] Too many requests\n' >&2; exit 5; fi
   if [ "$#" -ne 15 ] || [ "\${10}" != "list" ] || [ "\${11}" != "--keyword=él" ] || [ "\${12}" != "--page" ] || [ "\${13}" != "0" ] || [ "\${14}" != "--limit" ] || [ "\${15}" != "50" ]; then exit 2; fi
   printf '{"contacts":[{"id":"contact","name":"Élodie","emails":["work:alias@example.test"],"email":"elodie@example.test"}],"count":1,"total":1,"page":0,"page_size":50,"has_more":false}'
   exit
 fi
 profile="$6"
-printf '{"profile":"%s","session":"valid","unlocked":true,"id":"id-%s","email":"%s@example.test"}' "$profile" "$profile" "$profile"
+if [ "$state" = expired ]; then printf 'Error: The session of profile "%s" has expired.\n' "$profile" >&2; exit 2; fi
+identity="$profile"
+if [ "$state" = same ]; then identity=$(cat '${directory}/prior-profile'); fi
+printf '{"profile":"%s","session":"valid","unlocked":true,"id":"id-%s","email":"%s@example.test"}' "$profile" "$identity" "$profile"
 `,
   )
   await chmod(binary, 0o700)
   process.env.PATH = `${directory}${delimiter}${originalPath ?? ''}`
+  return directory
 }
 
 describe('Proton profile binding lifecycle', () => {
   it('links all three services to the approved account and refuses a stale disconnect', async () => {
-    await installCli()
+    const directory = await installCli()
+    const mode = (value: string) => writeFile(join(directory, 'state'), value)
+    let revoked = false
     const metadata = new Map<string, string>()
     let bindings: { kind: string; account: string; bindingId: string }[] = []
     let generation = 0
@@ -66,7 +76,12 @@ describe('Proton profile binding lifecycle', () => {
       },
       providerAccountSecret: async (_kind: string, account: string) => {
         const value = metadata.get(account)
-        return value ? { secret: 'proton-cli-profile:' + JSON.parse(value).profile } : null
+        return value && !revoked
+          ? {
+              secret: 'proton-cli-profile:' + JSON.parse(value).profile,
+              revision: String(generation),
+            }
+          : null
       },
       activationSignal: controller.signal,
       register: (_namespaces: readonly string[], value: CapabilityTable) => {
@@ -74,7 +89,10 @@ describe('Proton profile binding lifecycle', () => {
         return () => undefined
       },
       providerAccounts: async () =>
-        [...metadata.keys()].map((account) => ({ account, connected: true })),
+        [...metadata.keys()].map((account) => ({ account, connected: !revoked })),
+      revokeProviderAccount: async (_account: string, revision: string) => {
+        if (revision === String(generation)) revoked = true
+      },
       registerProviderAccount: async (account: string, _secret: string, value?: string) => {
         metadata.set(account, value ?? '')
       },
@@ -91,7 +109,10 @@ describe('Proton profile binding lifecycle', () => {
             .join() !== [...observed].sort().join()
         )
           throw new Error('provider account impact changed')
-        if (replacement?.metadata) metadata.set(replacement.account, replacement.metadata)
+        if (replacement?.metadata) {
+          metadata.set(replacement.account, replacement.metadata)
+          revoked = false
+        }
         bindings = replacement
           ? ['mail', 'calendar', 'contacts'].map((kind) => ({
               kind,
@@ -126,6 +147,35 @@ describe('Proton profile binding lifecycle', () => {
         { name: 'Élodie', address: 'alias@example.test' },
       ],
     })
+    await mode('throttled')
+    await expect(lookup({ query: 'él' }, controllerForSearch.signal)).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'rate-limited', retryAfterMs: 120_000 },
+    })
+    expect(revoked).toBe(false)
+    await mode('expired')
+    await expect(lookup({ query: 'él' }, controllerForSearch.signal)).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'revoked' },
+    })
+    expect(revoked).toBe(true)
+    await writeFile(
+      join(directory, 'prior-profile'),
+      JSON.parse(metadata.get(first.account)!).profile,
+    )
+    await mode('same')
+    await expect(lookup({ query: 'él' }, controllerForSearch.signal)).resolves.toMatchObject({
+      ok: false,
+    })
+    await connect('reconnect')
+    expect(bindings.every(({ account }) => account === first.account)).toBe(true)
+    await expect(
+      contacts.get(first.account)!.operations.suggestions!(
+        { query: 'él' },
+        controllerForSearch.signal,
+      ),
+    ).resolves.toMatchObject({ ok: true })
+    await mode('initial')
     await connect('replacement')
     await expect(lookup({ query: 'él' }, controllerForSearch.signal)).resolves.toMatchObject({
       ok: false,

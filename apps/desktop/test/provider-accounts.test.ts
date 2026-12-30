@@ -362,3 +362,35 @@ it('takes selections at bind time and rejects unreadable replacements', async ()
   await expect(accounts.bind(binding)).rejects.toThrow()
   expect((await accounts.binding(binding))?.resources.folders).toEqual(['sent'])
 })
+
+it('restores only the exact selected Proton binding after reapproval', async () => {
+  const accounts = await store()
+  const remote = 'a/repo'
+  const provider = 'proton'
+  const replacement = { account: 'work', secret: 'initial' }
+  await accounts.replaceGroup(remote, provider, [], replacement)
+  const before = await accounts.bindings(remote, provider)
+  const mail = before.find((item) => item.kind === 'mail')!
+  await accounts.select(remote, 'mail', { provider, account: 'work', bindingId: mail.bindingId })
+  await accounts.select(remote, 'calendar', null)
+  const grant = (await accounts.secret(mail))!
+  await accounts.revoke(provider, 'work', grant.revision)
+  expect(await accounts.access(mail)).toBeNull()
+  await accounts.replaceGroup(
+    remote,
+    provider,
+    before.map((item) => item.bindingId),
+    {
+      ...replacement,
+      secret: 'approved',
+    },
+  )
+  const after = (await accounts.access(mail))!
+  expect(after.bindingId).not.toBe(mail.bindingId)
+  expect(await accounts.selections(remote)).toEqual({
+    mail: { provider, account: 'work', bindingId: after.bindingId },
+    calendar: null,
+  })
+  await accounts.revoke(provider, 'work', grant.revision)
+  expect(await accounts.access(mail)).not.toBeNull()
+})

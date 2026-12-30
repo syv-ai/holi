@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@/test/render'
+import { act, fireEvent, render, screen, waitFor } from '@/test/render'
 import type { ProviderService } from '@holi/shared'
 import type { ServiceProps } from '../renderer/service-cap'
 import { MailView } from '../renderer/mail-view'
@@ -79,6 +79,50 @@ beforeEach(() => {
 })
 
 describe('MailView', () => {
+  it('replaces loaded threads after a foreground refresh so remote deletions disappear', async () => {
+    vi.useFakeTimers()
+    const binding = props('proton')
+    const view = render(<MailView {...binding} />)
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('button', { name: 'A note' })).toBeInTheDocument()
+    execute.mockImplementation(async (_remote, _service, operation) => {
+      if (operation === 'threads') return { items: [], nextCursor: null }
+      return undefined
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(screen.queryByRole('button', { name: 'A note' })).toBeNull()
+    view.unmount()
+    vi.useRealTimers()
+  })
+
+  it('keeps previously loaded threads visible with a stale notice after refresh fails', async () => {
+    vi.useFakeTimers()
+    const binding = props('proton')
+    render(<MailView {...binding} />)
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(screen.getByRole('button', { name: 'A note' })).toBeInTheDocument()
+    execute.mockImplementation(async (_remote, _service, operation) => {
+      if (operation === 'threads') throw new Error('Offline')
+      return undefined
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(screen.getByText('Offline')).toBeInTheDocument()
+    expect(screen.getByText(/Previously loaded mail is shown/)).toBeInTheDocument()
+    vi.useRealTimers()
+  })
+
   it('keeps an open compose action bound to the account that opened it', async () => {
     const binding = props('limited')
     binding.service = { ...binding.service, operations: [...binding.service.operations, 'send'] }
@@ -213,4 +257,53 @@ it('forwards the selected attachment references without changing their message i
       draft: expect.objectContaining({ attachments: [{ id: 'file-1', parentId: 'message-1' }] }),
     }),
   )
+})
+
+it('keeps the newly opened message when an older list refresh finishes', async () => {
+  vi.useFakeTimers()
+  const binding = props('proton')
+  const first = { ...thread, unread: false }
+  const second = { ...first, id: 'thread-2', subject: 'Another note' }
+  const page = { items: [first, second], nextCursor: null }
+  let finish: ((value: typeof page) => void) | undefined
+  let pause = false
+  execute.mockImplementation(async (_remote, _service, operation, request) => {
+    if (operation === 'threads')
+      return pause
+        ? new Promise<typeof page>((resolve) => {
+            finish = resolve
+          })
+        : page
+    if (operation === 'folders') return [{ ...scope, id: 'inbox', name: 'Inbox', role: 'inbox' }]
+    if (operation === 'messages') {
+      if (request.threadId === first.id) return [message]
+      return [
+        {
+          ...message,
+          id: 'message-2',
+          threadId: 'thread-2',
+          subject: 'Another note',
+          bodyText: 'Second message body',
+        },
+      ]
+    }
+    return undefined
+  })
+  try {
+    render(<MailView {...binding} />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: 'A note' }))
+    await act(async () => {})
+    expect(screen.getByText('Hello there')).toBeVisible()
+    pause = true
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    fireEvent.click(screen.getByRole('button', { name: 'Another note' }))
+    await act(async () => {
+      finish!(page)
+    })
+    expect(screen.getByText('Second message body')).toBeVisible()
+    expect(screen.queryByText('Hello there')).not.toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
 })

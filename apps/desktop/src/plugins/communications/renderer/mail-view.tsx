@@ -22,6 +22,7 @@ import {
   ProviderExecutionError,
 } from './service-cap'
 import { RecoveryNotice } from './recovery-notice'
+import { useForegroundRefresh } from './foreground-refresh'
 
 type DraftInput = Omit<MailDraft, 'vault' | 'provider' | 'account' | 'id'>
 type MailViewProps = ServiceProps<'mail'> & { onDirtyChange?: (dirty: boolean) => void }
@@ -38,6 +39,7 @@ export function MailView(props: MailViewProps) {
   const suggestionsRequest = useRef(0)
   const suggestionsController = useRef<AbortController | null>(null)
   const [threads, setThreads] = useState<MailThread[]>([])
+  const [initialLoadComplete, setInitialLoadComplete] = useState(false)
   const [folders, setFolders] = useState<{ id: string; name: string; role?: string }[]>([])
   const [selected, setSelected] = useState<MailThread | null>(null)
   const [messages, setMessages] = useState<MailMessage[]>([])
@@ -107,7 +109,7 @@ export function MailView(props: MailViewProps) {
 
   const folderId = folder ?? folders.find((item) => item.role === 'inbox')?.id ?? folders[0]?.id
   const load = useCallback(
-    async (after?: string) => {
+    async (after?: string, signal?: AbortSignal) => {
       if (!operations.has('threads')) return
       const request = ++listRequest.current
       try {
@@ -119,25 +121,66 @@ export function MailView(props: MailViewProps) {
           cursor: after,
           limit: 30,
         })
-        if (request !== listRequest.current) return
+        if (signal?.aborted || request !== listRequest.current) return
         setThreads((current) => (after ? [...current, ...page.items] : page.items))
         setNextCursor(page.nextCursor)
       } catch (reason) {
         if (request !== listRequest.current) return
+        if (signal?.aborted)
+          return reason instanceof ProviderExecutionError ? reason.error.retryAfterMs : undefined
         if (reason instanceof ProviderExecutionError) {
           setProviderError(reason.error)
           setError(null)
-        } else setError(reason instanceof Error ? reason.message : 'Could not load mail.')
+          return reason.error.retryAfterMs ?? null
+        }
+        setError(reason instanceof Error ? reason.message : 'Could not load mail.')
+        return null
       }
     },
     [folderId, operations, query, remote, service],
+  )
+  const recordRefresh = useForegroundRefresh(
+    service.provider === 'proton' && props.visible !== false && operations.has('threads'),
+    async (signal) => {
+      const next = listRequest.current + 1
+      const selection = messageRequest.current
+      const retry = await load(undefined, signal)
+      if (retry !== undefined || signal.aborted || listRequest.current !== next || !mounted.current)
+        return retry
+      if (selection !== messageRequest.current) return
+      if (!selected || !operations.has('messages')) return
+      const current = ++messageRequest.current
+      try {
+        const items = await execute(remote, service, 'messages', { threadId: selected.id })
+        if (signal.aborted || current !== messageRequest.current || !mounted.current) return
+        setSelected(items.length ? { ...selected, subject: items[0]!.subject } : null)
+        setMessages(items)
+      } catch (reason) {
+        if (current !== messageRequest.current || !mounted.current) return
+        if (signal.aborted)
+          return reason instanceof ProviderExecutionError ? reason.error.retryAfterMs : undefined
+        if (reason instanceof ProviderExecutionError && reason.error.code === 'not-found') {
+          setSelected(null)
+          setMessages([])
+          return
+        }
+        reportFailure(reason, 'Could not refresh this thread.')
+        return reason instanceof ProviderExecutionError ? (reason.error.retryAfterMs ?? null) : null
+      }
+    },
+    initialLoadComplete,
   )
 
   useEffect(() => {
     setThreads([])
     setNextCursor(null)
-    void load()
-  }, [load])
+    const next = listRequest.current + 1
+    void load().then((retry) => {
+      if (next !== listRequest.current) return
+      recordRefresh(retry)
+      setInitialLoadComplete(true)
+    })
+  }, [load, recordRefresh])
   useEffect(() => {
     const current = ++messageRequest.current
     if (props.source?.kind === 'mail-thread') {
@@ -195,6 +238,8 @@ export function MailView(props: MailViewProps) {
     try {
       await execute(remote, service, 'triage', { threadId: thread.id, action })
       if (action === 'archive' || action === 'trash') {
+        listRequest.current += 1
+        messageRequest.current += 1
         setThreads((items) => items.filter((item) => item.id !== thread.id))
         if (selected?.id === thread.id) setSelected(null)
       }
@@ -351,9 +396,16 @@ export function MailView(props: MailViewProps) {
         </>
       )}
       {error && (
-        <p role="alert" className="px-3 py-2 text-destructive">
-          {error}
-        </p>
+        <>
+          <p role="alert" className="px-3 py-2 text-destructive">
+            {error}
+          </p>
+          {threads.length > 0 && (
+            <p className="type-caption px-3 py-1 text-muted-foreground">
+              Previously loaded mail is shown; it may be stale.
+            </p>
+          )}
+        </>
       )}
       <div className="flex min-h-0 flex-1">
         <section aria-label="Mail threads" className="w-72 shrink-0 overflow-y-auto border-r">

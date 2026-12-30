@@ -8,6 +8,7 @@ type Binding = {
   bindingId: string
   profile: string
   email: string
+  connected: boolean
 }
 type ProtonCapabilities = {
   'proton.qrBegin': UiCapability<{ attempt: string }, { attempt: string; qr: string }>

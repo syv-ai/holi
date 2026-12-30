@@ -1,6 +1,6 @@
 import userEvent from '@testing-library/user-event'
 import { format } from 'date-fns'
-import { fireEvent, render, screen, waitFor } from '@/test/render'
+import { act, fireEvent, render, screen, waitFor } from '@/test/render'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { CalendarView } from '../renderer/calendar-view'
 import { contactSuggestions, execute } from '../renderer/service-cap'
@@ -419,4 +419,41 @@ describe('CalendarView', () => {
     expect(await screen.findByRole('heading', { name: 'New event' })).toBeInTheDocument()
     expect(screen.getByLabelText('Guests')).toBeInTheDocument()
   })
+})
+
+test('removes a deleted Proton event only after the visible range refresh succeeds', async () => {
+  vi.useFakeTimers()
+  const start = new Date()
+  start.setHours(10, 0, 0, 0)
+  const end = new Date(start.getTime() + 3_600_000)
+  const event: CalendarEvent = {
+    id: 'remote-event',
+    vault: 'owner/vault',
+    provider: 'proton',
+    account: service.account,
+    calendarId: 'cal-a',
+    title: 'Remotely deleted',
+    status: 'confirmed',
+    attendees: [],
+    time: { kind: 'timed', start: start.toISOString(), end: end.toISOString(), timeZone: 'UTC' },
+  }
+  let items = [event]
+  run.mockImplementation(
+    async (_remote, _bound, operation) =>
+      (operation === 'calendars'
+        ? [{ id: 'cal-a', name: 'Work', writable: false }]
+        : { items }) as never,
+  )
+  try {
+    render(
+      <CalendarView remote="owner/vault" service={{ ...service, provider: 'proton' }} visible />,
+    )
+    await act(async () => {})
+    expect(screen.getByText('Remotely deleted')).toBeVisible()
+    items = []
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(screen.queryByText('Remotely deleted')).not.toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
 })

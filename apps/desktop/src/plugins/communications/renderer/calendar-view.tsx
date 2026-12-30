@@ -49,6 +49,7 @@ import {
   ProviderExecutionError,
 } from './service-cap'
 import { RecoveryNotice } from './recovery-notice'
+import { useForegroundRefresh } from './foreground-refresh'
 
 interface EventData {
   resource: CalendarEvent
@@ -100,6 +101,7 @@ export function CalendarView({
   const [loadedCalendars, setCalendars] = useState<CalendarResource[] | null>(null)
   const calendars = useMemo(() => loadedCalendars ?? [], [loadedCalendars])
   const [events, setEvents] = useState<CalendarEvent[]>([])
+  const [initialLoadComplete, setInitialLoadComplete] = useState(false)
   const [providerError, setProviderError] = useState<
     import('@holi/shared').ProviderOperationError | null
   >(null)
@@ -135,22 +137,25 @@ export function CalendarView({
   }, [draft, onDirtyChange])
   const can = (operation: 'createEvent' | 'updateEvent' | 'deleteEvent') =>
     service.operations.includes(operation)
-  const load = useCallback(async () => {
-    const generation = ++loadGeneration.current
-    try {
-      setProviderError(null)
-      setLoadError(null)
-      const available = await run(remote, service, 'calendars', {})
-      if (generation !== loadGeneration.current) return
-      setCalendars(available)
-      const from = range?.from ?? new Date(date.getFullYear(), date.getMonth() - 1, 1)
-      const to = range?.to ?? new Date(date.getFullYear(), date.getMonth() + 2, 1)
-      const pages = await Promise.all(
-        available.map(async (calendar) => {
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      const generation = ++loadGeneration.current
+      try {
+        setProviderError(null)
+        setLoadError(null)
+        const available = await run(remote, service, 'calendars', {})
+        if (signal?.aborted || generation !== loadGeneration.current) return
+        const from = range?.from ?? new Date(date.getFullYear(), date.getMonth() - 1, 1)
+        const to = range?.to ?? new Date(date.getFullYear(), date.getMonth() + 2, 1)
+        let reads = 0
+        const readCalendar = async (calendar: CalendarResource) => {
           const items: CalendarEvent[] = []
           const seen = new Set<string>()
           let cursor: string | undefined
           do {
+            if (signal?.aborted || generation !== loadGeneration.current) return []
+            if (signal && ++reads > 12)
+              throw new Error('This range is too large to refresh automatically.')
             const page = await run(remote, service, 'events', {
               calendarId: calendar.id,
               from: from.toISOString(),
@@ -158,29 +163,55 @@ export function CalendarView({
               cursor,
             })
             items.push(...page.items)
-            if (!page.nextCursor || seen.has(page.nextCursor)) break
+            if (!page.nextCursor) break
+            if (seen.has(page.nextCursor))
+              throw new Error('The calendar returned an incomplete range.')
             cursor = page.nextCursor
             seen.add(cursor)
           } while (cursor)
           return items
-        }),
-      )
-      if (generation !== loadGeneration.current) return
-      setEvents(pages.flat())
-    } catch (error) {
-      if (generation === loadGeneration.current) {
-        if (error instanceof ProviderExecutionError) setProviderError(error.error)
-        else
+        }
+        const pages: CalendarEvent[][] = []
+        if (service.provider === 'proton') {
+          for (const calendar of available) {
+            if (signal?.aborted || generation !== loadGeneration.current) return
+            pages.push(await readCalendar(calendar))
+          }
+        } else pages.push(...(await Promise.all(available.map(readCalendar))))
+        if (signal?.aborted || generation !== loadGeneration.current) return
+        setCalendars(available)
+        setEvents(pages.flat())
+      } catch (error) {
+        if (generation === loadGeneration.current) {
+          if (signal?.aborted)
+            return error instanceof ProviderExecutionError ? error.error.retryAfterMs : undefined
+          if (error instanceof ProviderExecutionError) {
+            setProviderError(error.error)
+            return error.error.retryAfterMs ?? null
+          }
           setLoadError(error instanceof Error ? error.message : 'Could not load calendar events.')
+          return null
+        }
       }
-    }
-  }, [remote, service, date, range])
+    },
+    [remote, service, date, range],
+  )
+  const recordRefresh = useForegroundRefresh(
+    service.provider === 'proton' && visible && service.operations.includes('events'),
+    load,
+    initialLoadComplete,
+  )
   useEffect(() => {
-    void load()
+    const next = loadGeneration.current + 1
+    void load().then((retry) => {
+      if (next !== loadGeneration.current) return
+      recordRefresh(retry)
+      setInitialLoadComplete(true)
+    })
     return () => {
       loadGeneration.current += 1
     }
-  }, [load])
+  }, [load, recordRefresh])
   const items = useMemo(
     () =>
       events.map((event) => {
@@ -455,7 +486,7 @@ export function CalendarView({
       expectedRevision: event.revision,
       event: moved,
     })
-      .then(load)
+      .then(() => load())
       .catch((error: unknown) => {
         if (
           error instanceof ProviderExecutionError &&
@@ -516,9 +547,16 @@ export function CalendarView({
         </>
       )}
       {loadError && (
-        <p role="alert" className="border-b px-3 py-2 text-destructive">
-          {loadError}
-        </p>
+        <>
+          <p role="alert" className="border-b px-3 py-2 text-destructive">
+            {loadError}
+          </p>
+          {events.length > 0 && (
+            <p className="type-caption px-3 py-1 text-muted-foreground">
+              Previously loaded events are shown; they may be stale.
+            </p>
+          )}
+        </>
       )}
       {calendars.length === 0 ? (
         <Empty className="h-full">
