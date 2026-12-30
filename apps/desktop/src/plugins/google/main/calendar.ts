@@ -379,15 +379,26 @@ interface RawInvite {
   attendees?: Record<string, unknown>[]
 }
 
+export async function readInvite(
+  api: GoogleApi,
+  id: string,
+  calendarId = 'primary',
+): Promise<RawInvite> {
+  const url = `${BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`
+  return api.get<RawInvite>(url)
+}
+
 export async function respondToEvent(
   api: GoogleApi,
   id: string,
   answer: InviteAnswer,
   comment?: string,
   calendarId = 'primary',
+  checkEvent?: (event: RawInvite) => void,
 ): Promise<void> {
   const url = `${BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`
-  const event = await api.get<RawInvite>(url)
+  const event = await readInvite(api, id, calendarId)
+  checkEvent?.(event)
   if (event.organizer?.self === true) {
     throw new Error(
       `${eventName(id, event.summary)} is one the user organises, so there is no invitation ` +

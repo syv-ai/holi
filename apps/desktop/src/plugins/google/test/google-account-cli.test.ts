@@ -254,7 +254,22 @@ describe('Google CLI account selection', () => {
     const rigged = rig()
     const responseStarted = rigged.holdSendResponse()
     try {
-      const pending = rigged.run(['reply', 't1'])
+      const reviewed = await rigged.run([
+        'outgoing-review',
+        '--thread',
+        't1',
+        '--account',
+        'connection-primary',
+      ])
+      const fingerprint = (reviewed.value as { fingerprint: string }).fingerprint
+      const pending = rigged.run([
+        'reply',
+        't1',
+        '--account',
+        'connection-primary',
+        '--fingerprint',
+        fingerprint,
+      ])
       await responseStarted
       rigged.setDefault('connection-secondary')
       rigged.releaseSendResponse()
@@ -462,7 +477,20 @@ describe('selected-account Google operations', () => {
     async (_verb, args) => {
       const selected = rig()
       try {
-        await selected.run([...args, '--account', 'connection-secondary'])
+        let selectedArgs = [...args]
+        if (args[0] === 'reply' || args[0] === 'respond') {
+          const reviewArgs =
+            args[0] === 'reply'
+              ? ['outgoing-review', '--thread', 't1']
+              : ['outgoing-review', '--invitation', 'invitation']
+          const reviewed = await selected.run([...reviewArgs, '--account', 'connection-secondary'])
+          selectedArgs = [
+            ...args,
+            '--fingerprint',
+            (reviewed.value as { fingerprint: string }).fingerprint,
+          ]
+        }
+        await selected.run([...selectedArgs, '--account', 'connection-secondary'])
         expect(selected.calls.length).toBeGreaterThan(0)
         expect(selected.calls.map((call) => call.authorization)).toEqual(
           selected.calls.map(() => 'Bearer secondary-token'),

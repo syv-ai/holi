@@ -87,7 +87,7 @@ export interface GoogleData {
   trash(id: string): Promise<void>
   unarchive(id: string): Promise<void>
   untrash(id: string): Promise<void>
-  sendMail(input: ComposeWrite): Promise<{ id: string | null }>
+  sendMail(input: ComposeWrite, client?: GoogleApi): Promise<{ id: string | null }>
   saveDraft(input: ComposeWrite): Promise<{ id: string | null }>
   discardDraft(input: { draftId: string; threadId?: string }): Promise<void>
   sendAs(): Promise<string[]>
@@ -459,7 +459,7 @@ export function createGoogleData({
       )
     },
 
-    sendMail(input) {
+    sendMail(input, client = api()) {
       const { draftId, threadId } = input
       return write(
         async () => {
@@ -467,17 +467,17 @@ export function createGoogleData({
             draftId !== undefined
               ? await (async () => {
                   if (input.expectedFingerprint !== undefined) {
-                    const current = await readDraft(api(), draftId)
+                    const current = await readDraft(client, draftId)
                     if (draftFingerprint(current) !== input.expectedFingerprint)
                       throw new Error(
                         'The Gmail draft changed after review; review it again before sending',
                       )
                   }
-                  return sendDraft(api(), draftId)
+                  return sendDraft(client, draftId)
                 })()
               : threadId !== undefined
-                ? await sendInThread(api(), threadId, await resolved(input))
-                : await sendMessage(api(), await resolved(input))
+                ? await sendInThread(client, threadId, await resolved(input))
+                : await sendMessage(client, await resolved(input))
           if (sent.id === null)
             throw new GoogleWriteUncertainError(
               new Error('Google did not confirm the sent message'),

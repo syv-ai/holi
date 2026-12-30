@@ -920,6 +920,19 @@ describe('calendar writes', () => {
       )
     })
 
+    it('checks the loaded invitation before responding', async () => {
+      const { writes, api } = writable(INVITE)
+      let checked: unknown
+
+      await respondToEvent(api, 'ev-3', 'accepted', undefined, 'primary', (event) => {
+        checked = event
+        throw new Error('invitation changed')
+      }).catch(() => undefined)
+
+      expect(checked).toMatchObject({ id: 'ev-3', summary: 'Q2 review' })
+      expect(writes).toHaveLength(0)
+    })
+
     it('refuses an event the person is not invited to', async () => {
       const { writes, api } = writable(WITH_ATTENDEES)
 

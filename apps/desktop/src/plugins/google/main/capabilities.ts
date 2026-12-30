@@ -28,6 +28,7 @@ import {
 import {
   createEvent,
   deleteEvent,
+  readInvite,
   resolveCalendars,
   respondToEvent,
   updateEvent,
@@ -37,6 +38,7 @@ import {
   type InviteAnswer,
 } from './calendar'
 import type { ComposeWrite, GoogleData } from './data'
+import { createHash } from 'node:crypto'
 import { mergeGuestPeople } from './guest-suggestions'
 import {
   createDraft,
@@ -48,6 +50,7 @@ import {
   readDraft,
   fetchMessageAttachments,
   readThread,
+  replyTarget,
   replyToThread,
   textOnly,
   type MailboxName,
@@ -153,6 +156,7 @@ export interface GoogleCapabilityDeps {
   dataFor(remote: string): Promise<GoogleData | null>
   dataForSession?(session: GoogleSession): GoogleData
   scheduledSends?: ScheduledSends
+  prepareOutgoing?: (kind: 'mail' | 'calendar', account: string) => Promise<() => Promise<void>>
   sendQuestion: SendQuestion
   settings: GoogleSettingsStore
   mailAttention?: {
@@ -636,6 +640,36 @@ async function withAttachments(
   return { ...mail, attachments: await vaultAttachments(ctx, attach) }
 }
 
+function outgoingFingerprint(
+  account: string,
+  target: unknown,
+  attachments: readonly MailPart[],
+  {
+    thread,
+    invitation,
+    calendarId = 'primary',
+    all = false,
+  }: { thread?: string; invitation?: string; calendarId?: string; all?: boolean } = {},
+) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        account,
+        thread,
+        invitation,
+        calendarId,
+        all,
+        target,
+        attachments.map(({ filename, mimeType, data }) => [
+          filename,
+          mimeType,
+          createHash('sha256').update(data).digest('hex'),
+        ]),
+      ]),
+    )
+    .digest('hex')
+}
+
 function sendParams(raw: unknown): ComposeWrite & {
   attach?: string[]
   expectedAccountSub?: string
@@ -718,11 +752,6 @@ function sendParams(raw: unknown): ComposeWrite & {
     if (ignored !== undefined) {
       throw new CapabilityError('BAD_REQUEST', `--draft and --${ignored} are alternatives`)
     }
-    if (expectedFingerprint === undefined)
-      throw new CapabilityError(
-        'BAD_REQUEST',
-        '--draft needs --fingerprint from google draftReview',
-      )
     return {
       ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
       draftId: draft,
@@ -730,10 +759,14 @@ function sendParams(raw: unknown): ComposeWrite & {
       mail: { to: [], subject: '', body: '' },
     }
   }
+  const attach = attachParam(p)
+  if (attach.length > 0 && expectedFingerprint === undefined)
+    throw new CapabilityError('BAD_REQUEST', '--attach needs --fingerprint from outgoing-review')
   return {
     ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
     mail: cliMail(p, { allowBcc: false }),
-    attach: attachParam(p),
+    attach,
+    expectedFingerprint,
   }
 }
 
@@ -910,6 +943,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }
   }
 
+  const beforeDispatch = new WeakMap<CapabilityContext, () => Promise<void>>()
   const cliRequests = new WeakMap<CapabilityContext, Awaited<ReturnType<typeof cliBinding>>>()
   const cliData = (ctx: CapabilityContext): GoogleData | undefined => {
     const owned = cliRequests.get(ctx)
@@ -933,7 +967,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
               ...(definition.cli.values ? { values: [...definition.cli.values, 'account'] } : {}),
               summary:
                 definition.cli.summary +
-                '; --account <connection-id-or-email> selects a vault-owned account (omitted: vault default)',
+                (outgoing === 'send' || outgoing === 'reply' || outgoing === 'respond'
+                  ? '; requires --account <connection-id-or-email>'
+                  : '; --account <connection-id-or-email> selects a vault-owned account (omitted: vault default)'),
             },
           }
         : {}),
@@ -943,7 +979,17 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         if (
           ctx.door === 'cli' &&
           outgoing === 'send' &&
+          'draftId' in input &&
           !('later' in input) &&
+          !('expectedFingerprint' in input && input.expectedFingerprint)
+        )
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            '--draft needs --fingerprint from google draftReview',
+          )
+        if (
+          ctx.door === 'cli' &&
+          (outgoing === 'send' || outgoing === 'reply' || outgoing === 'respond') &&
           account === undefined
         )
           throw new CapabilityError('BAD_REQUEST', 'sending from the CLI requires --account')
@@ -963,7 +1009,18 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         assertCurrent()
         const goesOut = typeof outgoing === 'function' ? outgoing(input as P) : outgoing
         if (goesOut !== null) {
+          const guard =
+            goesOut !== 'api' && deps.prepareOutgoing
+              ? await deps.prepareOutgoing(
+                  goesOut === 'respond' ? 'calendar' : 'mail',
+                  connectionOf(owned.binding.session),
+                )
+              : undefined
           await deps.sendQuestion(ctx, goesOut)
+          if (guard) {
+            await guard()
+            beforeDispatch.set(scoped, guard)
+          }
           assertCurrent()
         }
         const result = await definition.run(scoped, input as P)
@@ -1218,6 +1275,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       return new GoogleApi({
         accessToken: () => scoped.binding.session.getAccessToken(),
         assertRequest: scoped.assertCurrent,
+        prepareWrite: beforeDispatch.get(ctx),
       })
     const remote = ctx.remote
     const sessionPromise = deps.accounts.sessionFor(remote, expectedAccountSub)
@@ -1237,6 +1295,58 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   const overrides = async (root: string) => (await deps.settings.read(root)).calendars
 
   const capabilities = {
+    'google.outgoing-review': accountCap({
+      outgoing: null,
+      doors: ['cli'],
+      cli: {
+        args: [],
+        flags: ['all'],
+        summary: 'review a reply or invitation target before the native send question',
+        values: ['thread', 'invitation', 'calendarId'],
+        many: ['attach'],
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const thread = optionalStringParam(p, 'thread')
+        const invitation = optionalStringParam(p, 'invitation')
+        const attach = attachParam(p)
+        if (thread !== undefined && invitation !== undefined)
+          throw new CapabilityError('BAD_REQUEST', 'give either --thread or --invitation')
+        if (thread === undefined && invitation === undefined && attach.length === 0)
+          throw new CapabilityError('BAD_REQUEST', 'give --thread, --invitation or --attach')
+        return {
+          expectedAccountSub: expectedAccountParam(p),
+          ...(thread === undefined ? {} : { thread }),
+          ...(invitation === undefined ? {} : { invitation }),
+          all: flagParam(p, 'all'),
+          attach,
+          calendarId: optionalStringParam(p, 'calendarId') ?? 'primary',
+        }
+      },
+      run: async (ctx, { expectedAccountSub, thread, invitation, all, attach, calendarId }) => {
+        const { session } = await accountOf(ctx, expectedAccountSub)
+        const api = apiOf(ctx, expectedAccountSub)
+        const target =
+          thread !== undefined
+            ? await replyTarget(api, thread, all)
+            : invitation !== undefined
+              ? await readInvite(api, invitation, calendarId)
+              : null
+        const attachments = attach.length === 0 ? [] : await vaultAttachments(ctx, attach)
+        const fingerprint = outgoingFingerprint(connectionOf(session), target, attachments, {
+          thread,
+          invitation,
+          calendarId,
+          all,
+        })
+        return {
+          target: fenceMailText(JSON.stringify(target, null, 2)),
+          attachments: attachments.map((part) => fenceMailText(part.filename)),
+          fingerprint,
+        }
+      },
+    }),
+
     ...createMailLabelCapabilities({
       accounts: deps.accounts,
       coordinator: deps.mailLabels,
@@ -2247,7 +2357,16 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         const { session, data } = await accountOf(ctx, expectedAccountSub)
         const mail = await withAttachments(ctx, input.mail, attach ?? [])
         const { draftId } = input
-        const send = () => data.sendMail({ ...input, mail, expectedFingerprint })
+        if (draftId === undefined && (attach?.length ?? 0) > 0) {
+          const actual = outgoingFingerprint(connectionOf(session), null, mail.attachments ?? [])
+          if (actual !== expectedFingerprint)
+            throw new CapabilityError('CONFLICT', 'attachments changed; review them again')
+        }
+        const send = () =>
+          data.sendMail(
+            { ...input, mail, expectedFingerprint },
+            ctx.door === 'cli' ? apiOf(ctx) : undefined,
+          )
         return google(
           () =>
             draftId === undefined
@@ -2369,24 +2488,36 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         summary:
           'reply to the sender (--all: everyone on the thread), [--attach <path>]...; the body on stdin; asks first',
         stdin: 'body',
-        values: [],
+        values: ['fingerprint'],
         many: ['attach'],
       },
       params: (raw) => {
         const p = paramsObject(raw)
+        const fingerprint = stringParam(p, 'fingerprint')
+        if (!/^[0-9a-f]{64}$/.test(fingerprint))
+          throw new CapabilityError('BAD_REQUEST', 'reply needs a fingerprint from outgoing-review')
         return {
           thread: stringParam(p, 'thread'),
           body: typeof p.body === 'string' ? p.body : '',
           all: flagParam(p, 'all'),
           attach: attachParam(p),
+          expectedAccountSub: expectedAccountParam(p),
+          fingerprint,
         }
       },
-      run: async (ctx, { thread, body, all, attach }) => {
+      run: async (ctx, { thread, body, all, attach, expectedAccountSub, fingerprint }) => {
         const attachments = attach.length === 0 ? [] : await vaultAttachments(ctx, attach)
+        const account = expectedAccountSub ?? connectionOf((await accountOf(ctx)).session)
+        const reviewed = (target: unknown) =>
+          outgoingFingerprint(account, target, attachments, { thread, all })
         return google(() =>
-          replyToThread(apiOf(ctx), thread, body, {
+          replyToThread(apiOf(ctx, expectedAccountSub), thread, body, {
             all,
             ...(attachments.length === 0 ? {} : { attachments }),
+            checkTarget: (target) => {
+              if (reviewed(target) !== fingerprint)
+                throw new CapabilityError('CONFLICT', 'reply target changed; review it again')
+            },
           }),
         )
       },
@@ -2709,8 +2840,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       cli: {
         args: ['id'],
         flags: ['yes', 'no', 'maybe'],
+        values: ['fingerprint'],
         summary:
-          'answer an invitation: --yes, --no or --maybe, [--comment <text>]; tells the organizer; asks first',
+          'answer an invitation: --yes, --no or --maybe, [--comment <text>], --fingerprint <reviewed-value>; tells the organizer; asks first',
       },
       params: (raw) => {
         const p = paramsObject(raw)
@@ -2720,9 +2852,15 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           comment: optionalStringParam(p, 'comment'),
           calendarId: optionalStringParam(p, 'calendarId') ?? 'primary',
           expectedAccountSub: expectedAccountParam(p),
+          ...(p.fingerprint === undefined ? {} : { fingerprint: stringParam(p, 'fingerprint') }),
         }
       },
-      run: async (ctx, { id, answer, comment, calendarId, expectedAccountSub }) => {
+      run: async (ctx, { id, answer, comment, calendarId, expectedAccountSub, fingerprint }) => {
+        if (ctx.door === 'cli' && fingerprint === undefined)
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            'respond needs a fingerprint from outgoing-review',
+          )
         if (ctx.door === 'ui' && expectedAccountSub === undefined)
           throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
         const bound =
@@ -2735,7 +2873,19 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
               assertRequest: bound.assertBinding,
             })
           : apiOf(ctx, expectedAccountSub)
-        await google(() => respondToEvent(api, id, answer, comment, calendarId))
+        await google(() =>
+          respondToEvent(api, id, answer, comment, calendarId, (event) => {
+            if (ctx.door !== 'cli') return
+            const actual = outgoingFingerprint(
+              expectedAccountSub ?? connectionOf(cliRequests.get(ctx)!.binding.session),
+              event,
+              [],
+              { invitation: id, calendarId },
+            )
+            if (actual !== fingerprint)
+              throw new CapabilityError('CONFLICT', 'invitation changed; review it again')
+          }),
+        )
         bound?.assertBinding()
         return { ok: true as const, response: answer }
       },

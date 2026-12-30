@@ -2554,6 +2554,21 @@ describe('send, draft and reply', () => {
     expect((posts[0]!.body as { threadId?: string }).threadId).toBe('t1')
   })
 
+  it('checks the resolved reply target before sending', async () => {
+    const { api, posts } = mailbox(THREAD)
+    let checked: unknown
+
+    await replyToThread(api, 't1', 'Looks right to me.', {
+      checkTarget: (target) => {
+        checked = target
+        throw new Error('target changed')
+      },
+    }).catch(() => undefined)
+
+    expect(checked).toMatchObject({ to: ['ada@syv.ai'], subject: 'Re: Q2 budget' })
+    expect(posts).toHaveLength(0)
+  })
+
   it('refuses to reply to a thread with nothing to reply to', async () => {
     const { api } = mailbox({ id: 't3', messages: [] })
 

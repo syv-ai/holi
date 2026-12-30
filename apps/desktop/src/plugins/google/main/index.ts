@@ -173,6 +173,13 @@ export const googleMain: MainPlugin = {
       dataForSession,
       scheduledSends: { ...scheduledSends, sendNow },
       sendQuestion: sendQuestion(ctx.call),
+      prepareOutgoing: async (kind, account) => {
+        const binding = (await ctx.providerBindings()).find(
+          (item) => item.kind === kind && item.account === account,
+        )
+        if (!binding) throw new Error('This Google service is no longer connected.')
+        return () => ctx.assertProviderExecution(kind, account, binding.bindingId)
+      },
       mailAttention: attention,
       settings: {
         read: readSettings,

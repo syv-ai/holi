@@ -293,14 +293,10 @@ const MAIL_PROMPT = (command, _next, verb) => {
     return schedulePrompt(scheduleIn(plain))
   const drafted = Object.hasOwn(options, 'draft')
   const addresses = (name) => (options[name] ?? []).flatMap((value) => value.split(',')).map((address) => address.trim()).filter(Boolean)
-  const shown = generic ? [...SHOWN, 'provider', 'account', 'review'] : [...SHOWN, 'account', 'fingerprint']
+  const shown = generic ? [...SHOWN, 'provider', 'account', 'review'] : [...SHOWN, 'fingerprint']
   if (Object.keys(options).some((name) => !shown.includes(name)) || !(drafted || addresses('to').length > 0)) {
     report = { kind: 'send-or-schedule' }
     return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`) + NOT_PLAIN
-  }
-  if (drafted && !generic && !options.fingerprint) {
-    report = { kind: 'send-or-schedule' }
-    return SENDS_MAIL(plainAudience(options, generic), TEXT_IN_DRAFT) + NOT_PLAIN
   }
   if (drafted && (plain.body || BESIDE_A_DRAFT.some((name) => Object.hasOwn(options, name)))) {
     report = { kind: 'send-or-schedule' }

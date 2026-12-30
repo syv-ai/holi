@@ -485,6 +485,14 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
                 request.expectedFingerprint = review.fingerprint
               }
               await askBeforeSend(ctx, 'mail.send')
+              ctx.assertCurrent?.()
+              const changed = await host.providerAvailability(
+                entry.kind,
+                service.provider,
+                service.account,
+                service.bindingId,
+              )
+              if (changed) throw providerFailure(changed, operation)
             }
             const result = await execute(
               host,

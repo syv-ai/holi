@@ -309,6 +309,75 @@ describe('vault communication commands', () => {
     })
   })
 
+  it('dispatches only the exact send that the native approval reviewed', async () => {
+    const executeProvider = vi.fn(async () => ({ ok: true as const, value: { sent: true } }))
+    const ask = vi.fn(async () => {})
+    const { cli } = communicationCli(
+      [{ kind: 'mail', provider: 'google', account: 'work', operations: ['send'] }],
+      executeProvider,
+      ask,
+    )
+    const request = {
+      provider: 'google',
+      account: 'work',
+      to: ['ada@example.test'],
+      subject: 'Approved subject',
+      body: 'Approved body',
+    }
+    await expect(cli['mail.send']!.run({} as never, request)).resolves.toMatchObject({
+      ok: true,
+      value: { sent: true },
+    })
+    expect(ask).toHaveBeenCalledOnce()
+    expect(executeProvider).toHaveBeenCalledWith(
+      'mail',
+      'google',
+      'work',
+      'send',
+      {
+        draft: {
+          to: [{ address: 'ada@example.test' }],
+          cc: [],
+          bcc: [],
+          subject: 'Approved subject',
+          bodyText: 'Approved body',
+          attachments: [],
+        },
+      },
+      undefined,
+      undefined,
+    )
+  })
+
+  it('does not execute after the provider becomes unavailable during approval', async () => {
+    let disabled = false
+    const executeProvider = vi.fn(async () => ({ ok: true as const, value: { sent: true } }))
+    const host = {
+      mailProviders: async () => [
+        { kind: 'mail', provider: 'google', account: 'work', operations: ['send'] },
+      ],
+      calendarProviders: async () => [],
+      contactProviders: async () => [],
+      communicationsSelections: async () => ({}),
+      providerAvailability: async () =>
+        disabled ? { code: 'disabled' as const, message: 'not active' } : null,
+      executeProvider,
+    } as unknown as PluginCtx
+    const cli = providerCliCapabilities(host, async () => {
+      disabled = true
+    })
+    await expect(
+      cli['mail.send']!.run({} as never, {
+        provider: 'google',
+        account: 'work',
+        to: ['ada@example.test'],
+        subject: 'Approved subject',
+        body: 'Approved body',
+      }),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    expect(executeProvider).not.toHaveBeenCalled()
+  })
+
   it('requires verification rather than retry after an interrupted send', async () => {
     const executeProvider = vi.fn(async () => {
       throw new Error('transport interrupted')

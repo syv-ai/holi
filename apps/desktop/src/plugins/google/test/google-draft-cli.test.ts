@@ -37,6 +37,7 @@ function rig(scheduledSends?: ScheduledSends) {
     getAccessToken: async () => 'token:' + remote,
   })
   const accounts = {
+    list: (remote: string) => [{ sub: 'account:' + remote, email: 'account@example.test' }],
     sessionFor,
     bindingFor: async (remote: string) => ({
       session: await sessionFor(remote),
@@ -420,6 +421,8 @@ describe('google draft CLI', () => {
       'ada@syv.ai,bo@syv.ai',
       '--bcc',
       'cy@syv.ai',
+      '--account',
+      'account:vault/one',
     ])
     expect(schedule).toHaveBeenCalledWith('vault/one', {
       connectionId: 'account:vault/one',
@@ -444,6 +447,8 @@ describe('google draft CLI', () => {
       '--to',
       'ada@syv.ai',
       '--replace',
+      '--account',
+      'account:vault/one',
     ])
     expect(schedule).toHaveBeenLastCalledWith(
       'vault/one',
