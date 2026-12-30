@@ -1197,12 +1197,19 @@ async function replyHeaders(
   }
 }
 
-export async function replyToThread(
+export type ReplyTarget = {
+  to: string[]
+  cc: string[]
+  subject: string
+  inReplyTo?: string
+  references: string[]
+}
+
+export async function replyTarget(
   api: GoogleApi,
   threadId: string,
-  body: string,
-  options: { all?: boolean; attachments?: MailPart[] } = {},
-): Promise<{ id: string | null }> {
+  all = false,
+): Promise<ReplyTarget> {
   const thread = await api.get<RawThread>(`${BASE}/threads/${encodeURIComponent(threadId)}`, {
     format: 'metadata',
     metadataHeaders: ['Message-ID', 'Subject', 'From', 'To', 'Cc'],
@@ -1218,30 +1225,46 @@ export async function replyToThread(
   const to = parseAddresses(headerOf(target.payload, 'From'))
     .map((address) => address.email)
     .filter((email) => email !== '')
-  const cc =
-    options.all === true
-      ? parseAddresses(headerOf(target.payload, 'Cc'))
-          .map((address) => address.email)
-          .filter((email) => email !== '')
-      : []
-
+  const cc = all
+    ? parseAddresses(headerOf(target.payload, 'Cc'))
+        .map((address) => address.email)
+        .filter((email) => email !== '')
+    : []
   const subject = headerOf(target.payload, 'Subject')?.trim() ?? ''
-  const replySubject = /^re:/i.test(subject) ? subject : `Re: ${subject}`
+  return {
+    to,
+    cc,
+    subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
+    ...(headerOf(target.payload, 'Message-ID') === null
+      ? {}
+      : { inReplyTo: headerOf(target.payload, 'Message-ID')! }),
+    references: messages
+      .map((message) => headerOf(message.payload, 'Message-ID'))
+      .filter((id): id is string => id !== null && id !== ''),
+  }
+}
 
-  const references = messages
-    .map((message) => headerOf(message.payload, 'Message-ID'))
-    .filter((id): id is string => id !== null && id !== '')
-  const inReplyTo = headerOf(target.payload, 'Message-ID') ?? undefined
-
+export async function replyToThread(
+  api: GoogleApi,
+  threadId: string,
+  body: string,
+  options: {
+    all?: boolean
+    attachments?: MailPart[]
+    checkTarget?: (target: ReplyTarget) => void
+  } = {},
+): Promise<{ id: string | null }> {
+  const resolved = await replyTarget(api, threadId, options.all)
+  options.checkTarget?.(resolved)
   const sent = await api.postJson<{ id?: string }>(`${BASE}/messages/send`, {
     raw: toBase64Url(
       buildRfc822({
-        to,
-        cc,
-        subject: replySubject,
+        to: resolved.to,
+        cc: resolved.cc,
+        subject: resolved.subject,
         body,
-        ...(inReplyTo === undefined ? {} : { inReplyTo }),
-        references,
+        ...(resolved.inReplyTo === undefined ? {} : { inReplyTo: resolved.inReplyTo }),
+        references: resolved.references,
         ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
       }),
     ),

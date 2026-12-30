@@ -13,7 +13,13 @@ const INTEREST_MS = 3 * 60_000
 export interface GoogleTriggerDeps {
   bind(
     account: string,
-  ): Promise<{ data: GoogleData; api: GoogleApi; isCurrent(): Promise<boolean> } | null>
+    kind: 'mail' | 'calendar',
+  ): Promise<{
+    data: GoogleData
+    api: GoogleApi
+    bindingId?: string
+    isCurrent(): Promise<boolean>
+  } | null>
   overrides(): Promise<CalendarOverrides>
   pollMs?: number
   now?: () => Date
@@ -25,6 +31,7 @@ type Watch = {
   account: string
   query?: string
   running: boolean
+  bindingId?: string
   data?: GoogleData
   detector?: ReturnType<typeof createMailTrigger>
   currentCheck?: () => Promise<boolean>
@@ -50,7 +57,7 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
     return !stopped && watches.get(watch.key) === watch && now().getTime() - toldAt <= INTEREST_MS
   }
   async function pollOne(watch: Watch): Promise<void> {
-    const binding = await deps.bind(watch.account)
+    const binding = await deps.bind(watch.account, watch.query === undefined ? 'calendar' : 'mail')
     if (!owned(watch)) return
     if (!binding) {
       watch.detector = undefined
@@ -73,7 +80,8 @@ export function startGoogleTriggers(ctx: PluginCtx, deps: GoogleTriggerDeps): Di
       return live
     }
     if (!(await current())) return
-    if (watch.data !== binding.data) {
+    if (watch.data !== binding.data || watch.bindingId !== binding.bindingId) {
+      watch.bindingId = binding.bindingId
       watch.detector = undefined
       watch.data = binding.data
       withdraw(watch)

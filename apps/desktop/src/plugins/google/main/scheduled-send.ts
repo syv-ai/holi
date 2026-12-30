@@ -57,6 +57,7 @@ export interface AgentConfirmation {
   cc: readonly string[]
   bcc: readonly string[]
   replace: boolean
+  expectedFingerprint?: string
 }
 
 type ScheduleRequest = { connectionId: string; draftId: string } & (
@@ -66,6 +67,8 @@ type ScheduleRequest = { connectionId: string; draftId: string } & (
 interface ScheduledSendsDeps {
   userData: string
   mailbox(remote: string, connectionId: string): Promise<ScheduledMailbox | null>
+  bindingId(remote: string, connectionId: string): Promise<string | null>
+  assertExecution(remote: string, connectionId: string, bindingId?: string): Promise<void>
   now?: () => number
   zone?: () => string
   log?: (message: string) => void
@@ -101,7 +104,7 @@ function sendTiming(sendAt: number, now: number): 'early' | 'due' | 'missed' {
 const addresses = (list: readonly { email: string }[]): string[] =>
   list.map((address) => address.email.trim().toLowerCase()).sort()
 
-function draftFingerprint(draft: DraftBody): string {
+export function draftFingerprint(draft: DraftBody): string {
   return createHash('sha256')
     .update(
       JSON.stringify([
@@ -135,6 +138,8 @@ function isEntry(value: unknown): value is ScheduledSend {
     ['id', 'connectionId', 'draftId', 'fingerprint', 'timeZone', 'subject'].every(
       (key) => typeof entry[key] === 'string',
     ) &&
+    (entry.bindingId === undefined ||
+      (typeof entry.bindingId === 'string' && entry.bindingId.length > 0)) &&
     typeof entry.sendAt === 'number' &&
     Number.isFinite(entry.sendAt) &&
     typeof entry.createdAt === 'number' &&
@@ -206,6 +211,7 @@ const MAY_HAVE_GONE =
   'then send it now or remove it under Scheduled.'
 
 const sameEntry = (left: ScheduledSend, right: ScheduledSend): boolean =>
+  left.bindingId === right.bindingId &&
   left.hold === right.hold &&
   left.sendAt === right.sendAt &&
   left.fingerprint === right.fingerprint &&
@@ -493,10 +499,24 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         unmatched = true
         throw new ScheduledSendNotDispatched('The schedule changed before it left.')
       }
+      try {
+        await deps.assertExecution(remote, seen.connectionId, seen.bindingId)
+      } catch {
+        stopped = 'account-changed'
+        throw new ScheduledSendNotDispatched('The Google service binding changed before dispatch.')
+      }
     }
     try {
       try {
-        await mailbox.sendDraft(seen.draftId, ready, options.signal, () => notifyChanged(remote))
+        await mailbox.sendDraft(
+          seen.draftId,
+          async () => {
+            await deps.assertExecution(remote, seen.connectionId, seen.bindingId)
+            await ready()
+          },
+          options.signal,
+          () => notifyChanged(remote),
+        )
       } catch (error) {
         const reason = stopped
         const cancelled =
@@ -595,6 +615,14 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       let sendAt: number
       if (request.origin === 'agent') {
         const { confirmed } = request
+        if (
+          confirmed.expectedFingerprint !== undefined &&
+          draftFingerprint(draft) !== confirmed.expectedFingerprint
+        )
+          throw new CapabilityError(
+            'CONFLICT',
+            'The reviewed draft has changed. Review it again before scheduling.',
+          )
         if (confirmed.zone !== timeZone)
           throw new CapabilityError(
             'BAD_REQUEST',
@@ -623,12 +651,16 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
           )
         sendAt = local.instant
       } else sendAt = request.sendAt
+      const bindingId = await deps.bindingId(remote, request.connectionId)
+      if (bindingId === null) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      await deps.assertExecution(remote, request.connectionId, bindingId)
       if (!Number.isFinite(sendAt) || sendAt <= now())
         throw new CapabilityError('BAD_REQUEST', 'Choose a time in the future.')
       if (changed() || !mailbox.isCurrent()) throw new CapabilityError('UNAVAILABLE', RECONNECT)
       const entry: ScheduledSend = {
         id: randomUUID(),
         connectionId: request.connectionId,
+        ...(bindingId === undefined ? {} : { bindingId }),
         draftId: request.draftId,
         fingerprint: draftFingerprint(draft),
         sendAt,
@@ -671,7 +703,9 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       const changed = changedSince(entry.connectionId)
       const mailbox = await deps.mailbox(remote, entry.connectionId)
       if (mailbox === null) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      await deps.assertExecution(remote, entry.connectionId, entry.bindingId)
       const problem = await approvedDraft(entry, mailbox)
+      await deps.assertExecution(remote, entry.connectionId, entry.bindingId)
       if (changed() || !mailbox.isCurrent()) throw new CapabilityError('UNAVAILABLE', RECONNECT)
       const next = await move(remote, entry, (current) =>
         problem !== null
@@ -679,6 +713,16 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
           : { ...waiting(current, sendAt), timeZone: zone() },
       )
       if (next === null) return { outcome: 'unchanged' }
+      try {
+        await deps.assertExecution(remote, entry.connectionId, entry.bindingId)
+      } catch {
+        const invalidated = await move(remote, next, (current) =>
+          held(current, 'account-changed', 'told'),
+        )
+        return invalidated === null
+          ? { outcome: 'unchanged' }
+          : { outcome: 'held', hold: 'account-changed' }
+      }
       return problem === null ? { outcome: 'scheduled' } : { outcome: 'held', hold: problem }
     },
 

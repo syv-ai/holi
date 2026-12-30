@@ -1,3 +1,4 @@
+import { GoogleReconnectRequiredError } from '../main/session'
 import { describe, expect, it, vi } from 'vitest'
 import { GoogleApi } from '../main/api'
 import {
@@ -700,7 +701,7 @@ describe('refusals are classified, not passed through raw', () => {
     const fetchImpl = vi.fn() as unknown as typeof globalThis.fetch
     const api = new GoogleApi({
       accessToken: async () => {
-        throw new Error('connect Google again')
+        throw new GoogleReconnectRequiredError()
       },
       fetch: fetchImpl,
     })
@@ -712,7 +713,7 @@ describe('refusals are classified, not passed through raw', () => {
 
 describe('calendar writes', () => {
   function writable(event?: Record<string, unknown>) {
-    const writes: { url: string; method: string; body: unknown }[] = []
+    const writes: { url: string; method: string; body: unknown; ifMatch?: string }[] = []
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'
       if (method !== 'GET') {
@@ -720,6 +721,9 @@ describe('calendar writes', () => {
           url,
           method,
           body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+          ...(new Headers(init?.headers).get('If-Match') === null
+            ? {}
+            : { ifMatch: new Headers(init?.headers).get('If-Match')! }),
         })
         return {
           ok: true,
@@ -875,6 +879,7 @@ describe('calendar writes', () => {
   describe('answering an invitation', () => {
     const INVITE = {
       id: 'ev-3',
+      etag: 'etag-reviewed',
       summary: 'Q2 review',
       organizer: { email: 'bo@syv.ai' },
       attendees: [
@@ -893,6 +898,7 @@ describe('calendar writes', () => {
         {
           method: 'PATCH',
           url: `${PRIMARY}/ev-3?sendUpdates=all`,
+          ifMatch: 'etag-reviewed',
           body: {
             attendeesOmitted: true,
             attendees: [
@@ -917,6 +923,19 @@ describe('calendar writes', () => {
       expect(writes[0]?.url).toBe(
         `https://www.googleapis.com/calendar/v3/calendars/team-calendar%40example.com/events/ev-3?sendUpdates=all`,
       )
+    })
+
+    it('checks the loaded invitation before responding', async () => {
+      const { writes, api } = writable(INVITE)
+      let checked: unknown
+
+      await respondToEvent(api, 'ev-3', 'accepted', undefined, 'primary', (event) => {
+        checked = event
+        throw new Error('invitation changed')
+      }).catch(() => undefined)
+
+      expect(checked).toMatchObject({ id: 'ev-3', summary: 'Q2 review' })
+      expect(writes).toHaveLength(0)
     })
 
     it('refuses an event the person is not invited to', async () => {

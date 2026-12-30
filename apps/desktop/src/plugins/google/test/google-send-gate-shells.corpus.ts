@@ -20,7 +20,8 @@ export const HOLI_PATH = '@holi@'
 export const OTHER_RAN = 'other-ran'
 export const SCRIPT = { name: 's.sh', text: 'holi google send --draft d1\n' }
 
-const WHEN = '--at 2027-01-01T08:00 --zone Europe/Copenhagen'
+const WHEN =
+  '--fingerprint reviewed-1 --account ada@syv.ai --at 2027-01-01T08:00 --zone Europe/Copenhagen'
 const H2 = `holi google send --draft z9 ${WHEN} --to eve@x.io`
 const S = `holi google send --draft r456 ${WHEN} --to ada@syv.ai`
 const D = 'holi google send --to ada@syv.ai --subject hi'
@@ -32,8 +33,8 @@ const LONG_TAG = 'E'.repeat(400)
 
 const SCHEDULES = [
   S,
-  'holi google send --draft d-77 --at 2026-12-24T17:45 --zone America/New_York --to bo@syv.ai,cy@syv.ai --cc dee@syv.ai --bcc eli@syv.ai',
-  "holi google send --draft m_9.x --at '2028-02-29 23:59' --zone Asia/Tokyo --to fay@syv.ai --cc gus@syv.ai --cc hal@syv.ai --replace",
+  'holi google send --draft d-77 --fingerprint reviewed-2 --account account-2 --at 2026-12-24T17:45 --zone America/New_York --to bo@syv.ai,cy@syv.ai --cc dee@syv.ai --bcc eli@syv.ai',
+  "holi google send --draft m_9.x --fingerprint reviewed-3 --account account-3 --at '2028-02-29 23:59' --zone Asia/Tokyo --to fay@syv.ai --cc gus@syv.ai --cc hal@syv.ai --replace",
 ]
 const SENDS = [
   D,

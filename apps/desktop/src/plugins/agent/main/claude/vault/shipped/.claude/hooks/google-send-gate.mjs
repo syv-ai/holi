@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// holi-revision: 36
+// holi-revision: 37
 
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
@@ -105,8 +105,8 @@ const DRAFT_AND_MORE =
 const PLAIN_CHAR = /[\p{L}\p{N}@._+:/,=%-]/u
 const HARMLESS_REDIRECT = /^2>(?:&1|\/dev\/null)(?=[ \t\n]|$)/
 const HERE_TAG = /^<<(-?)[ \t]*(?:'([\w.-]+)'|"([\w.-]+)"|\\([\w.-]+)|([\w.-]+))(?=[ \t\n]|$)/
-const SEND_OPTIONS = {"values":["to","subject","draft","at","zone","account","body"],"many":["attach","cc","bcc"],"flags":["replace"]}
-const MAIL_OPTIONS = { values: ['subject','draft','provider','account','body'], many: ['to','cc'], flags: [] }
+const SEND_OPTIONS = {"values":["to","subject","draft","at","zone","fingerprint","account","body"],"many":["attach","cc","bcc"],"flags":["replace"]}
+const MAIL_OPTIONS = { values: ['subject','draft','review','provider','account','body'], many: ['to','cc'], flags: [] }
 const EVERY_COMMAND = { values: ['vault', 'fields'], flags: ['json'] }
 
 function literalSend(command) {
@@ -186,16 +186,34 @@ function optionsIn(words, generic) {
 
 const SCHEDULE_VALUE = /^[A-Za-z0-9@._+:\/,-]+$/
 
-const SCHEDULES = ['draft', 'at', 'zone', 'to', 'cc', 'bcc', 'replace']
+const SCHEDULES = ['draft', 'fingerprint', 'account', 'at', 'zone', 'to', 'cc', 'bcc', 'replace']
 
 function scheduleIn({ options, body }) {
   if (body || Object.keys(options).some((name) => !SCHEDULES.includes(name))) return null
-  const read = { draft: [], at: [], zone: [], to: [], cc: [], bcc: [], ...options }
+  const read = {
+    draft: [],
+    fingerprint: [],
+    account: [],
+    at: [],
+    zone: [],
+    to: [],
+    cc: [],
+    bcc: [],
+    ...options,
+  }
   const replace = Object.hasOwn(options, 'replace')
   for (const name of SCHEDULES.slice(0, -1))
     if (read[name].some((value) => !(name === 'at' ? /^[0-9T: -]+$/ : SCHEDULE_VALUE).test(value))) return null
-  const { draft, at, zone, to, cc, bcc } = read
-  if (draft.length !== 1 || at.length !== 1 || zone.length !== 1 || to.length > 1) return null
+  const { draft, fingerprint, account, at, zone, to, cc, bcc } = read
+  if (
+    draft.length !== 1 ||
+    fingerprint.length !== 1 ||
+    account.length !== 1 ||
+    at.length !== 1 ||
+    zone.length !== 1 ||
+    to.length > 1
+  )
+    return null
   const when = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/.exec(at[0])
   if (when === null) return null
   const day = new Date(Date.UTC(Number(when[1]), Number(when[2]) - 1, Number(when[3])))
@@ -211,7 +229,20 @@ function scheduleIn({ options, body }) {
     .filter(([, people]) => people.length > 0)
     .map(([label, people]) => `${label}: ${people.join(', ')}`)
   if (audience.length === 0) return null
-  return { at: `${when[1]}-${when[2]}-${when[3]}T${when[4]}:${when[5]}`, day, time: `${when[4]}:${when[5]}`, zone: zone[0], audience, replace, draft: draft[0], to: listed(to), cc: listed(cc), bcc: listed(bcc) }
+  return {
+    at: `${when[1]}-${when[2]}-${when[3]}T${when[4]}:${when[5]}`,
+    day,
+    time: `${when[4]}:${when[5]}`,
+    zone: zone[0],
+    audience,
+    replace,
+    draft: draft[0],
+    fingerprint: fingerprint[0],
+    account: account[0],
+    to: listed(to),
+    cc: listed(cc),
+    bcc: listed(bcc),
+  }
 }
 
 function schedulePrompt(schedule) {
@@ -219,8 +250,21 @@ function schedulePrompt(schedule) {
     report = { kind: 'unreadable' }
     return UNREADABLE_SCHEDULE
   }
-  const { at, zone, replace, draft, to, cc, bcc } = schedule
-  report = { kind: 'schedule', at, zone, replace, draft, to, cc, bcc, subject: null, attachments: [] }
+  const { at, zone, replace, draft, fingerprint, account, to, cc, bcc } = schedule
+  report = {
+    kind: 'schedule',
+    at,
+    zone,
+    replace,
+    draft,
+    fingerprint,
+    account,
+    to,
+    cc,
+    bcc,
+    subject: null,
+    attachments: [],
+  }
   const date = schedule.day.toLocaleDateString('en-GB', {
     weekday: 'long',
     day: 'numeric',
@@ -229,8 +273,9 @@ function schedulePrompt(schedule) {
     timeZone: 'UTC',
   })
   return (
-    `This schedules a draft to be sent from your account on ${date} at ${schedule.time}, ` +
-    `${schedule.zone} time. ${schedule.audience.join('. ')}. ` +
+    `This schedules draft ${schedule.draft} to be sent from account ${schedule.account} ` +
+    `on ${date} at ${schedule.time}, ${schedule.zone} time. ` +
+    `${schedule.audience.join('. ')}. Reviewed draft fingerprint: ${schedule.fingerprint}. ` +
     (schedule.replace ? 'It replaces the time this draft is already scheduled for. ' : '') +
     "Holi refuses it unless these are the draft's recipients and this computer's time zone. " +
     'It goes out only while Holi is running and online on this computer: a missed time is ' +
@@ -255,6 +300,8 @@ function plainAudience(options, generic) {
     const target = [
       ...(options.provider ?? []).map((value) => `provider ${value}`),
       ...(options.account ?? []).map((value) => `account ${value}`),
+      ...(options.review ?? []).map((value) => `review ${value}`),
+      ...(options.fingerprint ?? []).map((value) => `fingerprint ${value}`),
     ]
     return (
       (generic
@@ -268,6 +315,8 @@ function plainAudience(options, generic) {
   const target = [
     ...(options.provider ?? []).map((value) => `provider ${value}`),
     ...(options.account ?? []).map((value) => `account ${value}`),
+    ...(options.review ?? []).map((value) => `review ${value}`),
+    ...(options.fingerprint ?? []).map((value) => `fingerprint ${value}`),
   ]
   return (
     (recipients.length === 0
@@ -293,7 +342,9 @@ const MAIL_PROMPT = (command, _next, verb) => {
     return schedulePrompt(scheduleIn(plain))
   const drafted = Object.hasOwn(options, 'draft')
   const addresses = (name) => (options[name] ?? []).flatMap((value) => value.split(',')).map((address) => address.trim()).filter(Boolean)
-  const shown = generic ? [...SHOWN, 'provider', 'account'] : SHOWN
+  const shown = generic
+    ? [...SHOWN, 'provider', 'account', 'review']
+    : [...SHOWN, 'fingerprint', 'account']
   if (Object.keys(options).some((name) => !shown.includes(name)) || !(drafted || addresses('to').length > 0)) {
     report = { kind: 'send-or-schedule' }
     return SENDS_MAIL(`${audienceOf(command, verb)}${attachmentsOf(command)}`) + NOT_PLAIN
@@ -302,7 +353,17 @@ const MAIL_PROMPT = (command, _next, verb) => {
     report = { kind: 'send-or-schedule' }
     return SENDS_MAIL(DRAFT_AND_MORE, '')
   }
-  report = { kind: 'send', draft: options.draft?.[0] ?? null, to: addresses('to'), cc: addresses('cc'), bcc: addresses('bcc'), subject: options.subject?.[0] ?? null, attachments: options.attach ?? [] }
+  report = {
+    kind: 'send',
+    draft: options.draft?.[0] ?? null,
+    account: options.account?.[0] ?? null,
+    fingerprint: options.fingerprint?.[0] ?? null,
+    to: addresses('to'),
+    cc: addresses('cc'),
+    bcc: addresses('bcc'),
+    subject: options.subject?.[0] ?? null,
+    attachments: options.attach ?? [],
+  }
   return SENDS_MAIL(plainAudience(options, generic), drafted ? TEXT_IN_DRAFT : TEXT_ON_STDIN)
 }
 

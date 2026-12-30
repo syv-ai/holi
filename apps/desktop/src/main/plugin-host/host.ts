@@ -457,11 +457,15 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         live: () => valid() && !signal.aborted,
       }
     }
+    const providerEnabled = async (provider: string) => {
+      const running = resolvePlugins((await readSettings(root)).plugins, infos).running
+      return valid() && running.has(id) && running.has(provider)
+    }
     const isProviderConnected = async (
       kind: ProviderServiceKind,
       provider: string,
       account: string,
-    ) => Boolean(await access(kind, provider, account))
+    ) => Boolean(await access(kind, provider, account)) && (await providerEnabled(provider))
     const finalizing = (): boolean => {
       const operation = finalizationOperations.getStore()
       return (
@@ -623,7 +627,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       providerAvailability: async (kind, provider, account, bindingId) => {
         if ((id !== 'communications' && id !== provider) || !valid())
           return { code: 'unsupported', message: 'Provider unavailable' }
-        if (!(await enabled(root)).has(provider))
+        if (!(await providerEnabled(provider)))
           return { code: 'disabled', message: 'Provider is disabled' }
         const binding = await providerAccounts.binding({ remote, kind, provider, account })
         if (!binding) return { code: 'revoked', message: 'Provider account is not connected' }
@@ -638,6 +642,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         )
           return { code: 'unsupported', message: 'Provider service is unavailable' }
         return null
+      },
+      assertProviderExecution: async (kind, account, bindingId) => {
+        if (!valid()) throw new Error('plugin activation was cancelled')
+        const availability = await ctx.providerAvailability(kind, id, account, bindingId)
+        if (availability !== null || !valid())
+          throw new Error(availability?.message ?? 'Provider execution is no longer available')
       },
       selectCommunication: async (kind, selection) => {
         if (id !== 'communications' || !valid())
@@ -827,7 +837,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           async () => {
             const lease = await access(kind, provider, accountId)
             if (bindingId && lease?.scope.bindingId !== bindingId) return null
-            if (!lease) return null
+            if (!lease || !(await providerEnabled(provider))) return null
             return {
               signal: selection ? AbortSignal.any([lease.signal, selection]) : lease.signal,
               bindingId: lease.scope.bindingId,

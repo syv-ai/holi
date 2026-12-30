@@ -2,11 +2,22 @@ import type { MailDraft } from '@holi/shared'
 import type { JmapProvider, MailHandlers } from './jmap'
 import { JmapError, result } from './jmap'
 import { submitDraft } from './jmap-submission'
+import { jmapDraftSnapshot } from './jmap-draft-snapshot'
 
 type Email = {
   id: string
   mailboxIds: Record<string, boolean>
   keywords?: Record<string, boolean>
+  from?: { name?: string; email?: string }[]
+  to?: { name?: string; email?: string }[]
+  cc?: { name?: string; email?: string }[]
+  bcc?: { name?: string; email?: string }[]
+  replyTo?: { name?: string; email?: string }[]
+  subject?: string
+  textBody?: { partId: string }[]
+  htmlBody?: { partId: string }[]
+  bodyValues?: Record<string, { value: string }>
+  attachments?: { blobId: string; name?: string; type?: string; size?: number; cid?: string }[]
 }
 type Mailbox = { id: string; role?: string }
 type Identity = { id: string; email?: string; name?: string }
@@ -99,10 +110,66 @@ export function writeOperations(provider: JmapProvider): MailHandlers {
   }
   const identities = async (signal: AbortSignal) =>
     (await request<{ list: Identity[] }>('Identity/get', { ids: null }, signal)).list ?? []
+  const reviewedDraft = async (draftId: string, signal: AbortSignal) => {
+    const [response, availableIdentities] = await Promise.all([
+      request<{ list: Email[] }>(
+        'Email/get',
+        {
+          ids: [draftId],
+          properties: [
+            'id',
+            'keywords',
+            'from',
+            'to',
+            'cc',
+            'bcc',
+            'replyTo',
+            'subject',
+            'textBody',
+            'htmlBody',
+            'bodyValues',
+            'attachments',
+          ],
+          fetchTextBodyValues: true,
+          fetchHTMLBodyValues: true,
+        },
+        signal,
+      ),
+      identities(signal),
+    ])
+    const draft = response.list?.find((item) => item.id === draftId)
+    if (!draft?.keywords?.$draft) throw new JmapError('draftNotFound', 'not-found')
+    const sender = draft.from?.length === 1 ? draft.from[0]?.email : undefined
+    const resolvedSender =
+      sender ?? (availableIdentities.length === 1 ? availableIdentities[0]?.email : undefined)
+    if (
+      !resolvedSender ||
+      (sender &&
+        availableIdentities.filter((identity) => identity.email === sender).length !== 1) ||
+      (draft.from && draft.from.length !== 1)
+    )
+      throw new JmapError('identityNotFound', 'not-found')
+    let snapshot: ReturnType<typeof jmapDraftSnapshot>
+    try {
+      snapshot = jmapDraftSnapshot(draft, resolvedSender)
+    } catch {
+      throw new JmapError('draftBodyIncomplete', 'invalid-input')
+    }
+    const attachments = (draft.attachments ?? []).map(
+      (part) =>
+        `${part.name ?? ''} (${part.type ?? 'application/octet-stream'}, ${part.size ?? 0} bytes)`,
+    )
+    return {
+      ...snapshot,
+      attachments,
+    }
+  }
   const setDraft = async (draft: DraftRecord, signal: AbortSignal) => {
     const draftMailbox = await roleId('drafts', signal)
-    const sender = (await identities(signal))[0]
-    if (!sender?.email) throw new JmapError('identityNotFound', 'not-found')
+    const availableIdentities = await identities(signal)
+    if (availableIdentities.length !== 1 || !availableIdentities[0]?.email)
+      throw new JmapError('identityNotFound', 'not-found')
+    const sender = availableIdentities[0]
     const attachments = await resolveAttachments(draft, provider, signal)
     const email: Record<string, unknown> = {
       mailboxIds: { [draftMailbox]: true },
@@ -216,12 +283,14 @@ export function writeOperations(provider: JmapProvider): MailHandlers {
       })
     if (provider.submission)
       handlers.createDraft = (input, signal) => result(async () => setDraft(input.draft, signal))
-    if (provider.submission)
+    if (provider.submission) {
+      handlers.reviewDraft = (input, signal) => result(() => reviewedDraft(input.draftId, signal))
       handlers.send = (input, signal) =>
         result(async () => {
           const id = input.draftId ?? (await setDraft(input.draft, signal)).id
-          await submitDraft(provider, id, signal)
+          await submitDraft(provider, id, signal, input.expectedFingerprint)
         })
+    }
   }
   return handlers
 }

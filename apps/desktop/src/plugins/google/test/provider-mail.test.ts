@@ -1,8 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import { GoogleApi } from '../main/api'
 import { mailOperations } from '../main/provider-mail'
+import { draftFingerprint } from '../main/scheduled-send'
 
 const scope = { vault: 'vault', provider: 'google', account: 'account' }
+const emptyDraftFingerprint = draftFingerprint({
+  draftId: 'draft',
+  threadId: null,
+  from: null,
+  replyTo: null,
+  to: [],
+  cc: [],
+  bcc: [],
+  subject: '',
+  markdown: null,
+  html: null,
+  text: '',
+  foreign: true,
+  attachments: [],
+})
 
 describe('Google mail provider', () => {
   it('archives and restores a conversation without deleting it', async () => {
@@ -46,14 +62,57 @@ describe('Google mail provider', () => {
       ok: true,
       value: { ...draft, id: 'draft-1', ...scope },
     })
-    expect(await operations.send!({ draftId: 'draft-1' }, new AbortController().signal)).toEqual({
+    expect(
+      await operations.send!(
+        { draftId: 'draft-1', expectedFingerprint: emptyDraftFingerprint },
+        new AbortController().signal,
+      ),
+    ).toEqual({
       ok: true,
       value: undefined,
     })
     expect(requests.map((request) => new URL(request).pathname)).toEqual([
       '/gmail/v1/users/me/drafts',
+      '/gmail/v1/users/me/drafts/draft-1',
       '/gmail/v1/users/me/drafts/send',
     ])
+  })
+
+  it('refuses to send a draft whose reviewed fingerprint no longer matches', async () => {
+    const requests: string[] = []
+    const api = new GoogleApi({
+      accessToken: async () => 'opaque-token',
+      fetch: async (input) => {
+        requests.push(String(input))
+        if (String(input).includes('/drafts/draft-1'))
+          return Response.json({
+            id: 'draft-1',
+            message: {
+              id: 'message-1',
+              threadId: 'thread-1',
+              payload: {
+                mimeType: 'text/plain',
+                headers: [
+                  { name: 'From', value: 'ada@example.test' },
+                  { name: 'To', value: 'bo@example.test' },
+                  { name: 'Subject', value: 'Changed' },
+                ],
+                body: { data: 'Q2VyaWZpZWQgYm9keQ==' },
+              },
+            },
+          })
+        return Response.json({ id: 'sent-1' })
+      },
+    })
+    const operations = mailOperations({ scope, api: () => api })
+
+    const result = await operations.send!(
+      { draftId: 'draft-1', expectedFingerprint: 'reviewed-before-change' },
+      new AbortController().signal,
+    )
+
+    expect(result).toMatchObject({ ok: false })
+    expect(requests.some((request) => request.endsWith('/drafts/send'))).toBe(false)
   })
 
   it('surfaces a missing Gmail send acknowledgement as an uncertain failure', async () => {
@@ -64,7 +123,10 @@ describe('Google mail provider', () => {
     const operations = mailOperations({ scope, api: () => api })
 
     expect(
-      await operations.send!({ draftId: 'draft-unknown' }, new AbortController().signal),
+      await operations.send!(
+        { draftId: 'draft-unknown', expectedFingerprint: emptyDraftFingerprint },
+        new AbortController().signal,
+      ),
     ).toMatchObject({
       ok: false,
       error: { code: 'uncertain' },
@@ -98,7 +160,12 @@ describe('Google mail provider', () => {
       { scheduledSends: scheduledSends as never, accountSub: 'google-sub' },
     )
 
-    expect(await operations.send!({ draftId: 'draft-3' }, new AbortController().signal)).toEqual({
+    expect(
+      await operations.send!(
+        { draftId: 'draft-3', expectedFingerprint: emptyDraftFingerprint },
+        new AbortController().signal,
+      ),
+    ).toEqual({
       ok: true,
       value: undefined,
     })
@@ -106,6 +173,7 @@ describe('Google mail provider', () => {
       { account: 'google-sub', draft: 'draft-3', how: 'send', mayHaveGone: false },
     ])
     expect(requests.map((request) => new URL(request).pathname)).toEqual([
+      '/gmail/v1/users/me/drafts/draft-3',
       '/gmail/v1/users/me/drafts/send',
     ])
   })

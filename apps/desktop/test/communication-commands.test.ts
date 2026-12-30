@@ -123,10 +123,18 @@ describe('vault communication commands', () => {
     expect((generic as typeof result).value.items[0]?.subject).toContain(
       'source=\"mail\">Quarterly plan<',
     )
-    expect(executeProvider).toHaveBeenCalledWith('mail', 'google', 'work', 'threads', {
-      folderId: 'INBOX',
-      query: 'quarterly',
-    })
+    expect(executeProvider).toHaveBeenCalledWith(
+      'mail',
+      'google',
+      'work',
+      'threads',
+      {
+        folderId: 'INBOX',
+        query: 'quarterly',
+      },
+      undefined,
+      undefined,
+    )
   })
 
   it('requires an explicit account when providers compete and never retries a revoked binding', async () => {
@@ -169,11 +177,19 @@ describe('vault communication commands', () => {
       }),
     ).rejects.toThrow(/No connected/)
     expect(executeProvider).toHaveBeenCalledTimes(1)
-    expect(executeProvider).toHaveBeenCalledWith('calendar', 'google', 'work', 'events', {
-      calendarId: 'primary',
-      from: '2026-01-01T00:00:00Z',
-      to: '2026-01-02T00:00:00Z',
-    })
+    expect(executeProvider).toHaveBeenCalledWith(
+      'calendar',
+      'google',
+      'work',
+      'events',
+      {
+        calendarId: 'primary',
+        from: '2026-01-01T00:00:00Z',
+        to: '2026-01-02T00:00:00Z',
+      },
+      undefined,
+      undefined,
+    )
   })
 
   it('reports disabled providers with activation guidance without dispatching', async () => {
@@ -293,6 +309,75 @@ describe('vault communication commands', () => {
     })
   })
 
+  it('dispatches only the exact send that the native approval reviewed', async () => {
+    const executeProvider = vi.fn(async () => ({ ok: true as const, value: { sent: true } }))
+    const ask = vi.fn(async () => {})
+    const { cli } = communicationCli(
+      [{ kind: 'mail', provider: 'google', account: 'work', operations: ['send'] }],
+      executeProvider,
+      ask,
+    )
+    const request = {
+      provider: 'google',
+      account: 'work',
+      to: ['ada@example.test'],
+      subject: 'Approved subject',
+      body: 'Approved body',
+    }
+    await expect(cli['mail.send']!.run({} as never, request)).resolves.toMatchObject({
+      ok: true,
+      value: { sent: true },
+    })
+    expect(ask).toHaveBeenCalledOnce()
+    expect(executeProvider).toHaveBeenCalledWith(
+      'mail',
+      'google',
+      'work',
+      'send',
+      {
+        draft: {
+          to: [{ address: 'ada@example.test' }],
+          cc: [],
+          bcc: [],
+          subject: 'Approved subject',
+          bodyText: 'Approved body',
+          attachments: [],
+        },
+      },
+      undefined,
+      undefined,
+    )
+  })
+
+  it('does not execute after the provider becomes unavailable during approval', async () => {
+    let disabled = false
+    const executeProvider = vi.fn(async () => ({ ok: true as const, value: { sent: true } }))
+    const host = {
+      mailProviders: async () => [
+        { kind: 'mail', provider: 'google', account: 'work', operations: ['send'] },
+      ],
+      calendarProviders: async () => [],
+      contactProviders: async () => [],
+      communicationsSelections: async () => ({}),
+      providerAvailability: async () =>
+        disabled ? { code: 'disabled' as const, message: 'not active' } : null,
+      executeProvider,
+    } as unknown as PluginCtx
+    const cli = providerCliCapabilities(host, async () => {
+      disabled = true
+    })
+    await expect(
+      cli['mail.send']!.run({} as never, {
+        provider: 'google',
+        account: 'work',
+        to: ['ada@example.test'],
+        subject: 'Approved subject',
+        body: 'Approved body',
+      }),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    expect(executeProvider).not.toHaveBeenCalled()
+  })
+
   it('requires verification rather than retry after an interrupted send', async () => {
     const executeProvider = vi.fn(async () => {
       throw new Error('transport interrupted')
@@ -352,8 +437,16 @@ describe('vault communication commands', () => {
     ).rejects.toThrow('send refused')
     expect(refusal).toHaveBeenCalledOnce()
     expect(executeProvider).toHaveBeenCalledOnce()
-    expect(executeProvider).toHaveBeenCalledWith('contacts', 'google', 'work', 'contacts', {
-      addressBookId: 'people',
-    })
+    expect(executeProvider).toHaveBeenCalledWith(
+      'contacts',
+      'google',
+      'work',
+      'contacts',
+      {
+        addressBookId: 'people',
+      },
+      undefined,
+      undefined,
+    )
   })
 })

@@ -23,6 +23,7 @@ function scheduler(timing: Pick<SchedulerDeps, 'tickMs' | 'firstTickMs'> = {}): 
     signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     store: { read: reads, update: async (change) => change({}) },
     provider: async () => 'claude',
+    googleServices: async () => null,
     sessions: {
       launch: async () => ({ ok: false, message: 'no agent in this fixture' }),
       sessions: () => [],

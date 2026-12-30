@@ -48,6 +48,7 @@ beforeEach(async () => {
     signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     store: jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile),
     provider: async () => 'claude',
+    googleServices: async () => null,
     onPowerChange: () => () => {},
     sessions: {
       launch: () => launch(),

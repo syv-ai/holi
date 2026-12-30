@@ -83,6 +83,20 @@ describe('the mailbox a scheduled send goes out through', () => {
     expect(world.requests).toEqual([])
   })
 
+  it('checks the binding again after a token wait', async () => {
+    let release!: (token: string) => void
+    const token = new Promise<string>((resolve) => (release = resolve))
+    const { world, mailboxes } = rig({ token: () => token })
+    const mailbox = (await mailboxes('ada/vault', 'sub-1'))!
+    const sending = mailbox.sendDraft('r1', async () => {})
+    await Promise.resolve()
+    world.current = false
+    release('token')
+
+    await expect(sending).rejects.toBeInstanceOf(ScheduledSendNotDispatched)
+    expect(world.requests).toEqual([])
+  })
+
   it('does not write the request when the last check stops it', async () => {
     const { world, mailboxes } = rig()
     const mailbox = (await mailboxes('ada/vault', 'sub-1'))!

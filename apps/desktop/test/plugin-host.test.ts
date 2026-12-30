@@ -496,6 +496,17 @@ describe('account-scoped providers', () => {
       { provider: 'other', account: 'mail', operations: ['folders'] },
     ])
     await googleCtx!.bindProviderAccount('mail', 'personal', { folders: ['saved'] })
+    const binding = (await googleCtx!.providerBindings()).find(
+      (item) => item.kind === 'mail' && item.account === 'personal',
+    )!
+    await expect(
+      googleCtx!.assertProviderExecution('mail', 'personal', binding.bindingId),
+    ).resolves.toBeUndefined()
+    await googleCtx!.unlinkProviderAccount('mail', 'personal', binding.bindingId)
+    await expect(
+      googleCtx!.assertProviderExecution('mail', 'personal', binding.bindingId),
+    ).rejects.toThrow()
+    await googleCtx!.bindProviderAccount('mail', 'personal', { folders: ['saved'] })
     const grant = await googleCtx!.providerAccountSecret('mail', 'personal')
     sent.length = 0
     await googleCtx!.revokeProviderAccount('personal', grant!.revision)
@@ -529,6 +540,12 @@ describe('account-scoped providers', () => {
     await consumer!.executeProvider('calendar', 'other', 'editor', 'deleteEvent', event)
     expect(writes).toEqual(['lunch'])
     await writeVaultSettings(root, { committed: { plugins: { google: false } } })
+    expect(await consumer!.mailProviders(true)).not.toContainEqual(
+      expect.objectContaining({ provider: 'google' }),
+    )
+    expect(
+      await consumer!.executeProvider('mail', 'google', 'personal', 'labels', {}),
+    ).toMatchObject({ ok: false })
     await reconcile('settings')
     expect(await consumer!.mailProviders()).toMatchObject([
       { provider: 'other', account: 'mail', operations: ['folders'] },

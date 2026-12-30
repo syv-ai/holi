@@ -1067,6 +1067,7 @@ describe('queued star capability lifecycle', () => {
       cache,
       markers: createMailMarkerStore(root, 'sub-1'),
     })
+    vi.stubGlobal('fetch', fetch)
     const session = { accountSub: 'sub-1', getAccessToken: async () => 'token' }
     let aLinked = true
     const { call, cli, run, dispose } = rig({
@@ -1114,6 +1115,7 @@ describe('queued star capability lifecycle', () => {
       expect(posts).toBe(3)
       await expect(run('star', { id: 'thread-1' }, 'owner/b', 'app')).rejects.toThrow()
     } finally {
+      vi.unstubAllGlobals()
       release(Response.json({}))
       dispose()
       data.forget()
@@ -1408,6 +1410,21 @@ describe('the composer', () => {
 
   it('saveDraft returns the draft id the composer needs to update in place', async () => {
     expect(await rig().call('saveDraft', { mail: MAIL })).toEqual({ id: 'd-1' })
+  })
+
+  it('requires a prior draft review and explicit account for an agent draft send', async () => {
+    const { cli, calls } = rig()
+    const fingerprint = 'a'.repeat(64)
+
+    expect(await refusal(cli('send', { draft: 'd-1' }))).toMatchObject({
+      code: 'BAD_REQUEST',
+      message: expect.stringMatching(/fingerprint/i),
+    })
+    expect(await refusal(cli('send', { draft: 'd-1', fingerprint }))).toMatchObject({
+      code: 'BAD_REQUEST',
+      message: expect.stringMatching(/--account/i),
+    })
+    expect(calls).toEqual([])
   })
 
   it('refuses CLI Bcc after parsing but before reaching the send surface', async () => {

@@ -23,6 +23,13 @@ export type GoogleOwner = {
   scheduledSends: ScheduledSends
   recoverMissed(remote: string): Promise<void>
   onPowerResume(remote: string): () => void
+  setExecutionGuard(
+    remote: string,
+    guard: {
+      bindingId(account: string): Promise<string | null>
+      assert(account: string, bindingId?: string): Promise<void>
+    } | null,
+  ): void
 }
 const owners = new Map<string, Promise<GoogleOwner>>()
 
@@ -117,9 +124,23 @@ export async function getGoogleOwner(
           }
         }
       })
+      const executionGuards = new Map<
+        string,
+        {
+          bindingId(account: string): Promise<string | null>
+          assert(account: string, bindingId?: string): Promise<void>
+        }
+      >()
       const scheduledSends = createScheduledSends({
         userData,
         mailbox: scheduledMailboxes({ accounts }),
+        bindingId: async (remote, account) =>
+          (await executionGuards.get(remote)?.bindingId(account)) ?? null,
+        assertExecution: async (remote, account, bindingId) => {
+          const guard = executionGuards.get(remote)
+          if (!guard) throw new Error('The Google mail plugin is not active for this vault.')
+          await guard.assert(account, bindingId)
+        },
       })
       holdScheduledOnAccountChange(accounts, scheduledSends, (message) =>
         console.warn(`[google scheduled send] ${message}`),
@@ -140,6 +161,10 @@ export async function getGoogleOwner(
         onPowerResume(remote) {
           activeRemotes.add(remote)
           return () => activeRemotes.delete(remote)
+        },
+        setExecutionGuard(remote, guard) {
+          if (guard === null) executionGuards.delete(remote)
+          else executionGuards.set(remote, guard)
         },
         mailAttention,
         mailLabels,

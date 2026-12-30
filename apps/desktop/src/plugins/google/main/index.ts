@@ -68,6 +68,21 @@ export const googleMain: MainPlugin = {
     const owner = await ownerPromise
     const { accounts, dataForSession, mailInvitations, mailAttention, mailLabels, scheduledSends } =
       owner
+    owner.setExecutionGuard(ctx.remote, {
+      bindingId: async (account) => {
+        const binding = (await ctx.providerBindings()).find(
+          (item) => item.kind === 'mail' && item.account === account,
+        )
+        return binding?.bindingId ?? null
+      },
+      assert: async (account, expectedBindingId) => {
+        const bindings = await ctx.providerBindings()
+        const binding = bindings.find((item) => item.kind === 'mail' && item.account === account)
+        if (!binding || (expectedBindingId && binding.bindingId !== expectedBindingId))
+          throw new Error('The approved mail account binding is no longer active.')
+        await ctx.assertProviderExecution('mail', account, binding.bindingId)
+      },
+    })
     ctx.guardQuit(async () => {
       try {
         const pending = (await scheduledSends.list(ctx.remote)).filter(
@@ -158,6 +173,13 @@ export const googleMain: MainPlugin = {
       dataForSession,
       scheduledSends: { ...scheduledSends, sendNow },
       sendQuestion: sendQuestion(ctx.call),
+      prepareOutgoing: async (kind, account) => {
+        const binding = (await ctx.providerBindings()).find(
+          (item) => item.kind === kind && item.account === account,
+        )
+        if (!binding) throw new Error('This Google service is no longer connected.')
+        return () => ctx.assertProviderExecution(kind, account, binding.bindingId)
+      },
       mailAttention: attention,
       settings: {
         read: readSettings,
@@ -171,7 +193,11 @@ export const googleMain: MainPlugin = {
     const stopProviders = await registerGoogleProviders(ctx, accounts, scheduledSends)
 
     const stopTriggers = startGoogleTriggers(ctx, {
-      bind: async (connectionId) => {
+      bind: async (connectionId, kind) => {
+        const service = (await ctx.providerBindings()).find(
+          (item) => item.kind === kind && item.account === connectionId,
+        )
+        if (!service) return null
         const binding = await accounts.bindingFor(ctx.remote, connectionId)
         if (!binding || binding.session.accountSub === null) return null
         const session = binding.session
@@ -181,7 +207,15 @@ export const googleMain: MainPlugin = {
           api: accountApi(binding.session.accountSub, (sub) =>
             accounts.sessionForSub(sub) === session ? session : null,
           )(ctx.activationSignal),
-          isCurrent: async () => binding.isCurrent(),
+          bindingId: service.bindingId,
+          isCurrent: async () => {
+            try {
+              await ctx.assertProviderExecution(kind, connectionId, service.bindingId)
+              return binding.isCurrent()
+            } catch {
+              return false
+            }
+          },
         }
       },
       overrides: async () => (await readSettings(ctx.root)).calendars,
@@ -261,6 +295,7 @@ export const googleMain: MainPlugin = {
       stopped = true
       ctx.activationSignal.removeEventListener('abort', onAbort)
       disposeGoogleCapabilities(capabilities)
+      owner.setExecutionGuard(ctx.remote, null)
       stopScheduled()
       await Promise.all([
         stopTriggers(),

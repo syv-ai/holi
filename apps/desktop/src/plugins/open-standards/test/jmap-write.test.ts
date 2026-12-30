@@ -136,6 +136,102 @@ it('resolves forwarded attachments by part id when blobs are shared', async () =
   ).toEqual([{ blobId: 'same-blob', name: 'second.txt', type: 'application/octet-stream' }])
 })
 
+it('includes HTML, Reply-To and sender identity in the reviewed draft snapshot', async () => {
+  let draft = {
+    id: 'draft-id',
+    from: [{ email: 'me@example.com' }],
+    replyTo: [{ email: 'reply@example.com' }],
+    keywords: { $draft: true },
+    to: [{ email: 'you@example.com' }],
+    subject: 'hello',
+    htmlBody: [{ partId: 'html' }],
+    bodyValues: { html: { value: '<p>approved HTML</p>' } },
+    attachments: [],
+  }
+  const provider = fakeProvider(async (method) => {
+    if (method === 'Email/get') return { list: [draft] }
+    if (method === 'Identity/get') return { list: [{ id: 'identity', email: 'me@example.com' }] }
+    return {}
+  })
+  const handlers = writeOperations(provider)
+  const reviewed = await handlers.reviewDraft!(
+    { draftId: 'draft-id' },
+    new AbortController().signal,
+  )
+  expect(reviewed.ok && reviewed.value.body).toContain('approved HTML')
+  const fingerprint = reviewed.ok ? reviewed.value.fingerprint : ''
+  draft = { ...draft, replyTo: [{ email: 'changed@example.com' }] }
+  const changed = await handlers.send!(
+    { draftId: 'draft-id', expectedFingerprint: fingerprint },
+    new AbortController().signal,
+  )
+  expect(changed.ok).toBe(false)
+})
+
+it('refuses a reviewed draft when its content changes before submission', async () => {
+  let body = 'approved body'
+  let submissions = 0
+  const provider = fakeProvider(async (method) => {
+    if (method === 'Email/get')
+      return {
+        list: [
+          {
+            id: 'draft-id',
+            from: [{ email: 'me@example.com' }],
+            keywords: { $draft: true },
+            to: [{ email: 'you@example.com' }],
+            subject: 'hello',
+            textBody: [{ partId: 'text' }],
+            bodyValues: { text: { value: body } },
+            attachments: [],
+          },
+        ],
+      }
+    if (method === 'Identity/get') return { list: [{ id: 'identity', email: 'me@example.com' }] }
+    if (method === 'EmailSubmission/set') {
+      submissions++
+      return {
+        created: { submission: { id: 'sent' } },
+        methodResponses: [['Email/set', { updated: { 'draft-id': null } }, 'holi-0']],
+      }
+    }
+    if (method === 'Mailbox/get')
+      return {
+        list: [
+          { id: 'sent', role: 'sent' },
+          { id: 'drafts', role: 'drafts' },
+        ],
+      }
+    return {}
+  })
+  const handlers = writeOperations(provider)
+  const reviewed = await handlers.reviewDraft!(
+    { draftId: 'draft-id' },
+    new AbortController().signal,
+  )
+  expect(reviewed.ok).toBe(true)
+  body = 'changed body'
+  const sent = await handlers.send!(
+    { draftId: 'draft-id', expectedFingerprint: reviewed.ok ? reviewed.value.fingerprint : '' },
+    new AbortController().signal,
+  )
+  expect(sent.ok).toBe(false)
+  expect(submissions).toBe(0)
+})
+
+it('keeps an uncertain result after restart even if the reviewed draft disappeared', async () => {
+  const provider = fakeProvider(
+    async () => ({ list: [] }),
+    [{ kind: 'jmap-send', id: 'missing', status: 'uncertain' }],
+  )
+  expect(
+    await writeOperations(provider).send!(
+      { draftId: 'missing', expectedFingerprint: 'reviewed' },
+      new AbortController().signal,
+    ),
+  ).toMatchObject({ ok: false, error: { code: 'uncertain' } })
+})
+
 it('preserves an uncertain dispatch marker and blocks another submission', async () => {
   const pending: unknown[] = []
   let submissions = 0

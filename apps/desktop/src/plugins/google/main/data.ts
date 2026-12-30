@@ -13,6 +13,7 @@ import {
   fetchMessageAttachments,
   saveDraft as saveGmailDraft,
   sendDraft,
+  readDraft,
   sendInThread,
   sendMessage,
   setThreadRead,
@@ -37,6 +38,7 @@ import {
 } from '../shared/mail-markers'
 import { cacheKey, syncThreads, type MailListRead } from './mail-sync'
 import { listContacts, readContacts } from './people'
+import { draftFingerprint } from './scheduled-send'
 import { threadHasStarredMessage } from './gmail'
 import {
   isMailMarker,
@@ -65,8 +67,13 @@ export interface GoogleData {
     assertCurrent: () => void,
     refresh?: boolean,
   ): Promise<GuestSuggestionsResult>
-  setRead(id: string, read: boolean): Promise<void>
-  setStarred(id: string, starred: boolean, validate?: () => Promise<void>): Promise<void>
+  setRead(id: string, read: boolean, client?: GoogleApi): Promise<void>
+  setStarred(
+    id: string,
+    starred: boolean,
+    validate?: () => Promise<void>,
+    client?: GoogleApi,
+  ): Promise<void>
   mailMarkerAnnotations(
     ids: readonly string[],
     validate?: () => Promise<void>,
@@ -81,11 +88,11 @@ export interface GoogleData {
     preferences: MailMarkerPreferences,
     validate?: () => Promise<void>,
   ): Promise<void>
-  archive(id: string): Promise<void>
-  trash(id: string): Promise<void>
+  archive(id: string, client?: GoogleApi): Promise<void>
+  trash(id: string, client?: GoogleApi): Promise<void>
   unarchive(id: string): Promise<void>
   untrash(id: string): Promise<void>
-  sendMail(input: ComposeWrite): Promise<{ id: string | null }>
+  sendMail(input: ComposeWrite, client?: GoogleApi): Promise<{ id: string | null }>
   saveDraft(input: ComposeWrite): Promise<{ id: string | null }>
   discardDraft(input: { draftId: string; threadId?: string }): Promise<void>
   sendAs(): Promise<string[]>
@@ -95,6 +102,7 @@ export interface GoogleData {
 
 export interface ComposeWrite {
   mail: OutgoingMail
+  expectedFingerprint?: string
   draftId?: string
   threadId?: string
   forwardOf?: { messageId: string }
@@ -166,7 +174,12 @@ export function createGoogleData({
     assertActive()
   }
 
-  const setStarred = (id: string, starred: boolean, validate?: () => Promise<void>) => {
+  const setStarred = (
+    id: string,
+    starred: boolean,
+    validate?: () => Promise<void>,
+    client?: GoogleApi,
+  ) => {
     validateThreadId(id)
     return markers.runExclusive(id, async () => {
       assertActive()
@@ -176,7 +189,7 @@ export function createGoogleData({
       await validate?.()
       assertActive()
       const next = starred ? (prior[id] ?? 'yellow-star') : null
-      await setThreadStarred(api(), id, starred, () => validateRequest(validate))
+      await setThreadStarred(client ?? api(), id, starred, () => validateRequest(validate))
       assertActive()
       cache.patchThread(id, {
         added: starred ? ['STARRED'] : [],
@@ -348,9 +361,9 @@ export function createGoogleData({
       return result
     },
 
-    setRead(id, read) {
+    setRead(id, read, client = api()) {
       return write(
-        () => setThreadRead(api(), id, read),
+        () => setThreadRead(client, id, read),
         () =>
           cache.patchThread(id, {
             added: read ? [] : ['UNREAD'],
@@ -428,16 +441,16 @@ export function createGoogleData({
       })
     },
 
-    archive(id) {
+    archive(id, client = api()) {
       return write(
-        () => archiveThread(api(), id),
+        () => archiveThread(client, id),
         () => cache.dropThread(id),
       )
     },
 
-    trash(id) {
+    trash(id, client = api()) {
       return write(
-        () => trashThread(api(), id),
+        () => trashThread(client, id),
         () => cache.dropThread(id),
       )
     },
@@ -456,16 +469,25 @@ export function createGoogleData({
       )
     },
 
-    sendMail(input) {
+    sendMail(input, client = api()) {
       const { draftId, threadId } = input
       return write(
         async () => {
           const sent =
             draftId !== undefined
-              ? await sendDraft(api(), draftId)
+              ? await (async () => {
+                  if (input.expectedFingerprint !== undefined) {
+                    const current = await readDraft(client, draftId)
+                    if (draftFingerprint(current) !== input.expectedFingerprint)
+                      throw new Error(
+                        'The Gmail draft changed after review; review it again before sending',
+                      )
+                  }
+                  return sendDraft(client, draftId)
+                })()
               : threadId !== undefined
-                ? await sendInThread(api(), threadId, await resolved(input))
-                : await sendMessage(api(), await resolved(input))
+                ? await sendInThread(client, threadId, await resolved(input))
+                : await sendMessage(client, await resolved(input))
           if (sent.id === null)
             throw new GoogleWriteUncertainError(
               new Error('Google did not confirm the sent message'),

@@ -293,7 +293,10 @@ export interface SchedulerDeps {
   signApproval: import('../../../main/plugin-api').SignApproval
   store: JsonFileStore<SchedulesFile>
   provider(root: string): Promise<AgentProviderId>
-  googleAccounts?: (vault: SchedulerVault) => Promise<ReadonlySet<string> | null>
+  googleServices(vault: SchedulerVault): Promise<{
+    mail: ReadonlySet<string> | ReadonlyMap<string, string>
+    calendar: ReadonlySet<string> | ReadonlyMap<string, string>
+  } | null>
   sessions: {
     launch(args: {
       name: string
@@ -363,6 +366,7 @@ interface FileEntry {
   provider?: AgentProviderId
   holi?: HoliContext | { error: string }
   accountsUnavailable?: boolean
+  serviceBindings?: readonly (readonly [string, string, string])[]
   agentUnknown?: string
 }
 
@@ -381,6 +385,11 @@ const fingerprint = (entry: ValidEntry): string =>
     .update(scheduleApprovalText(entry.parsed.def))
     .update(`\nprovider:${entry.provider}`)
     .update(entry.holi !== undefined && 'approval' in entry.holi ? `\n${entry.holi.approval}` : '')
+    .update(
+      entry.serviceBindings?.length
+        ? `\nservices:${JSON.stringify(entry.serviceBindings ?? [])}`
+        : '',
+    )
     .digest('hex')
 
 const errorOf = (entry: FileEntry): string | null =>
@@ -795,10 +804,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           (trigger) => trigger.source === 'mail' || trigger.source === 'calendar',
         ),
     )
-    const accounts =
-      !needsGoogle || deps.googleAccounts === undefined
-        ? null
-        : await deps.googleAccounts(vault).catch(() => null)
+    const services = needsGoogle ? await deps.googleServices(vault).catch(() => null) : null
     const agent = await deps.provider(vault.root).then(
       (provider) => ({ provider }),
       (error: unknown) => {
@@ -808,15 +814,34 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     )
     return Promise.all(
       entries.map(async (e) => {
-        if (e.parsed.ok && accounts !== null) {
+        if (e.parsed.ok && services !== null) {
           const accountError = e.parsed.def.on
-            .map((t) => triggerAccountError(t, accounts))
+            .map((trigger) =>
+              trigger.source === 'mail' || trigger.source === 'calendar'
+                ? triggerAccountError(trigger, new Set(services[trigger.source].keys()))
+                : null,
+            )
             .find(Boolean)
           if (accountError) return { ...e, holi: { error: accountError } }
+          e = {
+            ...e,
+            serviceBindings: e.parsed.def.on.flatMap((trigger) => {
+              if (
+                (trigger.source !== 'mail' && trigger.source !== 'calendar') ||
+                trigger.account === undefined
+              )
+                return []
+              const bindings = services[trigger.source]
+              const bindingId = bindings instanceof Map ? bindings.get(trigger.account) : undefined
+              return bindingId === undefined
+                ? []
+                : [[trigger.source, trigger.account, bindingId] as const]
+            }),
+          }
         }
         if (
           e.parsed.ok &&
-          accounts === null &&
+          services === null &&
           e.parsed.def.on.some((t) => t.source === 'mail' || t.source === 'calendar')
         )
           e = { ...e, accountsUnavailable: true }
@@ -1111,6 +1136,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return recordRun(skipped('Missed by more than its catch-up window.'))
     const finalRefusal = check(finalStatus)
     if (finalRefusal !== null) return refuse(finalRefusal)
+    if (!(await stillApproved().catch(() => false)) || !admittedNow())
+      return skipped('Schedule was cancelled.')
     if (trigger !== 'manual' && def.on.length > 0) {
       sweep(entry, state, at)
       batch = router.batch(entry.path)

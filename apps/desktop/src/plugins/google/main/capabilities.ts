@@ -28,6 +28,7 @@ import {
 import {
   createEvent,
   deleteEvent,
+  readInvite,
   resolveCalendars,
   respondToEvent,
   updateEvent,
@@ -37,6 +38,7 @@ import {
   type InviteAnswer,
 } from './calendar'
 import type { ComposeWrite, GoogleData } from './data'
+import { createHash } from 'node:crypto'
 import { mergeGuestPeople } from './guest-suggestions'
 import {
   createDraft,
@@ -48,6 +50,7 @@ import {
   readDraft,
   fetchMessageAttachments,
   readThread,
+  replyTarget,
   replyToThread,
   textOnly,
   type MailboxName,
@@ -64,7 +67,7 @@ import { assertCalendarAccess, fenceAnswer, planApiCall } from './passthrough'
 import { listContacts } from './people'
 import { GoogleReconnectRequiredError } from './session'
 import { meetingParams, type MeetingCreation } from './meeting-creation'
-import type { AgentConfirmation, ScheduledSends } from './scheduled-send'
+import { draftFingerprint, type AgentConfirmation, type ScheduledSends } from './scheduled-send'
 import type { Outgoing, SendQuestion } from '../../../main/plugin-api'
 import type { HeldScheduledNotice, ScheduledSend } from '../shared/scheduled-send'
 import { cleanSearchSnippet } from './mail-text'
@@ -153,6 +156,7 @@ export interface GoogleCapabilityDeps {
   dataFor(remote: string): Promise<GoogleData | null>
   dataForSession?(session: GoogleSession): GoogleData
   scheduledSends?: ScheduledSends
+  prepareOutgoing?: (kind: 'mail' | 'calendar', account: string) => Promise<() => Promise<void>>
   sendQuestion: SendQuestion
   settings: GoogleSettingsStore
   mailAttention?: {
@@ -636,9 +640,40 @@ async function withAttachments(
   return { ...mail, attachments: await vaultAttachments(ctx, attach) }
 }
 
+function outgoingFingerprint(
+  account: string,
+  target: unknown,
+  attachments: readonly MailPart[],
+  {
+    thread,
+    invitation,
+    calendarId = 'primary',
+    all = false,
+  }: { thread?: string; invitation?: string; calendarId?: string; all?: boolean } = {},
+) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        account,
+        thread,
+        invitation,
+        calendarId,
+        all,
+        target,
+        attachments.map(({ filename, mimeType, data }) => [
+          filename,
+          mimeType,
+          createHash('sha256').update(data).digest('hex'),
+        ]),
+      ]),
+    )
+    .digest('hex')
+}
+
 function sendParams(raw: unknown): ComposeWrite & {
   attach?: string[]
   expectedAccountSub?: string
+  expectedFingerprint?: string
   later?: AgentConfirmation
   mayHaveGone?: boolean
 } {
@@ -653,6 +688,12 @@ function sendParams(raw: unknown): ComposeWrite & {
       throw new CapabilityError('BAD_REQUEST', `--${key} needs a value, not another option`)
   }
   const expectedAccountSub = expectedAccountParam(p)
+  const expectedFingerprint = optionalStringParam(p, 'fingerprint')
+  if (expectedFingerprint !== undefined && !/^[0-9a-f]{64}$/.test(expectedFingerprint))
+    throw new CapabilityError(
+      'BAD_REQUEST',
+      'fingerprint must be a reviewed Gmail draft fingerprint',
+    )
   const scheduling = Object.hasOwn(p, 'at')
   if (!scheduling && (Object.hasOwn(p, 'zone') || Object.hasOwn(p, 'replace')))
     throw new CapabilityError('BAD_REQUEST', '--zone and --replace go with --at')
@@ -675,6 +716,8 @@ function sendParams(raw: unknown): ComposeWrite & {
         'BAD_REQUEST',
         "--at needs --zone <IANA time zone>, this computer's, so the approval shows it",
       )
+    if (expectedFingerprint === undefined)
+      throw new CapabilityError('BAD_REQUEST', '--at needs --fingerprint from google draftReview')
     const listed = (key: string): string[] => {
       const value = p[key]
       if (value === undefined) return []
@@ -698,7 +741,8 @@ function sendParams(raw: unknown): ComposeWrite & {
         cc: listed('cc'),
         bcc: listed('bcc'),
         replace: flagParam(p, 'replace'),
-      },
+        ...(expectedFingerprint === undefined ? {} : { expectedFingerprint }),
+      } as AgentConfirmation,
     }
   }
   if (draft !== undefined) {
@@ -711,13 +755,18 @@ function sendParams(raw: unknown): ComposeWrite & {
     return {
       ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
       draftId: draft,
+      expectedFingerprint,
       mail: { to: [], subject: '', body: '' },
     }
   }
+  const attach = attachParam(p)
+  if (attach.length > 0 && expectedFingerprint === undefined)
+    throw new CapabilityError('BAD_REQUEST', '--attach needs --fingerprint from outgoing-review')
   return {
     ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
     mail: cliMail(p, { allowBcc: false }),
-    attach: attachParam(p),
+    attach,
+    expectedFingerprint,
   }
 }
 
@@ -894,6 +943,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }
   }
 
+  const beforeDispatch = new WeakMap<CapabilityContext, () => Promise<void>>()
   const cliRequests = new WeakMap<CapabilityContext, Awaited<ReturnType<typeof cliBinding>>>()
   const cliData = (ctx: CapabilityContext): GoogleData | undefined => {
     const owned = cliRequests.get(ctx)
@@ -905,7 +955,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   }
 
   function accountCap<P extends object, R, const D extends readonly Door[]>(
-    { outgoing, ...definition }: Capability<P, R> & { doors: D; outgoing: OutgoingOf<P> },
+    {
+      outgoing,
+      service,
+      ...definition
+    }: Capability<P, R> & { doors: D; outgoing: OutgoingOf<P>; service?: 'mail' | 'calendar' },
     readOnly = false,
   ) {
     return cap<P & AccountChoice, R, D>({
@@ -917,13 +971,32 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
               ...(definition.cli.values ? { values: [...definition.cli.values, 'account'] } : {}),
               summary:
                 definition.cli.summary +
-                '; --account <connection-id-or-email> selects a vault-owned account (omitted: vault default)',
+                (outgoing === 'send' || outgoing === 'reply' || outgoing === 'respond'
+                  ? '; requires --account <connection-id-or-email>'
+                  : '; --account <connection-id-or-email> selects a vault-owned account (omitted: vault default)'),
             },
           }
         : {}),
       params: (raw) => ({ ...definition.params(raw), ...accountChoiceParams(paramsObject(raw)) }),
       run: async (ctx, params) => {
         const { account, ...input } = params
+        if (
+          ctx.door === 'cli' &&
+          outgoing === 'send' &&
+          'draftId' in input &&
+          !('later' in input) &&
+          !('expectedFingerprint' in input && input.expectedFingerprint)
+        )
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            '--draft needs --fingerprint from google draftReview',
+          )
+        if (
+          ctx.door === 'cli' &&
+          (outgoing === 'send' || outgoing === 'reply' || outgoing === 'respond') &&
+          account === undefined
+        )
+          throw new CapabilityError('BAD_REQUEST', 'sending from the CLI requires --account')
         if (ctx.door !== 'cli') {
           if (account !== undefined)
             throw new CapabilityError('BAD_REQUEST', '--account is only available to the CLI')
@@ -939,10 +1012,23 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         cliRequests.set(scoped, { ...owned, assertCurrent })
         assertCurrent()
         const goesOut = typeof outgoing === 'function' ? outgoing(input as P) : outgoing
-        if (goesOut !== null) {
-          await deps.sendQuestion(ctx, goesOut)
-          assertCurrent()
+        const kind =
+          service ??
+          (goesOut === 'respond'
+            ? 'calendar'
+            : goesOut === 'reply' || goesOut === 'send'
+              ? 'mail'
+              : undefined)
+        const guard =
+          kind && deps.prepareOutgoing
+            ? await deps.prepareOutgoing(kind, connectionOf(owned.binding.session))
+            : undefined
+        if (goesOut !== null) await deps.sendQuestion(ctx, goesOut)
+        if (guard) {
+          await guard()
+          beforeDispatch.set(scoped, guard)
         }
+        assertCurrent()
         const result = await definition.run(scoped, input as P)
         if (readOnly) assertCurrent()
         return result
@@ -1195,6 +1281,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       return new GoogleApi({
         accessToken: () => scoped.binding.session.getAccessToken(),
         assertRequest: scoped.assertCurrent,
+        prepareWrite: beforeDispatch.get(ctx),
       })
     const remote = ctx.remote
     const sessionPromise = deps.accounts.sessionFor(remote, expectedAccountSub)
@@ -1214,6 +1301,58 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   const overrides = async (root: string) => (await deps.settings.read(root)).calendars
 
   const capabilities = {
+    'google.outgoing-review': accountCap({
+      outgoing: null,
+      doors: ['cli'],
+      cli: {
+        args: [],
+        flags: ['all'],
+        summary: 'review a reply or invitation target before the native send question',
+        values: ['thread', 'invitation', 'calendarId'],
+        many: ['attach'],
+      },
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const thread = optionalStringParam(p, 'thread')
+        const invitation = optionalStringParam(p, 'invitation')
+        const attach = attachParam(p)
+        if (thread !== undefined && invitation !== undefined)
+          throw new CapabilityError('BAD_REQUEST', 'give either --thread or --invitation')
+        if (thread === undefined && invitation === undefined && attach.length === 0)
+          throw new CapabilityError('BAD_REQUEST', 'give --thread, --invitation or --attach')
+        return {
+          expectedAccountSub: expectedAccountParam(p),
+          ...(thread === undefined ? {} : { thread }),
+          ...(invitation === undefined ? {} : { invitation }),
+          all: flagParam(p, 'all'),
+          attach,
+          calendarId: optionalStringParam(p, 'calendarId') ?? 'primary',
+        }
+      },
+      run: async (ctx, { expectedAccountSub, thread, invitation, all, attach, calendarId }) => {
+        const { session } = await accountOf(ctx, expectedAccountSub)
+        const api = apiOf(ctx, expectedAccountSub)
+        const target =
+          thread !== undefined
+            ? await replyTarget(api, thread, all)
+            : invitation !== undefined
+              ? await readInvite(api, invitation, calendarId)
+              : null
+        const attachments = attach.length === 0 ? [] : await vaultAttachments(ctx, attach)
+        const fingerprint = outgoingFingerprint(connectionOf(session), target, attachments, {
+          thread,
+          invitation,
+          calendarId,
+          all,
+        })
+        return {
+          target: fenceMailText(JSON.stringify(target, null, 2)),
+          attachments: attachments.map((part) => fenceMailText(part.filename)),
+          fingerprint,
+        }
+      },
+    }),
+
     ...createMailLabelCapabilities({
       accounts: deps.accounts,
       coordinator: deps.mailLabels,
@@ -1706,6 +1845,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     ),
 
     'google.mark-read': accountCap({
+      service: 'mail',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], flags: ['unread'], summary: 'mark a thread read (--unread: unread)' },
@@ -1715,7 +1855,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
       run: async (ctx, { id, unread, expectedAccountSub }) => {
         const { data, session } = await accountOf(ctx, expectedAccountSub)
-        await google(() => data.setRead(id, !unread))
+        await google(() =>
+          data.setRead(id, !unread, ...(ctx.door === 'cli' ? ([apiOf(ctx)] as const) : [])),
+        )
         void deps.mailAttention?.refreshAfterWrite(session).catch(() => undefined)
         return ok
       },
@@ -1870,6 +2012,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.star': accountCap({
+      service: 'mail',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], flags: ['off'], summary: 'star a thread (--off: unstar)' },
@@ -1894,31 +2037,40 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       run: async (ctx, { id, off, expectedAccountSub }) => {
         const { data, session } = await accountOf(ctx, expectedAccountSub)
         const validate = validateSession(ctx.remote, session)
-        await google(() => data.setStarred(id, !off, validate))
+        await google(() =>
+          data.setStarred(
+            id,
+            !off,
+            validate,
+            ...(ctx.door === 'cli' ? ([apiOf(ctx)] as const) : []),
+          ),
+        )
         return ok
       },
     }),
 
     'google.archive': accountCap({
+      service: 'mail',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'archive a thread: out of the inbox, still in All Mail' },
       params: idParams,
       run: async (ctx, { id, expectedAccountSub }) => {
         const { data } = await accountOf(ctx, expectedAccountSub)
-        await google(() => data.archive(id))
+        await google(() => data.archive(id, ...(ctx.door === 'cli' ? ([apiOf(ctx)] as const) : [])))
         return ok
       },
     }),
 
     'google.trash': accountCap({
+      service: 'mail',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: "move a thread to Gmail's trash (recoverable for 30 days)" },
       params: idParams,
       run: async (ctx, { id, expectedAccountSub }) => {
         const { data } = await accountOf(ctx, expectedAccountSub)
-        await google(() => data.trash(id))
+        await google(() => data.trash(id, ...(ctx.door === 'cli' ? ([apiOf(ctx)] as const) : [])))
         return ok
       },
     }),
@@ -2099,6 +2251,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.draft': accountCap({
+      service: 'mail',
       outgoing: null,
       doors: ['cli'],
       cli: {
@@ -2149,25 +2302,64 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
+    'google.draftReview': accountCap(
+      {
+        outgoing: null,
+        doors: ['cli'],
+        cli: {
+          args: [],
+          summary:
+            'review a Gmail draft before sending it; returns a fingerprint for --fingerprint',
+          values: ['draft'],
+        },
+        params: (raw) => ({ draftId: stringParam(paramsObject(raw), 'draft') }),
+        run: async (ctx, { draftId }) => {
+          const draft = await readDraft(apiOf(ctx), draftId)
+          return {
+            fingerprint: draftFingerprint(draft),
+            sender: draft.from ?? '',
+            to: draft.to.map(({ email }) => email),
+            cc: draft.cc.map(({ email }) => email),
+            bcc: draft.bcc.map(({ email }) => email),
+            subject: draft.subject,
+            body: draft.text,
+            attachments: draft.attachments.map(({ filename }) => filename),
+          }
+        },
+        cliValue: (draft) => ({
+          ...draft,
+          sender: fenceMailText(draft.sender),
+          to: draft.to.map(fenceMailText),
+          cc: draft.cc.map(fenceMailText),
+          bcc: draft.bcc.map(fenceMailText),
+          subject: fenceMailText(draft.subject),
+          body: fenceMailText(draft.body),
+          attachments: draft.attachments.map(fenceMailText),
+        }),
+        text: (draft) => JSON.stringify(draft, null, 2),
+      },
+      true,
+    ),
+
     'google.send': accountCap({
       outgoing: 'send',
       doors: ['ui', 'cli'],
       cli: {
         args: [],
         summary:
-          'send a message (--to, --subject, [--cc], [--attach <path>]...; the body on stdin), or --draft <id>; ' +
+          'send a message (--to, --subject, [--cc], [--attach <path>]...; the body on stdin), or --draft <id> --fingerprint <reviewed-value>; ' +
           "with --draft, --at <YYYY-MM-DDTHH:MM> --zone <IANA zone> and the draft's recipients as --to, --cc, --bcc " +
           'schedule it to send later from this computer ([--replace] a time it already has); asks first',
         stdin: 'body',
         stdinUnless: 'draft',
-        values: ['to', 'subject', 'draft', 'at', 'zone'],
+        values: ['to', 'subject', 'draft', 'at', 'zone', 'fingerprint'],
         flags: ['replace'],
         many: ['attach', 'cc', 'bcc'],
       },
       params: sendParams,
       run: async (
         ctx,
-        { attach, expectedAccountSub, later, mayHaveGone, ...input },
+        { attach, expectedAccountSub, expectedFingerprint, later, mayHaveGone, ...input },
       ): Promise<{ id: string | null; scheduled?: ScheduledSend }> => {
         if (later !== undefined) {
           const scoped = cliRequests.get(ctx)
@@ -2185,7 +2377,16 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         const { session, data } = await accountOf(ctx, expectedAccountSub)
         const mail = await withAttachments(ctx, input.mail, attach ?? [])
         const { draftId } = input
-        const send = () => data.sendMail({ ...input, mail })
+        if (draftId === undefined && (attach?.length ?? 0) > 0) {
+          const actual = outgoingFingerprint(connectionOf(session), null, mail.attachments ?? [])
+          if (actual !== expectedFingerprint)
+            throw new CapabilityError('CONFLICT', 'attachments changed; review them again')
+        }
+        const send = () =>
+          data.sendMail(
+            { ...input, mail, expectedFingerprint },
+            ctx.door === 'cli' ? apiOf(ctx) : undefined,
+          )
         return google(
           () =>
             draftId === undefined
@@ -2307,24 +2508,36 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         summary:
           'reply to the sender (--all: everyone on the thread), [--attach <path>]...; the body on stdin; asks first',
         stdin: 'body',
-        values: [],
+        values: ['fingerprint'],
         many: ['attach'],
       },
       params: (raw) => {
         const p = paramsObject(raw)
+        const fingerprint = stringParam(p, 'fingerprint')
+        if (!/^[0-9a-f]{64}$/.test(fingerprint))
+          throw new CapabilityError('BAD_REQUEST', 'reply needs a fingerprint from outgoing-review')
         return {
           thread: stringParam(p, 'thread'),
           body: typeof p.body === 'string' ? p.body : '',
           all: flagParam(p, 'all'),
           attach: attachParam(p),
+          expectedAccountSub: expectedAccountParam(p),
+          fingerprint,
         }
       },
-      run: async (ctx, { thread, body, all, attach }) => {
+      run: async (ctx, { thread, body, all, attach, expectedAccountSub, fingerprint }) => {
         const attachments = attach.length === 0 ? [] : await vaultAttachments(ctx, attach)
+        const account = expectedAccountSub ?? connectionOf((await accountOf(ctx)).session)
+        const reviewed = (target: unknown) =>
+          outgoingFingerprint(account, target, attachments, { thread, all })
         return google(() =>
-          replyToThread(apiOf(ctx), thread, body, {
+          replyToThread(apiOf(ctx, expectedAccountSub), thread, body, {
             all,
             ...(attachments.length === 0 ? {} : { attachments }),
+            checkTarget: (target) => {
+              if (reviewed(target) !== fingerprint)
+                throw new CapabilityError('CONFLICT', 'reply target changed; review it again')
+            },
           }),
         )
       },
@@ -2574,6 +2787,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.schedule': accountCap({
+      service: 'calendar',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: {
@@ -2602,6 +2816,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.reschedule': accountCap({
+      service: 'calendar',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: {
@@ -2628,6 +2843,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.unschedule': accountCap({
+      service: 'calendar',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'delete an event nobody else is invited to' },
@@ -2647,8 +2863,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       cli: {
         args: ['id'],
         flags: ['yes', 'no', 'maybe'],
+        values: ['fingerprint', 'comment', 'calendarId'],
         summary:
-          'answer an invitation: --yes, --no or --maybe, [--comment <text>]; tells the organizer; asks first',
+          'answer an invitation: --yes, --no or --maybe, [--comment <text>], --fingerprint <reviewed-value>; tells the organizer; asks first',
       },
       params: (raw) => {
         const p = paramsObject(raw)
@@ -2658,9 +2875,15 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           comment: optionalStringParam(p, 'comment'),
           calendarId: optionalStringParam(p, 'calendarId') ?? 'primary',
           expectedAccountSub: expectedAccountParam(p),
+          ...(p.fingerprint === undefined ? {} : { fingerprint: stringParam(p, 'fingerprint') }),
         }
       },
-      run: async (ctx, { id, answer, comment, calendarId, expectedAccountSub }) => {
+      run: async (ctx, { id, answer, comment, calendarId, expectedAccountSub, fingerprint }) => {
+        if (ctx.door === 'cli' && fingerprint === undefined)
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            'respond needs a fingerprint from outgoing-review',
+          )
         if (ctx.door === 'ui' && expectedAccountSub === undefined)
           throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
         const bound =
@@ -2673,7 +2896,19 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
               assertRequest: bound.assertBinding,
             })
           : apiOf(ctx, expectedAccountSub)
-        await google(() => respondToEvent(api, id, answer, comment, calendarId))
+        await google(() =>
+          respondToEvent(api, id, answer, comment, calendarId, (event) => {
+            if (ctx.door !== 'cli') return
+            const actual = outgoingFingerprint(
+              expectedAccountSub ?? connectionOf(cliRequests.get(ctx)!.binding.session),
+              event,
+              [],
+              { invitation: id, calendarId },
+            )
+            if (actual !== fingerprint)
+              throw new CapabilityError('CONFLICT', 'invitation changed; review it again')
+          }),
+        )
         bound?.assertBinding()
         return { ok: true as const, response: answer }
       },

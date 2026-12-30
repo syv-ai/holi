@@ -37,6 +37,7 @@ type CliOperation = {
   }
   request(params: Record<string, unknown>): Record<string, unknown>
   outgoing?: true
+  review?: true
 }
 
 const source: Record<Kind, UntrustedSource> = {
@@ -119,18 +120,32 @@ const operations: readonly CliOperation[] = [
   },
   {
     kind: 'mail',
+    operation: 'reviewDraft',
+    verb: 'review',
+    cli: {
+      args: [],
+      values: [...selector, 'draft'],
+      summary: 'review an existing draft before sending',
+    },
+    request: (p) => ({ draftId: required(p, 'draft') }),
+    review: true,
+  },
+  {
+    kind: 'mail',
     operation: 'send',
     cli: {
       args: [],
-      values: [...selector, 'subject', 'draft'],
+      values: [...selector, 'subject', 'draft', 'review'],
       many: ['to', 'cc'],
       summary:
-        'send a mail using --to, --cc, --subject and plain-text body on stdin; holi mail send --draft <id> sends an existing draft only',
+        'send a mail using --to, --cc, --subject and plain-text body on stdin; use --provider and --account, or --draft <id> --review <value> from holi mail review',
       stdin: 'body',
       stdinUnless: 'draft',
     },
     request: (p) => {
       if (p.draft === undefined) {
+        if (p.review !== undefined)
+          throw new CapabilityError('BAD_REQUEST', '--review requires --draft')
         if (p.bcc !== undefined)
           throw new CapabilityError('BAD_REQUEST', '--bcc is only available when creating a draft')
         return { draft: draftFrom(p) }
@@ -139,6 +154,11 @@ const operations: readonly CliOperation[] = [
         throw new CapabilityError(
           'BAD_REQUEST',
           '--draft cannot be combined with message content or recipients',
+        )
+      if (typeof p.review !== 'string' || p.review.length === 0)
+        throw new CapabilityError(
+          'BAD_REQUEST',
+          'Sending an existing draft requires --review from holi mail review',
         )
       return { draftId: required(p, 'draft') }
     },
@@ -249,6 +269,13 @@ const textFields = new Set([
   'name',
   'title',
   'subject',
+  'body',
+  'sender',
+  'replyTo',
+  'to',
+  'cc',
+  'bcc',
+  'attachments',
   'bodyText',
   'filename',
   'phoneNumbers',
@@ -300,10 +327,10 @@ function providerFailure(error: ProviderOperationError, operation: string): Capa
 
 function listFor(host: PluginCtx, kind: Kind) {
   return kind === 'mail'
-    ? host.mailProviders()
+    ? host.mailProviders(true)
     : kind === 'calendar'
-      ? host.calendarProviders()
-      : host.contactProviders()
+      ? host.calendarProviders(true)
+      : host.contactProviders(true)
 }
 
 export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBeforeSend) {
@@ -324,26 +351,38 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
               }))
             const selector = providerSelector(params)
             const services = await listFor(host, entry.kind)
+            const saved = (await host.communicationsSelections?.())?.[entry.kind]
             const matches = services.filter(
               (service) =>
                 (selector.provider === undefined || service.provider === selector.provider) &&
-                (selector.account === undefined || service.account === selector.account),
+                (selector.account === undefined || service.account === selector.account) &&
+                (selector.provider !== undefined ||
+                  selector.account !== undefined ||
+                  saved === undefined ||
+                  (saved &&
+                    service.provider === saved.provider &&
+                    service.account === saved.account &&
+                    service.bindingId === saved.bindingId)),
             )
             if (matches.length === 0) {
-              const selected =
-                selector.provider && selector.account
-                  ? { provider: selector.provider, account: selector.account, bindingId: undefined }
-                  : (await host.communicationsSelections())[entry.kind]
+              if (selector.provider && selector.account) {
+                const availability = await host.providerAvailability(
+                  entry.kind,
+                  selector.provider,
+                  selector.account,
+                )
+                if (availability) throw providerFailure(availability, entry.operation)
+              }
               if (
-                selected &&
-                (selector.provider === undefined || selector.provider === selected.provider) &&
-                (selector.account === undefined || selector.account === selected.account)
+                saved &&
+                (selector.provider === undefined || selector.provider === saved.provider) &&
+                (selector.account === undefined || selector.account === saved.account)
               ) {
                 const availability = await host.providerAvailability(
                   entry.kind,
-                  selected.provider,
-                  selected.account,
-                  selected.bindingId,
+                  saved.provider,
+                  saved.account,
+                  saved.bindingId,
                 )
                 if (availability) throw providerFailure(availability, entry.operation)
               }
@@ -371,10 +410,91 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
                 'UNAVAILABLE',
                 `${operation} is unavailable for the selected ${entry.kind} account`,
               )
+            if (
+              entry.operation === 'send' &&
+              params.draft === undefined &&
+              (!selector.provider || !selector.account)
+            )
+              throw new CapabilityError(
+                'BAD_REQUEST',
+                'Inline sends require --provider and --account',
+              )
             const request = entry.request(params)
             if (!validRequest(entry.kind, operation, request))
               throw new CapabilityError('BAD_REQUEST', 'Invalid arguments for ' + name)
-            if (entry.outgoing) await askBeforeSend(ctx, 'mail.send')
+            if (entry.review) {
+              const reviewed = await execute(
+                host,
+                entry.kind,
+                service.provider,
+                service.account,
+                operation,
+                request,
+                service.bindingId,
+              )
+              if (!reviewed.ok) throw providerFailure(reviewed.error, operation)
+              const value = reviewed.value as {
+                fingerprint: string
+                sender: string
+                to: string[]
+                cc: string[]
+                bcc: string[]
+                subject: string
+                body: string
+                attachments: string[]
+              }
+              return fence(
+                {
+                  ...value,
+                  review: Buffer.from(
+                    JSON.stringify({
+                      remote: ctx.remote,
+                      provider: service.provider,
+                      account: service.account,
+                      bindingId: service.bindingId ?? '',
+                      draftId: request.draftId,
+                      fingerprint: value.fingerprint,
+                    }),
+                  ).toString('base64url'),
+                },
+                entry.kind,
+              )
+            }
+            if (entry.outgoing) {
+              if (typeof params.review === 'string') {
+                let binding: unknown
+                try {
+                  binding = JSON.parse(Buffer.from(params.review, 'base64url').toString())
+                } catch {
+                  binding = null
+                }
+                const review = binding as Record<string, unknown> | null
+                if (
+                  !review ||
+                  typeof review.fingerprint !== 'string' ||
+                  !review.fingerprint ||
+                  review.remote !== ctx.remote ||
+                  review.provider !== service.provider ||
+                  review.account !== service.account ||
+                  review.bindingId !== (service.bindingId ?? '') ||
+                  review.draftId !== request.draftId
+                )
+                  throw new CapabilityError(
+                    'BAD_REQUEST',
+                    'Review does not match this provider, account and draft',
+                  )
+                request.expectedFingerprint = review.fingerprint
+              }
+              await askBeforeSend(ctx, 'mail.send')
+              ctx.assertCurrent?.()
+              const changed = await host.providerAvailability(
+                entry.kind,
+                service.provider,
+                service.account,
+                service.bindingId,
+              )
+              if (changed) throw providerFailure(changed, operation)
+            }
             const result = await execute(
               host,
               entry.kind,
@@ -382,6 +502,7 @@ export function providerCliCapabilities(host: PluginCtx, askBeforeSend: AskBefor
               service.account,
               operation,
               request,
+              service.bindingId,
             ).catch(() => {
               throw providerFailure(
                 {
@@ -408,6 +529,7 @@ async function execute(
   account: string,
   operation: string,
   request: Record<string, unknown>,
+  bindingId?: string,
 ) {
   if (kind === 'mail') {
     if (operation === 'folders' || operation === 'labels')
@@ -417,6 +539,8 @@ async function execute(
         account,
         operation,
         request as ProviderRequest<'mail', 'folders' | 'labels'>,
+        undefined,
+        bindingId,
       )
     if (operation === 'threads')
       return host.executeProvider(
@@ -425,6 +549,8 @@ async function execute(
         account,
         'threads',
         request as ProviderRequest<'mail', 'threads'>,
+        undefined,
+        bindingId,
       )
     if (operation === 'messages')
       return host.executeProvider(
@@ -433,6 +559,8 @@ async function execute(
         account,
         'messages',
         request as ProviderRequest<'mail', 'messages'>,
+        undefined,
+        bindingId,
       )
     if (operation === 'createDraft')
       return host.executeProvider(
@@ -441,6 +569,18 @@ async function execute(
         account,
         'createDraft',
         request as ProviderRequest<'mail', 'createDraft'>,
+        undefined,
+        bindingId,
+      )
+    if (operation === 'reviewDraft')
+      return host.executeProvider(
+        'mail',
+        provider,
+        account,
+        'reviewDraft',
+        request as ProviderRequest<'mail', 'reviewDraft'>,
+        undefined,
+        bindingId,
       )
     if (operation === 'send')
       return host.executeProvider(
@@ -449,6 +589,8 @@ async function execute(
         account,
         'send',
         request as ProviderRequest<'mail', 'send'>,
+        undefined,
+        bindingId,
       )
     if (operation === 'triage')
       return host.executeProvider(
@@ -457,6 +599,8 @@ async function execute(
         account,
         'triage',
         request as ProviderRequest<'mail', 'triage'>,
+        undefined,
+        bindingId,
       )
   }
   if (kind === 'calendar') {
@@ -467,6 +611,8 @@ async function execute(
         account,
         'calendars',
         request as ProviderRequest<'calendar', 'calendars'>,
+        undefined,
+        bindingId,
       )
     if (operation === 'events')
       return host.executeProvider(
@@ -475,6 +621,8 @@ async function execute(
         account,
         'events',
         request as ProviderRequest<'calendar', 'events'>,
+        undefined,
+        bindingId,
       )
   }
   if (kind === 'contacts') {
@@ -485,6 +633,8 @@ async function execute(
         account,
         'addressBooks',
         request as ProviderRequest<'contacts', 'addressBooks'>,
+        undefined,
+        bindingId,
       )
     if (operation === 'contacts')
       return host.executeProvider(
@@ -493,6 +643,8 @@ async function execute(
         account,
         'contacts',
         request as ProviderRequest<'contacts', 'contacts'>,
+        undefined,
+        bindingId,
       )
   }
   throw new CapabilityError('BAD_REQUEST', 'Unsupported operation')

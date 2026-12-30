@@ -118,7 +118,11 @@ function skillExamples(): ShellCase[] {
       group: 'skill examples',
       name: command,
       command,
-      sure: command.includes('--at ') ? 'schedule' : 'send',
+      ...(command.includes('--at ')
+        ? command.includes('--account ') && command.includes('--fingerprint ')
+          ? { sure: 'schedule' as const }
+          : {}
+        : { sure: 'send' as const }),
     }))
 }
 
@@ -284,6 +288,8 @@ function handed(run: Run): string | { read: Read; unreported: string[]; refused:
         ? { at: all('at')[0]?.replace(' ', 'T'), zone: all('zone')[0], replace: has('replace') }
         : {}),
       draft: all('draft')[0] ?? null,
+      account: all('account')[0] ?? null,
+      fingerprint: all('fingerprint')[0] ?? null,
       to: addresses('to'),
       cc: addresses('cc'),
       bcc: addresses('bcc'),
@@ -293,7 +299,6 @@ function handed(run: Run): string | { read: Read; unreported: string[]; refused:
     unreported: [
       ...(request.json ? ['--json'] : []),
       ...(request.vault === null ? [] : ['--vault']),
-      ...(has('account') ? ['--account'] : []),
       ...(has('body') && params.body !== STDIN ? ['--body'] : []),
       ...(has('draft') && run.calls[0]!.fed ? ['a message text on stdin beside a draft'] : []),
     ],
@@ -375,8 +380,9 @@ it('has bash and sh to run against', () => {
   expect((['bash', 'sh'] as const).filter((shell) => !installed(shell))).toEqual([])
 })
 
-it('reads a send and a schedule example out of the skill', () => {
-  expect(new Set(SKILL_EXAMPLES.map(({ sure }) => sure))).toEqual(new Set(['send', 'schedule']))
+it('recognizes safe send examples from the skill and reviewed schedule cases', () => {
+  expect(SKILL_EXAMPLES.some(({ sure }) => sure === 'send')).toBe(true)
+  expect(CORPUS.some(({ sure }) => sure === 'schedule')).toBe(true)
 })
 
 for (const shell of SHELLS) {

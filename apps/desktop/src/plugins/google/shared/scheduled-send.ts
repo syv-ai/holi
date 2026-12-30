@@ -12,6 +12,7 @@ export type ScheduledSendHold =
 export interface ScheduledSend {
   id: string
   connectionId: string
+  bindingId?: string
   draftId: string
   fingerprint: string
   sendAt: number

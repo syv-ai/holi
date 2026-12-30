@@ -62,6 +62,7 @@ function rig() {
       sendQuestion: async () => {},
       accounts: {
         sessionFor: async () => ({ accountSub: 'attachment-account' }),
+        list: () => [{ sub: 'attachment-account', email: 'ada@syv.ai' }],
         bindingFor: async () => ({
           session: { accountSub: 'attachment-account' },
           revision: 'attachment-binding',
@@ -76,23 +77,35 @@ function rig() {
       },
     }),
   )
-  const send = (attach: string[]) =>
-    registry.run(
-      'google.send',
-      'cli',
-      {
-        remote: 'owner/repo',
-        root,
-        bundle: null,
-        snapshot: async () => ({
-          ...emptyVaultSnapshot(),
-          files: FILES.map((path) => ({ path, updatedAt: '' })),
-        }),
-        claims: async () => [],
-        core: noCoreServices(),
-      },
-      { to: 'ada@syv.ai', subject: 'Q2', body: 'Attached.', attach },
-    )
+  const context = {
+    remote: 'owner/repo',
+    root,
+    bundle: null,
+    snapshot: async () => ({
+      ...emptyVaultSnapshot(),
+      files: FILES.map((path) => ({ path, updatedAt: '' })),
+    }),
+    claims: async () => [],
+    core: noCoreServices(),
+  }
+  const send = async (attach: string[], afterReview?: () => Promise<void>) => {
+    const review =
+      attach.length === 0
+        ? undefined
+        : ((await registry.run('google.outgoing-review', 'cli', context, {
+            attach,
+            account: 'attachment-account',
+          })) as { value: { fingerprint: string } })
+    await afterReview?.()
+    return registry.run('google.send', 'cli', context, {
+      to: 'ada@syv.ai',
+      subject: 'Q2',
+      body: 'Attached.',
+      attach,
+      account: 'attachment-account',
+      ...(review === undefined ? {} : { fingerprint: review.value.fingerprint }),
+    })
+  }
   return { send, sent }
 }
 
@@ -103,6 +116,16 @@ const refusal = (p: Promise<unknown>) =>
   )
 
 describe('a mail with vault files attached', () => {
+  it('refuses different bytes at the same path after review', async () => {
+    const { send, sent } = rig()
+    await expect(
+      send(['proposals/q2.pdf'], () =>
+        writeFile(join(root, 'proposals/q2.pdf'), 'different contents'),
+      ),
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(sent).toHaveLength(0)
+  })
+
   it('carries each file whole, typed and named, beside the body', async () => {
     const { send, sent } = rig()
     await send(['proposals/q2.pdf', 'Møde referat.docx'])

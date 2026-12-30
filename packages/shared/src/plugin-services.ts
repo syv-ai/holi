@@ -159,8 +159,23 @@ export interface MailOperations {
   messages: { request: { threadId: string }; result: MailMessage[] }
   labels: { request: Record<string, never>; result: MailLabel[] }
   createDraft: { request: { draft: DraftInput }; result: MailDraft }
+  reviewDraft: {
+    request: { draftId: string }
+    result: {
+      fingerprint: string
+      sender: string
+      to: string[]
+      cc: string[]
+      bcc: string[]
+      subject: string
+      body: string
+      attachments: string[]
+    }
+  }
   send: {
-    request: { draft: DraftInput; draftId?: never } | { draftId: string; draft?: never }
+    request:
+      | { draft: DraftInput; draftId?: never; expectedFingerprint?: never }
+      | { draftId: string; draft?: never; expectedFingerprint?: string }
     result: void
   }
   triage: {

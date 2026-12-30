@@ -17,11 +17,12 @@ import {
   readThread,
   saveDraft,
   sendDraft,
+  readDraft,
   sendInThread,
   sendMessage,
 } from './gmail'
 import type { GoogleProvider } from './provider'
-import type { ScheduledSends } from './scheduled-send'
+import { draftFingerprint, type ScheduledSends } from './scheduled-send'
 import { googleOperation } from './provider'
 
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me'
@@ -57,13 +58,15 @@ export function mailOperations(
         return match
       }),
     )
-  return {
-    folders: googleOperation(provider, async () => folders.map((folder) => scoped(folder))),
-    labels: googleOperation(provider, async (api) => {
+  const operations = {
+    folders: googleOperation<'mail', 'folders'>(provider, async () =>
+      folders.map((folder) => scoped(folder)),
+    ),
+    labels: googleOperation<'mail', 'labels'>(provider, async (api) => {
       const names = await fetchLabelNamesStrict(api)
       return [...names].map(([id, name]) => scoped({ id, name }))
     }),
-    threads: googleOperation(provider, async (api, request) => {
+    threads: googleOperation<'mail', 'threads'>(provider, async (api, request) => {
       const page = await listThreadIds(api, {
         labelIds: request.folderId ? [request.folderId] : undefined,
         query: request.query,
@@ -93,7 +96,7 @@ export function mailOperations(
         nextCursor: page.nextPageToken,
       }
     }),
-    messages: googleOperation(provider, async (api, request) => {
+    messages: googleOperation<'mail', 'messages'>(provider, async (api, request) => {
       const thread = await readThread(api, request.threadId)
       const names = await fetchLabelNamesStrict(api)
       return Promise.all(
@@ -137,7 +140,7 @@ export function mailOperations(
         }),
       )
     }),
-    createDraft: googleOperation(provider, async (api, request) => {
+    createDraft: googleOperation<'mail', 'createDraft'>(provider, async (api, request) => {
       const mail = fromMail(request.draft)
       const attachments = await attachmentsFor(api, request.draft)
       const saved = await saveDraft(
@@ -151,10 +154,29 @@ export function mailOperations(
         throw new GoogleWriteUncertainError(new Error('Google did not return a draft ID'))
       return { ...request.draft, id: saved.id, ...provider.scope }
     }),
-    send: googleOperation(provider, async (api, request) => {
+    reviewDraft: googleOperation<'mail', 'reviewDraft'>(provider, async (api, request) => {
+      const draft = await readDraft(api, request.draftId)
+      return {
+        fingerprint: draftFingerprint(draft),
+        sender: draft.from ?? '',
+        to: draft.to.map(({ email }) => email),
+        cc: draft.cc.map(({ email }) => email),
+        bcc: draft.bcc.map(({ email }) => email),
+        subject: draft.subject,
+        body: draft.text,
+        attachments: draft.attachments.map(({ filename }) => filename),
+      }
+    }),
+    send: googleOperation<'mail', 'send'>(provider, async (api, request) => {
       if (typeof request.draftId === 'string') {
         const draftId = request.draftId
+        const { expectedFingerprint } = request
         const work = async () => {
+          if (
+            expectedFingerprint !== undefined &&
+            draftFingerprint(await readDraft(api, draftId)) !== expectedFingerprint
+          )
+            throw new Error('The Gmail draft changed after review; review it again before sending')
           const sent = await sendDraft(api, draftId)
           if (!sent.id)
             throw new GoogleWriteUncertainError(
@@ -177,7 +199,7 @@ export function mailOperations(
           throw new GoogleWriteUncertainError(new Error('Google did not confirm the sent message'))
       }
     }),
-    triage: googleOperation(provider, async (api, { action, threadId }) => {
+    triage: googleOperation<'mail', 'triage'>(provider, async (api, { action, threadId }) => {
       switch (action) {
         case 'archive':
           return archiveThread(api, threadId)
@@ -195,12 +217,12 @@ export function mailOperations(
           return setThreadStarred(api, threadId, action === 'star')
       }
     }),
-    historyCheckpoint: googleOperation(provider, async (api) => {
+    historyCheckpoint: googleOperation<'mail', 'historyCheckpoint'>(provider, async (api) => {
       const profile = await api.get<{ historyId?: string }>(`${BASE}/profile`)
       if (!profile.historyId) throw new Error('Google did not return a mail history checkpoint')
       return profile.historyId
     }),
-    historyChanges: googleOperation(provider, async (api, request) => {
+    historyChanges: googleOperation<'mail', 'historyChanges'>(provider, async (api, request) => {
       try {
         const page = await api.get<{
           history?: {
@@ -262,4 +284,5 @@ export function mailOperations(
       }
     }),
   }
+  return operations as ProviderRegistration<'mail'>['operations']
 }

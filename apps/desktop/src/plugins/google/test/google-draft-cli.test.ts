@@ -37,6 +37,7 @@ function rig(scheduledSends?: ScheduledSends) {
     getAccessToken: async () => 'token:' + remote,
   })
   const accounts = {
+    list: (remote: string) => [{ sub: 'account:' + remote, email: 'account@example.test' }],
     sessionFor,
     bindingFor: async (remote: string) => ({
       session: await sessionFor(remote),
@@ -397,7 +398,15 @@ describe('google draft CLI', () => {
       state: 'scheduled',
     }))
     const { calls, run } = rig({ schedule } as unknown as ScheduledSends)
-    const argv = ['send', '--draft', 'r1', '--at', '2026-12-22T08:00']
+    const argv = [
+      'send',
+      '--draft',
+      'r1',
+      '--fingerprint',
+      'a'.repeat(64),
+      '--at',
+      '2026-12-22T08:00',
+    ]
     await expect(run('vault/one', argv)).rejects.toThrow(/--zone/)
     await expect(run('vault/one', ['send', '--at', '2026-12-22T08:00'], 'body')).rejects.toThrow(
       /--draft/,
@@ -412,6 +421,8 @@ describe('google draft CLI', () => {
       'ada@syv.ai,bo@syv.ai',
       '--bcc',
       'cy@syv.ai',
+      '--account',
+      'account:vault/one',
     ])
     expect(schedule).toHaveBeenCalledWith('vault/one', {
       connectionId: 'account:vault/one',
@@ -424,6 +435,7 @@ describe('google draft CLI', () => {
         cc: [],
         bcc: ['cy@syv.ai'],
         replace: false,
+        expectedFingerprint: 'a'.repeat(64),
       },
     })
     expect(calls).toEqual([])
@@ -435,6 +447,8 @@ describe('google draft CLI', () => {
       '--to',
       'ada@syv.ai',
       '--replace',
+      '--account',
+      'account:vault/one',
     ])
     expect(schedule).toHaveBeenLastCalledWith(
       'vault/one',
@@ -464,7 +478,15 @@ describe('google draft CLI', () => {
     async (extra) => {
       const schedule = vi.fn(async () => ({}))
       const { run } = rig({ schedule } as unknown as ScheduledSends)
-      const argv = ['send', '--draft', 'r1', '--at', '2026-12-22T08:00']
+      const argv = [
+        'send',
+        '--draft',
+        'r1',
+        '--fingerprint',
+        'a'.repeat(64),
+        '--at',
+        '2026-12-22T08:00',
+      ]
       const rest = ['--zone', 'Europe/Copenhagen', '--to', 'ada@syv.ai', ...extra]
       await expect(run('vault/one', [...argv, ...rest])).rejects.toMatchObject({
         code: 'BAD_REQUEST',

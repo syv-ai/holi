@@ -6,7 +6,7 @@ import { JmapError } from '../main/jmap'
 import { jmapMethodResponses } from '../main/jmap-client'
 
 function harness(responses: Record<string, unknown> = {}) {
-  let pending: unknown[] = []
+  let pending: unknown[] = (responses.pending as unknown[]) ?? []
   const calls: string[] = []
   const provider = {
     scope: { provider: 'open-standards', account: 'mail' },
@@ -75,6 +75,18 @@ it('preflights before claiming and preserves successful submission when filing f
     action: 'verify',
     next: 'Reconcile filing only; do not submit the message again.',
   })
+})
+
+it('reconciles a confirmed submission before trying to read its vanished draft', async () => {
+  const app = harness({
+    pending: [{ kind: 'jmap-send', id: 'draft', status: 'submitted', submissionId: 'sent' }],
+    filing: { updated: { draft: null } },
+  })
+  await expect(
+    submitDraft(app.provider, 'draft', new AbortController().signal),
+  ).resolves.toBeUndefined()
+  expect(app.calls).toEqual(['Mailbox/get', 'Email/set'])
+  expect(app.pending()).toEqual([])
 })
 
 it('retries filing only after a confirmed submission', async () => {

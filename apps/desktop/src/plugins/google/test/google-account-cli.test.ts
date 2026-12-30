@@ -7,6 +7,7 @@ import type { GoogleAccountsManager } from '../main/accounts'
 import { GoogleApi } from '../main/api'
 import { openGoogleCache } from '../main/cache'
 import { createGoogleData, type GoogleData } from '../main/data'
+import { draftFingerprint } from '../main/scheduled-send'
 import type { GoogleSession } from '../main/session'
 import {
   disposeGoogleCapabilities,
@@ -111,7 +112,11 @@ function rig() {
       if (path.endsWith('/calendarList'))
         response = { items: [{ id: 'primary', primary: true, accessRole: 'owner' }] }
       else if (path.endsWith('/events/invitation'))
-        response = { id: 'invitation', attendees: [{ email: 'second@example.test', self: true }] }
+        response = {
+          id: 'invitation',
+          etag: '"invite-1"',
+          attendees: [{ email: 'second@example.test', self: true }],
+        }
       else if (
         path.endsWith('/events/event1') ||
         (path.endsWith('/events') && init?.method === 'POST')
@@ -253,7 +258,22 @@ describe('Google CLI account selection', () => {
     const rigged = rig()
     const responseStarted = rigged.holdSendResponse()
     try {
-      const pending = rigged.run(['reply', 't1'])
+      const reviewed = await rigged.run([
+        'outgoing-review',
+        '--thread',
+        't1',
+        '--account',
+        'connection-primary',
+      ])
+      const fingerprint = (reviewed.value as { fingerprint: string }).fingerprint
+      const pending = rigged.run([
+        'reply',
+        't1',
+        '--account',
+        'connection-primary',
+        '--fingerprint',
+        fingerprint,
+      ])
       await responseStarted
       rigged.setDefault('connection-secondary')
       rigged.releaseSendResponse()
@@ -418,7 +438,27 @@ const commands = [
   ['archive', 't1'],
   ['trash', 't1'],
   ['draft', '--to', 'recipient@example.test', '--subject', 'Hello'],
-  ['send', '--draft', 'd1'],
+  [
+    'send',
+    '--draft',
+    'd1',
+    '--fingerprint',
+    draftFingerprint({
+      draftId: 'd1',
+      threadId: null,
+      from: null,
+      replyTo: null,
+      to: [],
+      cc: [],
+      bcc: [],
+      subject: '',
+      markdown: null,
+      html: null,
+      text: '',
+      foreign: true,
+      attachments: [],
+    }),
+  ],
   ['reply', 't1'],
   [
     'schedule',
@@ -431,7 +471,7 @@ const commands = [
   ],
   ['reschedule', 'event1', '--title', 'Moved'],
   ['unschedule', 'event1'],
-  ['respond', 'invitation', '--yes'],
+  ['respond', 'invitation', '--yes', '--comment', 'See you there', '--calendarId', 'primary'],
   api,
 ]
 
@@ -441,7 +481,20 @@ describe('selected-account Google operations', () => {
     async (_verb, args) => {
       const selected = rig()
       try {
-        await selected.run([...args, '--account', 'connection-secondary'])
+        let selectedArgs = [...args]
+        if (args[0] === 'reply' || args[0] === 'respond') {
+          const reviewArgs =
+            args[0] === 'reply'
+              ? ['outgoing-review', '--thread', 't1']
+              : ['outgoing-review', '--invitation', 'invitation']
+          const reviewed = await selected.run([...reviewArgs, '--account', 'connection-secondary'])
+          selectedArgs = [
+            ...args,
+            '--fingerprint',
+            (reviewed.value as { fingerprint: string }).fingerprint,
+          ]
+        }
+        await selected.run([...selectedArgs, '--account', 'connection-secondary'])
         expect(selected.calls.length).toBeGreaterThan(0)
         expect(selected.calls.map((call) => call.authorization)).toEqual(
           selected.calls.map(() => 'Bearer secondary-token'),

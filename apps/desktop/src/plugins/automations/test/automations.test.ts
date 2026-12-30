@@ -132,7 +132,7 @@ function make(
     signApproval: (remote, path, digest) => JSON.stringify([remote, path, digest]),
     store: jsonFileStore(join(data, 'schedules.json'), parseSchedulesFile),
     provider: async () => selectedProvider,
-    googleAccounts: async () => ownedAccounts,
+    googleServices: async () => ({ mail: ownedAccounts, calendar: ownedAccounts }),
     sessions: {
       async launch(args) {
         if (launchFails !== null) return { ok: false, message: launchFails }
@@ -255,6 +255,26 @@ const runNowThrough = (door: Door, schedule: string) =>
     { door, remote: REMOTE, root } as CapabilityContext,
     { schedule },
   )
+
+it('invalidates an approved mail trigger when its account binding is replaced', async () => {
+  let binding = 'binding-one'
+  await scheduler.dispose()
+  scheduler = make(undefined, {
+    googleServices: async () => ({
+      mail: new Map([['a', binding]]),
+      calendar: new Map([['a', binding]]),
+    }),
+  })
+  scheduler.attach(vault())
+  await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
+  await scheduler.enable(vault(), 'inbox')
+
+  binding = 'binding-two'
+
+  expect((await listed(scheduler.list(vault())))[0]?.status).toBe('changed')
+  await expect(scheduler.run(vault(), 'inbox', 'ui')).rejects.toThrow()
+  expect(launched).toHaveLength(0)
+})
 
 it('runs the idle hook once per scheduler tick', async () => {
   expect(idleTicks).toBe(0)
@@ -380,6 +400,18 @@ describe('while the default agent is unknown', () => {
   })
 })
 
+it('requires a live binding for the trigger service, not another Google service', async () => {
+  await scheduler.dispose()
+  await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
+  scheduler = make(undefined, {
+    googleServices: async () => ({ mail: new Set<string>(), calendar: new Set(['a']) }),
+  })
+  scheduler.attach(vault())
+  await expect(scheduler.enable(vault(), 'inbox')).rejects.toThrow(
+    'mail Google connection is unavailable',
+  )
+})
+
 it('refuses a schedule edited while waiting for the last run check', async () => {
   await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
   await scheduler.enable(vault(), 'inbox')
@@ -471,9 +503,9 @@ describe('approval', () => {
       await scheduler.dispose()
       scheduler = make(undefined, {
         store,
-        async googleAccounts() {
+        async googleServices() {
           if (unavailable) throw new Error('Temporary account lookup failure')
-          return ownedAccounts
+          return { mail: ownedAccounts, calendar: ownedAccounts }
         },
       })
       scheduler.attach(vault())
@@ -569,9 +601,9 @@ describe('approval', () => {
     let holisOff = false
     await scheduler.dispose()
     scheduler = make(undefined, {
-      async googleAccounts() {
+      async googleServices() {
         if (unavailable) throw new Error('Temporary account lookup failure')
-        return ownedAccounts
+        return { mail: ownedAccounts, calendar: ownedAccounts }
       },
       holi: {
         ...holi,
@@ -1665,12 +1697,12 @@ describe('final launch admission', () => {
           },
         },
         {
-          async googleAccounts() {
+          async googleServices() {
             if (approving) {
               entered()
               await blocked
             }
-            return ownedAccounts
+            return { mail: ownedAccounts, calendar: ownedAccounts }
           },
         },
       )
@@ -2148,7 +2180,7 @@ describe('a start that launched and could not be kept', () => {
         },
       },
       {
-        googleAccounts: async () => accounts,
+        googleServices: async () => accounts && { mail: accounts, calendar: accounts },
         store: {
           ...store,
           read: () => {
@@ -2493,7 +2525,7 @@ describe('a moment that already ran, while something else is still held', () => 
           return { ok: true, sessionId: id }
         },
       },
-      { googleAccounts: async () => accounts },
+      { googleServices: async () => accounts && { mail: accounts, calendar: accounts } },
     )
 
   it.each([
@@ -2540,7 +2572,10 @@ describe('a moment that already ran, while something else is still held', () => 
 
 it('leaves a watermark where it was at a check that cannot read the connections', async () => {
   let accounts: Set<string> | null = new Set(['a'])
-  const restarted = () => make(undefined, { googleAccounts: async () => accounts })
+  const restarted = () =>
+    make(undefined, {
+      googleServices: async () => accounts && { mail: accounts, calendar: accounts },
+    })
   const publish = () =>
     scheduler.hear({
       type: 'upcoming',
@@ -2621,7 +2656,8 @@ describe('a batch of events and the start it is taken for', () => {
       },
       {
         closePollMs: 0,
-        googleAccounts: async () => (accountsDown ? null : ownedAccounts),
+        googleServices: async () =>
+          accountsDown ? null : { mail: ownedAccounts, calendar: ownedAccounts },
         store: {
           ...store,
           async read() {

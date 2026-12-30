@@ -374,9 +374,19 @@ export async function deleteEvent(api: GoogleApi, id: string): Promise<void> {
 export type InviteAnswer = 'accepted' | 'declined' | 'tentative'
 
 interface RawInvite {
+  etag?: string
   summary?: string
   organizer?: { self?: boolean }
   attendees?: Record<string, unknown>[]
+}
+
+export async function readInvite(
+  api: GoogleApi,
+  id: string,
+  calendarId = 'primary',
+): Promise<RawInvite> {
+  const url = `${BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`
+  return api.get<RawInvite>(url)
 }
 
 export async function respondToEvent(
@@ -385,9 +395,11 @@ export async function respondToEvent(
   answer: InviteAnswer,
   comment?: string,
   calendarId = 'primary',
+  checkEvent?: (event: RawInvite) => void,
 ): Promise<void> {
   const url = `${BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`
-  const event = await api.get<RawInvite>(url)
+  const event = await readInvite(api, id, calendarId)
+  checkEvent?.(event)
   if (event.organizer?.self === true) {
     throw new Error(
       `${eventName(id, event.summary)} is one the user organises, so there is no invitation ` +
@@ -401,8 +413,15 @@ export async function respondToEvent(
         'no invitation to answer.',
     )
   }
-  await api.patch(`${url}?sendUpdates=all`, {
-    attendeesOmitted: true,
-    attendees: [{ ...self, responseStatus: answer, ...(comment === undefined ? {} : { comment }) }],
-  })
+  if (!event.etag) throw new Error('The invitation has no revision to protect its response.')
+  await api.patch(
+    `${url}?sendUpdates=all`,
+    {
+      attendeesOmitted: true,
+      attendees: [
+        { ...self, responseStatus: answer, ...(comment === undefined ? {} : { comment }) },
+      ],
+    },
+    { ifMatch: event.etag },
+  )
 }

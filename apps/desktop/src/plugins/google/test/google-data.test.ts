@@ -707,6 +707,20 @@ describe('composer writes', () => {
     expect((await subject.threads({})).threads[0]!.hasDraft).toBe(false)
   })
 
+  it('refuses to dispatch a draft changed after its fingerprint was reviewed', async () => {
+    const { data: subject, calls } = composer()
+
+    await expect(
+      subject.sendMail({
+        mail: MAIL,
+        draftId: 'd-1',
+        expectedFingerprint: 'a'.repeat(64),
+      }),
+    ).rejects.toThrow(/draft changed after review/i)
+
+    expect(calls.some((call) => call.url.endsWith('/drafts/send'))).toBe(false)
+  })
+
   it('sends a draft through drafts/send, a thread through messages/send', async () => {
     const { data: subject, calls } = composer()
 
