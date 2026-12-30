@@ -110,6 +110,7 @@ export function caldavOperations(input: {
         id: eventId(item.href),
         name: item.name,
         writable: input.writable && item.writable,
+        guestChanges: 'none' as const,
       })),
     ),
     events: operation<'events'>(async ({ calendarId, from, to, limit = 250, cursor }, signal) => {

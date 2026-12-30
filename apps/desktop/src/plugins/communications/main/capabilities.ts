@@ -16,7 +16,7 @@ const operations: Record<ProviderServiceKind, readonly string[]> = {
     'historyCheckpoint',
     'historyChanges',
   ],
-  calendar: ['calendars', 'events', 'createEvent', 'updateEvent', 'deleteEvent'],
+  calendar: ['calendars', 'events', 'createEvent', 'updateEvent', 'deleteEvent', 'respondEvent'],
   contacts: ['contacts', 'addressBooks'],
 }
 
@@ -154,6 +154,13 @@ export function validRequest(
         return validEventTarget(value) && object(value.event)
       case 'deleteEvent':
         return validEventTarget(value)
+      case 'respondEvent':
+        return (
+          validEventTarget(value) &&
+          (value.response === 'accept' ||
+            value.response === 'tentative' ||
+            value.response === 'decline')
+        )
       default:
         return false
     }

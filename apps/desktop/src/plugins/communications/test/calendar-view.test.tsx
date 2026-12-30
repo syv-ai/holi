@@ -111,6 +111,129 @@ describe('CalendarView', () => {
     )
   })
 
+  test('requires an explicit writable calendar selection when creating across calendars', async () => {
+    run.mockImplementation(async (_remote, _service, operation) => {
+      if (operation === 'calendars')
+        return [
+          { id: 'cal-a', name: 'Work', writable: true },
+          { id: 'cal-b', name: 'Personal', writable: true },
+        ] as never
+      if (operation === 'events') return { items: [] } as never
+      return undefined as never
+    })
+    render(
+      <CalendarView
+        remote="owner/vault"
+        service={{ ...service, operations: ['calendars', 'events', 'createEvent'] }}
+      />,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'New event' }))
+    expect(screen.getByLabelText('Calendar')).toHaveTextContent('Work')
+    fireEvent.click(screen.getByLabelText('Calendar'))
+    fireEvent.click(await screen.findByRole('option', { name: 'Personal' }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Personal plan' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith(
+        'owner/vault',
+        expect.anything(),
+        'createEvent',
+        expect.objectContaining({ calendarId: 'cal-b' }),
+      ),
+    )
+  })
+
+  test('does not offer edits or contact lookup for a read-only event on a writable calendar', async () => {
+    const event: CalendarEvent = {
+      id: 'event-a',
+      vault: 'owner/vault',
+      provider: 'limited',
+      account: 'account-a',
+      calendarId: 'cal-a',
+      title: 'Read only',
+      status: 'confirmed',
+      attendees: [],
+      writable: false,
+      time: {
+        kind: 'timed',
+        start: new Date().toISOString(),
+        end: new Date(Date.now() + 60_000).toISOString(),
+        timeZone: 'UTC',
+      },
+    }
+    run.mockImplementation(
+      async (_remote, _service, operation) =>
+        (operation === 'calendars'
+          ? [{ id: 'cal-a', name: 'Work', writable: true }]
+          : { items: [event] }) as never,
+    )
+    render(
+      <CalendarView
+        remote="owner/vault"
+        service={{ ...service, operations: ['calendars', 'events', 'updateEvent', 'deleteEvent'] }}
+        contacts={{
+          kind: 'contacts',
+          provider: 'dav',
+          account: 'contacts-a',
+          operations: ['contacts'],
+        }}
+      />,
+    )
+    fireEvent.click(await screen.findByText('Read only'))
+    expect(screen.getByRole('heading', { name: 'Event' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Guests')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
+    expect(contactSuggestions).not.toHaveBeenCalled()
+  })
+
+  test('offers explicit invitation responses and submits the selected response once', async () => {
+    const event: CalendarEvent = {
+      id: 'event-a',
+      vault: 'owner/vault',
+      provider: 'limited',
+      account: 'account-a',
+      calendarId: 'cal-a',
+      revision: 'etag:2',
+      title: 'Invitation',
+      status: 'confirmed',
+      attendees: [],
+      invitation: { organizer: 'organizer@example.com' },
+      time: {
+        kind: 'timed',
+        start: new Date().toISOString(),
+        end: new Date(Date.now() + 60_000).toISOString(),
+        timeZone: 'UTC',
+      },
+    }
+    run.mockImplementation(
+      async (_remote, _service, operation) =>
+        (operation === 'calendars'
+          ? [{ id: 'cal-a', name: 'Work', writable: true }]
+          : { items: [event] }) as never,
+    )
+    render(
+      <CalendarView
+        remote="owner/vault"
+        service={{ ...service, operations: ['calendars', 'events', 'respondEvent'] }}
+      />,
+    )
+    fireEvent.click(await screen.findByText('Invitation'))
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith(
+        'owner/vault',
+        expect.anything(),
+        'respondEvent',
+        expect.objectContaining({
+          eventId: 'event-a',
+          expectedRevision: 'etag:2',
+          response: 'accept',
+        }),
+      ),
+    )
+  })
+
   test('shows events from a read-only non-Google calendar without create controls', async () => {
     render(<CalendarView remote="owner/vault" service={service} />)
     await waitFor(() => expect(screen.getByText('Planning')).toBeInTheDocument())

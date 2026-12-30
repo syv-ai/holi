@@ -1,6 +1,7 @@
 import type {
   CalendarEvent,
   CalendarResource,
+  CalendarResponse,
   MailDraft,
   MailFolder,
   MailLabel,
@@ -40,6 +41,7 @@ export function isProviderWrite(operation: string): boolean {
     'createEvent',
     'updateEvent',
     'deleteEvent',
+    'respondEvent',
   ].includes(operation)
 }
 
@@ -143,7 +145,10 @@ export interface ProviderPage<T> {
 }
 
 type DraftInput = Omit<MailDraft, keyof ResourceScope | 'id'>
-type EventInput = Pick<CalendarEvent, 'title' | 'time' | 'recurrence' | 'status' | 'attendees'>
+type EventInput = Pick<
+  CalendarEvent,
+  'title' | 'time' | 'recurrence' | 'status' | 'attendees' | 'reminders'
+>
 type EventTarget = {
   calendarId: string
   eventId: string
@@ -230,6 +235,7 @@ export interface CalendarOperations {
     result: CalendarEvent
   }
   deleteEvent: { request: EventTarget; result: void }
+  respondEvent: { request: EventTarget & { response: CalendarResponse }; result: void }
 }
 
 export interface ContactOperations {

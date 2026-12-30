@@ -179,6 +179,16 @@ export async function protonMail(
   signal: AbortSignal,
   options: { input?: string; write?: boolean; binary?: boolean } = {},
 ): Promise<unknown> {
+  return protonCommand(identity, 'mail', args, signal, options)
+}
+
+export async function protonCommand(
+  identity: Pick<ProtonAccount, 'profile' | 'id'>,
+  service: 'mail' | 'calendar',
+  args: string[],
+  signal: AbortSignal,
+  options: { input?: string; write?: boolean; binary?: boolean } = {},
+): Promise<unknown> {
   const file = await verifyCliVersion(signal)
   const account = await inspectWith(file, identity.profile, signal)
   if (account.id !== identity.id)
@@ -198,11 +208,15 @@ export async function protonMail(
       '--profile',
       identity.profile,
       ...(options.write ? ['--yes'] : []),
-      'mail',
+      service,
       ...args,
     ],
     signal,
-    { ...options, mail: true, limit: options.binary ? 25 * 1024 * 1024 : 4 * 1024 * 1024 },
+    {
+      ...options,
+      mail: service === 'mail',
+      limit: options.binary ? 25 * 1024 * 1024 : 4 * 1024 * 1024,
+    },
   )
   if (options.binary) return output
   try {
@@ -224,7 +238,13 @@ export async function protonMail(
             code: 'uncertain',
             message: 'Proton did not confirm the change. Check Proton before trying again.',
           }
-        : { code: 'unavailable', message: 'Proton returned invalid mail data.' },
+        : {
+            code: 'unavailable',
+            message:
+              service === 'mail'
+                ? 'Proton returned invalid mail data.'
+                : 'Proton returned invalid calendar data.',
+          },
     )
   }
 }

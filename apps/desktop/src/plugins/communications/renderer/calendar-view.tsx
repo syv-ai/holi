@@ -21,6 +21,13 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
 import { CalendarDaysIcon, PlusIcon } from 'lucide-react'
@@ -28,6 +35,7 @@ import {
   localDate,
   type CalendarEvent,
   type CalendarResource,
+  type CalendarReminder,
   type ProviderOperation,
   type ProviderRequest,
   type ProviderService,
@@ -61,6 +69,8 @@ type Draft = {
   end: Date
   allDay: boolean
   attendees: CalendarEvent['attendees']
+  reminders: CalendarReminder[]
+  invitation?: CalendarEvent['invitation']
 }
 
 const dateValue = (value: string) => new Date(`${value.slice(0, 10)}T00:00:00`)
@@ -111,6 +121,7 @@ export function CalendarView({
   const [range, setRange] = useState<{ from: Date; to: Date } | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [saving, setSaving] = useState(false)
+  const [reminderMethod, setReminderMethod] = useState<CalendarReminder['method']>('device')
   const [attendeeQuery, setAttendeeQuery] = useState('')
   const [suggestions, setSuggestions] = useState<import('@holi/shared').ResourceContactAddress[]>(
     [],
@@ -181,9 +192,15 @@ export function CalendarView({
           start: times.start,
           end: times.end,
           allDay: times.allDay,
-          readOnly: !calendar?.writable || !service.operations.includes('updateEvent'),
+          readOnly:
+            !calendar?.writable ||
+            event.writable === false ||
+            !service.operations.includes('updateEvent'),
           color: 'var(--primary)',
-          data: { resource: event, writable: calendar?.writable === true },
+          data: {
+            resource: event,
+            writable: calendar?.writable === true && event.writable !== false,
+          },
         }
       }),
     [events, calendars, service],
@@ -218,10 +235,13 @@ export function CalendarView({
       title: event.title,
       ...times,
       attendees: event.attendees,
+      reminders: event.reminders ?? [],
+      invitation: event.invitation,
     })
   }, [source, events, service])
-  const openNew = (start = new Date()) => {
-    const calendar = calendars.find((entry) => entry.writable)
+  const openNew = (start = new Date(Math.floor(Date.now() / 60_000) * 60_000)) => {
+    const writableCalendars = calendars.filter((entry) => entry.writable)
+    const calendar = writableCalendars[0]
     if (!calendar || !can('createEvent')) return
     draftService.current = service
     setDraft({
@@ -231,6 +251,7 @@ export function CalendarView({
       end: new Date(start.getTime() + 30 * 60_000),
       allDay: false,
       attendees: [],
+      reminders: [],
     })
   }
   const openEvent = (item: ViewEvent) => {
@@ -248,21 +269,32 @@ export function CalendarView({
       title: event.title,
       ...times,
       attendees: event.attendees,
+      reminders: event.reminders ?? [],
+      invitation: event.invitation,
     })
   }
-  const writable = calendars.some((item) => item.id === draft?.calendarId && item.writable)
+  const selectedCalendar = calendars.find((item) => item.id === draft?.calendarId)
+  const selectedEvent = draft?.eventId
+    ? events.find((event) => event.id === draft.eventId && event.calendarId === draft.calendarId)
+    : undefined
+  const writable = selectedCalendar?.writable === true && selectedEvent?.writable !== false
   const editable = writable && (draft?.eventId ? can('updateEvent') : can('createEvent'))
+  const canEditGuests =
+    editable &&
+    selectedCalendar?.guestChanges !== 'none' &&
+    !(draft?.eventId && selectedCalendar?.guestChanges === 'create')
   const writeTarget = draft
     ? `${draft.calendarId}:${draft.eventId ?? 'new'}:${draft.recurrenceId ?? ''}`
     : ''
   const save = async () => {
-    if (!draft || saving || writeError?.target === writeTarget) return
+    if (!draft || !editable || saving || writeError?.target === writeTarget) return
     const calendar = calendars.find((entry) => entry.id === draft.calendarId)
     if (!calendar?.writable || !draft.title.trim() || draft.end <= draft.start) return
     const event = {
       title: draft.title.trim(),
       status: draft.status ?? ('confirmed' as const),
       attendees: draft.attendees,
+      ...(selectedCalendar?.supportsReminders ? { reminders: draft.reminders } : {}),
       time: draft.allDay
         ? {
             kind: 'all-day' as const,
@@ -335,6 +367,38 @@ export function CalendarView({
       setSaving(false)
     }
   }
+  const respond = async (response: 'accept' | 'tentative' | 'decline') => {
+    if (
+      !draft?.eventId ||
+      !draft.invitation ||
+      !selectedCalendar?.writable ||
+      !service.operations.includes('respondEvent') ||
+      saving ||
+      writeError?.target === writeTarget
+    )
+      return
+    setSaving(true)
+    try {
+      await run(remote, draftService.current, 'respondEvent', {
+        calendarId: draft.calendarId,
+        eventId: draft.eventId,
+        recurrenceId: draft.recurrenceId,
+        expectedRevision: draft.revision,
+        response,
+      })
+      setDraft(null)
+      await load()
+    } catch (error) {
+      if (
+        error instanceof ProviderExecutionError &&
+        ['uncertain', 'submitted'].includes(error.error.code)
+      )
+        setWriteError({ error: error.error, target: writeTarget })
+      toast.error(error instanceof Error ? error.message : 'Could not respond to invitation.')
+    } finally {
+      setSaving(false)
+    }
+  }
   const createTask = async () => {
     if (!draft?.eventId || !canCreateTask) return
     try {
@@ -367,6 +431,7 @@ export function CalendarView({
     const moved = {
       title: event.title,
       attendees: event.attendees,
+      reminders: event.reminders ?? [],
       time: update.allDay
         ? {
             kind: 'all-day' as const,
@@ -406,13 +471,14 @@ export function CalendarView({
       })
     return true
   }
-  const firstWritable = calendars.some((calendar) => calendar.writable && can('createEvent'))
+  const writableCalendars = calendars.filter((calendar) => calendar.writable && can('createEvent'))
+  const firstWritable = writableCalendars.length > 0
   const editing = draft !== null
   useEffect(() => {
     setSuggestions([])
     setContactsError(null)
     if (!editing) setAttendeeQuery('')
-    if (!editing || !contacts || !attendeeQuery.trim()) return
+    if (!editing || !canEditGuests || !contacts || !attendeeQuery.trim()) return
     const controller = new AbortController()
     void contactSuggestions(remote, contacts, attendeeQuery, controller.signal)
       .then((values) => {
@@ -431,7 +497,7 @@ export function CalendarView({
         )
       })
     return () => controller.abort()
-  }, [contacts, remote, attendeeQuery, editing])
+  }, [contacts, remote, attendeeQuery, editing, canEditGuests])
   const addAttendee = (address: string, name?: string) => {
     if (!draft || draft.attendees.some((attendee) => attendee.address === address)) return
     setDraft({ ...draft, attendees: [...draft.attendees, { address, ...(name ? { name } : {}) }] })
@@ -524,6 +590,27 @@ export function CalendarView({
           </DialogHeader>
           {draft && (
             <div className="grid gap-3">
+              {!draft.eventId && writableCalendars.length > 1 && (
+                <div className="grid gap-1">
+                  <Label htmlFor="calendar-event-calendar">Calendar</Label>
+                  <Select
+                    value={draft.calendarId}
+                    onValueChange={(calendarId) => setDraft({ ...draft, calendarId })}
+                    disabled={saving}
+                  >
+                    <SelectTrigger id="calendar-event-calendar" aria-label="Calendar">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {writableCalendars.map((calendar) => (
+                        <SelectItem key={calendar.id} value={calendar.id}>
+                          {calendar.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               <Label htmlFor="calendar-event-title">Title</Label>
               <Input
                 disabled={!editable || saving}
@@ -580,6 +667,82 @@ export function CalendarView({
               {contactsError && <RecoveryNotice error={contactsError} operation="contacts" />}
               {editable && (
                 <>
+                  {selectedCalendar?.supportsReminders && (
+                    <div className="grid gap-2">
+                      <Label htmlFor="calendar-event-reminder">Reminders</Label>
+                      <div className="flex items-center gap-2">
+                        <Select
+                          value={reminderMethod}
+                          onValueChange={(method) =>
+                            setReminderMethod(method as CalendarReminder['method'])
+                          }
+                        >
+                          <SelectTrigger aria-label="Reminder method">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="device">Device</SelectItem>
+                            <SelectItem value="email">Email</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Select
+                          value=""
+                          onValueChange={(minutesBefore) =>
+                            setDraft({
+                              ...draft,
+                              reminders: [
+                                ...draft.reminders,
+                                {
+                                  minutesBefore: Number(minutesBefore),
+                                  method: reminderMethod,
+                                },
+                              ],
+                            })
+                          }
+                        >
+                          <SelectTrigger id="calendar-event-reminder" aria-label="Reminder time">
+                            <SelectValue placeholder="Add reminder" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="5">5 minutes</SelectItem>
+                            <SelectItem value="15">15 minutes</SelectItem>
+                            <SelectItem value="30">30 minutes</SelectItem>
+                            <SelectItem value="60">1 hour</SelectItem>
+                            <SelectItem value="1440">1 day</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        {draft.reminders.map((reminder, index) => (
+                          <div
+                            key={`${reminder.minutesBefore}-${reminder.method}-${index}`}
+                            className="flex items-center gap-1"
+                          >
+                            <span>
+                              {reminder.minutesBefore} min · {reminder.method}
+                            </span>
+                            <Button
+                              variant="quiet"
+                              size="sm"
+                              aria-label={`Remove ${reminder.minutesBefore} minute ${reminder.method} reminder`}
+                              onClick={() =>
+                                setDraft({
+                                  ...draft,
+                                  reminders: draft.reminders.filter(
+                                    (_, itemIndex) => itemIndex !== index,
+                                  ),
+                                })
+                              }
+                            >
+                              Remove
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+              {canEditGuests && (
+                <>
                   <Label htmlFor="calendar-event-attendee">Guests</Label>
                   <Input
                     disabled={!editable || saving}
@@ -615,6 +778,34 @@ export function CalendarView({
             </div>
           )}
           <DialogFooter>
+            {draft?.eventId &&
+              draft.invitation &&
+              selectedCalendar?.writable &&
+              service.operations.includes('respondEvent') && (
+                <>
+                  <Button
+                    variant="outline"
+                    disabled={saving || writeError?.target === writeTarget}
+                    onClick={() => void respond('accept')}
+                  >
+                    Accept
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={saving || writeError?.target === writeTarget}
+                    onClick={() => void respond('tentative')}
+                  >
+                    Maybe
+                  </Button>
+                  <Button
+                    variant="ghost-destructive"
+                    disabled={saving || writeError?.target === writeTarget}
+                    onClick={() => void respond('decline')}
+                  >
+                    Decline
+                  </Button>
+                </>
+              )}
             {draft?.eventId && writable && can('deleteEvent') && (
               <Button
                 variant="ghost-destructive"
@@ -644,7 +835,9 @@ export function CalendarView({
                 }
                 onClick={() => void save()}
               >
-                Save
+                {canEditGuests && !draft?.eventId && draft?.attendees.length
+                  ? 'Save and invite'
+                  : 'Save'}
               </Button>
             )}
           </DialogFooter>

@@ -30,6 +30,7 @@ const allowedOperations: { [K in ProviderServiceKind]: Record<ProviderOperation<
     createEvent: true,
     updateEvent: true,
     deleteEvent: true,
+    respondEvent: true,
   },
   contacts: { contacts: true, addressBooks: true },
 }
