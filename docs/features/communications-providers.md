@@ -8,8 +8,9 @@ example. Holi does not fall back to another account when a provider is unavailab
 
 Open a vault in Holi. Under **Settings → Plugins**, Google defaults to on; **Proton CLI**
 and **Open Standards** default to off. Enabling a plugin does not connect an account.
-Check vault and machine-local overrides if a plugin is not shown. Set up connections on
-each machine that needs them; syncing the vault does not sync credentials.
+Enable a provider for the vault first. A machine-local override can turn it off on
+this machine, but cannot turn on a provider the vault has disabled. Set up connections
+on each machine that needs them; syncing the vault does not sync credentials.
 
 - **Google:** Open **Settings → Connections** and connect Google. The shipped OAuth
   client only accepts syv.ai Workspace accounts. For other accounts, set up your own
@@ -21,14 +22,15 @@ each machine that needs them; syncing the vault does not sync credentials.
   the QR code in a signed-in Proton app. No Bridge or public calendar feed is needed.
   The CLI owns the session in an isolated profile. Holi does not store a Proton password.
   Disconnecting in Holi does not revoke the session or remove local CLI data.
-- **Open Standards:** Enable the plugin and open **Settings → Connections → Services**.
-  Enter the server's HTTPS URL and your username. Enable JMAP and/or DAV on your server;
-  IMAP and SMTP are not substitutes. Use discovery or supply the HTTPS endpoints for
-  services your server has not advertised. Copy a dedicated app password, choose
-  **Connect**, and verify the listed origins before allowing Holi to read it from the
-  clipboard. Clear the clipboard afterward. Holi stores the credential in encrypted
-  local storage. A failure for one service does not undo a successful connection for
-  another. Revoke the app password at the server if it should no longer grant access.
+- **Open Standards:** Enable the plugin and open **Settings → Connections → Open
+  Standards**. Enter your username and select at least one service to connect. Enable
+  JMAP and/or DAV on your server; IMAP and SMTP are not substitutes. Enter a server HTTPS
+  URL for discovery, or provide an explicit HTTPS endpoint for each selected service.
+  Copy a dedicated app password, choose **Discover and connect**, and verify the listed
+  origins before allowing Holi to read it from the clipboard. Clear the clipboard afterward.
+  Holi stores the credential in encrypted local storage. A failure for one service does
+  not undo a successful connection for another. Revoke the app password at the server if
+  it should no longer grant access.
 
 Use the account chooser in Mail or Calendar, and select the contact source separately
 for recipient suggestions. In an open vault, `holi mail accounts --json`,
@@ -53,7 +55,7 @@ users and no external mail delivery, not against every JMAP or DAV implementatio
 | Mail       | **Fixture:** Gmail folders, labels, threads, drafts and triage; history checkpoints for catch-up.                                                                  | **Fixture:** Folders, threads, triage, compose and drafts. No history cursor or sending saved drafts through Holi.                                                        | **Server:** JMAP send and inbox delivery between local users. No IMAP/SMTP adapter.                                                                      |
 | Calendar   | **Fixture:** Paged events and personal writes with matching permissions. No guest invitations or individual recurring-exception writes through the shared adapter. | **Fixture:** Private calendars, personal edits and moved occurrences. Read-only calendars stay read-only. No whole-series edits or changing existing guest lists in Holi. | **Server:** CalDAV all-day event creation, update and reread after restart. Guest scheduling and recurring writes are not covered by the Stalwart check. |
 | Contacts   | **Fixture:** People saved and other contacts are separate books with their corresponding grants.                                                                   | **Fixture:** Bounded name and primary-email search for recipient suggestions. No full listing or export in Holi.                                                          | **Server:** CardDAV reads and updates made by another client; books stay scoped to the connected account.                                                |
-| Recovery   | **Fixture:** Legacy grant and client restoration, reconnect and mail catch-up.                                                                                     | **Fixture:** Visible Mail/Calendar refresh, stale data, expiry and same-identity reapproval. No disk restore or automatic write replay.                                   | **Server:** Restart, app-password rotation, revocation and reconnect without affecting the second account.                                               |
+| Recovery   | **Fixture:** Legacy grant and client restoration, reconnect and mail catch-up.                                                                                     | **Fixture:** Visible Mail/Calendar refresh, stale data, expiry and same-identity reapproval. No disk restore or automatic write replay.                                   | **Server:** Restart, account-password rotation, revocation and reconnect without affecting the second account.                                           |
 
 Google's Gmail catch-up uses history and relists if the checkpoint expires. Visible
 Proton Mail and Calendar check about once a minute, with bounded reads; Contacts is on
@@ -94,5 +96,5 @@ HOLI_STALWART_TEST=1 pnpm --filter @holi/desktop exec vitest run \
 
 The Stalwart test provisions and removes its own Docker container. It uses a pinned
 0.15.5 image, throwaway credentials and a loopback HTTPS bridge. The checks do not cover
-live Google consent or external delivery, live cross-provider switching, or live Proton
+live Google consent or external delivery, dedicated app-password issuance and rotation, live cross-provider switching, or live Proton
 refresh latency, two-client convergence and rate limiting.
