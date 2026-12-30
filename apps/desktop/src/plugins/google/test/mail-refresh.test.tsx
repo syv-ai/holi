@@ -34,6 +34,8 @@ vi.mock('@/lib/trpc', () => ({
         mutate: async (input: { name: string; remote: string; paramsJson?: string }) => {
           const params = JSON.parse(input.paramsJson ?? '{}') as Record<string, unknown>
           switch (input.name) {
+            case 'communications.availability':
+              return {}
             case 'communications.selections':
               return { mail: { provider: 'google', account: 'account-a' } }
             case 'communications.select':

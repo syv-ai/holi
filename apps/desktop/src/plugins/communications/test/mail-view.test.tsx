@@ -11,13 +11,19 @@ const { execute, contactSuggestions } = vi.hoisted(() => ({
 
 vi.mock('../renderer/service-cap', () => ({
   execute,
+  ProviderExecutionError: class ProviderExecutionError extends Error {
+    constructor(readonly error: { code: string; message: string }) {
+      super(error.message)
+    }
+  },
   createTask: vi.fn(),
   contactSuggestions,
 }))
 
-vi.mock('@/plugin-api', () => ({
-  useHasCapability: () => false,
-}))
+vi.mock('@/plugin-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/plugin-api')>()
+  return { ...actual, useHasCapability: () => false }
+})
 
 const scope = { vault: 'vault', provider: 'limited', account: 'mailbox' }
 const thread = {
@@ -86,6 +92,35 @@ describe('MailView', () => {
     await waitFor(() =>
       expect(execute).toHaveBeenCalledWith('vault', binding.service, 'send', expect.anything()),
     )
+  })
+
+  it('keeps the compose draft and prevents replay after an uncertain send', async () => {
+    const binding = props('limited')
+    binding.service = { ...binding.service, operations: [...binding.service.operations, 'send'] }
+    execute.mockImplementation(async (_remote, _service, operation) => {
+      if (operation === 'send')
+        throw new (await import('../renderer/service-cap')).ProviderExecutionError({
+          code: 'uncertain',
+          message: 'Send status uncertain',
+        })
+      if (operation === 'folders') return [{ ...scope, id: 'inbox', name: 'Inbox', role: 'inbox' }]
+      if (operation === 'threads') return { items: [thread], nextCursor: null }
+      return undefined
+    })
+    render(<MailView {...binding} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Compose' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'To' }), {
+      target: { value: 'recipient@example.test' },
+    })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+      target: { value: 'Keep this draft' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+
+    expect(await screen.findAllByText(/may have completed/i)).toHaveLength(2)
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Keep this draft')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(execute.mock.calls.filter((call) => call[2] === 'send')).toHaveLength(1)
   })
 
   it.each(['google', 'limited'])('reads mail from the %s service binding', async (provider) => {

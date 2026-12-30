@@ -19,6 +19,11 @@ const RATE_LIMITED: SendFailure = {
 
 export function describeSendFailure(error: unknown): SendFailure {
   switch (codeOf(error)) {
+    case 'uncertain':
+      return {
+        message: 'Google may have sent this message. Check Sent before trying again.',
+        action: null,
+      }
     case 'FORBIDDEN':
       return RECONNECT
     case 'UNAUTHORIZED':

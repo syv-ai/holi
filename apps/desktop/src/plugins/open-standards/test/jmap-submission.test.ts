@@ -59,6 +59,7 @@ it('preflights before claiming and preserves successful submission when filing f
     submitDraft(app.provider, 'draft', new AbortController().signal),
   ).rejects.toMatchObject({
     type: 'filingFailed',
+    code: 'uncertain',
   })
   expect(app.calls).toEqual(['Identity/get', 'Email/get', 'Mailbox/get', 'EmailSubmission/set'])
   expect(app.pending()).toMatchObject([
@@ -94,6 +95,7 @@ it('keeps submission uncertain when the implicit filing confirmation is missing'
     submitDraft(app.provider, 'draft', new AbortController().signal),
   ).rejects.toMatchObject({
     type: 'uncertain',
+    code: 'uncertain',
   })
   expect(app.pending()).toMatchObject([{ kind: 'jmap-send', id: 'draft', status: 'uncertain' }])
 })

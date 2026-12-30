@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { contactSuggestions } from '../renderer/service-cap'
+import {
+  contactSuggestions,
+  execute as executeProvider,
+  ProviderExecutionError,
+} from '../renderer/service-cap'
 
 const { execute } = vi.hoisted(() => ({ execute: vi.fn() }))
 
 vi.mock('@/plugin-api', () => ({
   capClient: () => ({
     execute: (...args: unknown[]) =>
-      execute(...args).then((value: unknown) => ({ ok: true, value })),
+      execute(...args).then((value: unknown) =>
+        value && typeof value === 'object' && 'ok' in value ? value : { ok: true, value },
+      ),
   }),
   toast: { success: vi.fn(), error: vi.fn() },
 }))
@@ -27,6 +33,21 @@ const deferred = <T>() => {
 }
 
 afterEach(() => execute.mockReset())
+
+describe('communications execution', () => {
+  it('preserves the provider failure code and retry timing for recovery UI', async () => {
+    execute.mockResolvedValueOnce({
+      ok: false,
+      error: { code: 'rate-limited', message: 'Throttled', retryAfterMs: 1200 },
+    })
+
+    await expect(
+      executeProvider('vault', contacts, 'contacts', { addressBookId: 'book' }),
+    ).rejects.toMatchObject({
+      error: { code: 'rate-limited', message: 'Throttled', retryAfterMs: 1200 },
+    } satisfies Partial<ProviderExecutionError>)
+  })
+})
 
 describe('contactSuggestions', () => {
   it('does not request another address book after cancellation while listing books', async () => {

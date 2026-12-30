@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dialog'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useHasCapability } from '@/plugin-api'
-import type { MailDraft, MailMessage, MailThread } from '@holi/shared'
+import type { MailDraft, MailMessage, MailThread, ProviderOperationError } from '@holi/shared'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -19,7 +19,9 @@ import {
   createTask as createMailTask,
   execute,
   type ServiceProps,
+  ProviderExecutionError,
 } from './service-cap'
+import { RecoveryNotice } from './recovery-notice'
 
 type DraftInput = Omit<MailDraft, 'vault' | 'provider' | 'account' | 'id'>
 type MailViewProps = ServiceProps<'mail'> & { onDirtyChange?: (dirty: boolean) => void }
@@ -42,6 +44,7 @@ export function MailView(props: MailViewProps) {
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [providerError, setProviderError] = useState<ProviderOperationError | null>(null)
   const [compose, setCompose] = useState(false)
   const [to, setTo] = useState('')
   const [subject, setSubject] = useState('')
@@ -54,6 +57,12 @@ export function MailView(props: MailViewProps) {
   const messageRequest = useRef(0)
   const operations = useMemo(() => new Set<string>(service.operations), [service])
   const canCreateTask = useHasCapability('tasks.create')
+  const reportFailure = (reason: unknown, fallback: string) => {
+    if (reason instanceof ProviderExecutionError) {
+      setProviderError(reason.error)
+      setError(null)
+    } else setError(reason instanceof Error ? reason.message : fallback)
+  }
 
   useEffect(() => {
     mounted.current = true
@@ -89,6 +98,7 @@ export function MailView(props: MailViewProps) {
       const request = ++listRequest.current
       try {
         setError(null)
+        setProviderError(null)
         const page = await execute(remote, service, 'threads', {
           folderId,
           query: query || undefined,
@@ -100,7 +110,10 @@ export function MailView(props: MailViewProps) {
         setNextCursor(page.nextCursor)
       } catch (reason) {
         if (request !== listRequest.current) return
-        setError(reason instanceof Error ? reason.message : 'Could not load mail.')
+        if (reason instanceof ProviderExecutionError) {
+          setProviderError(reason.error)
+          setError(null)
+        } else setError(reason instanceof Error ? reason.message : 'Could not load mail.')
       }
     },
     [folderId, operations, query, remote, service],
@@ -137,7 +150,7 @@ export function MailView(props: MailViewProps) {
           })
           .catch((reason: unknown) => {
             if (current === messageRequest.current)
-              setError(reason instanceof Error ? reason.message : 'Could not open this thread.')
+              reportFailure(reason, 'Could not open this thread.')
           })
       }
       return
@@ -156,8 +169,7 @@ export function MailView(props: MailViewProps) {
       if (thread.unread && operations.has('triage'))
         await execute(remote, service, 'triage', { threadId: thread.id, action: 'read' })
     } catch (reason) {
-      if (current === messageRequest.current)
-        setError(reason instanceof Error ? reason.message : 'Could not open this thread.')
+      if (current === messageRequest.current) reportFailure(reason, 'Could not open this thread.')
     }
   }
 
@@ -173,7 +185,7 @@ export function MailView(props: MailViewProps) {
         if (selected?.id === thread.id) setSelected(null)
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update this message.')
+      reportFailure(reason, 'Could not update this message.')
     }
   }
 
@@ -204,8 +216,7 @@ export function MailView(props: MailViewProps) {
       setSubject('')
       setBody('')
     } catch (reason) {
-      if (mounted.current)
-        setError(reason instanceof Error ? reason.message : 'Could not send this message.')
+      if (mounted.current) reportFailure(reason, 'Could not send this message.')
     } finally {
       submittingRef.current = false
       if (mounted.current) setSubmitting(false)
@@ -304,6 +315,9 @@ export function MailView(props: MailViewProps) {
           </IconButton>
         )}
       </header>
+      {providerError && (
+        <RecoveryNotice error={providerError} operation="mail" retry={() => void load()} />
+      )}
       {error && (
         <p role="alert" className="px-3 py-2 text-destructive">
           {error}
@@ -461,6 +475,7 @@ export function MailView(props: MailViewProps) {
                   </IconButton>
                 </div>
               ))}
+              {providerError && <RecoveryNotice error={providerError} operation="send" />}
               {error && (
                 <p role="alert" className="text-destructive">
                   {error}

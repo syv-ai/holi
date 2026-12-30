@@ -38,7 +38,9 @@ import {
   createTask as createTaskFromEvent,
   execute,
   type ServiceProps,
+  ProviderExecutionError,
 } from './service-cap'
+import { RecoveryNotice } from './recovery-notice'
 
 interface EventData {
   resource: CalendarEvent
@@ -87,6 +89,10 @@ export function CalendarView({
   const canCreateTask = useHasCapability('tasks.create')
   const [calendars, setCalendars] = useState<CalendarResource[]>([])
   const [events, setEvents] = useState<CalendarEvent[]>([])
+  const [providerError, setProviderError] = useState<
+    import('@holi/shared').ProviderOperationError | null
+  >(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [date, setDate] = useState(() =>
     source?.kind === 'calendar-event'
       ? source.allDay
@@ -113,6 +119,8 @@ export function CalendarView({
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current
     try {
+      setProviderError(null)
+      setLoadError(null)
       const available = await run(remote, service, 'calendars', {})
       if (generation !== loadGeneration.current) return
       setCalendars(available)
@@ -141,8 +149,11 @@ export function CalendarView({
       if (generation !== loadGeneration.current) return
       setEvents(pages.flat())
     } catch (error) {
-      if (generation === loadGeneration.current)
-        toast.error(error instanceof Error ? error.message : 'Could not load calendar events.')
+      if (generation === loadGeneration.current) {
+        if (error instanceof ProviderExecutionError) setProviderError(error.error)
+        else
+          setLoadError(error instanceof Error ? error.message : 'Could not load calendar events.')
+      }
     }
   }, [remote, service, date, range])
   useEffect(() => {
@@ -371,6 +382,14 @@ export function CalendarView({
   }
   return (
     <div className="flex h-full min-w-0 flex-col">
+      {providerError && (
+        <RecoveryNotice error={providerError} operation="calendar" retry={() => void load()} />
+      )}
+      {loadError && (
+        <p role="alert" className="border-b px-3 py-2 text-destructive">
+          {loadError}
+        </p>
+      )}
       {calendars.length === 0 ? (
         <Empty className="h-full">
           <EmptyHeader>

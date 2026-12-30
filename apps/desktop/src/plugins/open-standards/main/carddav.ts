@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto'
-import type { ProviderRegistration, ProviderRequest, ProviderValue } from '../../../main/plugin-api'
+import {
+  ProviderSyncError,
+  type ProviderRegistration,
+  type ProviderRequest,
+  type ProviderValue,
+} from '../../../main/plugin-api'
 import { CarddavError, type createCarddavClient } from './carddav-client'
 import { addressBookId, carddavSync, type CarddavSnapshot } from './carddav-sync'
 import { readVCard } from './carddav-vcard'
@@ -59,8 +64,20 @@ export function carddavOperations(input: {
         signal.throwIfAborted()
         return { ok: true, value }
       } catch (error) {
-        const failure = error instanceof CarddavError ? error : new CarddavError('unavailable')
-        return { ok: false, error: { code: failure.code, message: failure.message } }
+        const failure =
+          error instanceof CarddavError
+            ? error
+            : error instanceof ProviderSyncError
+              ? new CarddavError(error.error.code, error.error.retryAfterMs)
+              : new CarddavError('offline')
+        return {
+          ok: false,
+          error: {
+            code: failure.code,
+            message: failure.message,
+            ...(failure.retryAfterMs !== undefined ? { retryAfterMs: failure.retryAfterMs } : {}),
+          },
+        }
       }
     }) as NonNullable<ProviderRegistration<'contacts'>['operations'][K]>
   return {

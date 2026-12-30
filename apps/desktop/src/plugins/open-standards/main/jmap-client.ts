@@ -58,12 +58,42 @@ export function createJmapClient(options: JmapClientOptions): JmapClient {
         return result as T
       } catch (error) {
         if (error instanceof JmapError) throw error
-        if (error instanceof DiscoveryError)
+        if (error instanceof DiscoveryError) {
+          const write = method.endsWith('/set') || method === 'EmailSubmission/set'
+          const code =
+            error.failure === 'credentials'
+              ? 'permission-denied'
+              : error.failure === 'revoked'
+                ? 'revoked'
+                : error.failure === 'permission-denied'
+                  ? 'permission-denied'
+                  : error.failure === 'missing'
+                    ? 'not-found'
+                    : error.failure === 'throttled'
+                      ? 'rate-limited'
+                      : error.failure === 'unsupported'
+                        ? 'unsupported'
+                        : write && error.failure === 'unreachable'
+                          ? 'uncertain'
+                          : error.failure === 'unreachable' || error.failure === 'tls'
+                            ? 'offline'
+                            : 'unavailable'
           throw new JmapError(
             error.failure,
-            error.failure === 'credentials' ? 'permission-denied' : 'unavailable',
+            code,
+            code === 'uncertain'
+              ? 'The operation may have completed. Check the destination before trying again.'
+              : undefined,
+            error.retryAfterMs,
           )
-        throw new JmapError('transport', 'unavailable')
+        }
+        throw new JmapError(
+          'transport',
+          method.endsWith('/set') || method === 'EmailSubmission/set' ? 'uncertain' : 'offline',
+          method.endsWith('/set') || method === 'EmailSubmission/set'
+            ? 'The operation may have completed. Check the destination before trying again.'
+            : undefined,
+        )
       }
     },
   }

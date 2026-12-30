@@ -26,6 +26,7 @@ function communicationCli(
     calendarProviders: async () => services.filter(({ kind }) => kind === 'calendar'),
     contactProviders: async () => services.filter(({ kind }) => kind === 'contacts'),
     executeProvider,
+    providerAvailability: async () => null,
   } as unknown as PluginCtx
   return { cli: providerCliCapabilities(host, ask), ask }
 }
@@ -148,7 +149,10 @@ describe('vault communication commands', () => {
         from: '2026-01-01T00:00:00Z',
         to: '2026-01-02T00:00:00Z',
       }),
-    ).rejects.toThrow(/reconnect/)
+    ).rejects.toMatchObject({
+      code: 'UNAUTHORIZED',
+      next: 'Reconnect this account to continue.',
+    })
     services.shift()
     await expect(
       cli['calendar.agenda']!.run({} as never, {
@@ -165,6 +169,60 @@ describe('vault communication commands', () => {
       from: '2026-01-01T00:00:00Z',
       to: '2026-01-02T00:00:00Z',
     })
+  })
+
+  it('reports disabled providers with activation guidance without dispatching', async () => {
+    const executeProvider = vi.fn(async () => ({ ok: true as const, value: {} }))
+    const host = {
+      mailProviders: async () => [
+        { kind: 'mail', provider: 'google', account: 'work', operations: ['threads'] },
+      ],
+      calendarProviders: async () => [],
+      contactProviders: async () => [],
+      providerAvailability: async () => ({ code: 'disabled', message: 'not active' }),
+      executeProvider,
+    } as unknown as PluginCtx
+    const cli = providerCliCapabilities(
+      host,
+      vi.fn(async () => {}),
+    )
+    await expect(
+      cli['mail.search']!.run({} as never, {
+        provider: 'google',
+        account: 'work',
+        folder: 'INBOX',
+        query: 'quarterly',
+      }),
+    ).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+      message: 'This provider is disabled.',
+      next: 'Enable it in plugin settings to continue.',
+    })
+    expect(executeProvider).not.toHaveBeenCalled()
+  })
+
+  it('requires verification rather than retry after an interrupted send', async () => {
+    const executeProvider = vi.fn(async () => {
+      throw new Error('transport interrupted')
+    })
+    const { cli } = communicationCli(
+      [{ kind: 'mail', provider: 'google', account: 'work', operations: ['send'] }],
+      executeProvider,
+    )
+    await expect(
+      cli['mail.send']!.run({} as never, {
+        provider: 'google',
+        account: 'work',
+        to: ['ada@example.test'],
+        subject: 'Hello',
+        body: 'Please review',
+      }),
+    ).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+      message: 'The send may have completed.',
+      next: 'Check the destination before trying again.',
+    })
+    expect(executeProvider).toHaveBeenCalledOnce()
   })
 
   it('fences hostile provider text and asks consent before any send dispatch', async () => {

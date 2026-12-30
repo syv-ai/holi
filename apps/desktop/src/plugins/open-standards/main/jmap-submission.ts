@@ -29,7 +29,11 @@ export async function submitDraft(
     const existing = pending.find((item) => isPending(item, draftId))
     if (existing) {
       if (existing.status !== 'submitted' || !existing.submissionId)
-        throw new JmapError('submissionUncertain', 'conflict')
+        throw new JmapError(
+          'submissionUncertain',
+          'uncertain',
+          'Delivery may have completed. Check Sent before sending again.',
+        )
       const mailboxes = await getMailboxes(provider, signal)
       await fileSubmittedDraft(provider, draftId, mailboxes.sentId, mailboxes.draftsId, signal)
       await provider.ctx.setProviderSyncPending(
@@ -85,7 +89,7 @@ export async function submitDraft(
         await savePending(provider, pending, { ...marker, status: 'uncertain' })
         throw new JmapError(
           'uncertain',
-          'conflict',
+          'uncertain',
           'Delivery is uncertain. Check Sent before sending again.',
         )
       }
@@ -98,7 +102,11 @@ export async function submitDraft(
     )
     if (!Array.isArray(implicit) || !isRecord(implicit[1])) {
       await savePending(provider, pending, { ...marker, status: 'uncertain' })
-      throw new JmapError('uncertain', 'conflict')
+      throw new JmapError(
+        'uncertain',
+        'uncertain',
+        'Delivery may have completed. Check Sent before sending again.',
+      )
     }
     const result = implicit[1]
     if (!isRecord(result.updated) || !(draftId in result.updated)) {
@@ -109,7 +117,7 @@ export async function submitDraft(
       })
       throw new JmapError(
         'filingFailed',
-        'conflict',
+        'uncertain',
         'Message submitted, but not filed. Do not send it again.',
       )
     }

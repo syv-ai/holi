@@ -381,10 +381,7 @@ export function MailComposer({
       if (mountedRef.current) {
         setSaveState('error')
         setFailedOperation('save')
-        setFailure({
-          message: error instanceof Error ? error.message : 'Draft could not be saved.',
-          action: 'retry',
-        })
+        setFailure(describeSendFailure(error))
       }
       saveError = error
     } finally {
@@ -520,10 +517,7 @@ export function MailComposer({
         if (mountedRef.current) {
           setFailedOperation('send')
           const sendFailure = describeSendFailure(error)
-          setFailure({
-            ...sendFailure,
-            action: sendFailure.action === null ? 'retry' : sendFailure.action,
-          })
+          setFailure(sendFailure)
         }
       } finally {
         sendingRef.current = false
@@ -634,10 +628,7 @@ export function MailComposer({
         if (mountedRef.current) {
           setFailedOperation('discard')
           const discardFailure = describeSendFailure(error)
-          setFailure({
-            ...discardFailure,
-            action: discardFailure.action === null ? 'retry' : discardFailure.action,
-          })
+          setFailure(discardFailure)
         }
         discardingRef.current = false
         if (mountedRef.current) setDiscarding(false)

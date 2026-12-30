@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import type { JmapProvider } from '../main/jmap'
 import { readOperations } from '../main/jmap-read'
+import { ProviderSyncError } from '../../../main/plugin-api'
 
 it('maps queried emails to threads and scopes page cursors to their query', async () => {
   const calls: { method: string; args: Record<string, unknown> }[] = []
@@ -153,6 +154,31 @@ it('batches thread reads, preserves thread order, and exposes readable HTML and 
         attachments: [{ id: 'second-part' }],
       },
     ],
+  })
+})
+
+it('preserves host sync errors as provider operation failures', async () => {
+  const provider = {
+    scope: { vault: 'vault', provider: 'open-standards', account: 'account' },
+    bindingId: 'binding',
+    ctx: {
+      refreshProviderSync: vi.fn(async () => {
+        throw new ProviderSyncError({
+          code: 'rate-limited',
+          message: 'Provider is throttling requests',
+          retryAfterMs: 4000,
+        })
+      }),
+      providerSyncRead: vi.fn(async () => null),
+    },
+    client: { maxObjectsInGet: 2, maxObjectsInSet: 2, call: vi.fn() },
+    writable: true,
+    submission: false,
+  } as unknown as JmapProvider
+  const result = await readOperations(provider).threads!({}, new AbortController().signal)
+  expect(result).toMatchObject({
+    ok: false,
+    error: { code: 'rate-limited', retryAfterMs: 4000 },
   })
 })
 

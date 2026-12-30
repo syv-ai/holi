@@ -1,5 +1,6 @@
 import type {
   ProviderOperation,
+  ProviderOperationError,
   ProviderRequest,
   ProviderResult,
   ProviderService,
@@ -21,8 +22,19 @@ export type ServiceProps<K extends ProviderServiceKind> = {
 }
 
 type Service = { [K in ProviderServiceKind]: ProviderService<K> }[ProviderServiceKind]
+
+export class ProviderExecutionError extends Error {
+  constructor(readonly error: ProviderOperationError) {
+    super(error.message)
+    this.name = 'ProviderExecutionError'
+  }
+}
 export const communications = capClient<{
   'communications.list': UiCapability<undefined, Service[]>
+  'communications.availability': UiCapability<
+    undefined,
+    Partial<Record<ProviderServiceKind, ProviderOperationError>>
+  >
   'communications.selections': UiCapability<
     undefined,
     Partial<
@@ -66,7 +78,7 @@ export async function execute<K extends ProviderServiceKind, O extends ProviderO
     operation: String(operation),
     request,
   })
-  if (!result.ok) throw new Error(result.error.message)
+  if (!result.ok) throw new ProviderExecutionError(result.error)
   return result.value as ProviderValue<K, O>
 }
 

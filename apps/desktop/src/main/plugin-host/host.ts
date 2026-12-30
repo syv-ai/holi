@@ -3,7 +3,6 @@ import {
   pluginLabels,
   resolvePlugins,
   type ProviderOperation,
-  type ProviderOperationError,
   type ProviderRequest,
   type ProviderServiceKind,
   type PluginResolution,

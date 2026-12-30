@@ -18,6 +18,7 @@ export class CaldavError extends Error {
       : code === 'permission-denied'
         ? 'This event cannot be edited.'
         : 'CalDAV request failed',
+    readonly retryAfterMs?: number,
   ) {
     super(message)
   }
@@ -31,10 +32,18 @@ function safeError(error: unknown): CaldavError {
         ? 'not-found'
         : error.failure === 'credentials'
           ? 'permission-denied'
-          : error.failure === 'invalid-response'
-            ? 'invalid-input'
-            : 'unavailable'
-    return new CaldavError(code)
+          : error.failure === 'revoked'
+            ? 'revoked'
+            : error.failure === 'permission-denied'
+              ? 'permission-denied'
+              : error.failure === 'throttled'
+                ? 'rate-limited'
+                : error.failure === 'unsupported'
+                  ? 'unsupported'
+                  : error.failure === 'invalid-response'
+                    ? 'invalid-input'
+                    : 'offline'
+    return new CaldavError(code, undefined, error.retryAfterMs)
   }
   return new CaldavError('unavailable')
 }
@@ -83,6 +92,15 @@ export function createCaldavClient(home: string, username: string, password: str
       const type = headers['content-type'] ?? 'application/xml; charset=utf-8'
       return await request(url, username, password, signal, method, body, 0, origin, type, headers)
     } catch (error) {
+      if (
+        error instanceof DiscoveryError &&
+        error.failure === 'unreachable' &&
+        (method === 'PUT' || method === 'DELETE')
+      )
+        throw new CaldavError(
+          'uncertain',
+          'The operation may have completed. Check the destination before trying again.',
+        )
       throw safeError(error)
     }
   }
@@ -206,7 +224,16 @@ export function createCaldavClient(home: string, username: string, password: str
         .replaceAll('>', '&gt;')
       const body = `<d:sync-collection xmlns:d="DAV:"><d:sync-token>${escapedToken}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop></d:sync-collection>`
       const response = await call(url, 'REPORT', body, signal, { depth: '0' })
-      if (response.status === 403) return 'expired' as const
+      if (response.status === 403) {
+        let error: ReturnType<typeof parseDav>
+        try {
+          error = parseDav(response.body, 'error')
+        } catch {
+          throw new CaldavError('permission-denied')
+        }
+        if (davDescendants(error, DAV, 'valid-sync-token').length) return 'expired' as const
+        throw new CaldavError('permission-denied')
+      }
       if (response.status === 405 || response.status === 501) return 'unsupported' as const
       const root = parseDav(response.body)
       const resultToken = davDescendants(root, DAV, 'sync-token')[0]?.text.trim()

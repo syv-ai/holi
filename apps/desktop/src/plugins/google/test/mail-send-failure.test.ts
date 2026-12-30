@@ -19,6 +19,13 @@ describe('describeSendFailure', () => {
     expect(describeSendFailure(withCode('TOO_MANY_REQUESTS')).action).toBe('retry')
   })
 
+  it('offers no retry when a send may already have completed', () => {
+    const failure = describeSendFailure(withCode('uncertain'))
+
+    expect(failure.message).toMatch(/check.*sent/i)
+    expect(failure.action).toBeNull()
+  })
+
   it('offers no action for a failure nobody has diagnosed', () => {
     expect(describeSendFailure(withCode('INTERNAL_SERVER_ERROR')).action).toBeNull()
     expect(describeSendFailure(new Error('boom')).action).toBeNull()

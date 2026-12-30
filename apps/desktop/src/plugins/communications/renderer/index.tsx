@@ -1,6 +1,11 @@
 import { atom, useAtomValue, useSetAtom, type Atom } from 'jotai'
 import { CalendarDays, CheckIcon, Mail, Users, ContactRound } from 'lucide-react'
-import type { TaskSource, ProviderService, ProviderServiceKind } from '@holi/shared'
+import type {
+  TaskSource,
+  ProviderOperationError,
+  ProviderService,
+  ProviderServiceKind,
+} from '@holi/shared'
 import { IconButton } from '@/composites/icon-button'
 import {
   DropdownMenu,
@@ -88,6 +93,7 @@ function usable(item: Service) {
 export function communicationsRenderer(extensions: readonly Extension[]) {
   const services = atom<Services>([])
   const saved = atom<Saved>({})
+  const availability = atom<Partial<Record<ProviderServiceKind, ProviderOperationError>>>({})
   const busy = atom(false)
   const dirty = { mail: atom(false), calendar: atom(false) }
   type Route = { target: Selection; source?: TaskSource; request: number }
@@ -151,9 +157,10 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
     }
     function refresh() {
       run(async () => {
-        const [list, choices] = await Promise.all([
+        const [list, choices, unavailable] = await Promise.all([
           communications.list(remote),
           communications.selections(remote),
+          communications.availability(remote),
         ])
         if (!live) return
         const items = list.filter(usable)
@@ -197,6 +204,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
         updateContacts(items, choices)
         store.set(saved, choices)
         store.set(services, items)
+        store.set(availability, unavailable)
       })
     }
     function choose(kind: ProviderServiceKind, service: Service | null, source?: TaskSource) {
@@ -281,6 +289,7 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       store.set(active, null)
       store.set(services, [])
       store.set(saved, {})
+      store.set(availability, {})
       store.set(routes, {})
       store.set(busy, false)
       store.set(dirty.mail, false)
@@ -291,13 +300,16 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
     const controller = useAtomValue(active)
     const items = useAtomValue(services)
     const selections = useAtomValue(saved)
+    const unavailable = useAtomValue(availability)
     const pending = useAtomValue(busy)
     return controller?.remote === remote ? (
       <AccountSettings
         services={items}
         selections={selections}
+        availability={unavailable}
         busy={pending}
         choose={controller.choose}
+        retry={controller.refresh}
       />
     ) : (
       <></>
