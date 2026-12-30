@@ -67,8 +67,13 @@ export interface GoogleData {
     assertCurrent: () => void,
     refresh?: boolean,
   ): Promise<GuestSuggestionsResult>
-  setRead(id: string, read: boolean): Promise<void>
-  setStarred(id: string, starred: boolean, validate?: () => Promise<void>): Promise<void>
+  setRead(id: string, read: boolean, client?: GoogleApi): Promise<void>
+  setStarred(
+    id: string,
+    starred: boolean,
+    validate?: () => Promise<void>,
+    client?: GoogleApi,
+  ): Promise<void>
   mailMarkerAnnotations(
     ids: readonly string[],
     validate?: () => Promise<void>,
@@ -83,8 +88,8 @@ export interface GoogleData {
     preferences: MailMarkerPreferences,
     validate?: () => Promise<void>,
   ): Promise<void>
-  archive(id: string): Promise<void>
-  trash(id: string): Promise<void>
+  archive(id: string, client?: GoogleApi): Promise<void>
+  trash(id: string, client?: GoogleApi): Promise<void>
   unarchive(id: string): Promise<void>
   untrash(id: string): Promise<void>
   sendMail(input: ComposeWrite, client?: GoogleApi): Promise<{ id: string | null }>
@@ -169,7 +174,12 @@ export function createGoogleData({
     assertActive()
   }
 
-  const setStarred = (id: string, starred: boolean, validate?: () => Promise<void>) => {
+  const setStarred = (
+    id: string,
+    starred: boolean,
+    validate?: () => Promise<void>,
+    client?: GoogleApi,
+  ) => {
     validateThreadId(id)
     return markers.runExclusive(id, async () => {
       assertActive()
@@ -179,7 +189,7 @@ export function createGoogleData({
       await validate?.()
       assertActive()
       const next = starred ? (prior[id] ?? 'yellow-star') : null
-      await setThreadStarred(api(), id, starred, () => validateRequest(validate))
+      await setThreadStarred(client ?? api(), id, starred, () => validateRequest(validate))
       assertActive()
       cache.patchThread(id, {
         added: starred ? ['STARRED'] : [],
@@ -351,9 +361,9 @@ export function createGoogleData({
       return result
     },
 
-    setRead(id, read) {
+    setRead(id, read, client = api()) {
       return write(
-        () => setThreadRead(api(), id, read),
+        () => setThreadRead(client, id, read),
         () =>
           cache.patchThread(id, {
             added: read ? [] : ['UNREAD'],
@@ -431,16 +441,16 @@ export function createGoogleData({
       })
     },
 
-    archive(id) {
+    archive(id, client = api()) {
       return write(
-        () => archiveThread(api(), id),
+        () => archiveThread(client, id),
         () => cache.dropThread(id),
       )
     },
 
-    trash(id) {
+    trash(id, client = api()) {
       return write(
-        () => trashThread(api(), id),
+        () => trashThread(client, id),
         () => cache.dropThread(id),
       )
     },

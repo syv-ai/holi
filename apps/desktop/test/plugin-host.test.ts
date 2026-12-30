@@ -540,6 +540,12 @@ describe('account-scoped providers', () => {
     await consumer!.executeProvider('calendar', 'other', 'editor', 'deleteEvent', event)
     expect(writes).toEqual(['lunch'])
     await writeVaultSettings(root, { committed: { plugins: { google: false } } })
+    expect(await consumer!.mailProviders(true)).not.toContainEqual(
+      expect.objectContaining({ provider: 'google' }),
+    )
+    expect(
+      await consumer!.executeProvider('mail', 'google', 'personal', 'labels', {}),
+    ).toMatchObject({ ok: false })
     await reconcile('settings')
     expect(await consumer!.mailProviders()).toMatchObject([
       { provider: 'other', account: 'mail', operations: ['folders'] },

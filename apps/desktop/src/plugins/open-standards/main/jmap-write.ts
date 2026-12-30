@@ -1,8 +1,8 @@
 import type { MailDraft } from '@holi/shared'
-import { createHash } from 'node:crypto'
 import type { JmapProvider, MailHandlers } from './jmap'
 import { JmapError, result } from './jmap'
 import { submitDraft } from './jmap-submission'
+import { jmapDraftSnapshot } from './jmap-draft-snapshot'
 
 type Email = {
   id: string
@@ -12,8 +12,10 @@ type Email = {
   to?: { name?: string; email?: string }[]
   cc?: { name?: string; email?: string }[]
   bcc?: { name?: string; email?: string }[]
+  replyTo?: { name?: string; email?: string }[]
   subject?: string
   textBody?: { partId: string }[]
+  htmlBody?: { partId: string }[]
   bodyValues?: Record<string, { value: string }>
   attachments?: { blobId: string; name?: string; type?: string; size?: number; cid?: string }[]
 }
@@ -121,12 +123,15 @@ export function writeOperations(provider: JmapProvider): MailHandlers {
             'to',
             'cc',
             'bcc',
+            'replyTo',
             'subject',
             'textBody',
+            'htmlBody',
             'bodyValues',
             'attachments',
           ],
           fetchTextBodyValues: true,
+          fetchHTMLBodyValues: true,
         },
         signal,
       ),
@@ -139,36 +144,24 @@ export function writeOperations(provider: JmapProvider): MailHandlers {
       sender ?? (availableIdentities.length === 1 ? availableIdentities[0]?.email : undefined)
     if (
       !resolvedSender ||
-      (sender && !availableIdentities.some((identity) => identity.email === sender)) ||
+      (sender &&
+        availableIdentities.filter((identity) => identity.email === sender).length !== 1) ||
       (draft.from && draft.from.length !== 1)
     )
       throw new JmapError('identityNotFound', 'not-found')
-    const body = (draft.textBody ?? [])
-      .map((part) => draft.bodyValues?.[part.partId]?.value ?? '')
-      .join('\n')
+    let snapshot: ReturnType<typeof jmapDraftSnapshot>
+    try {
+      snapshot = jmapDraftSnapshot(draft, resolvedSender)
+    } catch {
+      throw new JmapError('draftBodyIncomplete', 'invalid-input')
+    }
     const attachments = (draft.attachments ?? []).map(
       (part) =>
         `${part.name ?? ''} (${part.type ?? 'application/octet-stream'}, ${part.size ?? 0} bytes)`,
     )
-    const content = {
-      sender: resolvedSender,
-      to: (draft.to ?? []).map((item) => item.email ?? ''),
-      cc: (draft.cc ?? []).map((item) => item.email ?? ''),
-      bcc: (draft.bcc ?? []).map((item) => item.email ?? ''),
-      subject: draft.subject ?? '',
-      body,
-      attachments: (draft.attachments ?? []).map((part) => [
-        part.blobId,
-        part.name,
-        part.type,
-        part.size,
-        part.cid,
-      ]),
-    }
     return {
-      ...content,
-      attachments: attachments,
-      fingerprint: createHash('sha256').update(JSON.stringify(content)).digest('hex'),
+      ...snapshot,
+      attachments,
     }
   }
   const setDraft = async (draft: DraftRecord, signal: AbortSignal) => {
@@ -295,11 +288,6 @@ export function writeOperations(provider: JmapProvider): MailHandlers {
       handlers.send = (input, signal) =>
         result(async () => {
           const id = input.draftId ?? (await setDraft(input.draft, signal)).id
-          if (input.draftId && input.expectedFingerprint) {
-            const current = await reviewedDraft(id, signal)
-            if (current.fingerprint !== input.expectedFingerprint)
-              throw new JmapError('draftChanged', 'conflict')
-          }
           await submitDraft(provider, id, signal, input.expectedFingerprint)
         })
     }

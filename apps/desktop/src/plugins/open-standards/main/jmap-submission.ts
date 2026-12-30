@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto'
 import type { JmapProvider } from './jmap'
 import { JmapError } from './jmap'
+import { jmapDraftSnapshot } from './jmap-draft-snapshot'
 import { jmapMethodResponses } from './jmap-client'
 
 type PendingSend = {
@@ -58,8 +58,10 @@ export async function submitDraft(
         to?: { email?: string }[]
         cc?: { email?: string }[]
         bcc?: { email?: string }[]
+        replyTo?: { email?: string }[]
         subject?: string
         textBody?: { partId: string }[]
+        htmlBody?: { partId: string }[]
         bodyValues?: Record<string, { value: string }>
         attachments?: {
           blobId: string
@@ -80,19 +82,24 @@ export async function submitDraft(
           'to',
           'cc',
           'bcc',
+          'replyTo',
           'subject',
           'textBody',
+          'htmlBody',
           'bodyValues',
           'attachments',
           'keywords',
         ],
         fetchTextBodyValues: true,
+        fetchHTMLBodyValues: true,
       },
       signal,
     )
     const email = draft.list.find((item) => item.id === draftId)
     if (!email?.keywords?.$draft) throw new JmapError('draftNotFound', 'not-found')
     const sender = email.from?.length === 1 ? email.from[0]?.email : undefined
+    if (sender && identities.list.filter((item) => item.email === sender).length !== 1)
+      throw new JmapError('identityNotFound', 'not-found')
     const identity = sender
       ? identities.list.find((item) => item.email === sender)
       : identities.list.length === 1
@@ -103,24 +110,12 @@ export async function submitDraft(
       throw new JmapError('identityNotFound', 'not-found')
     if (expectedFingerprint && !resolvedSender) throw new JmapError('identityNotFound', 'not-found')
     if (expectedFingerprint) {
-      const content = {
-        sender: resolvedSender,
-        to: (email.to ?? []).map((item) => item.email ?? ''),
-        cc: (email.cc ?? []).map((item) => item.email ?? ''),
-        bcc: (email.bcc ?? []).map((item) => item.email ?? ''),
-        subject: email.subject ?? '',
-        body: (email.textBody ?? [])
-          .map((part) => email.bodyValues?.[part.partId]?.value ?? '')
-          .join('\n'),
-        attachments: (email.attachments ?? []).map((part) => [
-          part.blobId,
-          part.name,
-          part.type,
-          part.size,
-          part.cid,
-        ]),
+      let fingerprint: string
+      try {
+        fingerprint = jmapDraftSnapshot(email, resolvedSender ?? '').fingerprint
+      } catch {
+        throw new JmapError('draftBodyIncomplete', 'invalid-input')
       }
-      const fingerprint = createHash('sha256').update(JSON.stringify(content)).digest('hex')
       if (fingerprint !== expectedFingerprint) throw new JmapError('draftChanged', 'conflict')
     }
     const mailboxes = await getMailboxes(provider, signal)

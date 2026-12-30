@@ -294,8 +294,8 @@ export interface SchedulerDeps {
   store: JsonFileStore<SchedulesFile>
   provider(root: string): Promise<AgentProviderId>
   googleServices(vault: SchedulerVault): Promise<{
-    mail: ReadonlySet<string>
-    calendar: ReadonlySet<string>
+    mail: ReadonlySet<string> | ReadonlyMap<string, string>
+    calendar: ReadonlySet<string> | ReadonlyMap<string, string>
   } | null>
   sessions: {
     launch(args: {
@@ -366,6 +366,7 @@ interface FileEntry {
   provider?: AgentProviderId
   holi?: HoliContext | { error: string }
   accountsUnavailable?: boolean
+  serviceBindings?: readonly (readonly [string, string, string])[]
   agentUnknown?: string
 }
 
@@ -384,6 +385,11 @@ const fingerprint = (entry: ValidEntry): string =>
     .update(scheduleApprovalText(entry.parsed.def))
     .update(`\nprovider:${entry.provider}`)
     .update(entry.holi !== undefined && 'approval' in entry.holi ? `\n${entry.holi.approval}` : '')
+    .update(
+      entry.serviceBindings?.length
+        ? `\nservices:${JSON.stringify(entry.serviceBindings ?? [])}`
+        : '',
+    )
     .digest('hex')
 
 const errorOf = (entry: FileEntry): string | null =>
@@ -812,11 +818,26 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           const accountError = e.parsed.def.on
             .map((trigger) =>
               trigger.source === 'mail' || trigger.source === 'calendar'
-                ? triggerAccountError(trigger, services[trigger.source])
+                ? triggerAccountError(trigger, new Set(services[trigger.source].keys()))
                 : null,
             )
             .find(Boolean)
           if (accountError) return { ...e, holi: { error: accountError } }
+          e = {
+            ...e,
+            serviceBindings: e.parsed.def.on.flatMap((trigger) => {
+              if (
+                (trigger.source !== 'mail' && trigger.source !== 'calendar') ||
+                trigger.account === undefined
+              )
+                return []
+              const bindings = services[trigger.source]
+              const bindingId = bindings instanceof Map ? bindings.get(trigger.account) : undefined
+              return bindingId === undefined
+                ? []
+                : [[trigger.source, trigger.account, bindingId] as const]
+            }),
+          }
         }
         if (
           e.parsed.ok &&

@@ -41,26 +41,28 @@ export const automationsMain: MainPlugin = {
           ctx.calendarProviders(true),
         ])
         return {
-          mail: new Set(
+          mail: new Map(
             mail
               .filter(
                 (service) =>
                   service.provider === 'google' &&
                   service.operations.includes('threads') &&
                   service.operations.includes('historyCheckpoint') &&
-                  service.operations.includes('historyChanges'),
+                  service.operations.includes('historyChanges') &&
+                  service.bindingId !== undefined,
               )
-              .map((service) => service.account),
+              .map((service) => [service.account, service.bindingId!] as const),
           ),
-          calendar: new Set(
+          calendar: new Map(
             calendar
               .filter(
                 (service) =>
                   service.provider === 'google' &&
                   service.operations.includes('calendars') &&
-                  service.operations.includes('events'),
+                  service.operations.includes('events') &&
+                  service.bindingId !== undefined,
               )
-              .map((service) => service.account),
+              .map((service) => [service.account, service.bindingId!] as const),
           ),
         }
       },

@@ -374,6 +374,7 @@ export async function deleteEvent(api: GoogleApi, id: string): Promise<void> {
 export type InviteAnswer = 'accepted' | 'declined' | 'tentative'
 
 interface RawInvite {
+  etag?: string
   summary?: string
   organizer?: { self?: boolean }
   attendees?: Record<string, unknown>[]

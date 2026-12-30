@@ -271,6 +271,7 @@ const textFields = new Set([
   'subject',
   'body',
   'sender',
+  'replyTo',
   'to',
   'cc',
   'bcc',

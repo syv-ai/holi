@@ -256,6 +256,26 @@ const runNowThrough = (door: Door, schedule: string) =>
     { schedule },
   )
 
+it('invalidates an approved mail trigger when its account binding is replaced', async () => {
+  let binding = 'binding-one'
+  await scheduler.dispose()
+  scheduler = make(undefined, {
+    googleServices: async () => ({
+      mail: new Map([['a', binding]]),
+      calendar: new Map([['a', binding]]),
+    }),
+  })
+  scheduler.attach(vault())
+  await writeSchedule('inbox.local.md', "on:\n  - mail: 'from:@example.com'\n    account: a")
+  await scheduler.enable(vault(), 'inbox')
+
+  binding = 'binding-two'
+
+  expect((await listed(scheduler.list(vault())))[0]?.status).toBe('changed')
+  await expect(scheduler.run(vault(), 'inbox', 'ui')).rejects.toThrow()
+  expect(launched).toHaveLength(0)
+})
+
 it('runs the idle hook once per scheduler tick', async () => {
   expect(idleTicks).toBe(0)
   await scheduler.tick()

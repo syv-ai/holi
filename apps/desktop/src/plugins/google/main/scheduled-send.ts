@@ -138,6 +138,8 @@ function isEntry(value: unknown): value is ScheduledSend {
     ['id', 'connectionId', 'draftId', 'fingerprint', 'timeZone', 'subject'].every(
       (key) => typeof entry[key] === 'string',
     ) &&
+    (entry.bindingId === undefined ||
+      (typeof entry.bindingId === 'string' && entry.bindingId.length > 0)) &&
     typeof entry.sendAt === 'number' &&
     Number.isFinite(entry.sendAt) &&
     typeof entry.createdAt === 'number' &&
@@ -209,6 +211,7 @@ const MAY_HAVE_GONE =
   'then send it now or remove it under Scheduled.'
 
 const sameEntry = (left: ScheduledSend, right: ScheduledSend): boolean =>
+  left.bindingId === right.bindingId &&
   left.hold === right.hold &&
   left.sendAt === right.sendAt &&
   left.fingerprint === right.fingerprint &&

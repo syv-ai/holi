@@ -193,7 +193,11 @@ export const googleMain: MainPlugin = {
     const stopProviders = await registerGoogleProviders(ctx, accounts, scheduledSends)
 
     const stopTriggers = startGoogleTriggers(ctx, {
-      bind: async (connectionId) => {
+      bind: async (connectionId, kind) => {
+        const service = (await ctx.providerBindings()).find(
+          (item) => item.kind === kind && item.account === connectionId,
+        )
+        if (!service) return null
         const binding = await accounts.bindingFor(ctx.remote, connectionId)
         if (!binding || binding.session.accountSub === null) return null
         const session = binding.session
@@ -203,7 +207,15 @@ export const googleMain: MainPlugin = {
           api: accountApi(binding.session.accountSub, (sub) =>
             accounts.sessionForSub(sub) === session ? session : null,
           )(ctx.activationSignal),
-          isCurrent: async () => binding.isCurrent(),
+          bindingId: service.bindingId,
+          isCurrent: async () => {
+            try {
+              await ctx.assertProviderExecution(kind, connectionId, service.bindingId)
+              return binding.isCurrent()
+            } catch {
+              return false
+            }
+          },
         }
       },
       overrides: async () => (await readSettings(ctx.root)).calendars,

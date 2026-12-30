@@ -36,3 +36,20 @@ it('an answer runs out', () => {
   later(60 * 60_000)
   expect(answers.take(id, VAULT, ARGV, COMMAND.stdin)).toBe(false)
 })
+
+it('does not restore an unused provider send approval after restart', () => {
+  const argv = [
+    'mail',
+    'send',
+    '--provider',
+    'open-standards',
+    '--account',
+    'work',
+    '--to',
+    'ada@example.test',
+    '--subject',
+    'Meeting',
+  ]
+  const id = createAnswers().accept(VAULT, { argv, stdin: 'Hello' })
+  expect(createAnswers().take(id, VAULT, argv, 'Hello')).toBe(false)
+})

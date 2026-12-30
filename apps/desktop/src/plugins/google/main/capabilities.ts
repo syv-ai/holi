@@ -955,7 +955,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   }
 
   function accountCap<P extends object, R, const D extends readonly Door[]>(
-    { outgoing, ...definition }: Capability<P, R> & { doors: D; outgoing: OutgoingOf<P> },
+    {
+      outgoing,
+      service,
+      ...definition
+    }: Capability<P, R> & { doors: D; outgoing: OutgoingOf<P>; service?: 'mail' | 'calendar' },
     readOnly = false,
   ) {
     return cap<P & AccountChoice, R, D>({
@@ -1008,21 +1012,23 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         cliRequests.set(scoped, { ...owned, assertCurrent })
         assertCurrent()
         const goesOut = typeof outgoing === 'function' ? outgoing(input as P) : outgoing
-        if (goesOut !== null) {
-          const guard =
-            goesOut !== 'api' && deps.prepareOutgoing
-              ? await deps.prepareOutgoing(
-                  goesOut === 'respond' ? 'calendar' : 'mail',
-                  connectionOf(owned.binding.session),
-                )
-              : undefined
-          await deps.sendQuestion(ctx, goesOut)
-          if (guard) {
-            await guard()
-            beforeDispatch.set(scoped, guard)
-          }
-          assertCurrent()
+        const kind =
+          service ??
+          (goesOut === 'respond'
+            ? 'calendar'
+            : goesOut === 'reply' || goesOut === 'send'
+              ? 'mail'
+              : undefined)
+        const guard =
+          kind && deps.prepareOutgoing
+            ? await deps.prepareOutgoing(kind, connectionOf(owned.binding.session))
+            : undefined
+        if (goesOut !== null) await deps.sendQuestion(ctx, goesOut)
+        if (guard) {
+          await guard()
+          beforeDispatch.set(scoped, guard)
         }
+        assertCurrent()
         const result = await definition.run(scoped, input as P)
         if (readOnly) assertCurrent()
         return result
@@ -1839,6 +1845,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     ),
 
     'google.mark-read': accountCap({
+      service: 'mail',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], flags: ['unread'], summary: 'mark a thread read (--unread: unread)' },
@@ -1848,7 +1855,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
       run: async (ctx, { id, unread, expectedAccountSub }) => {
         const { data, session } = await accountOf(ctx, expectedAccountSub)
-        await google(() => data.setRead(id, !unread))
+        await google(() =>
+          data.setRead(id, !unread, ...(ctx.door === 'cli' ? ([apiOf(ctx)] as const) : [])),
+        )
         void deps.mailAttention?.refreshAfterWrite(session).catch(() => undefined)
         return ok
       },
@@ -2003,6 +2012,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.star': accountCap({
+      service: 'mail',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], flags: ['off'], summary: 'star a thread (--off: unstar)' },
@@ -2027,31 +2037,40 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       run: async (ctx, { id, off, expectedAccountSub }) => {
         const { data, session } = await accountOf(ctx, expectedAccountSub)
         const validate = validateSession(ctx.remote, session)
-        await google(() => data.setStarred(id, !off, validate))
+        await google(() =>
+          data.setStarred(
+            id,
+            !off,
+            validate,
+            ...(ctx.door === 'cli' ? ([apiOf(ctx)] as const) : []),
+          ),
+        )
         return ok
       },
     }),
 
     'google.archive': accountCap({
+      service: 'mail',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'archive a thread: out of the inbox, still in All Mail' },
       params: idParams,
       run: async (ctx, { id, expectedAccountSub }) => {
         const { data } = await accountOf(ctx, expectedAccountSub)
-        await google(() => data.archive(id))
+        await google(() => data.archive(id, ...(ctx.door === 'cli' ? ([apiOf(ctx)] as const) : [])))
         return ok
       },
     }),
 
     'google.trash': accountCap({
+      service: 'mail',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: "move a thread to Gmail's trash (recoverable for 30 days)" },
       params: idParams,
       run: async (ctx, { id, expectedAccountSub }) => {
         const { data } = await accountOf(ctx, expectedAccountSub)
-        await google(() => data.trash(id))
+        await google(() => data.trash(id, ...(ctx.door === 'cli' ? ([apiOf(ctx)] as const) : [])))
         return ok
       },
     }),
@@ -2232,6 +2251,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.draft': accountCap({
+      service: 'mail',
       outgoing: null,
       doors: ['cli'],
       cli: {
@@ -2767,6 +2787,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.schedule': accountCap({
+      service: 'calendar',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: {
@@ -2795,6 +2816,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.reschedule': accountCap({
+      service: 'calendar',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: {
@@ -2821,6 +2843,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.unschedule': accountCap({
+      service: 'calendar',
       outgoing: null,
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'delete an event nobody else is invited to' },

@@ -1067,6 +1067,7 @@ describe('queued star capability lifecycle', () => {
       cache,
       markers: createMailMarkerStore(root, 'sub-1'),
     })
+    vi.stubGlobal('fetch', fetch)
     const session = { accountSub: 'sub-1', getAccessToken: async () => 'token' }
     let aLinked = true
     const { call, cli, run, dispose } = rig({
@@ -1114,6 +1115,7 @@ describe('queued star capability lifecycle', () => {
       expect(posts).toBe(3)
       await expect(run('star', { id: 'thread-1' }, 'owner/b', 'app')).rejects.toThrow()
     } finally {
+      vi.unstubAllGlobals()
       release(Response.json({}))
       dispose()
       data.forget()

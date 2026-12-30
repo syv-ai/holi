@@ -112,7 +112,11 @@ function rig() {
       if (path.endsWith('/calendarList'))
         response = { items: [{ id: 'primary', primary: true, accessRole: 'owner' }] }
       else if (path.endsWith('/events/invitation'))
-        response = { id: 'invitation', attendees: [{ email: 'second@example.test', self: true }] }
+        response = {
+          id: 'invitation',
+          etag: '"invite-1"',
+          attendees: [{ email: 'second@example.test', self: true }],
+        }
       else if (
         path.endsWith('/events/event1') ||
         (path.endsWith('/events') && init?.method === 'POST')
@@ -467,7 +471,7 @@ const commands = [
   ],
   ['reschedule', 'event1', '--title', 'Moved'],
   ['unschedule', 'event1'],
-  ['respond', 'invitation', '--yes'],
+  ['respond', 'invitation', '--yes', '--comment', 'See you there', '--calendarId', 'primary'],
   api,
 ]
 
