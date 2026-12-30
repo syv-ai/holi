@@ -50,6 +50,30 @@ describe('communications execution', () => {
 })
 
 describe('contactSuggestions', () => {
+  it('uses the account-scoped suggestion operation without listing address books', async () => {
+    const suggestions = [{ name: 'Ada', address: 'ada@example.test' }]
+    execute.mockResolvedValueOnce(suggestions)
+
+    await expect(
+      contactSuggestions(
+        'vault',
+        {
+          ...contacts,
+          operations: ['suggestions'] as const,
+        },
+        'ada',
+      ),
+    ).resolves.toEqual(suggestions)
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(execute).toHaveBeenCalledWith('vault', {
+      kind: 'contacts',
+      provider: 'dav',
+      account: 'account-a',
+      operation: 'suggestions',
+      request: { query: 'ada' },
+    })
+  })
+
   it('does not request another address book after cancellation while listing books', async () => {
     const books = deferred<string[]>()
     execute.mockReturnValueOnce(books.promise)

@@ -706,10 +706,18 @@ bounded half-block QR output and verifies the approved profile's account identit
 separate operation. Cancellation and activation shutdown remain active through the
 guarded registry commit; no arbitrary command or credentials are exposed. A single
 verified identity covers mail, calendar and contacts, replaced or disconnected as one
-observed binding group. It registers mail operations and calendar reads independently for their verified,
-active bindings; contacts and mail history fetching are not registered. Calendar reads
-use the verified profile rather than public feeds. Writes verify the current calendar
-role, event revision and exact target; a recurring occurrence keeps its original
+observed binding group. It registers mail operations, calendar reads and a narrow contacts suggestion operation
+independently for their verified, active bindings; it does not register exhaustive
+contacts listing or mail history fetching. Proton suggestions use only a bounded,
+nonblank keyword and the first bounded page of `contacts list`. proton-cli 5.11.0
+internally decrypts the whole address book for that command, but Holi does not invoke
+`contacts export`, request unfiltered rows, page through the book, or retain fields other
+than names and email addresses. The CLI matches only each row's primary name and email,
+so a query matching only an alias can be omitted; when a row matches, Holi offers its
+valid email aliases and preserves distinct addresses for namesakes. Disabling Proton or
+replacing its binding cancels the scoped operation and discards late results. Calendar
+reads use the verified profile rather than public feeds. Writes verify the current
+calendar role, event revision and exact target; a recurring occurrence keeps its original
 identity even after moving. See [Proton](features/proton-cli.md),
 [ADR 0116](adr/0116-proton-cli-profile-adapter.md) and
 [ADR 0117](adr/0117-proton-calendar-reads.md).

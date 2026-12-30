@@ -9,6 +9,7 @@ import type {
   MailThread,
   ResourceScope,
   ResourceContact,
+  ResourceContactAddress,
 } from './plugin-resources'
 
 export type ProviderOperationErrorCode =
@@ -239,6 +240,10 @@ export interface CalendarOperations {
 }
 
 export interface ContactOperations {
+  suggestions: {
+    request: { query: string }
+    result: ResourceContactAddress[]
+  }
   contacts: {
     request: { addressBookId: string; cursor?: string; limit?: number }
     result: ProviderPage<ResourceContact>

@@ -107,6 +107,10 @@ export async function contactSuggestions(
 ): Promise<ResourceContactAddress[]> {
   const term = query.trim().toLowerCase()
   if (!term || signal?.aborted) return []
+  if (contacts.operations.includes('suggestions')) {
+    const suggestions = await execute(remote, contacts, 'suggestions', { query: term })
+    return signal?.aborted ? [] : suggestions
+  }
   const found = new Map<string, ResourceContactAddress>()
   const addressBooks = await execute(remote, contacts, 'addressBooks', {})
   if (signal?.aborted) return []

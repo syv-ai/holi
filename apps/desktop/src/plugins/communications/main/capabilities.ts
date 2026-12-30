@@ -17,7 +17,7 @@ const operations: Record<ProviderServiceKind, readonly string[]> = {
     'historyChanges',
   ],
   calendar: ['calendars', 'events', 'createEvent', 'updateEvent', 'deleteEvent', 'respondEvent'],
-  contacts: ['contacts', 'addressBooks'],
+  contacts: ['suggestions', 'contacts', 'addressBooks'],
 }
 
 type Request = Record<string, unknown>
@@ -166,6 +166,10 @@ export function validRequest(
     }
   }
   if (operation === 'addressBooks') return Object.keys(value).length === 0
+  if (operation === 'suggestions')
+    return (
+      typeof value.query === 'string' && value.query.trim().length > 0 && value.query.length <= 120
+    )
   return (
     operation === 'contacts' &&
     requiredString(value.addressBookId) &&

@@ -4,6 +4,7 @@ import { PROTON_INFO } from '../info'
 import { createQrLogin } from './qr-login'
 import { protonIdentity, registerProtonMail } from './mail-registration'
 import { registerProtonCalendar } from './calendar-registration'
+import { registerProtonContacts } from './contacts-registration'
 
 const namespace = ['proton'] as const
 const kinds = ['mail', 'calendar', 'contacts'] as const
@@ -15,6 +16,7 @@ export const protonMain: MainPlugin = {
   activate(ctx) {
     const refreshMail = registerProtonMail(ctx)
     const refreshCalendar = registerProtonCalendar(ctx)
+    const refreshContacts = registerProtonContacts(ctx)
     const login = createQrLogin(ctx.activationSignal)
     const register = ctx.register(namespace, {
       'proton.qrBegin': cap({
@@ -53,7 +55,7 @@ export const protonMain: MainPlugin = {
               },
               signal,
             )
-            await Promise.all([refreshMail(), refreshCalendar()])
+            await Promise.all([refreshMail(), refreshCalendar(), refreshContacts()])
             return account
           })
         },
@@ -76,7 +78,7 @@ export const protonMain: MainPlugin = {
             throw new Error('Choose valid service bindings.')
           if (ctx.activationSignal.aborted) throw new Error('Proton is disabled.')
           await ctx.replaceProviderAccountGroup(bindingIds, null)
-          await Promise.all([refreshMail(), refreshCalendar()])
+          await Promise.all([refreshMail(), refreshCalendar(), refreshContacts()])
           return { unlinked: true }
         },
       }),

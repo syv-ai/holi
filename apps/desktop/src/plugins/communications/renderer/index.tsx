@@ -88,7 +88,8 @@ function usable(item: Service) {
     ? item.operations.includes('threads') && item.operations.includes('messages')
     : item.kind === 'calendar'
       ? item.operations.includes('events') && item.operations.includes('calendars')
-      : item.operations.includes('addressBooks') && item.operations.includes('contacts')
+      : item.operations.includes('suggestions') ||
+        (item.operations.includes('addressBooks') && item.operations.includes('contacts'))
 }
 export function communicationsRenderer(extensions: readonly Extension[]) {
   const services = atom<Services>([])
