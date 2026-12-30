@@ -41,6 +41,7 @@ other rather than repeating each other.
 | [agent-inbox](features/agent-inbox.md)             | `holi agent notify`, the inbox, needs-you notifications, the work log             |
 | [automations](features/automations.md)             | Scheduled and event-driven agent sessions, approvals and run history              |
 | [holis](features/holis.md)                         | Per-vault agents, their approvals, memory and daily memory review                 |
+| [providers](features/communications-providers.md)  | Mail, Calendar and Contacts setup, capability matrix and release checks           |
 | [google](features/google.md)                       | Gmail and Calendar per vault                                                      |
 | [proton-cli](features/proton-cli.md)               | An opt-in, profile-scoped Proton CLI adapter                                      |
 | [pdf](features/pdf.md)                             | Typst export, templates, the PDF viewer                                           |
