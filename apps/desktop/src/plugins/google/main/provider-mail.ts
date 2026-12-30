@@ -17,11 +17,12 @@ import {
   readThread,
   saveDraft,
   sendDraft,
+  readDraft,
   sendInThread,
   sendMessage,
 } from './gmail'
 import type { GoogleProvider } from './provider'
-import type { ScheduledSends } from './scheduled-send'
+import { draftFingerprint, type ScheduledSends } from './scheduled-send'
 import { googleOperation } from './provider'
 
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me'
@@ -57,7 +58,7 @@ export function mailOperations(
         return match
       }),
     )
-  return {
+  const operations = {
     folders: googleOperation(provider, async () => folders.map((folder) => scoped(folder))),
     labels: googleOperation(provider, async (api) => {
       const names = await fetchLabelNamesStrict(api)
@@ -151,10 +152,30 @@ export function mailOperations(
         throw new GoogleWriteUncertainError(new Error('Google did not return a draft ID'))
       return { ...request.draft, id: saved.id, ...provider.scope }
     }),
+    reviewDraft: googleOperation(provider, async (api, request: { draftId: string }) => {
+      const draft = await readDraft(api, request.draftId)
+      return {
+        fingerprint: draftFingerprint(draft),
+        sender: draft.from ?? '',
+        to: draft.to.map(({ email }) => email),
+        cc: draft.cc.map(({ email }) => email),
+        bcc: draft.bcc.map(({ email }) => email),
+        subject: draft.subject,
+        body: draft.text,
+        attachments: draft.attachments.map(({ filename }) => filename),
+      }
+    }),
     send: googleOperation(provider, async (api, request) => {
       if (typeof request.draftId === 'string') {
         const draftId = request.draftId
+        const expectedFingerprint = (request as { expectedFingerprint?: string })
+          .expectedFingerprint
         const work = async () => {
+          if (expectedFingerprint === undefined)
+            throw new Error('A reviewed draft fingerprint is required to send a Gmail draft')
+          const currentDraft = await readDraft(api, draftId)
+          if (draftFingerprint(currentDraft) !== expectedFingerprint)
+            throw new Error('The Gmail draft changed after review; review it again before sending')
           const sent = await sendDraft(api, draftId)
           if (!sent.id)
             throw new GoogleWriteUncertainError(
@@ -262,4 +283,5 @@ export function mailOperations(
       }
     }),
   }
+  return operations as ProviderRegistration<'mail'>['operations']
 }

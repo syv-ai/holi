@@ -13,6 +13,7 @@ import {
   fetchMessageAttachments,
   saveDraft as saveGmailDraft,
   sendDraft,
+  readDraft,
   sendInThread,
   sendMessage,
   setThreadRead,
@@ -37,6 +38,7 @@ import {
 } from '../shared/mail-markers'
 import { cacheKey, syncThreads, type MailListRead } from './mail-sync'
 import { listContacts, readContacts } from './people'
+import { draftFingerprint } from './scheduled-send'
 import { threadHasStarredMessage } from './gmail'
 import {
   isMailMarker,
@@ -95,6 +97,7 @@ export interface GoogleData {
 
 export interface ComposeWrite {
   mail: OutgoingMail
+  expectedFingerprint?: string
   draftId?: string
   threadId?: string
   forwardOf?: { messageId: string }
@@ -462,7 +465,16 @@ export function createGoogleData({
         async () => {
           const sent =
             draftId !== undefined
-              ? await sendDraft(api(), draftId)
+              ? await (async () => {
+                  if (input.expectedFingerprint !== undefined) {
+                    const current = await readDraft(api(), draftId)
+                    if (draftFingerprint(current) !== input.expectedFingerprint)
+                      throw new Error(
+                        'The Gmail draft changed after review; review it again before sending',
+                      )
+                  }
+                  return sendDraft(api(), draftId)
+                })()
               : threadId !== undefined
                 ? await sendInThread(api(), threadId, await resolved(input))
                 : await sendMessage(api(), await resolved(input))

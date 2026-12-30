@@ -64,7 +64,7 @@ import { assertCalendarAccess, fenceAnswer, planApiCall } from './passthrough'
 import { listContacts } from './people'
 import { GoogleReconnectRequiredError } from './session'
 import { meetingParams, type MeetingCreation } from './meeting-creation'
-import type { AgentConfirmation, ScheduledSends } from './scheduled-send'
+import { draftFingerprint, type AgentConfirmation, type ScheduledSends } from './scheduled-send'
 import type { Outgoing, SendQuestion } from '../../../main/plugin-api'
 import type { HeldScheduledNotice, ScheduledSend } from '../shared/scheduled-send'
 import { cleanSearchSnippet } from './mail-text'
@@ -639,6 +639,7 @@ async function withAttachments(
 function sendParams(raw: unknown): ComposeWrite & {
   attach?: string[]
   expectedAccountSub?: string
+  expectedFingerprint?: string
   later?: AgentConfirmation
   mayHaveGone?: boolean
 } {
@@ -653,6 +654,12 @@ function sendParams(raw: unknown): ComposeWrite & {
       throw new CapabilityError('BAD_REQUEST', `--${key} needs a value, not another option`)
   }
   const expectedAccountSub = expectedAccountParam(p)
+  const expectedFingerprint = optionalStringParam(p, 'fingerprint')
+  if (expectedFingerprint !== undefined && !/^[0-9a-f]{64}$/.test(expectedFingerprint))
+    throw new CapabilityError(
+      'BAD_REQUEST',
+      'fingerprint must be a reviewed Gmail draft fingerprint',
+    )
   const scheduling = Object.hasOwn(p, 'at')
   if (!scheduling && (Object.hasOwn(p, 'zone') || Object.hasOwn(p, 'replace')))
     throw new CapabilityError('BAD_REQUEST', '--zone and --replace go with --at')
@@ -675,6 +682,8 @@ function sendParams(raw: unknown): ComposeWrite & {
         'BAD_REQUEST',
         "--at needs --zone <IANA time zone>, this computer's, so the approval shows it",
       )
+    if (expectedFingerprint === undefined)
+      throw new CapabilityError('BAD_REQUEST', '--at needs --fingerprint from google draftReview')
     const listed = (key: string): string[] => {
       const value = p[key]
       if (value === undefined) return []
@@ -698,7 +707,8 @@ function sendParams(raw: unknown): ComposeWrite & {
         cc: listed('cc'),
         bcc: listed('bcc'),
         replace: flagParam(p, 'replace'),
-      },
+        ...(expectedFingerprint === undefined ? {} : { expectedFingerprint }),
+      } as AgentConfirmation,
     }
   }
   if (draft !== undefined) {
@@ -708,9 +718,15 @@ function sendParams(raw: unknown): ComposeWrite & {
     if (ignored !== undefined) {
       throw new CapabilityError('BAD_REQUEST', `--draft and --${ignored} are alternatives`)
     }
+    if (expectedFingerprint === undefined)
+      throw new CapabilityError(
+        'BAD_REQUEST',
+        '--draft needs --fingerprint from google draftReview',
+      )
     return {
       ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
       draftId: draft,
+      expectedFingerprint,
       mail: { to: [], subject: '', body: '' },
     }
   }
@@ -924,6 +940,13 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       params: (raw) => ({ ...definition.params(raw), ...accountChoiceParams(paramsObject(raw)) }),
       run: async (ctx, params) => {
         const { account, ...input } = params
+        if (
+          ctx.door === 'cli' &&
+          outgoing === 'send' &&
+          !('later' in input) &&
+          account === undefined
+        )
+          throw new CapabilityError('BAD_REQUEST', 'sending from the CLI requires --account')
         if (ctx.door !== 'cli') {
           if (account !== undefined)
             throw new CapabilityError('BAD_REQUEST', '--account is only available to the CLI')
@@ -2149,25 +2172,64 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
+    'google.draftReview': accountCap(
+      {
+        outgoing: null,
+        doors: ['cli'],
+        cli: {
+          args: [],
+          summary:
+            'review a Gmail draft before sending it; returns a fingerprint for --fingerprint',
+          values: ['draft'],
+        },
+        params: (raw) => ({ draftId: stringParam(paramsObject(raw), 'draft') }),
+        run: async (ctx, { draftId }) => {
+          const draft = await readDraft(apiOf(ctx), draftId)
+          return {
+            fingerprint: draftFingerprint(draft),
+            sender: draft.from ?? '',
+            to: draft.to.map(({ email }) => email),
+            cc: draft.cc.map(({ email }) => email),
+            bcc: draft.bcc.map(({ email }) => email),
+            subject: draft.subject,
+            body: draft.text,
+            attachments: draft.attachments.map(({ filename }) => filename),
+          }
+        },
+        cliValue: (draft) => ({
+          ...draft,
+          sender: fenceMailText(draft.sender),
+          to: draft.to.map(fenceMailText),
+          cc: draft.cc.map(fenceMailText),
+          bcc: draft.bcc.map(fenceMailText),
+          subject: fenceMailText(draft.subject),
+          body: fenceMailText(draft.body),
+          attachments: draft.attachments.map(fenceMailText),
+        }),
+        text: (draft) => JSON.stringify(draft, null, 2),
+      },
+      true,
+    ),
+
     'google.send': accountCap({
       outgoing: 'send',
       doors: ['ui', 'cli'],
       cli: {
         args: [],
         summary:
-          'send a message (--to, --subject, [--cc], [--attach <path>]...; the body on stdin), or --draft <id>; ' +
+          'send a message (--to, --subject, [--cc], [--attach <path>]...; the body on stdin), or --draft <id> --fingerprint <reviewed-value>; ' +
           "with --draft, --at <YYYY-MM-DDTHH:MM> --zone <IANA zone> and the draft's recipients as --to, --cc, --bcc " +
           'schedule it to send later from this computer ([--replace] a time it already has); asks first',
         stdin: 'body',
         stdinUnless: 'draft',
-        values: ['to', 'subject', 'draft', 'at', 'zone'],
+        values: ['to', 'subject', 'draft', 'at', 'zone', 'fingerprint'],
         flags: ['replace'],
         many: ['attach', 'cc', 'bcc'],
       },
       params: sendParams,
       run: async (
         ctx,
-        { attach, expectedAccountSub, later, mayHaveGone, ...input },
+        { attach, expectedAccountSub, expectedFingerprint, later, mayHaveGone, ...input },
       ): Promise<{ id: string | null; scheduled?: ScheduledSend }> => {
         if (later !== undefined) {
           const scoped = cliRequests.get(ctx)
@@ -2185,7 +2247,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         const { session, data } = await accountOf(ctx, expectedAccountSub)
         const mail = await withAttachments(ctx, input.mail, attach ?? [])
         const { draftId } = input
-        const send = () => data.sendMail({ ...input, mail })
+        const send = () => data.sendMail({ ...input, mail, expectedFingerprint })
         return google(
           () =>
             draftId === undefined

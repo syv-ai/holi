@@ -7,6 +7,7 @@ import type { GoogleAccountsManager } from '../main/accounts'
 import { GoogleApi } from '../main/api'
 import { openGoogleCache } from '../main/cache'
 import { createGoogleData, type GoogleData } from '../main/data'
+import { draftFingerprint } from '../main/scheduled-send'
 import type { GoogleSession } from '../main/session'
 import {
   disposeGoogleCapabilities,
@@ -418,7 +419,27 @@ const commands = [
   ['archive', 't1'],
   ['trash', 't1'],
   ['draft', '--to', 'recipient@example.test', '--subject', 'Hello'],
-  ['send', '--draft', 'd1'],
+  [
+    'send',
+    '--draft',
+    'd1',
+    '--fingerprint',
+    draftFingerprint({
+      draftId: 'd1',
+      threadId: null,
+      from: null,
+      replyTo: null,
+      to: [],
+      cc: [],
+      bcc: [],
+      subject: '',
+      markdown: null,
+      html: null,
+      text: '',
+      foreign: true,
+      attachments: [],
+    }),
+  ],
   ['reply', 't1'],
   [
     'schedule',

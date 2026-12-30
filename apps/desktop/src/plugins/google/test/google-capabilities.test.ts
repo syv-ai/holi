@@ -1410,6 +1410,21 @@ describe('the composer', () => {
     expect(await rig().call('saveDraft', { mail: MAIL })).toEqual({ id: 'd-1' })
   })
 
+  it('requires a prior draft review and explicit account for an agent draft send', async () => {
+    const { cli, calls } = rig()
+    const fingerprint = 'a'.repeat(64)
+
+    expect(await refusal(cli('send', { draft: 'd-1' }))).toMatchObject({
+      code: 'BAD_REQUEST',
+      message: expect.stringMatching(/fingerprint/i),
+    })
+    expect(await refusal(cli('send', { draft: 'd-1', fingerprint }))).toMatchObject({
+      code: 'BAD_REQUEST',
+      message: expect.stringMatching(/--account/i),
+    })
+    expect(calls).toEqual([])
+  })
+
   it('refuses CLI Bcc after parsing but before reaching the send surface', async () => {
     const { cli, commands, calls } = rig()
     const request = resolveArgv(

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { JmapProvider } from './jmap'
 import { JmapError } from './jmap'
 import { jmapMethodResponses } from './jmap-client'
@@ -14,6 +15,7 @@ export async function submitDraft(
   provider: JmapProvider,
   draftId: string,
   signal: AbortSignal,
+  expectedFingerprint?: string,
 ): Promise<void> {
   const key = `${provider.scope.provider}:${provider.scope.account}`
   const previous = queues.get(key) ?? Promise.resolve()
@@ -50,15 +52,77 @@ export async function submitDraft(
       signal,
     )
     const draft = await provider.client.call<{
-      list: { id: string; from?: { email: string }[]; keywords?: Record<string, boolean> }[]
-    }>('Email/get', { ids: [draftId], properties: ['id', 'from', 'keywords'] }, signal)
+      list: {
+        id: string
+        from?: { email: string }[]
+        to?: { email?: string }[]
+        cc?: { email?: string }[]
+        bcc?: { email?: string }[]
+        subject?: string
+        textBody?: { partId: string }[]
+        bodyValues?: Record<string, { value: string }>
+        attachments?: {
+          blobId: string
+          name?: string
+          type?: string
+          size?: number
+          cid?: string
+        }[]
+        keywords?: Record<string, boolean>
+      }[]
+    }>(
+      'Email/get',
+      {
+        ids: [draftId],
+        properties: [
+          'id',
+          'from',
+          'to',
+          'cc',
+          'bcc',
+          'subject',
+          'textBody',
+          'bodyValues',
+          'attachments',
+          'keywords',
+        ],
+        fetchTextBodyValues: true,
+      },
+      signal,
+    )
     const email = draft.list.find((item) => item.id === draftId)
     if (!email?.keywords?.$draft) throw new JmapError('draftNotFound', 'not-found')
-    const sender = email.from?.[0]?.email
+    const sender = email.from?.length === 1 ? email.from[0]?.email : undefined
     const identity = sender
       ? identities.list.find((item) => item.email === sender)
-      : identities.list[0]
-    if (!identity?.id) throw new JmapError('identityNotFound', 'not-found')
+      : identities.list.length === 1
+        ? identities.list[0]
+        : undefined
+    const resolvedSender = sender ?? identity?.email
+    if (!identity?.id || (email.from && email.from.length !== 1))
+      throw new JmapError('identityNotFound', 'not-found')
+    if (expectedFingerprint && !resolvedSender) throw new JmapError('identityNotFound', 'not-found')
+    if (expectedFingerprint) {
+      const content = {
+        sender: resolvedSender,
+        to: (email.to ?? []).map((item) => item.email ?? ''),
+        cc: (email.cc ?? []).map((item) => item.email ?? ''),
+        bcc: (email.bcc ?? []).map((item) => item.email ?? ''),
+        subject: email.subject ?? '',
+        body: (email.textBody ?? [])
+          .map((part) => email.bodyValues?.[part.partId]?.value ?? '')
+          .join('\n'),
+        attachments: (email.attachments ?? []).map((part) => [
+          part.blobId,
+          part.name,
+          part.type,
+          part.size,
+          part.cid,
+        ]),
+      }
+      const fingerprint = createHash('sha256').update(JSON.stringify(content)).digest('hex')
+      if (fingerprint !== expectedFingerprint) throw new JmapError('draftChanged', 'conflict')
+    }
     const mailboxes = await getMailboxes(provider, signal)
 
     const marker: PendingSend = { kind: 'jmap-send', id: draftId, status: 'dispatching' }

@@ -103,10 +103,16 @@ export function validRequest(
         return requiredString(value.threadId)
       case 'createDraft':
         return validDraft(value.draft)
+      case 'reviewDraft':
+        return requiredString(value.draftId)
       case 'send':
         return (
-          (requiredString(value.draftId) && value.draft === undefined) ||
-          (value.draftId === undefined && validDraft(value.draft))
+          (requiredString(value.draftId) &&
+            value.draft === undefined &&
+            optionalString(value.expectedFingerprint)) ||
+          (value.draftId === undefined &&
+            validDraft(value.draft) &&
+            value.expectedFingerprint === undefined)
         )
       case 'triage':
         return (
