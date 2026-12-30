@@ -2840,7 +2840,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       cli: {
         args: ['id'],
         flags: ['yes', 'no', 'maybe'],
-        values: ['fingerprint'],
+        values: ['fingerprint', 'comment', 'calendarId'],
         summary:
           'answer an invitation: --yes, --no or --maybe, [--comment <text>], --fingerprint <reviewed-value>; tells the organizer; asks first',
       },

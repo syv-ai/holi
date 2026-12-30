@@ -412,8 +412,15 @@ export async function respondToEvent(
         'no invitation to answer.',
     )
   }
-  await api.patch(`${url}?sendUpdates=all`, {
-    attendeesOmitted: true,
-    attendees: [{ ...self, responseStatus: answer, ...(comment === undefined ? {} : { comment }) }],
-  })
+  if (!event.etag) throw new Error('The invitation has no revision to protect its response.')
+  await api.patch(
+    `${url}?sendUpdates=all`,
+    {
+      attendeesOmitted: true,
+      attendees: [
+        { ...self, responseStatus: answer, ...(comment === undefined ? {} : { comment }) },
+      ],
+    },
+    { ifMatch: event.etag },
+  )
 }

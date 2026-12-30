@@ -62,6 +62,7 @@ function rig() {
       sendQuestion: async () => {},
       accounts: {
         sessionFor: async () => ({ accountSub: 'attachment-account' }),
+        list: () => [{ sub: 'attachment-account', email: 'ada@syv.ai' }],
         bindingFor: async () => ({
           session: { accountSub: 'attachment-account' },
           revision: 'attachment-binding',
@@ -76,23 +77,34 @@ function rig() {
       },
     }),
   )
-  const send = (attach: string[]) =>
-    registry.run(
-      'google.send',
-      'cli',
-      {
-        remote: 'owner/repo',
-        root,
-        bundle: null,
-        snapshot: async () => ({
-          ...emptyVaultSnapshot(),
-          files: FILES.map((path) => ({ path, updatedAt: '' })),
-        }),
-        claims: async () => [],
-        core: noCoreServices(),
-      },
-      { to: 'ada@syv.ai', subject: 'Q2', body: 'Attached.', attach },
-    )
+  const context = {
+    remote: 'owner/repo',
+    root,
+    bundle: null,
+    snapshot: async () => ({
+      ...emptyVaultSnapshot(),
+      files: FILES.map((path) => ({ path, updatedAt: '' })),
+    }),
+    claims: async () => [],
+    core: noCoreServices(),
+  }
+  const send = async (attach: string[]) => {
+    const review =
+      attach.length === 0
+        ? undefined
+        : ((await registry.run('google.outgoing-review', 'cli', context, {
+            attach,
+            account: 'attachment-account',
+          })) as { value: { fingerprint: string } })
+    return registry.run('google.send', 'cli', context, {
+      to: 'ada@syv.ai',
+      subject: 'Q2',
+      body: 'Attached.',
+      attach,
+      account: 'attachment-account',
+      ...(review === undefined ? {} : { fingerprint: review.value.fingerprint }),
+    })
+  }
   return { send, sent }
 }
 

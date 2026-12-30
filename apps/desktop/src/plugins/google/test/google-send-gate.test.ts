@@ -16,6 +16,8 @@ interface Read {
   zone?: string
   replace?: boolean
   draft?: string | null
+  fingerprint?: string
+  account?: string
   to?: string[]
   cc?: string[]
   bcc?: string[]
@@ -361,6 +363,26 @@ describe('the send gate asks', () => {
     expect(reason).toContain('ada@syv.ai')
   })
 
+  it('shows the selected account and review identifier for generic mail sends', async () => {
+    const reason = (
+      await decide(bash('holi mail send --to ada@syv.ai --account account-2 --review review-7'))
+    ).hookSpecificOutput?.permissionDecisionReason
+
+    expect(reason).toContain('account account-2')
+    expect(reason).toContain('review review-7')
+  })
+
+  it('shows the reviewed account and fingerprint for Google sends', async () => {
+    const reason = (
+      await decide(
+        bash('holi google send --to ada@syv.ai --account account-2 --fingerprint reviewed-7'),
+      )
+    ).hookSpecificOutput?.permissionDecisionReason
+
+    expect(reason).toContain('account account-2')
+    expect(reason).toContain('fingerprint reviewed-7')
+  })
+
   it('names every recipient, including cc', async () => {
     const reason = (
       await decide(bash('holi google send --to ada@syv.ai --cc bo@syv.ai --subject x'))
@@ -643,7 +665,7 @@ describe('the claude.ai Gmail connector', () => {
 
 describe('scheduling a draft', () => {
   const S =
-    'holi google send --draft r456 --at 2026-12-25T09:00 --zone Europe/Copenhagen --to ada@syv.ai'
+    'holi google send --draft r456 --fingerprint reviewed-1 --account ada@syv.ai --at 2026-12-25T09:00 --zone Europe/Copenhagen --to ada@syv.ai'
   const LATER = '2027-01-05T08:00 --zone Europe/Copenhagen --to ada@syv.ai'
   const asked = async (command: string) => {
     const decision = await decide(bash(command))
@@ -667,13 +689,22 @@ describe('scheduling a draft', () => {
       zone: 'Europe/Copenhagen',
       replace: false,
       draft: 'r456',
+      fingerprint: 'reviewed-1',
+      account: 'ada@syv.ai',
       to: ['ada@syv.ai'],
       cc: ['bo@syv.ai'],
       bcc: [],
       subject: null,
       attachments: [],
     })
-    for (const shown of ['Friday', '09:00', 'Europe/Copenhagen', 'ada@syv.ai', 'bo@syv.ai'])
+    for (const shown of [
+      'Friday',
+      '09:00',
+      'Europe/Copenhagen',
+      'ada@syv.ai',
+      'bo@syv.ai',
+      'reviewed-1',
+    ])
       expect(reason).toContain(shown)
   })
 
@@ -683,9 +714,7 @@ describe('scheduling a draft', () => {
       expect(read, hidden).toMatchObject({ kind: 'schedule', bcc: ['eve@syv.ai'] })
       expect(reason, hidden).toContain('eve@syv.ai')
     }
-    const quoted = await asked(
-      "holi google send --draft r456 --zone Europe/Copenhagen --to ada@syv.ai --a't' '2026-12-25 09:00'",
-    )
+    const quoted = await asked(S.replace('--at 2026-12-25T09:00', "--a't' '2026-12-25 09:00'"))
     expect({ kind: quoted.kind, at: quoted.at }).toEqual({
       kind: 'schedule',
       at: '2026-12-25T09:00',
@@ -695,7 +724,7 @@ describe('scheduling a draft', () => {
       `${S}\n`,
       `${S} # as agreed`,
       `${S} 2>&1`,
-      'holi google send --draft r456 --at 2026-12-25T09:00 --zone Europe/Copenhagen \\\n  --to ada@syv.ai',
+      `${S.replace('--at 2026-12-25T09:00', '')} --at \\\n  2026-12-25T09:00`,
     ])
       expect((await asked(written)).kind, written).toBe('schedule')
   })
@@ -720,7 +749,8 @@ describe('scheduling a draft', () => {
     `${S} --zone Europe/Oslo`,
     `${S} --to eve@syv.ai`,
     `${S} --vault ada/other`,
-    `${S} --account ada@syv.ai`,
+    `${S} --account other@syv.ai`,
+    `${S} --fingerprint changed-review`,
     `${S} --json`,
     `${S} -- --bcc eve@syv.ai`,
     `${S} --{bcc,cc} eve@syv.ai`,
@@ -788,6 +818,8 @@ describe('scheduling a draft', () => {
     expect(hidden.read).toEqual({
       kind: 'send',
       draft: null,
+      account: null,
+      fingerprint: null,
       to: ['ada@syv.ai'],
       cc: ['eve@syv.ai'],
       bcc: [],
@@ -868,13 +900,9 @@ describe('scheduling a draft', () => {
   it.each(
     ['holi google send --to ada@syv.ai --subject hi', 'holi google send --draft r456'].flatMap(
       (send) =>
-        [
-          '--account eve@x.io',
-          '--json',
-          '--vault owner/repo',
-          '--json --fields id',
-          '--body hello',
-        ].map((option) => `${send} ${option}`),
+        ['--json', '--vault owner/repo', '--json --fields id', '--body hello'].map(
+          (option) => `${send} ${option}`,
+        ),
     ),
   )('is not sure about a send with an option its prompt does not show: %s', async (command) => {
     const { decision, kind, read } = await asked(command)

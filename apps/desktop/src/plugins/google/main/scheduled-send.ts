@@ -496,6 +496,12 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
         unmatched = true
         throw new ScheduledSendNotDispatched('The schedule changed before it left.')
       }
+      try {
+        await deps.assertExecution(remote, seen.connectionId, seen.bindingId)
+      } catch {
+        stopped = 'account-changed'
+        throw new ScheduledSendNotDispatched('The Google service binding changed before dispatch.')
+      }
     }
     try {
       try {
@@ -694,7 +700,9 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
       const changed = changedSince(entry.connectionId)
       const mailbox = await deps.mailbox(remote, entry.connectionId)
       if (mailbox === null) throw new CapabilityError('UNAVAILABLE', RECONNECT)
+      await deps.assertExecution(remote, entry.connectionId, entry.bindingId)
       const problem = await approvedDraft(entry, mailbox)
+      await deps.assertExecution(remote, entry.connectionId, entry.bindingId)
       if (changed() || !mailbox.isCurrent()) throw new CapabilityError('UNAVAILABLE', RECONNECT)
       const next = await move(remote, entry, (current) =>
         problem !== null
@@ -702,6 +710,16 @@ export function createScheduledSends(deps: ScheduledSendsDeps): ScheduledSends {
           : { ...waiting(current, sendAt), timeZone: zone() },
       )
       if (next === null) return { outcome: 'unchanged' }
+      try {
+        await deps.assertExecution(remote, entry.connectionId, entry.bindingId)
+      } catch {
+        const invalidated = await move(remote, next, (current) =>
+          held(current, 'account-changed', 'told'),
+        )
+        return invalidated === null
+          ? { outcome: 'unchanged' }
+          : { outcome: 'held', hold: 'account-changed' }
+      }
       return problem === null ? { outcome: 'scheduled' } : { outcome: 'held', hold: problem }
     },
 

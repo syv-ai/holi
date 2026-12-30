@@ -38,10 +38,26 @@ const GATE = '.claude/hooks/google-send-gate.mjs'
 
 const EARLY = fileURLToPath(new URL('./fixtures/google-send-gate.2026-10-01.txt', import.meta.url))
 
-const SEND = ['google', 'send', '--draft', 'd1']
-const SCHEDULE = [...SEND, '--at', '2026-12-25T10:00', '--zone', 'UTC', '--to', 'ada@syv.ai']
-const REPLY = ['google', 'reply', 't1']
-const RESPOND = ['google', 'respond', 'e1', '--yes']
+const SEND = ['google', 'send', '--to', 'ada@syv.ai', '--subject', 'Hello', '--account', 'sub']
+const REVIEW = 'a'.repeat(64)
+const SCHEDULE = [
+  'google',
+  'send',
+  '--draft',
+  'd1',
+  '--fingerprint',
+  REVIEW,
+  '--account',
+  'sub',
+  '--at',
+  '2026-12-25T10:00',
+  '--zone',
+  'UTC',
+  '--to',
+  'ada@syv.ai',
+]
+const REPLY = ['google', 'reply', 't1', '--fingerprint', REVIEW, '--account', 'sub']
+const RESPOND = ['google', 'respond', 'e1', '--yes', '--fingerprint', REVIEW, '--account', 'sub']
 const API = ['google', 'api', 'POST', 'gmail/v1/users/me/drafts/send', '--body', '{"id":"d1"}']
 
 let dir: string
@@ -85,6 +101,7 @@ beforeEach(async () => {
     GOOGLE_NAMESPACES,
     googleCapabilities({
       accounts: {
+        list: () => [{ sub: 'sub', email: 'ada@syv.ai' }],
         sessionFor: async () => session,
         bindingFor: async () => ({ session, revision: 'r', isCurrent: () => true }),
       } as unknown as GoogleAccountsManager,

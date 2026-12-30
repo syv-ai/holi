@@ -713,7 +713,7 @@ describe('refusals are classified, not passed through raw', () => {
 
 describe('calendar writes', () => {
   function writable(event?: Record<string, unknown>) {
-    const writes: { url: string; method: string; body: unknown }[] = []
+    const writes: { url: string; method: string; body: unknown; ifMatch?: string }[] = []
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'
       if (method !== 'GET') {
@@ -721,6 +721,9 @@ describe('calendar writes', () => {
           url,
           method,
           body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+          ...(new Headers(init?.headers).get('If-Match') === null
+            ? {}
+            : { ifMatch: new Headers(init?.headers).get('If-Match')! }),
         })
         return {
           ok: true,
@@ -876,6 +879,7 @@ describe('calendar writes', () => {
   describe('answering an invitation', () => {
     const INVITE = {
       id: 'ev-3',
+      etag: 'etag-reviewed',
       summary: 'Q2 review',
       organizer: { email: 'bo@syv.ai' },
       attendees: [
@@ -894,6 +898,7 @@ describe('calendar writes', () => {
         {
           method: 'PATCH',
           url: `${PRIMARY}/ev-3?sendUpdates=all`,
+          ifMatch: 'etag-reviewed',
           body: {
             attendeesOmitted: true,
             attendees: [
