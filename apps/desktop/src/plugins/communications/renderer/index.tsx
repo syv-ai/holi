@@ -476,9 +476,14 @@ export function communicationsRenderer(extensions: readonly Extension[]) {
       },
     },
     sidebarApps: atom((get) =>
-      apps.filter(
-        (a) => get(services).some((s) => s.kind === a.id) || (a.id === 'mail' && get(recovery)),
-      ),
+      apps.filter((a) => {
+        const kind = a.id === 'mail' ? 'mail' : 'calendar'
+        return (
+          get(services).some((s) => s.kind === kind) ||
+          (kind === 'mail' && get(recovery)) ||
+          (get(saved)[kind]?.provider === 'proton' && get(availability)[kind]?.code === 'revoked')
+        )
+      }),
     ),
     documentActions: TaskAction,
   } satisfies RendererPlugin
