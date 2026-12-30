@@ -29,6 +29,29 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
+it('persists independent explicit service selections per vault', async () => {
+  const accounts = await store()
+  await accounts.select('a/repo', 'mail', {
+    provider: 'google',
+    account: 'work',
+    bindingId: 'mail-a',
+  })
+  await accounts.select('a/repo', 'calendar', null)
+  await accounts.select('b/repo', 'mail', {
+    provider: 'proton',
+    account: 'personal',
+    bindingId: 'mail-b',
+  })
+  const restarted = createProviderAccounts(join(dirs[0]!, 'accounts.enc'), storage)
+  expect(await restarted.selections('a/repo')).toEqual({
+    mail: { provider: 'google', account: 'work', bindingId: 'mail-a' },
+    calendar: null,
+  })
+  expect(await restarted.selections('b/repo')).toEqual({
+    mail: { provider: 'proton', account: 'personal', bindingId: 'mail-b' },
+  })
+})
+
 it('keeps vault service bindings independent and separates unlink from removal', async () => {
   const accounts = await store()
   await accounts.register('google', 'identity', 'secret')

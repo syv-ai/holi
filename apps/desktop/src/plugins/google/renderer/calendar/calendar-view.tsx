@@ -190,7 +190,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     loading: accountLoading,
     readError: accountReadError,
     refresh: refreshAccount,
-  } = useGoogleAccount()
+  } = useGoogleAccount('calendar')
   const accountIdentity = account ? `${account.email}:${currentSub ?? ''}` : null
   const accountReady =
     account != null && currentSub !== null && !accountLoading && !accountReadError
@@ -260,6 +260,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     const owner = {}
     return store.set(registerGoogleAccountLeaveGuardAtom, {
       owner,
+      kind: 'calendar',
       prepare: (isCurrent) =>
         isCurrent() &&
         !saving &&

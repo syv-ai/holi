@@ -143,6 +143,7 @@ export interface ProviderService<K extends ProviderServiceKind> {
   kind: K
   provider: string
   account: string
+  bindingId?: string
   label?: string
   operations: readonly ProviderOperation<K>[]
 }

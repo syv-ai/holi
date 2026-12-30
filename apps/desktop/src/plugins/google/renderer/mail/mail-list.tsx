@@ -26,7 +26,7 @@ import {
   XIcon,
 } from 'lucide-react'
 import { useAtomValue } from 'jotai'
-import { selectedGoogleAccountIdAtom } from '../account'
+import { mailSelectedAccountIdAtom } from '../account'
 import { useMailLabels } from '../use-mail-labels'
 import { MAIL_LABEL_NAMES, type MailLabelState } from '../../shared/mail-labels'
 import { MailLabelIndicators } from './mail-label-indicators'
@@ -510,7 +510,7 @@ export function MailList({
   singleColumn = false,
   onToggleLayout,
 }: MailListProps) {
-  const accountSub = useAtomValue(selectedGoogleAccountIdAtom) ?? null
+  const accountSub = useAtomValue(mailSelectedAccountIdAtom) ?? null
   const clock = useTimeFormat()
   const ownList = mail.showsDrafts || mail.showsScheduled
   const [reschedule, setReschedule] = useState<{

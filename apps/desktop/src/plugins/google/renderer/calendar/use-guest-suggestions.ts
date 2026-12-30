@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai'
 import { activeRemoteRevisionValueAtom, activeRemoteAtom } from '@/plugin-api'
 import { googleAccountRevisionAtom } from '../account'
 import { googleCap } from '../google-cap'
+import { lookupGoogleContacts } from '../index'
 import type { MailAddress } from '../mail-types'
 
 interface GuestSuggestions {
@@ -15,6 +16,7 @@ export function useGuestSuggestions(
   identityRemote: string | null,
   sub: string | null,
   enabled: boolean,
+  query: string,
 ) {
   const remote = useAtomValue(activeRemoteAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
@@ -23,13 +25,37 @@ export function useGuestSuggestions(
   const [result, setResult] = useState<{ key: string; value: GuestSuggestions } | null>(null)
   const key =
     enabled && identityRemote && sub && remote === identityRemote
-      ? JSON.stringify([identityRemote, sub, vaultRevision, accountRevision, generation])
+      ? JSON.stringify([identityRemote, sub, vaultRevision, accountRevision, generation, query])
       : ''
   const retry = useCallback(() => setGeneration((n) => n + 1), [])
   useEffect(() => {
     if (!key || !identityRemote || !sub || remote !== identityRemote) return
     let live = true
+    const controller = new AbortController()
     const requestKey = key
+    const externalLookup = lookupGoogleContacts()
+    if (externalLookup !== undefined) {
+      if (externalLookup === null) {
+        setResult({ key: requestKey, value: { people: [], limited: false, failed: false } })
+        return () => {
+          live = false
+          controller.abort()
+        }
+      }
+      void externalLookup(query, controller.signal).then(
+        (people) => {
+          if (live) setResult({ key: requestKey, value: { people, limited: false, failed: false } })
+        },
+        () => {
+          if (live && !controller.signal.aborted)
+            setResult({ key: requestKey, value: { people: [], limited: false, failed: true } })
+        },
+      )
+      return () => {
+        live = false
+        controller.abort()
+      }
+    }
     void googleCap
       .guestSuggestions(identityRemote, {
         expectedAccountSub: sub,
@@ -46,8 +72,9 @@ export function useGuestSuggestions(
       )
     return () => {
       live = false
+      controller.abort()
     }
-  }, [key, identityRemote, sub, remote, generation])
+  }, [key, identityRemote, sub, remote, generation, query])
   const current = key && result?.key === key ? result.value : null
   return {
     people: current?.people ?? [],

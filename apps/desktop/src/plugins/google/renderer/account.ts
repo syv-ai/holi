@@ -25,6 +25,7 @@ export const googleAccountRevisionAtom = atom(0)
 export const googleAccountLeaveRevisionAtom = atom(0)
 type GoogleAccountLeaveGuard = {
   owner: object
+  kind?: 'mail' | 'calendar'
   prepare: (isCurrent: () => boolean) => boolean | Promise<boolean>
 }
 const googleAccountLeaveGuardsAtom = atom<GoogleAccountLeaveGuard[]>([])
@@ -293,6 +294,65 @@ export const selectedGoogleAccountIdAtom = atom((get) => {
   return connection?.currentSub
 })
 
+const mailServiceAccountStateAtom = atom<string | null | undefined>(undefined)
+export const mailServiceAccountAtom = atom(
+  (get) => get(mailServiceAccountStateAtom),
+  async (get, set, request: { account: string | null; isCurrent: () => boolean }) => {
+    const guards = get(googleAccountLeaveGuardsAtom).filter((guard) => guard.kind === 'mail')
+    const revision = get(googleAccountLeaveRevisionAtom)
+    const valid = () =>
+      request.isCurrent() &&
+      get(googleAccountLeaveRevisionAtom) === revision &&
+      guards.every((guard) => get(googleAccountLeaveGuardsAtom).includes(guard))
+    for (const guard of guards) {
+      if (!valid() || !(await guard.prepare(valid)) || !valid()) return false
+    }
+    const connection = get(currentConnectionReadAtom)?.connection
+    if (
+      !valid() ||
+      (request.account !== null &&
+        !connection?.accounts.some((entry) => entry.sub === request.account))
+    )
+      return false
+    set(mailServiceAccountStateAtom, request.account)
+    set(googleAccountRevisionAtom, (value) => value + 1)
+    return true
+  },
+)
+export const calendarServiceAccountAtom = atom(
+  (get) => get(calendarServiceAccountStateAtom),
+  async (get, set, request: { account: string | null; isCurrent: () => boolean }) => {
+    const guards = get(googleAccountLeaveGuardsAtom).filter((guard) => guard.kind === 'calendar')
+    const revision = get(googleAccountLeaveRevisionAtom)
+    const valid = () =>
+      request.isCurrent() &&
+      get(googleAccountLeaveRevisionAtom) === revision &&
+      guards.every((guard) => get(googleAccountLeaveGuardsAtom).includes(guard))
+    for (const guard of guards) {
+      if (!valid() || !(await guard.prepare(valid)) || !valid()) return false
+    }
+    const connection = get(currentConnectionReadAtom)?.connection
+    if (
+      !valid() ||
+      (request.account !== null &&
+        !connection?.accounts.some((entry) => entry.sub === request.account))
+    )
+      return false
+    set(calendarServiceAccountStateAtom, request.account)
+    set(googleAccountRevisionAtom, (value) => value + 1)
+    return true
+  },
+)
+const calendarServiceAccountStateAtom = atom<string | null | undefined>(undefined)
+export const mailSelectedAccountIdAtom = atom((get) => {
+  const selected = get(mailServiceAccountAtom)
+  return selected === undefined ? get(selectedGoogleAccountIdAtom) : selected
+})
+export const calendarSelectedAccountIdAtom = atom((get) => {
+  const selected = get(calendarServiceAccountAtom)
+  return selected === undefined ? get(selectedGoogleAccountIdAtom) : selected
+})
+
 export interface GoogleAccountState {
   account: GoogleAccount | null | undefined
   loading: boolean
@@ -350,9 +410,13 @@ export const selectGoogleAccountGuardedAtom = atom(
   },
 )
 
-export function useGoogleAccount(): GoogleAccountState {
+export function useGoogleAccount(
+  kind: 'mail' | 'calendar' | 'default' = 'mail',
+): GoogleAccountState {
   const result = useAtomValue(currentConnectionReadAtom)
   const request = useAtomValue(googleAccountRevisionAtom)
+  const calendarSub = useAtomValue(calendarServiceAccountAtom)
+  const mailSub = useAtomValue(mailServiceAccountAtom)
   const refresh = useSetAtom(refreshGoogleAtom)
   const selectAccount = useSetAtom(selectGoogleAccountAtom)
   const store = useStore()
@@ -360,7 +424,23 @@ export function useGoogleAccount(): GoogleAccountState {
     store.set(refreshGoogleAtom)
     await store.get(connectionAtom)
   }
-  const connection = useAtomValue(selectedAccountConnectionAtom)
+  const defaultConnection = useAtomValue(selectedAccountConnectionAtom)
+  const serviceSub = kind === 'calendar' ? calendarSub : kind === 'mail' ? mailSub : undefined
+  const connection =
+    serviceSub !== undefined
+      ? defaultConnection && serviceSub !== null
+        ? {
+            ...defaultConnection,
+            account: defaultConnection.accounts.find((entry) => entry.sub === serviceSub) ?? null,
+            currentSub: serviceSub,
+            missingScopes:
+              defaultConnection.accounts.find((entry) => entry.sub === serviceSub)?.missingScopes ??
+              [],
+          }
+        : defaultConnection
+          ? { ...defaultConnection, account: null, currentSub: null, missingScopes: [] }
+          : undefined
+      : defaultConnection
   return {
     account: connection?.account,
     loading:

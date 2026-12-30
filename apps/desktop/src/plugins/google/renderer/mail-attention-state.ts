@@ -2,7 +2,7 @@ import { atom } from 'jotai'
 import type { PluginEventHandler, PluginStore } from '@/plugin-api'
 import type { MailAttentionSnapshot } from '../shared/types'
 import { googleCap } from './google-cap'
-import { selectedGoogleAccountIdAtom } from './account'
+import { mailSelectedAccountIdAtom } from './account'
 
 interface AttentionState {
   remote: string | null
@@ -22,7 +22,7 @@ const mailAttentionStateAtom = atom<AttentionState>(EMPTY)
 
 export const mailUnreadAtom = atom((get): number | null => {
   const snapshot = get(mailAttentionStateAtom).snapshot
-  const selected = get(selectedGoogleAccountIdAtom)
+  const selected = get(mailSelectedAccountIdAtom)
   if (snapshot?.status !== 'fresh') return null
   return selected === undefined || snapshot.accountSub === selected ? snapshot.unreadThreads : null
 })

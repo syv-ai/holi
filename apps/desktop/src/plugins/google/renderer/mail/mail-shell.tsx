@@ -34,7 +34,7 @@ import {
   googleAccountLeaveRevisionAtom,
   registerGoogleAccountLeaveGuardAtom,
   selectGoogleAccountGuardedAtom,
-  selectedGoogleAccountIdAtom,
+  mailSelectedAccountIdAtom,
   useGoogleAccount,
 } from '../account'
 import { MailAccountPending } from '../mail-account-pending'
@@ -324,6 +324,7 @@ function MailAccountShell({
     const owner = {}
     return store.set(registerGoogleAccountLeaveGuardAtom, {
       owner,
+      kind: 'mail',
       prepare: (isCurrent) => {
         if (!isCurrent()) return false
         const handle = composerRef.current
@@ -442,7 +443,7 @@ function MailAccountShell({
           handledMailNavigation.current = 0
           return
         }
-        if (mailNavigation.expectedAccountSub === store.get(selectedGoogleAccountIdAtom)) {
+        if (mailNavigation.expectedAccountSub === store.get(mailSelectedAccountIdAtom)) {
           await googleCap.validateNotificationBinding(mailNavigation.remote, {
             expectedAccountSub: mailNavigation.expectedAccountSub,
             expectedBindingRevision: mailNavigation.expectedBindingRevision,

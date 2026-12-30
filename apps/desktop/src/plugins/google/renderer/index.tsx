@@ -17,8 +17,9 @@ import {
   type OpenMailEventRequest,
 } from '../shared/types'
 import {
+  calendarServiceAccountAtom,
+  mailServiceAccountAtom,
   googleConnectedAtom,
-  selectGoogleAccountGuardedAtom,
   selectedGoogleAccountIdAtom,
 } from './account'
 import { ConnectionsSection } from './connections-section'
@@ -42,6 +43,15 @@ import {
   isOpenCalendarEventRequest,
 } from './calendar-navigation'
 
+let contactsLookup:
+  | ((query: string, signal?: AbortSignal) => Promise<{ address: string; name?: string }[]>)
+  | null
+  | undefined
+
+export function lookupGoogleContacts() {
+  return contactsLookup
+}
+
 export const googleRenderer: RendererPlugin & {
   recovery: typeof heldMailAtom
   navigateSource: (
@@ -50,10 +60,40 @@ export const googleRenderer: RendererPlugin & {
     current: () => boolean,
   ) => Promise<boolean>
   serviceAccount: typeof selectedGoogleAccountIdAtom
+  serviceAccounts: Record<'mail' | 'calendar', typeof mailServiceAccountAtom>
+  prepareService: (
+    store: PluginStore,
+    kind: 'mail' | 'calendar',
+    account: string | null,
+    current: () => boolean,
+  ) => Promise<boolean>
+  setContacts: (
+    store: PluginStore,
+    lookup:
+      | ((query: string, signal?: AbortSignal) => Promise<{ address: string; name?: string }[]>)
+      | null
+      | undefined,
+  ) => void
   sidebarApps: readonly SidebarApp[]
 } = {
   info: GOOGLE_INFO,
   serviceAccount: selectedGoogleAccountIdAtom,
+  serviceAccounts: { mail: mailServiceAccountAtom, calendar: calendarServiceAccountAtom },
+  async prepareService(store, kind, account, current) {
+    const remote = store.get(activeRemoteAtom)
+    const revision = store.get(activeRemoteRevisionValueAtom)
+    const request = {
+      account,
+      isCurrent: () =>
+        current() &&
+        store.get(activeRemoteAtom) === remote &&
+        store.get(activeRemoteRevisionValueAtom) === revision,
+    }
+    return store.set(kind === 'mail' ? mailServiceAccountAtom : calendarServiceAccountAtom, request)
+  },
+  setContacts(_store, lookup) {
+    contactsLookup = lookup
+  },
   recovery: heldMailAtom,
   async navigateSource(store, source, current) {
     const remote = source.vault
@@ -63,9 +103,11 @@ export const googleRenderer: RendererPlugin & {
       store.get(activeRemoteAtom) === remote &&
       store.get(activeRemoteRevisionValueAtom) === remoteRevision
     if (!isCurrent() || source.provider !== GOOGLE_INFO.id) return false
+    const kind = source.kind === 'mail-thread' ? 'mail' : 'calendar'
+    const serviceAccount = kind === 'mail' ? mailServiceAccountAtom : calendarServiceAccountAtom
     if (
-      store.get(selectedGoogleAccountIdAtom) !== source.account &&
-      !(await store.set(selectGoogleAccountGuardedAtom, { sub: source.account, isCurrent }))
+      store.get(serviceAccount) !== source.account &&
+      !(await googleRenderer.prepareService(store, kind, source.account, isCurrent))
     )
       return false
     if (!isCurrent()) return false

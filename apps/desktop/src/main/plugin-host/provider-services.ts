@@ -55,6 +55,7 @@ export interface ProviderServiceCatalog {
     request: ProviderRequest<K, O>,
     callerActive: () => boolean,
     connected: () => Promise<AbortSignal | null>,
+    bindingId?: string,
   ): Promise<ProviderResult<ProviderValue<K, O>>>
 }
 
@@ -135,7 +136,17 @@ export function createProviderServiceCatalog(): ProviderServiceCatalog {
           : [],
       )
     },
-    async execute(remote, kind, provider, accountId, operation, request, callerActive, connected) {
+    async execute(
+      remote,
+      kind,
+      provider,
+      accountId,
+      operation,
+      request,
+      callerActive,
+      connected,
+      bindingId,
+    ) {
       const entry = registrations.get(key(remote, kind, provider, accountId))
       const handler = entry?.handlers.get(String(operation)) as
         ProviderHandler<typeof kind, typeof operation> | undefined

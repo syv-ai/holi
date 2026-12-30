@@ -37,7 +37,21 @@ interface ProviderAccountSummary {
   connected: boolean
 }
 
+export interface ProviderSelection {
+  provider: string
+  account: string
+  bindingId?: string
+}
+
+export type ProviderSelections = Partial<Record<ProviderServiceKind, ProviderSelection | null>>
+
 export interface ProviderAccounts {
+  selections(remote: string): Promise<ProviderSelections>
+  select(
+    remote: string,
+    kind: ProviderServiceKind,
+    selection: ProviderSelection | null,
+  ): Promise<ProviderSelections>
   access(
     request: Omit<ProviderAccountBinding, 'resources' | 'bindingId' | 'lineage'>,
   ): Promise<{ bindingId: string; lineage: string; signal: AbortSignal } | null>
@@ -87,6 +101,7 @@ interface Grant {
 interface Data {
   accounts: Record<string, Grant>
   bindings: ProviderAccountBinding[]
+  selections?: Record<string, ProviderSelections>
 }
 
 const VERSION = 1
@@ -102,7 +117,7 @@ export function createProviderAccounts(
   const bindingKey = (
     b: Pick<ProviderAccountBinding, 'remote' | 'kind' | 'provider' | 'account'>,
   ) => JSON.stringify([b.remote, b.kind, b.provider, b.account])
-  const empty = (): Data => ({ accounts: {}, bindings: [] })
+  const empty = (): Data => ({ accounts: {}, bindings: [], selections: {} })
   const requireStorage = () => {
     try {
       if (storage.isEncryptionAvailable() && storage.getSelectedStorageBackend?.() !== 'basic_text')
@@ -118,6 +133,22 @@ export function createProviderAccounts(
       !Array.isArray(data.bindings)
     )
       return false
+    data.selections ??= {}
+    for (const [remote, selections] of Object.entries(data.selections)) {
+      if (!remote || !selections || typeof selections !== 'object' || Array.isArray(selections))
+        return false
+      for (const [kind, selection] of Object.entries(selections)) {
+        if (!['mail', 'calendar', 'contacts'].includes(kind)) return false
+        if (
+          selection !== null &&
+          (!selection ||
+            typeof selection.provider !== 'string' ||
+            typeof selection.account !== 'string' ||
+            (selection.bindingId !== undefined && typeof selection.bindingId !== 'string'))
+        )
+          return false
+      }
+    }
     for (const [id, value] of Object.entries(data.accounts)) {
       const [provider, account] = JSON.parse(id)
       if (
@@ -212,6 +243,37 @@ export function createProviderAccounts(
       if (discard) await Promise.all(dropped.map(discard))
     })
   return {
+    selections: async (remote) => structuredClone((await read()).selections?.[remote] ?? {}),
+    select: (remote, kind, selection) =>
+      enqueue(async () => {
+        const { data, unchanged } = await snapshot()
+        const copy = structuredClone(data.selections ?? {})
+        const current = copy[remote] ?? {}
+        current[kind] = selection ? structuredClone(selection) : null
+        copy[remote] = current
+        data.selections = copy
+        requireStorage()
+        const temp = file + '.' + randomUUID() + '.tmp'
+        try {
+          const serialized = JSON.stringify(data)
+          const encrypted = storage.encryptString(serialized)
+          await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+          await writeFile(
+            temp,
+            JSON.stringify({ v: VERSION, data: encrypted.toString('base64') }),
+            {
+              mode: 0o600,
+              flag: 'wx',
+            },
+          )
+          if (!unchanged()) throw new Error()
+          renameSync(temp, file)
+          return structuredClone(copy[remote]!)
+        } catch {
+          await rm(temp, { force: true }).catch(() => undefined)
+          throw new Error('provider account registry unavailable')
+        }
+      }),
     access: (request) =>
       enqueue(async () => {
         const { data } = await snapshot()

@@ -27,6 +27,7 @@ import type {
   Mention,
   Notice,
   PluginCtx,
+  ProviderSelection,
   SafeStorageLike,
   QuitQuestion,
   UiReport,
@@ -610,6 +611,43 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         const result = await providerAccounts.accountBindings(id, account)
         return valid() ? result : []
       },
+      communicationsSelections: async () => {
+        if (id !== 'communications' || !valid()) return {}
+        return providerAccounts.selections(remote)
+      },
+      selectCommunication: async (kind, selection) => {
+        if (id !== 'communications' || !valid())
+          throw new Error('communications access unavailable')
+        if (selection) {
+          const available =
+            kind === 'mail'
+              ? await providerServices.list(remote, 'mail', isProviderConnected, valid)
+              : kind === 'calendar'
+                ? await providerServices.list(remote, 'calendar', isProviderConnected, valid)
+                : await providerServices.list(remote, 'contacts', isProviderConnected, valid)
+          if (
+            !valid() ||
+            !available.some(
+              (service) =>
+                service.provider === selection.provider && service.account === selection.account,
+            )
+          )
+            throw new Error('provider service unavailable')
+          const binding = await providerAccounts.binding({
+            remote,
+            kind,
+            provider: selection.provider,
+            account: selection.account,
+          })
+          if (!binding || (selection.bindingId && binding.bindingId !== selection.bindingId))
+            throw new Error('provider binding unavailable')
+          return providerAccounts.select(remote, kind, {
+            ...selection,
+            bindingId: binding.bindingId,
+          })
+        }
+        return providerAccounts.select(remote, kind, null)
+      },
       providerBindings: async () => {
         if (!valid()) return []
         const result = await providerAccounts.bindings(remote, id)
@@ -721,6 +759,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         operation: O,
         request: ProviderRequest<K, O>,
         selection?: AbortSignal,
+        bindingId?: string,
       ) =>
         providerServices.execute(
           remote,
@@ -732,10 +771,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           valid,
           async () => {
             const lease = await access(kind, provider, accountId)
+            if (bindingId && lease?.scope.bindingId !== bindingId) return null
             return lease && selection
               ? AbortSignal.any([lease.signal, selection])
               : (lease?.signal ?? null)
           },
+          bindingId,
         ),
       emit: (at, name, payload, guard) => {
         if (valid() || draining()) eventBus.emit(at, name, payload, guard)
