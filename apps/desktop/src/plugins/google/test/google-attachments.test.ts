@@ -88,7 +88,7 @@ function rig() {
     claims: async () => [],
     core: noCoreServices(),
   }
-  const send = async (attach: string[]) => {
+  const send = async (attach: string[], afterReview?: () => Promise<void>) => {
     const review =
       attach.length === 0
         ? undefined
@@ -96,6 +96,7 @@ function rig() {
             attach,
             account: 'attachment-account',
           })) as { value: { fingerprint: string } })
+    await afterReview?.()
     return registry.run('google.send', 'cli', context, {
       to: 'ada@syv.ai',
       subject: 'Q2',
@@ -115,6 +116,16 @@ const refusal = (p: Promise<unknown>) =>
   )
 
 describe('a mail with vault files attached', () => {
+  it('refuses different bytes at the same path after review', async () => {
+    const { send, sent } = rig()
+    await expect(
+      send(['proposals/q2.pdf'], () =>
+        writeFile(join(root, 'proposals/q2.pdf'), 'different contents'),
+      ),
+    ).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(sent).toHaveLength(0)
+  })
+
   it('carries each file whole, typed and named, beside the body', async () => {
     const { send, sent } = rig()
     await send(['proposals/q2.pdf', 'Møde referat.docx'])

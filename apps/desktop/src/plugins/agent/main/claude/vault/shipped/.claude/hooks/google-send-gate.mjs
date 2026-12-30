@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// holi-revision: 39
+// holi-revision: 37
 
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
