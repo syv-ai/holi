@@ -346,8 +346,8 @@ test('an active schedule exposes provider limits before it can be enabled', asyn
       <AutomationEditor summary={undefined} initial={draft} />
     </Provider>,
   )
-  expect(await screen.findByRole('note')).toHaveTextContent(
-    'does not ask and does not enforce configured rules',
+  expect(await screen.findByText(/does not ask and does not enforce configured rules/)).toHaveRole(
+    'note',
   )
   const create = screen.getByRole('button', { name: 'Create' })
   expect(create).toBeEnabled()
