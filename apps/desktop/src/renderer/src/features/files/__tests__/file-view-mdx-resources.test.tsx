@@ -399,6 +399,7 @@ test('editing MDX retires consent controls and ignores a late query for the prev
     remote: 'syv-ai/site',
     path: 'content/page.mdx',
     text: '# Updated source',
+    editor: true,
   })
 
   const editor = document.querySelector<HTMLElement>('.cm-content')!

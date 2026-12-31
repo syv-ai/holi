@@ -1044,7 +1044,8 @@ from the session list as ended only when the agent says that it is gone (`agent.
 that there is one. See
 [ADR 0086](adr/0086-removing-an-automation-or-a-holi-stops-its-runs.md).
 
-When a one-file Holi moves from `solo.yaml` to `solo/holi.yaml` in the same vault,
+When a one-file Holi moves from `solo.yaml` to the vault-relative example path
+_solo/holi.yaml_,
 its history and outstanding reports follow it, but its approval does not.
 The folder must be the only definition with that id. See
 [ADR 0101](adr/0101-holi-history-follows-folder-conversion.md).
@@ -1249,8 +1250,9 @@ There is no Docker, database or compose file.
    `HOLI_IOS_BUNDLE_IDENTIFIER`, `HOLI_IOS_PROFILE_UUID`, `HOLI_IOS_VERSION` (three
    numbers), increasing `HOLI_IOS_BUILD` and the public device-flow
    `HOLI_IOS_GITHUB_CLIENT_ID`. Run `pnpm --filter @holi/mobile export:ios`. Match the
-   Git SHA and IPA hash in `.artifacts/distribution/export.json` before an authorized
-   operator uploads the local IPA with Transporter for TestFlight. Keep credentials,
+   Git SHA and IPA hash in the generated distribution export at
+   _.artifacts/distribution/export.json_ before an authorized operator uploads the local
+   IPA with Transporter for TestFlight. Keep credentials,
    profiles, settings and archives out of Git. See [ADR 0092](adr/0092-ios-release-boundary.md).
 4. On a supported physical iPhone, upgrade the prior TestFlight build in place. Check
    offline relaunch, background draft recovery, concurrent desktop edits and conflict

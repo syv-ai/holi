@@ -5,9 +5,9 @@
 
 ## Context
 
-Jobs identify a Holi by vault and id, but its runs use the definition path. Moving
-`solo.yaml` to `solo/holi.yaml` hid earlier runs and left an in-flight job unable to
-report. Some folders already have runs under both paths.
+Jobs identify a Holi by vault and id, but its runs use the definition path. Moving the
+vault-relative example solo.yaml to solo/holi.yaml hid earlier runs and left an in-flight
+job unable to report. Some folders already have runs under both paths.
 
 ## Options considered
 
