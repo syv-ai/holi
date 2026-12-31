@@ -714,7 +714,7 @@ test('Connections preserves a parked reply when flushing fails and disconnects o
     await user.click(await screen.findByRole('button', { name: 'Disconnect ada@syv.ai' }))
     const dialog = within(await screen.findByRole('alertdialog', { name: 'Disconnect Google?' }))
     expect(disconnectMock).not.toHaveBeenCalled()
-    await user.click(dialog.getByRole('button', { name: 'Disconnect', exact: true }))
+    await user.click(dialog.getByRole('button', { name: /^Disconnect$/ }))
   }
   await confirmDisconnect()
   await screen.findByText(/Could not save your mail draft/)
