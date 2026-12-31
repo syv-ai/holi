@@ -703,6 +703,10 @@ function EventForm({
   const setStart = useCallback((start: string) => patch({ start }), [patch])
   const setEnd = useCallback((end: string) => patch({ end }), [patch])
   const onSave = () => {
+    if (mode === 'create' && guestText.trim() !== '') {
+      toast.error('Enter a valid email address for each guest.', { id: EVENT_CHECK_TOAST })
+      return
+    }
     const invalid = eventFields.current?.querySelector<HTMLInputElement>(
       'input[aria-invalid="true"]',
     )
@@ -723,7 +727,6 @@ function EventForm({
       ? dayAfter(draft.dateEnd)
       : toDate(draft.dateEnd, draft.end).toISOString()
     if (Date.parse(end) <= Date.parse(start)) return refuse('It has to end after it starts.')
-    if (guestText.trim() !== '') return refuse('Enter a valid email address for each guest.')
     void meeting.submit({
       title,
       start,

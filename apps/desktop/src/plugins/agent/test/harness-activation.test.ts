@@ -356,10 +356,21 @@ process.stdin.resume()
     return args.includes('--extension') ? args[args.indexOf('--extension') + 1]! : null
   }
   const extension = (await extensionOf(A, 'pi'))!
-  expect(await readdir(dirname(extension))).toContain('a-gate.mjs')
+  const manifestFor = async (remote: typeof A | typeof B) => {
+    const path = await extensionOf(remote, 'pi')
+    if (!path) return []
+    const manifest = JSON.parse(await readFile(join(dirname(path), 'gates.json'), 'utf8')) as {
+      gates: { script: string }[]
+    }
+    return manifest.gates.map(({ script }) => script)
+  }
+  expect(await manifestFor(A)).toEqual(
+    expect.arrayContaining(['a-gate.mjs', 'google-send-gate.mjs']),
+  )
   expect(extension.startsWith(roots[A])).toBe(false)
   expect(await extensionOf(A, 'codex')).toBeNull()
-  expect(await extensionOf(B, 'pi')).toBeNull()
+  expect(await manifestFor(B)).not.toContain('a-gate.mjs')
+  expect(await manifestFor(B)).toContain('google-send-gate.mjs')
   await call(A, 'agent.launch', { provider: 'pi', name: 'A', prompt: 'work' })
   await waitForFile(seen)
   expect(await readFile(seen, 'utf8')).not.toContain('--extension')

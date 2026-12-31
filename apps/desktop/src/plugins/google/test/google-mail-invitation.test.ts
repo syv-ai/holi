@@ -2398,7 +2398,7 @@ it.each(['timeout', 'non-json'])(
 )
 
 it.each(['timeout', 'non-json'])(
-  'fails the invitation read if OAuth refresh before Join returns %s',
+  'keeps the verified invitation when optional Join navigation refresh returns %s',
   async (failure) => {
     const { state, list } = await rig()
     state.messages = [gmailMessage('series-request', 200, seriesWithException())]
@@ -2408,7 +2408,15 @@ it.each(['timeout', 'non-json'])(
       if (failure === 'timeout') throw new DOMException('OAuth request timed out', 'TimeoutError')
       return new Response('<html>invalid OAuth response</html>')
     }
-    await expect(list()).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
+    expect(await list()).toMatchObject({
+      invitations: [
+        {
+          canRespond: true,
+          conferenceUrl: null,
+          responseStatus: 'declined',
+        },
+      ],
+    })
     expect(state.calendarPatchAttempts + state.sendAttempts).toBe(0)
   },
 )

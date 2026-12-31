@@ -546,7 +546,7 @@ it('account and vault changes discard late form results without sending again', 
 it('keeps guest entry available while suggestions load and after a failed lookup', async () => {
   const user = userEvent.setup()
   let finish!: (value: { people: never[]; limited: boolean; failed: boolean }) => void
-  cap.guestSuggestions.mockImplementationOnce(
+  cap.guestSuggestions.mockImplementation(
     () =>
       new Promise((resolve) => {
         finish = resolve

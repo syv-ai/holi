@@ -397,11 +397,18 @@ describe('production community activation races', () => {
     } as unknown as PluginCtx)
     disposals.push(async () => await dispose?.())
 
-    await waitFor(() => !existsSync(command), 'stale command link was not removed')
-    expect(existsSync(command)).toBe(false)
-    expect(
-      JSON.parse(await readFile(join(userData, 'plugin-agent-consent.json'), 'utf8')),
-    ).not.toHaveProperty(grantKey)
+    await expect
+      .poll(
+        async () => ({
+          commandExists: existsSync(command),
+          grantExists: Object.hasOwn(
+            JSON.parse(await readFile(join(userData, 'plugin-agent-consent.json'), 'utf8')),
+            grantKey,
+          ),
+        }),
+        { timeout: 5000 },
+      )
+      .toEqual({ commandExists: false, grantExists: false })
   })
 
   test('waits for resistant child exit before removing its install and command links', async () => {

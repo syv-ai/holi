@@ -47,7 +47,7 @@ appropriate to that interaction. Agent-side prompting depends on the provider's
 permission configuration and installed hook; it is not an independent authorization
 guarantee of the Gmail data interface. See [Google](../features/google.md),
 `apps/desktop/src/plugins/google/main/seed.ts`, and
-`apps/desktop/src/plugins/google/main/vault/shipped/.claude/hooks/google-send-gate.mjs`.
+`apps/desktop/src/plugins/agent/main/claude/vault/shipped/.claude/hooks/google-send-gate.mjs`.
 
 Main's part in an agent's send is superseded by
 [ADR 0083](0083-an-agents-send-waits-for-the-question.md): main refuses the send while the hook is not

@@ -373,6 +373,7 @@ describe('the calendar view', () => {
   test('RSVP can reopen a declined invitation and accept it using provider-backed agenda state', async () => {
     const invite = {
       id: SYNC.id,
+      etag: '"revision-1"',
       summary: SYNC.title,
       start: { dateTime: SYNC.start },
       end: { dateTime: SYNC.end },
@@ -391,8 +392,11 @@ describe('the calendar view', () => {
         if (path.endsWith('/events')) return Response.json({ items: [invite] })
         if (path.endsWith('/events/sync-1')) {
           if (init?.method === 'PATCH') {
+            if (new Headers(init.headers).get('If-Match') !== invite.etag)
+              return new Response(null, { status: 412 })
             const patch = JSON.parse(String(init.body)) as { attendees: typeof invite.attendees }
             invite.attendees = patch.attendees
+            invite.etag = '"revision-2"'
           }
           return Response.json(invite)
         }

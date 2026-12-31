@@ -73,6 +73,7 @@ describe('renameNoteAtom', () => {
       remote: 'syv-ai/notes',
       path: 'old.txt',
       text: 'b\n',
+      editor: true,
     })
     expect(allTabs(store.get(shellWorkspaceAtom))).toEqual(['sub/new.txt'])
   })
@@ -141,7 +142,7 @@ describe('renameNoteAtom', () => {
         await act(() => new Promise((resolve) => setTimeout(resolve, 700)))
         const writes = holi.calls.filter((op) => op.path === 'notes.write')
         expect(writes.map((op) => op.input)).toEqual([
-          { remote: 'syv-ai/notes', path: 'old.txt', text: 'during commit\n' },
+          { remote: 'syv-ai/notes', path: 'old.txt', text: 'during commit\n', editor: true },
         ])
       } finally {
         releaseCommit()

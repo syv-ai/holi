@@ -129,14 +129,21 @@ describe('injectAppHead', () => {
 })
 
 describe('appHeadHtml', () => {
-  it('gives an UNTHEMED vault a full palette', () => {
+  it('gives an UNTHEMED vault the full required palette without contextual overrides', () => {
+    const requiredTokens = THEME_TOKENS.filter((token) => token !== 'selected-tab')
     for (const mode of ['light', 'dark'] as const) {
-      expect(missingBaseTokens(mode), mode).toEqual([])
+      expect(missingBaseTokens(mode), mode).toEqual(['selected-tab'])
       const out = appHeadHtml({}, mode)
-      for (const token of THEME_TOKENS) {
+      for (const token of requiredTokens) {
         expect(out, `${mode} ${token}`).toContain(`--${token}:`)
       }
+      expect(out).not.toContain('--selected-tab:')
     }
+  })
+
+  it('preserves an explicit contextual selected-tab override', () => {
+    const out = appHeadHtml({ 'selected-tab': 'oklch(0.7 0.1 250)' }, 'dark')
+    expect(out).toContain('--selected-tab:oklch(0.7 0.1 250)')
   })
 
   it('declares every colour the palette refers to', () => {
