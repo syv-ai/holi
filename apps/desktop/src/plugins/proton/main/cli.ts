@@ -178,6 +178,7 @@ function run(
 }
 
 export async function verifyCliVersion(signal?: AbortSignal): Promise<string> {
+  if (signal?.aborted) throw new Error('Proton sign-in was cancelled.')
   const file = await executable()
   let output: string
   try {

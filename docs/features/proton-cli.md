@@ -104,7 +104,25 @@ Reapproving the same Proton identity restores the selected connection. Another a
 is not selected automatically. Disabling Proton stops its operations and automatic
 refresh. Holi never replays a queued send, draft, or calendar edit.
 
-See the [plugin architecture](../architecture.md#plugins) and
-[ADR 0116](../adr/0116-proton-cli-profile-adapter.md) and
-[ADR 0117](../adr/0117-proton-calendar-reads.md), and
-[ADR 0118](../adr/0118-proton-foreground-refresh.md).
+## Upstream requirements
+
+[Issue #2440](https://github.com/syv-ai/holi/issues/2440) tracks the guarantees that
+5.11.0 cannot provide:
+
+- Service-scoped access: signature-verifying Mail reads that do not inspect or update
+  Calendar, and service-scoped recipient security lookups that still honor trusted keys
+  and encryption preferences.
+- Conditional dispatch: compare the reviewed draft revision at send time, with an
+  idempotency key and a way to query the outcome after losing the response.
+- A completion-cache opt-out, stable pagination or change cursors, and a structured
+  retry interval for throttling.
+
+The [dedicated-account measurements in #1578](https://github.com/syv-ai/holi/issues/1578)
+cover single operations, not sustained refresh or concurrent draft edits. Verify those
+on dedicated accounts once the required upstream interfaces are available.
+
+See the [plugin architecture](../architecture.md#plugins) and ADRs
+[0116](../adr/0116-proton-cli-profile-adapter.md),
+[0117](../adr/0117-proton-calendar-reads.md),
+[0118](../adr/0118-proton-foreground-refresh.md), and
+[0119](../adr/0119-proton-send-recovery.md).
