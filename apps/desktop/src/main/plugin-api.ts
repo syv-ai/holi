@@ -251,11 +251,16 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     adapter: ProviderSyncAdapter<unknown>,
     signal?: AbortSignal,
   ): Promise<unknown | null>
-  providerSyncPending(kind: ProviderServiceKind, account: string): Promise<unknown[]>
+  providerSyncPending(
+    kind: ProviderServiceKind,
+    account: string,
+    bindingId?: string,
+  ): Promise<unknown[]>
   setProviderSyncPending(
     kind: ProviderServiceKind,
     account: string,
     items: unknown[],
+    bindingId?: string,
   ): Promise<void>
   registerMailProvider(service: ProviderRegistration<'mail'>): () => void
   registerCalendarProvider(service: ProviderRegistration<'calendar'>): () => void

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { createProviderAccounts } from '../src/main/plugin-host/provider-accounts'
+import { createProviderSyncCache } from '../src/main/plugin-host/provider-sync'
 
 const dirs: string[] = []
 const storage = {
@@ -374,6 +375,9 @@ it('restores only the exact selected Proton binding after reapproval', async () 
   await accounts.select(remote, 'mail', { provider, account: 'work', bindingId: mail.bindingId })
   await accounts.select(remote, 'calendar', null)
   const grant = (await accounts.secret(mail))!
+  const cache = createProviderSyncCache(join(dirs.at(-1)!, 'sync.enc'), storage)
+  const pending = 'unresolved-proton-send'
+  await cache.setPending(mail, [pending])
   await accounts.revoke(provider, 'work', grant.revision)
   expect(await accounts.access(mail)).toBeNull()
   await accounts.replaceGroup(
@@ -387,6 +391,7 @@ it('restores only the exact selected Proton binding after reapproval', async () 
   )
   const after = (await accounts.access(mail))!
   expect(after.bindingId).not.toBe(mail.bindingId)
+  expect(await cache.pending({ ...mail, ...after })).toEqual([pending])
   expect(await accounts.selections(remote)).toEqual({
     mail: { provider, account: 'work', bindingId: after.bindingId },
     calendar: null,

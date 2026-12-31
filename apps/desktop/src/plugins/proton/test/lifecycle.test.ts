@@ -1,7 +1,7 @@
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProviderRegistration } from '@holi/shared'
 import type { PluginCtx } from '../../../main/plugin-api'
 import type { CapabilityTable } from '../../../main/capabilities/registry'
@@ -11,6 +11,7 @@ const originalPath = process.env.PATH
 const directories: string[] = []
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   process.env.PATH = originalPath
   await Promise.all(
     directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
@@ -147,6 +148,8 @@ describe('Proton profile binding lifecycle', () => {
         { name: 'Élodie', address: 'alias@example.test' },
       ],
     })
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
     await mode('throttled')
     await expect(lookup({ query: 'él' }, controllerForSearch.signal)).resolves.toMatchObject({
       ok: false,
@@ -154,6 +157,12 @@ describe('Proton profile binding lifecycle', () => {
     })
     expect(revoked).toBe(false)
     await mode('expired')
+    await expect(lookup({ query: 'él' }, controllerForSearch.signal)).resolves.toMatchObject({
+      ok: false,
+      error: { code: 'rate-limited', retryAfterMs: 120_000 },
+    })
+    expect(revoked).toBe(false)
+    clock.mockReturnValue(now + 120_001)
     await expect(lookup({ query: 'él' }, controllerForSearch.signal)).resolves.toMatchObject({
       ok: false,
       error: { code: 'revoked' },

@@ -81,7 +81,7 @@ export function protonCalendarReads(scope: ResourceScope, run: Run, email?: stri
                 writable:
                   item.kind === 'personal' || (item.kind === 'shared' && item.access === 'editor'),
                 supportsReminders: true,
-                guestChanges: 'create',
+                guestChanges: 'none',
               }) satisfies CalendarResource,
           ),
         }
@@ -100,21 +100,25 @@ export function protonCalendarReads(scope: ResourceScope, run: Run, email?: stri
         if (from.instant >= to.instant || !Number.isInteger(limit) || limit < 1 || limit > 1000)
           throw new Error('Invalid Proton calendar range or page size.')
         let page = 0
+        let expectedTotal: number | undefined
         if (request.cursor !== undefined) {
           try {
             const cursor = JSON.parse(Buffer.from(request.cursor, 'base64url').toString('utf8'))
             if (
               !Array.isArray(cursor) ||
-              cursor.length !== 5 ||
+              cursor.length !== 6 ||
               cursor[0] !== request.calendarId ||
               cursor[1] !== from.cli ||
               cursor[2] !== to.cli ||
               cursor[3] !== limit ||
               !Number.isSafeInteger(cursor[4]) ||
-              cursor[4] < 0
+              cursor[4] < 0 ||
+              !Number.isSafeInteger(cursor[5]) ||
+              cursor[5] < 0
             )
               throw new Error()
             page = cursor[4]
+            expectedTotal = cursor[5]
           } catch {
             throw new Error('Invalid Proton calendar cursor.')
           }
@@ -137,6 +141,8 @@ export function protonCalendarReads(scope: ResourceScope, run: Run, email?: stri
           metadata.page !== page ||
           metadata.page_size !== limit ||
           !Number.isSafeInteger(metadata.total) ||
+          (metadata.total as number) < 0 ||
+          (expectedTotal !== undefined && metadata.total !== expectedTotal) ||
           (metadata.skipped !== undefined &&
             (!Number.isSafeInteger(metadata.skipped) || (metadata.skipped as number) < 0)) ||
           typeof metadata.has_more !== 'boolean'
@@ -144,19 +150,36 @@ export function protonCalendarReads(scope: ResourceScope, run: Run, email?: stri
           throw new Error('Proton returned invalid calendar page metadata.')
         if (typeof metadata.skipped === 'number' && metadata.skipped > 0)
           throw new Error('Proton omitted unreadable calendar events from this range.')
-        const items = rows(response, 'events')
+        const eventRows = rows(response, 'events')
+        if (
+          metadata.count !== eventRows.length ||
+          eventRows.length !==
+            Math.max(0, Math.min(limit, (metadata.total as number) - page * limit)) ||
+          new Set(eventRows.map((item) => item.id)).size !== eventRows.length
+        )
+          throw new Error('Proton returned duplicate or excessive calendar events.')
+        const items = eventRows
           .map((item) => decodeEvent(scope, item, email))
           .filter((item) => overlaps(item, from, to))
         if (items.some((item) => item.calendarId !== request.calendarId))
           throw new Error('Proton returned an event from another calendar.')
         const hasMore = metadata.has_more === true
+        if (hasMore !== (page + 1) * limit < (metadata.total as number))
+          throw new Error('Proton returned inconsistent calendar page metadata.')
         return {
           ok: true as const,
           value: {
             items,
             nextCursor: hasMore
               ? Buffer.from(
-                  JSON.stringify([request.calendarId, from.cli, to.cli, limit, page + 1]),
+                  JSON.stringify([
+                    request.calendarId,
+                    from.cli,
+                    to.cli,
+                    limit,
+                    page + 1,
+                    metadata.total,
+                  ]),
                 ).toString('base64url')
               : null,
           },

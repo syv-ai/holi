@@ -77,9 +77,10 @@ function cursor(
   folderId: string | undefined,
   limit: number,
   page: number,
+  total: number,
 ) {
   return Buffer.from(
-    JSON.stringify({ query: query ?? '', folderId: folderId ?? '', limit, page }),
+    JSON.stringify({ query: query ?? '', folderId: folderId ?? '', limit, page, total }),
   ).toString('base64url')
 }
 
@@ -100,7 +101,8 @@ function readCursor(
       (item.page as number) < 1
     )
       throw new Error()
-    return item.page as number
+    if (!Number.isSafeInteger(item.total) || (item.total as number) < 0) throw new Error()
+    return { page: item.page as number, total: item.total as number }
   } catch {
     throw new ProviderSyncError({ code: 'invalid-input', message: 'Invalid mail page cursor.' })
   }
@@ -156,16 +158,35 @@ export function mailReads(
     threads: async (request, signal) =>
       result(async () => {
         const limit = Math.max(1, Math.min(150, request.limit ?? 50))
-        const page = request.cursor
+        const continuation = request.cursor
           ? readCursor(request.cursor, request.query, request.folderId, limit)
-          : 0
+          : undefined
+        const page = continuation?.page ?? 0
         const args = ['conversations', 'list', '--page', String(page), '--limit', String(limit)]
         const folder = request.folderId
         const builtIn = builtInFolders.find(([id]) => id === folder)
         args.push('--folder=' + (builtIn?.[2] ?? folder ?? (request.query ? 'all' : 'inbox')))
         if (request.query) args.push('--keyword=' + request.query)
         const listed = await run(args, signal)
+        const metadata = record(listed)
         const conversations = rows<ConversationRow>(listed, 'conversations')
+        if (
+          metadata.page !== page ||
+          metadata.page_size !== limit ||
+          !Number.isSafeInteger(metadata.total) ||
+          (metadata.total as number) < 0 ||
+          typeof metadata.has_more !== 'boolean' ||
+          metadata.count !== conversations.length ||
+          conversations.length !==
+            Math.max(0, Math.min(limit, (metadata.total as number) - page * limit)) ||
+          metadata.has_more !== (page + 1) * limit < (metadata.total as number)
+        )
+          throw new Error('Proton returned invalid mail page metadata.')
+        if (continuation && continuation.total !== metadata.total)
+          throw new Error('Proton mail list changed while paging.')
+        const ids = conversations.map((item) => item.id)
+        if (ids.some((id) => typeof id !== 'string' || !id) || new Set(ids).size !== ids.length)
+          throw new Error('Proton returned duplicate or invalid conversations.')
         const folderIds = new Set([
           ...builtInFolders.map(([id]) => id),
           ...(await folders(signal)).map(({ id }) => id),
@@ -185,7 +206,7 @@ export function mailReads(
           items: value,
           nextCursor:
             record(listed).has_more === true
-              ? cursor(request.query, request.folderId, limit, page + 1)
+              ? cursor(request.query, request.folderId, limit, page + 1, metadata.total as number)
               : null,
         }
       }),

@@ -31,6 +31,7 @@ test('maps Proton calendars and zero-based event pages with stable moved-occurre
           attendees: [{ email: 'a@example.test', role: 'required' }],
         },
       ],
+      count: 1,
       page: 0,
       page_size: 1,
       total: 2,
@@ -80,6 +81,39 @@ test('maps Proton calendars and zero-based event pages with stable moved-occurre
   ])
 })
 
+test('rejects a calendar total that changes during a continuation', async () => {
+  const reads = protonCalendarReads(scope, async (args) => {
+    const page = Number(args.find((arg) => arg.startsWith('--page='))?.slice(7))
+    return {
+      events: [
+        {
+          id: `cal-id/event-${page}`,
+          event_id: `event-${page}`,
+          calendar_id: 'cal-id',
+          title: 'Event',
+          start: '2026-07-01T10:00:00Z',
+          end: '2026-07-01T11:00:00Z',
+          all_day: false,
+        },
+      ],
+      count: 1,
+      page,
+      page_size: 1,
+      total: page === 0 ? 2 : 3,
+      skipped: 0,
+      has_more: true,
+    }
+  })
+  const request = { calendarId: 'cal-id', from: '2026-07-01', to: '2026-08-01', limit: 1 }
+  const first = await reads.events(request, new AbortController().signal)
+  if (!first.ok || !first.value.nextCursor) throw new Error('Missing first page')
+  const second = await reads.events(
+    { ...request, cursor: first.value.nextCursor },
+    new AbortController().signal,
+  )
+  expect(second).toMatchObject({ ok: false })
+})
+
 test('accepts RFC3339 windows and filters exact exclusive overlap', async () => {
   const reads = protonCalendarReads(scope, async () => ({
     events: [
@@ -102,6 +136,7 @@ test('accepts RFC3339 windows and filters exact exclusive overlap', async () => 
         all_day: false,
       },
     ],
+    count: 2,
     page: 0,
     page_size: 100,
     total: 2,

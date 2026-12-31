@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { parseQrTranscript } from './qr'
-import { inspectProfile, verifyCliVersion } from './cli'
+import { clearCompletionCache, inspectProfile, protonEnvironment, verifyCliVersion } from './cli'
 
 const cancelled = 'Proton sign-in was cancelled.'
 const expired = 'Proton sign-in expired. Start again.'
@@ -21,8 +21,7 @@ function deferred<T>() {
 
 function launch(file: string, profile: string, signal: AbortSignal) {
   signal.throwIfAborted()
-  const env = { ...process.env }
-  for (const key of Object.keys(env)) if (key.startsWith('PROTON_')) delete env[key]
+  const env = protonEnvironment()
   const child = spawn(
     file,
     ['--no-log', '--no-color', '--profile', profile, 'account', 'login', '--qr'],
@@ -69,7 +68,8 @@ function launch(file: string, profile: string, signal: AbortSignal) {
     qr.resolve(parsed[0]!)
   })
   child.once('error', () => fail('Could not start proton-cli. Try again.'))
-  child.once('close', (code) => {
+  child.once('close', async (code) => {
+    await clearCompletionCache(profile, env)
     if (code !== 0 || !ready) return fail(incomplete)
     if (settle()) approval.resolve()
   })

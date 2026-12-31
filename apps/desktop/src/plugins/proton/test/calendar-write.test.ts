@@ -128,7 +128,7 @@ test('edits the moved occurrence without using its moved time or its master as t
       return stored
     }
     if (args[1] === 'list')
-      return { events: [stored], page: 0, page_size: 100, total: 1, has_more: false }
+      return { events: [stored], count: 1, page: 0, page_size: 100, total: 1, has_more: false }
     expect(args.at(-1)).toBe(ref)
     stored = { ...stored, title: 'New occurrence title' }
     return { action: 'updated', kind: 'event', count: 1, dry_run: false, ids: [ref] }
@@ -168,49 +168,19 @@ test('marks a confirmed write uncertain if readback does not contain the request
   ).rejects.toMatchObject({ error: { code: 'uncertain' } })
 })
 
-test('answers the selected invitation even when the calendar ID starts with a dash', async () => {
-  const email = 'ada@example.test'
-  const invitation = {
-    ...existing,
-    calendar_id: '-calendar',
-    id: '-calendar/event-id',
-    organizer: 'organizer@example.test',
-    attendees: [{ email, answer: 'pending', role: 'required' }],
-  }
-  const writes = protonCalendarWrites(
-    scope,
-    async (args) => {
-      if (args[0] === 'settings')
-        return { calendars: [{ id: '-calendar', kind: 'personal', name: 'Private' }] }
-      if (args[1] === 'get') return invitation
-      expect(args).toEqual([
-        'events',
-        'respond',
-        '--zone=UTC',
-        '--answer=tentative',
-        '--',
-        '-calendar/event-id',
-      ])
-      return {
-        action: 'responded',
-        kind: 'event',
-        count: 1,
-        dry_run: false,
-        ids: ['-calendar/event-id'],
-      }
-    },
-    email,
-  )
-  const reviewed = decodeEvent(scope, invitation, email)
+test('refuses guest creation before Proton can send an unprotected invitation', async () => {
+  const writes = protonCalendarWrites(scope, async (args) => {
+    if (args[0] === 'settings')
+      return { calendars: [{ id: 'cal-id', kind: 'personal', name: 'Private' }] }
+    throw new Error('An invitation command must not be dispatched')
+  })
   await expect(
-    writes.respondEvent(
+    writes.createEvent(
       {
-        calendarId: '-calendar',
-        eventId: 'event-id',
-        expectedRevision: reviewed.revision,
-        response: 'tentative',
+        calendarId: 'cal-id',
+        event: { ...event, attendees: [{ address: 'guest@example.test' }] },
       },
       signal,
     ),
-  ).resolves.toBeUndefined()
+  ).rejects.toMatchObject({ error: { code: 'unsupported' } })
 })

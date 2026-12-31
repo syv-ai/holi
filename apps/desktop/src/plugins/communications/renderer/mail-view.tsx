@@ -34,7 +34,7 @@ export function MailView(props: MailViewProps) {
   const has = (operation: string) => operations.has(operation)
   const [folder, setFolder] = useState<string>()
   const [files, setFiles] = useState<MailMessage['attachments']>([])
-  const [reply, setReply] = useState<string>()
+  const [reply, setReply] = useState<{ threadId: string; messageId?: string }>()
   const listRequest = useRef(0)
   const suggestionsRequest = useRef(0)
   const suggestionsController = useRef<AbortController | null>(null)
@@ -59,6 +59,7 @@ export function MailView(props: MailViewProps) {
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
   const messageRequest = useRef(0)
+  const loadedThreadIds = useRef(new Set<string>())
   const operations = useMemo(() => new Set<string>(service.operations), [service])
   const canCreateTask = useHasCapability('tasks.create')
   const composeDraft = (): DraftInput => ({
@@ -71,7 +72,8 @@ export function MailView(props: MailViewProps) {
     subject,
     bodyText: body,
     attachments: files.map(({ id, parentId }) => ({ id, parentId })),
-    threadId: reply,
+    threadId: reply?.threadId,
+    replyToMessageId: reply?.messageId,
   })
   const reportFailure = (reason: unknown, fallback: string) => {
     if (reason instanceof ProviderExecutionError) {
@@ -122,6 +124,15 @@ export function MailView(props: MailViewProps) {
           limit: 30,
         })
         if (signal?.aborted || request !== listRequest.current) return
+        const ids = after ? new Set(loadedThreadIds.current) : new Set<string>()
+        if (service.provider === 'proton') {
+          for (const item of page.items) {
+            if (ids.has(item.id))
+              throw new Error('The Proton inbox changed while loading more. Refresh to try again.')
+            ids.add(item.id)
+          }
+        }
+        loadedThreadIds.current = ids
         setThreads((current) => (after ? [...current, ...page.items] : page.items))
         setNextCursor(page.nextCursor)
       } catch (reason) {
@@ -266,13 +277,16 @@ export function MailView(props: MailViewProps) {
       setSubject('')
       setBody('')
     } catch (reason) {
-      const unresolved =
-        mounted.current &&
-        send &&
-        reason instanceof ProviderExecutionError &&
-        ['uncertain', 'submitted'].includes(reason.error.code)
-      if (unresolved) {
-        setUncertainSends((current) => ({ ...current, [draftKey]: reason.error }))
+      const unresolved: ProviderOperationError | undefined =
+        reason instanceof ProviderExecutionError
+          ? ['uncertain', 'submitted'].includes(reason.error.code)
+            ? reason.error
+            : undefined
+          : composeService.current.provider === 'proton'
+            ? { code: 'uncertain', message: 'Proton did not confirm the send.' }
+            : undefined
+      if (mounted.current && send && unresolved) {
+        setUncertainSends((current) => ({ ...current, [draftKey]: unresolved }))
         setProviderError(null)
         setError(null)
       } else if (mounted.current) reportFailure(reason, 'Could not send this message.')
@@ -464,11 +478,19 @@ export function MailView(props: MailViewProps) {
                     label="Reply"
                     onClick={() => {
                       setFiles([])
-                      setReply(selected.id)
+                      const parent = messages.at(-1)
+                      setReply({ threadId: selected.id, messageId: parent?.id })
                       setBody('')
                       setSuggestions([])
-                      setTo(messages.at(-1)?.from.address ?? '')
-                      setSubject(`Re: ${selected.subject}`)
+                      setTo(parent?.from.address ?? '')
+                      const original = parent?.subject ?? selected.subject
+                      setSubject(
+                        /^re:/iu.test(original.trim())
+                          ? original
+                          : original
+                            ? 'Re: ' + original
+                            : 'Re:',
+                      )
                       setError(null)
                       composeService.current = service
                       setCompose(true)

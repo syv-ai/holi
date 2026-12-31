@@ -53,7 +53,9 @@ function validDraft(value: unknown): boolean {
       (attachment) =>
         object(attachment) && requiredString(attachment.id) && requiredString(attachment.parentId),
     ) &&
-    optionalString(value.threadId)
+    optionalString(value.threadId) &&
+    (value.replyToMessageId === undefined ||
+      (requiredString(value.threadId) && requiredString(value.replyToMessageId)))
   )
 }
 
