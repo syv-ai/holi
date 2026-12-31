@@ -358,7 +358,11 @@ process.stdin.resume()
   const extension = (await extensionOf(A, 'pi'))!
   const manifestFor = async (remote: typeof A | typeof B) => {
     const path = await extensionOf(remote, 'pi')
-    return path ? readdir(dirname(path)) : []
+    if (!path) return []
+    const manifest = JSON.parse(await readFile(join(dirname(path), 'gates.json'), 'utf8')) as {
+      gates: { script: string }[]
+    }
+    return manifest.gates.map(({ script }) => script)
   }
   expect(await manifestFor(A)).toEqual(
     expect.arrayContaining(['a-gate.mjs', 'google-send-gate.mjs']),

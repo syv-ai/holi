@@ -251,7 +251,7 @@ it.skipIf(process.platform === 'win32').each(['rejected', 'unavailable'] as cons
     const { A } = h
     const root = h.roots[A]
     const history = turnLog.openTurnLog(root)
-    const snapshot = vi.spyOn(worktree, 'worktreeEnd').mockResolvedValue('start-snapshot')
+    const snapshot = vi.spyOn(worktree, 'worktreeEnd').mockResolvedValue('base')
     const children: ChildProcess[] = []
     const spawn = vi.spyOn(processApi, 'spawnOwnedProgram').mockImplementation(() => {
       const child = Object.assign(new ChildProcess(), {
@@ -290,8 +290,10 @@ it.skipIf(process.platform === 'win32').each(['rejected', 'unavailable'] as cons
       await finished(unrecorded)
       expect(await history.list()).toEqual([])
 
+      snapshot.mockResolvedValue('snapshot')
       complete(children[1]!)
       await finished(next)
+      snapshot.mockResolvedValue('base')
       complete(children[2]!)
       await finished(last)
       expect(

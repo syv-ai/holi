@@ -411,6 +411,7 @@ test('leaving the window saves json that parses, and holds json that does not', 
     remote: 'syv-ai/site',
     path: '.holi/config.json',
     text: '{"a": 2}\n',
+    editor: true,
   })
   off()
 })

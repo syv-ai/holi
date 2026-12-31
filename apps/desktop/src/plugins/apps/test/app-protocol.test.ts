@@ -132,7 +132,7 @@ describe('appHeadHtml', () => {
   it('gives an UNTHEMED vault the full required palette without contextual overrides', () => {
     const requiredTokens = THEME_TOKENS.filter((token) => token !== 'selected-tab')
     for (const mode of ['light', 'dark'] as const) {
-      expect(missingBaseTokens(mode), mode).toEqual([])
+      expect(missingBaseTokens(mode), mode).toEqual(['selected-tab'])
       const out = appHeadHtml({}, mode)
       for (const token of requiredTokens) {
         expect(out, `${mode} ${token}`).toContain(`--${token}:`)

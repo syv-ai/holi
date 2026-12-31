@@ -710,7 +710,13 @@ test('Connections preserves a parked reply when flushing fails and disconnects o
       <ConnectionsSection />
     </Provider>,
   )
-  await user.click(await screen.findByRole('button', { name: 'Disconnect ada@syv.ai' }))
+  const confirmDisconnect = async () => {
+    await user.click(await screen.findByRole('button', { name: 'Disconnect ada@syv.ai' }))
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Disconnect Google?' }))
+    expect(disconnectMock).not.toHaveBeenCalled()
+    await user.click(dialog.getByRole('button', { name: 'Disconnect', exact: true }))
+  }
+  await confirmDisconnect()
   await screen.findByText(/Could not save your mail draft/)
   expect(disconnectMock).not.toHaveBeenCalled()
   expect(composer.isConnected).toBe(true)
@@ -718,7 +724,7 @@ test('Connections preserves a parked reply when flushing fails and disconnects o
   expect(saveDraftAccounts).not.toContain('b')
 
   saveDraftMock.mockResolvedValue({ id: 'draft-1' })
-  await user.click(screen.getByRole('button', { name: 'Disconnect ada@syv.ai' }))
+  await confirmDisconnect()
   await screen.findByRole('button', { name: 'Connect' })
   await waitFor(() => expect(composer.isConnected).toBe(false))
   expect(disconnectMock).toHaveBeenCalledTimes(1)
