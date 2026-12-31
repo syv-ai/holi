@@ -145,6 +145,7 @@ test('switching a dirty html source to rendered keeps edits available after a fa
     remote: 'syv-ai/site',
     path: 'site/index.html',
     text: '<h1>unsaved</h1>',
+    editor: true,
   })
 })
 
@@ -240,6 +241,7 @@ test('a json file saves once it parses, and not before', async () => {
       remote: 'syv-ai/site',
       path: '.holi/config.json',
       text: '{"a": 2}\n',
+      editor: true,
     }),
   )
 })
@@ -277,6 +279,7 @@ test('a later blur retries a failed autosave while syntax remains valid', async 
     remote: 'syv-ai/site',
     path: 'src/blur.ts',
     text: 'b\n',
+    editor: true,
   })
 })
 
@@ -308,6 +311,7 @@ test('flush waits for an in-flight autosave and writes edits made while it waits
     remote: 'syv-ai/site',
     path: 'src/race.ts',
     text: 'c\n',
+    editor: true,
   })
 })
 
@@ -336,6 +340,7 @@ test('closing during a pending Vim-enabled code save retains the final undo snap
     remote: 'syv-ai/site',
     path: 'src/race.ts',
     text: 'a\n',
+    editor: true,
   })
 })
 
@@ -349,7 +354,12 @@ test('a flush writes a pending edit at once, and a rename after it writes nothin
   await typeInto('b\n')
   await act(() => flushAllBuffers())
   expect(write).toHaveBeenCalledTimes(1)
-  expect(write).toHaveBeenLastCalledWith({ remote: 'syv-ai/site', path: 'src/old.ts', text: 'b\n' })
+  expect(write).toHaveBeenLastCalledWith({
+    remote: 'syv-ai/site',
+    path: 'src/old.ts',
+    text: 'b\n',
+    editor: true,
+  })
 
   read.mockResolvedValue('b\n')
   view.rerender(
@@ -379,6 +389,7 @@ test('a flush writes json that does not parse, and ⌘S holds it', async () => {
     remote: 'syv-ai/site',
     path: '.holi/config.json',
     text: '{"a": ',
+    editor: true,
   })
 })
 
@@ -1036,6 +1047,7 @@ test('an atomic MDX autosave renews diagnostics ownership without retrying', asy
       remote: 'syv-ai/site',
       path: 'content/page.mdx',
       text: '# saved',
+      editor: true,
     }),
   )
   await waitFor(() => expect(mdxAcquire).toHaveBeenCalledTimes(3))
