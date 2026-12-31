@@ -193,8 +193,10 @@ The mail-state and send-consent decisions are recorded in
   Calendar prefers structured conference fields
   over links in the description or location. Mail and Calendar recognize the
   same conference hosts and paths in prose. In Mail, **Join meeting** requires
-  a recognized conference URL. Google event URLs are not shown as Holi-provided
-  shortcuts. An unrecognized explicit HTTPS link from the invitation instead shows
+  a recognized conference URL. Its optional Calendar lookup can withhold the link on
+  a transient read or malformed response without invalidating the verified invitation;
+  definitive reconnect and consent refusals still surface. Google event URLs are not
+  shown as Holi-provided shortcuts. An unrecognized explicit HTTPS link from the invitation instead shows
   its actual host beside **Open email link**; sender-authored links remain available,
   and prose alone cannot add such a link to the card.
 - **Mail automation triggers** use Gmail message-added history per active query/account watch, not thread-page differences or dates. Fresh watches capture a baseline without firing for existing mail; older- or equal-dated additions remain eligible. The added message supplies the sender and outgoing/draft exclusion, while paged Gmail thread search checks the configured query. Label changes and unchanged threads returning to a page do not fire. Bounded work and retained retries can delay evaluation; an expired cursor is reported in Output and is not silently replaced. Watch replacement, interest expiry and app restart establish a new baseline, without closed-app catch-up. This state and recovery policy are separate from unread banners ([ADR 0055](../adr/0055-mail-triggers-use-message-added-history.md)).

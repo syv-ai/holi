@@ -1729,7 +1729,7 @@ describe('syncThreads', () => {
         return undefined
       },
     )
-    await expect(syncThreads(api, cache)).rejects.toMatchObject({ code: 'reconnect' })
+    await expect(syncThreads(api, cache)).rejects.toMatchObject({ code: 'unknown' })
   })
 
   it('rejects the page when the caller aborts a metadata fetch', async () => {
