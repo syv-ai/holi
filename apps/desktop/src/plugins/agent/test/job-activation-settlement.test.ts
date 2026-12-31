@@ -251,9 +251,7 @@ it.skipIf(process.platform === 'win32').each(['rejected', 'unavailable'] as cons
     const { A } = h
     const root = h.roots[A]
     const history = turnLog.openTurnLog(root)
-    const snapshot = vi.spyOn(worktree, 'worktreeEnd').mockResolvedValue('snapshot')
-    if (mode === 'rejected') snapshot.mockRejectedValueOnce(new Error('fixture failure'))
-    else snapshot.mockResolvedValueOnce(null)
+    const snapshot = vi.spyOn(worktree, 'worktreeEnd').mockResolvedValue('start-snapshot')
     const children: ChildProcess[] = []
     const spawn = vi.spyOn(processApi, 'spawnOwnedProgram').mockImplementation(() => {
       const child = Object.assign(new ChildProcess(), {
@@ -279,6 +277,8 @@ it.skipIf(process.platform === 'win32').each(['rejected', 'unavailable'] as cons
       const unrecorded = await start()
       const next = await start()
       const last = await start()
+      if (mode === 'rejected') snapshot.mockRejectedValueOnce(new Error('fixture failure'))
+      else snapshot.mockResolvedValueOnce(null)
       const finished = (id: string) =>
         vi.waitFor(async () => {
           expect((await h.rows(A)).find((row) => row.id === id)).toMatchObject({
