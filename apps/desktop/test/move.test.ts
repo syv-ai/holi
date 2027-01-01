@@ -1,11 +1,26 @@
+import { existsSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { SCRATCHPAD_PATH, vaultRelPath } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 import { moveNotes } from '../src/main/vault/move'
 import { withFileLock, withFileLocks } from '../src/main/vault/vault-files'
+
+const hooks = vi.hoisted(() => ({
+  beforeTranscriptRemoval: undefined as ((path: string) => Promise<void>) | undefined,
+}))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    rm: async (...args: Parameters<typeof actual.rm>) => {
+      await hooks.beforeTranscriptRemoval?.(String(args[0]))
+      return actual.rm(...args)
+    },
+  }
+})
 
 const dirs: string[] = []
 afterAll(async () => {
@@ -139,13 +154,30 @@ describe('moveNotes', () => {
       ],
       { share: false },
     )
-    await new Promise((r) => setTimeout(r, 50))
-    const write = withFileLock(await key('m/minutes.md'), async () => {
-      if ((await readFile(join(root, 'm/transcript.md'), 'utf8').catch(() => null)) === null) return
-      await writeFile(join(root, 'm/minutes.md'), 'written back')
-    })
-    release()
-    await Promise.all([held, move, write])
+    const minutesKey = await key('m/minutes.md')
+    let writerStarted = false
+    let write!: Promise<void>
+    const previousHook = hooks.beforeTranscriptRemoval
+    hooks.beforeTranscriptRemoval = async (path) => {
+      if (path === join(root, 'm/transcript.md')) {
+        hooks.beforeTranscriptRemoval = previousHook
+        write = withFileLock(minutesKey, async () => {
+          writerStarted = true
+          if (!existsSync(join(root, 'm/transcript.md'))) return
+          writeFileSync(join(root, 'm/minutes.md'), 'written back')
+        })
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
+      await previousHook?.(path)
+    }
+    try {
+      release()
+      await Promise.all([held, move])
+      await write
+    } finally {
+      hooks.beforeTranscriptRemoval = previousHook
+    }
+    expect(writerStarted).toBe(true)
     await expect(read(root, 'm/minutes.md')).rejects.toThrow()
     expect(await read(root, 'n/minutes.md')).toBe('minutes')
   })
